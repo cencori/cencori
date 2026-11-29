@@ -29,7 +29,7 @@ export async function sendTeamInviteEmail(params: { to: string; inviter: string;
   <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#555;">Hi there,</p>
   <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#555;">${inviter} invited you to build <strong style="color:#111;">${project}</strong> with them on Tensor: its chats, its preview and its published app.</p>
   <div style="text-align:center;margin:32px 0;">
-    <a href="${params.url}" style="display:inline-block;font-size:14px;font-weight:600;color:#fff;background:#111;padding:12px 24px;border-radius:8px;text-decoration:none;">Open ${project}</a>
+    <a href="${params.url}" style="display:inline-block;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;font-weight:500;line-height:16px;color:#ffffff;background:#171413;padding:8px 12px;border-radius:8px;text-decoration:none;white-space:nowrap;">Open ${project}</a>
   </div>
   <p style="margin:0 0 24px;font-size:13px;line-height:1.6;color:#999;">The link works for 7 days, for this email address. If you weren&rsquo;t expecting it, you can ignore this email.</p>
   <div style="margin-top:32px;padding-top:24px;border-top:1px solid #eee;">
