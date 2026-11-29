@@ -115,4 +115,84 @@ do $$ begin
     end if;
 end $$;
 
+-- One project's OpenTelemetry traces for Observability → Traces, newest activity first, as one
+-- jsonb array. A trace is the spans sharing a trace_id. p_statuses: 'completed' / 'failed' (any
+-- span errored). p_search: a trace id, end user or session exactly, or the root's name in part.
+create or replace function public.otel_traces(
+    p_project_id uuid,
+    p_since timestamptz,
+    p_search text default null,
+    p_statuses text[] default null,
+    p_limit integer default 50
+)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+    with grouped as (
+        select
+            trace_id,
+            min(start_time) as started_at,
+            max(coalesce(end_time, start_time)) as updated_at,
+            count(*) as spans,
+            count(*) filter (where span_type in ('llm', 'embedding')) as model_calls,
+            sum(cost_usd) as cost_usd,
+            bool_or(status_code = 2) as failed,
+            max(end_user_id) as end_user_id,
+            max(session_id) as session_id,
+            max(service_name) as service_name,
+            -- The root (no parent here) that started first; else the first span.
+            (array_agg(name order by (parent_span_id is not null), start_time))[1] as name,
+            (array_agg(model order by start_time) filter (where model is not null))[1] as model,
+            (array_agg(id order by (span_type not in ('llm', 'embedding')), start_time))[1] as preview_span
+        from public.trace_spans
+        where project_id = p_project_id
+          and (p_since is null or start_time >= p_since)
+        group by trace_id
+    ),
+    picked as (
+        select *, case when failed then 'failed' else 'completed' end as status
+        from grouped
+        where (p_statuses is null or (case when failed then 'failed' else 'completed' end) = any (p_statuses))
+          and (
+              p_search is null or p_search = ''
+              or trace_id = lower(p_search)
+              or end_user_id = p_search
+              or session_id = p_search
+              or name ilike '%' || replace(replace(p_search, '%', '\%'), '_', '\_') || '%'
+          )
+        order by updated_at desc
+        limit greatest(1, least(p_limit, 1000))
+    )
+    select coalesce(jsonb_agg(jsonb_build_object(
+        'trace_id', p.trace_id,
+        'name', p.name,
+        'started_at', p.started_at,
+        'updated_at', p.updated_at,
+        'spans', p.spans,
+        'model_calls', p.model_calls,
+        'cost_usd', p.cost_usd,
+        'status', p.status,
+        'end_user_id', p.end_user_id,
+        'session_id', p.session_id,
+        'service_name', p.service_name,
+        'model', p.model,
+        'input', left(s.input, 2000)
+    ) order by p.updated_at desc), '[]'::jsonb)
+    from picked p
+    left join public.trace_spans s on s.id = p.preview_span;
+$$;
+
+revoke all on function public.otel_traces(uuid, timestamptz, text, text[], integer) from public;
+do $$ begin
+    if exists (select 1 from pg_roles where rolname = 'anon') then
+        revoke all on function public.otel_traces(uuid, timestamptz, text, text[], integer) from anon, authenticated;
+    end if;
+    if exists (select 1 from pg_roles where rolname = 'service_role') then
+        grant execute on function public.otel_traces(uuid, timestamptz, text, text[], integer) to service_role;
+    end if;
+end $$;
+
 comment on table public.trace_spans is 'OpenTelemetry spans a project sent to /v1/traces, with their AI fields pulled out (lib/traces).';

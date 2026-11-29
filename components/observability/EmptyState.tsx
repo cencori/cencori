@@ -14,12 +14,14 @@ export interface OtherSource {
  * other data sources (as Vercel's Logs does), since the answer is often there.
  */
 export function ObservabilityEmptyState({
-    icon, title, description, otherSources = [],
+    icon, title, description, otherSources = [], children,
 }: {
     icon: IconSvgElement;
     title: string;
     description: string;
     otherSources?: OtherSource[];
+    /** Shown under the description, e.g. how to start sending data. */
+    children?: React.ReactNode;
 }) {
     return (
         <div className="flex min-h-[calc(100%-2.25rem)] items-center justify-center px-4 py-16">
@@ -29,6 +31,7 @@ export function ObservabilityEmptyState({
                 </div>
                 <p className="text-sm font-medium">{title}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+                {children}
 
                 {otherSources.length > 0 && (
                     <div className="mt-8 w-full">

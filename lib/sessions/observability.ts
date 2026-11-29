@@ -5,7 +5,8 @@
  */
 
 /** 'gateway' is never a session's: it marks a gateway trace (model calls sharing X-Cencori-Trace-Id). */
-export type SessionSource = 'sdk' | 'arcie' | 'widget' | 'link' | 'whatsapp' | 'embedded' | 'api' | 'gateway';
+/** 'app' marks an app's own OpenTelemetry trace (cencori/observe or any exporter). */
+export type SessionSource = 'sdk' | 'arcie' | 'widget' | 'link' | 'whatsapp' | 'embedded' | 'api' | 'gateway' | 'app';
 
 export const SESSION_SOURCE_LABELS: Record<SessionSource, string> = {
     sdk: 'Agents SDK',
@@ -16,6 +17,7 @@ export const SESSION_SOURCE_LABELS: Record<SessionSource, string> = {
     embedded: 'Embedded',
     api: 'API',
     gateway: 'Gateway',
+    app: 'Your app',
 };
 
 export interface SessionRowLike {

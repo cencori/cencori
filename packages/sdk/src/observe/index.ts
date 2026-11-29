@@ -80,7 +80,7 @@ class ContextSpanProcessor implements SpanProcessor {
         if (values.userId) span.setAttribute('user.id', values.userId);
         if (values.sessionId) span.setAttribute('session.id', values.sessionId);
         if (values.tags?.length) span.setAttribute('tag.tags', values.tags);
-        if (values.metadata) span.setAttribute('metadata', JSON.stringify(values.metadata));
+        if (values.metadata && Object.keys(values.metadata).length) span.setAttribute('metadata', JSON.stringify(values.metadata));
     }
     onEnd(_span: ReadableSpan): void {}
     async forceFlush(): Promise<void> {}

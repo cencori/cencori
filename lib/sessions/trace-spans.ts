@@ -7,7 +7,8 @@
 
 import type { TimelineToolCall, TimelineTurn } from './observability';
 
-export type SpanKind = 'session' | 'generation' | 'tool' | 'handoff' | 'agent';
+/** 'step' is a span of the app's own (a chain, retriever, function): OpenTelemetry traces only. */
+export type SpanKind = 'session' | 'generation' | 'tool' | 'handoff' | 'agent' | 'step';
 
 export interface TraceSpan {
     id: string;

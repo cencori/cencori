@@ -4,7 +4,7 @@ import { use, useEffect, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { replaceQuery, tracesQuery } from '@/lib/observability/queries';
-import { Download, Paperclip, RefreshCw, Search } from 'lucide-react';
+import { Check, Copy, Download, Paperclip, RefreshCw, Search } from 'lucide-react';
 import BinocularsIcon from '@hugeicons/core-free-icons/BinocularsIcon';
 import LeftToRightListDashIcon from '@hugeicons/core-free-icons/LeftToRightListDashIcon';
 import { ObservabilityEmptyState } from '@/components/observability/EmptyState';
@@ -30,6 +30,30 @@ interface SessionsPage {
     has_more: boolean;
     histogram: { start: string; end: string; buckets: number[] } | null;
     meta?: { applied_time_range: string; tier_max_time_range: string; time_range_clamped: boolean };
+}
+
+/** The whole setup for tracing an app: shown where a project has no traces yet. */
+function ObserveSetup() {
+    const [copied, setCopied] = useState(false);
+    const line = "import 'cencori/observe';";
+    return (
+        <div className="mt-5 w-full space-y-2 text-left">
+            <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/30 px-3 py-2 font-mono text-xs">
+                <span className="min-w-0 flex-1 truncate">{line}</span>
+                <button
+                    type="button" aria-label="Copy"
+                    onClick={() => { void navigator.clipboard.writeText(line); setCopied(true); setTimeout(() => setCopied(false), 1200); }}
+                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                >
+                    {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+                After <span className="font-mono">npm install cencori</span>, with your project&apos;s secret key in <span className="font-mono">CENCORI_API_KEY</span>. Next.js or ESM app?{' '}
+                <a href="/docs/observability/quickstart" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">See the quickstart</a>.
+            </p>
+        </div>
+    );
 }
 
 const COLUMNS = 'grid-cols-[170px_80px_120px_minmax(120px,180px)_minmax(0,1fr)_60px_90px]';
@@ -87,11 +111,14 @@ export default function TracesPage({ params }: PageProps) {
     const histogram = data?.pages[0]?.histogram ?? null;
     const meta = data?.pages[0]?.meta;
     const filtered = hasActiveFilters(filters);
-    const open = (s: SessionListItem) => router.push(
-        s.kind === 'gateway'
-            ? `${pathname.replace(/\/$/, '')}/gateway/${encodeURIComponent(s.id)}`
-            : `${pathname.replace(/\/$/, '')}/${s.id}`,
-    );
+    const open = (s: SessionListItem) => {
+        const base = pathname.replace(/\/$/, '');
+        router.push(
+            s.kind === 'gateway' ? `${base}/gateway/${encodeURIComponent(s.id)}`
+                : s.kind === 'app' ? `${base}/app/${s.id}`
+                    : `${base}/${s.id}`,
+        );
+    };
     const submitSearch = () => {
         replaceQuery(pathname, writeSessionFilters({ ...filters, q: searchInput.trim() }));
     };
@@ -143,7 +170,7 @@ export default function TracesPage({ params }: PageProps) {
                 {isPlaceholderData && <div className="sticky top-0 z-20 h-0.5 w-full animate-pulse bg-foreground/60" aria-label="Loading" />}
                 <div className={cn('sticky top-0 z-10 hidden min-w-[900px] gap-3 border-b border-border/50 bg-background px-3 py-2 text-xs text-muted-foreground md:grid', COLUMNS)}>
                     <span>Time</span><span>Status</span><span>Source</span><span>Agent</span><span>First message</span>
-                    <span className="text-right" title="Turns for a session, model calls for a gateway trace">Turns</span><span className="text-right">Cost</span>
+                    <span className="text-right" title="Turns for a session; model calls for a gateway or app trace">Turns</span><span className="text-right">Cost</span>
                 </div>
 
                 {isLoading || projectLoading ? (
@@ -154,9 +181,11 @@ export default function TracesPage({ params }: PageProps) {
                     <ObservabilityEmptyState
                         icon={BinocularsIcon}
                         title={`No traces${filtered ? ' match these filters' : ' yet'}`}
-                        description={filtered ? 'Change the filters in the sidebar.' : 'Run an agent with cencori/agents, Arcie or an embedded agent, or send X-Cencori-Trace-Id with your gateway calls, and its traces show up here.'}
+                        description={filtered ? 'Change the filters in the sidebar.' : 'Trace any AI app (OpenAI, Anthropic, LangChain, the Vercel AI SDK) with one line in its server. Agents built on Cencori show up here on their own.'}
                         otherSources={[{ href: pathname.replace(/\/traces\/?$/, '/request-logs'), icon: LeftToRightListDashIcon, label: 'Request logs', description: 'Every model call through Cencori' }]}
-                    />
+                    >
+                        {!filtered && <ObserveSetup />}
+                    </ObservabilityEmptyState>
                 ) : (
                     <>
                         {sessions.map((s) => (
@@ -183,7 +212,7 @@ export default function TracesPage({ params }: PageProps) {
                                 <span className="hidden text-right font-mono text-xs text-muted-foreground md:block">{s.turns}</span>
                                 <span className="hidden text-right font-mono text-xs text-muted-foreground md:block">{formatSessionCost(s.cost_usd)}</span>
                                 <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground md:hidden">
-                                    {SESSION_SOURCE_LABELS[s.source as SessionSource]}{s.agent ? ` · ${s.agent}` : ''} · {s.turns} {s.kind === 'gateway' ? 'calls' : 'turns'} · {formatSessionCost(s.cost_usd)}
+                                    {SESSION_SOURCE_LABELS[s.source as SessionSource]}{s.agent ? ` · ${s.agent}` : ''} · {s.turns} {s.kind === 'gateway' || s.kind === 'app' ? 'calls' : 'turns'} · {formatSessionCost(s.cost_usd)}
                                 </span>
                             </button>
                         ))}

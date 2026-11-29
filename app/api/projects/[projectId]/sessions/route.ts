@@ -6,6 +6,7 @@ import { getProjectTier } from '@/lib/require-tier-feature';
 import { clampTimeRange, LOG_RETENTION_RANGE } from '@/lib/entitlements';
 import { sessionPreview } from '@/lib/sessions/preview';
 import { sessionAgentLabel, sessionSource, type SessionSource } from '@/lib/sessions/observability';
+import { previewText } from '@/lib/traces/view';
 
 /**
  * Sessions for the console's Observability page: every agent conversation in
@@ -24,8 +25,10 @@ const RANGE_MS: Record<string, number | null> = {
 const STATUSES = new Set(['active', 'paused', 'completed', 'failed']);
 /** PostgREST filters per source, OR-ed together when several are picked. */
 const SOURCE_FILTERS: Record<string, string> = {
-    // Not a sessions filter: picks gateway traces (from ai_requests), handled apart below.
+    // Not sessions filters: gateway traces (from ai_requests) and the app's own OpenTelemetry
+    // traces (from trace_spans), handled apart below.
     gateway: '',
+    app: '',
     sdk: 'metadata->>sdk.eq.cencori/agents',
     widget: 'metadata->>source.in.(widget,link)',
     whatsapp: 'metadata->>source.eq.whatsapp',
@@ -44,9 +47,9 @@ interface FilterBuilder {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface SessionListItem {
-    /** A session's id, or a gateway trace's caller-chosen trace id (kind: 'gateway'). */
+    /** A session's id, a gateway trace's caller-chosen trace id (kind: 'gateway'), or an OpenTelemetry trace id (kind: 'app'). */
     id: string;
-    kind?: 'session' | 'gateway';
+    kind?: 'session' | 'gateway' | 'app';
     status: string;
     source: SessionSource;
     agent: string | null;
@@ -72,6 +75,61 @@ interface GatewayTraceRow {
     end_user_id: string | null;
     trace_name: string | null;
     preview: string | null;
+}
+
+interface OtelTraceRow {
+    trace_id: string;
+    name: string;
+    started_at: string;
+    updated_at: string;
+    spans: number;
+    model_calls: number;
+    cost_usd: number | null;
+    status: 'completed' | 'failed';
+    end_user_id: string | null;
+    session_id: string | null;
+    service_name: string | null;
+    input: string | null;
+}
+
+/**
+ * The app's own traces, sent with cencori/observe or any OpenTelemetry exporter (trace_spans),
+ * newest first. Empty, not an error, before database/brimble/4100_trace_spans.sql has run.
+ */
+async function appTraces(
+    admin: ReturnType<typeof createAdminClient>,
+    projectId: string,
+    opts: { since: string | null; search: string; statuses: string[]; limit: number },
+): Promise<SessionListItem[]> {
+    const statuses = opts.statuses.length ? opts.statuses.filter((v) => v === 'completed' || v === 'failed') : null;
+    if (statuses && statuses.length === 0) return [];
+    const { data, error } = await admin.rpc('otel_traces', {
+        p_project_id: projectId,
+        p_since: opts.since,
+        p_search: opts.search || null,
+        p_statuses: statuses,
+        p_limit: opts.limit,
+    });
+    if (error) {
+        console.error('[Sessions] app traces failed', error.message);
+        return [];
+    }
+    return ((data ?? []) as OtelTraceRow[]).map((t) => ({
+        id: t.trace_id,
+        kind: 'app' as const,
+        status: t.status,
+        source: 'app' as const,
+        agent: t.name ?? t.service_name ?? null,
+        // What "turns" means for an app trace: the model calls in it.
+        turns: Number(t.model_calls ?? 0),
+        cost_usd: Number(t.cost_usd ?? 0),
+        preview: previewText(t.input),
+        attachments: [],
+        parent_session_id: null,
+        created_at: t.started_at,
+        updated_at: t.updated_at,
+        end_user_id: t.end_user_id,
+    }));
 }
 
 /**
@@ -129,9 +187,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
     // Several statuses or sources at once: status=paused,failed&source=sdk,arcie
     const statuses = (sp.get('status') || '').split(',').filter((v) => STATUSES.has(v));
     const sources = (sp.get('source') || '').split(',').filter((v) => v in SOURCE_FILTERS);
-    // Gateway traces come from ai_requests; sessions from sessions. Either source may be filtered out.
+    // Sessions come from sessions, gateway traces from ai_requests, app traces from trace_spans.
+    // Any of them may be filtered out.
     const wantGateway = sources.length === 0 || sources.includes('gateway');
-    const sessionSources = sources.filter((v) => v !== 'gateway');
+    const wantApp = sources.length === 0 || sources.includes('app');
+    const sessionSources = sources.filter((v) => v !== 'gateway' && v !== 'app');
     const wantSessions = sources.length === 0 || sessionSources.length > 0;
     const search = (sp.get('search') || '').trim();
 
@@ -161,16 +221,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
         .select('id, status, agent_id, metadata, tenant_id, installation_id, last_turn_number, total_cost_usd, created_at, updated_at')
         .eq('project_id', projectId));
 
-    // Sessions and gateway traces are two lists merged by last activity, so each is read from the
+    // Sessions, gateway traces and app traces are lists merged by last activity, so each is read from the
     // top through this page (plus one row to tell whether there is a next page) and the merged
     // list is cut at the offset. Deep pages cost more; the list is paged 50 at a time.
     const window = Math.min(offset + limit + 1, 1000);
     const empty = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
-    const [{ data, error }, gatewayItems, timesResult] = await Promise.all([
+    const [{ data, error }, gatewayItems, appItems, timesResult] = await Promise.all([
         wantSessions
             ? query.order('updated_at', { ascending: false }).range(0, window - 1)
             : empty,
         wantGateway ? gatewayTraces(admin, projectId, { since, search, statuses, limit: window }) : Promise.resolve([]),
+        wantApp ? appTraces(admin, projectId, { since, search, statuses, limit: window }) : Promise.resolve([]),
         offset === 0 && wantSessions
             ? filtered(admin.from('sessions').select('updated_at').eq('project_id', projectId))
                 .order('updated_at', { ascending: false })
@@ -185,7 +246,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
     // Which sessions land on this page once merged with the gateway traces.
     const merged = [
         ...(data ?? []).map((r) => ({ at: r.updated_at as string, session: r, gateway: null as SessionListItem | null })),
-        ...gatewayItems.map((g) => ({ at: g.updated_at, session: null, gateway: g })),
+        ...[...gatewayItems, ...appItems].map((g) => ({ at: g.updated_at, session: null, gateway: g })),
     ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     const pageEntries = merged.slice(offset, offset + limit);
     const rows = pageEntries.flatMap((e) => (e.session ? [e.session] : []));
@@ -229,7 +290,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
         const times = timesResult?.data;
         const stamps = [
             ...(times ?? []).map((t) => Date.parse(t.updated_at as string)),
-            ...gatewayItems.map((g) => Date.parse(g.updated_at)),
+            ...[...gatewayItems, ...appItems].map((g) => Date.parse(g.updated_at)),
         ].filter(Number.isFinite);
         const end = Date.now();
         const start = since ? Date.parse(since) : (stamps.length ? Math.min(...stamps) : end - 7 * 864e5);

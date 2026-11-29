@@ -162,3 +162,24 @@ describe('observe', () => {
         vi.unstubAllEnvs();
     });
 });
+
+describe('withContext', () => {
+    it('puts only what was given on spans', async () => {
+        vi.stubEnv('CENCORI_OBSERVE', '');
+        const { observe, withContext, trace, flush } = await import('./index');
+        observe();
+        const state = (globalThis as Record<symbol, { exporter: CencoriSpanExporter } | undefined>)[Symbol.for('cencori.observe.state')]!;
+        const sent: ReturnType<typeof spans> = [];
+        vi.spyOn(state.exporter, 'export').mockImplementation((batch, done) => { sent.push(...batch); done({ code: ExportResultCode.SUCCESS }); });
+        withContext({ userId: 'u1' }, () => trace('a', () => 1));
+        withContext({ userId: 'u2', metadata: { plan: 'pro' }, tags: ['x'] }, () => withContext({ tags: ['y'] }, () => trace('b', () => 2)));
+        await flush();
+        const a = sent.find((s) => s.name === 'a')!;
+        const b = sent.find((s) => s.name === 'b')!;
+        expect(a.attributes['user.id']).toBe('u1');
+        expect(a.attributes).not.toHaveProperty('metadata');
+        expect(a.attributes).not.toHaveProperty('tag.tags');
+        expect(b.attributes).toMatchObject({ 'user.id': 'u2', 'tag.tags': ['x', 'y'], metadata: '{"plan":"pro"}' });
+        vi.unstubAllEnvs();
+    });
+});
