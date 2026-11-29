@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { ArchiveError, authorized, dayStart, deleteMonth, exportDay, monthStart, plan } from "@/lib/log-archive";
+import { ArchiveError, authorized, dayStart, deleteMonth, exportDay, monthStart, plan, sizes } from "@/lib/log-archive";
 
 // Moving old log rows to Bola's laptop (lib/log-archive.ts, scripts/archive-logs.mjs).
+//   GET  ?action=sizes                             where the database's space goes (read only)
 //   GET  ?action=plan&keepMonths=1                 which months can go, with row counts
 //   GET  ?action=export&table=T&day=YYYY-MM-DD     one day of a table, as gzip JSON lines
 //   POST ?action=delete  { table, month, rows, keepMonths }   delete a month, if its count matches
@@ -24,6 +25,7 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const keepMonths = Number(params.get("keepMonths") ?? "1");
   try {
+    if (params.get("action") === "sizes") return NextResponse.json(await sizes(Number(params.get("limit") ?? "20")));
     if (params.get("action") === "plan") return NextResponse.json({ months: await plan(keepMonths) });
     if (params.get("action") === "export") {
       const table = params.get("table") ?? "";

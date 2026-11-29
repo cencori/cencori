@@ -209,3 +209,43 @@ export async function deleteMonth(table: string, month: Date, expected: number):
     client.release();
   }
 }
+
+/**
+ * Where the database's space goes (read only): its total size, and its biggest tables with their
+ * data, index and TOAST (large values) sizes, live and dead rows, and when they were last vacuumed.
+ */
+export async function sizes(limit = 20): Promise<{
+  database: string;
+  databaseBytes: number;
+  tables: Array<Record<string, string | number | null>>;
+  wal: string | null;
+}> {
+  const db = database();
+  const total = await db.query<{ pretty: string; bytes: string }>(
+    "select pg_size_pretty(pg_database_size(current_database())) as pretty, pg_database_size(current_database())::bigint as bytes",
+  );
+  const { rows } = await db.query<Record<string, string | number | null>>(
+    `select c.relname as table,
+            pg_size_pretty(pg_total_relation_size(c.oid)) as total,
+            pg_total_relation_size(c.oid)::bigint as total_bytes,
+            pg_size_pretty(pg_relation_size(c.oid)) as data,
+            pg_size_pretty(pg_indexes_size(c.oid)) as indexes,
+            pg_size_pretty(coalesce(pg_total_relation_size(c.reltoastrelid), 0)) as toast,
+            s.n_live_tup::bigint as live_rows,
+            s.n_dead_tup::bigint as dead_rows,
+            greatest(s.last_vacuum, s.last_autovacuum)::text as last_vacuum
+       from pg_class c
+       join pg_namespace n on n.oid = c.relnamespace
+       left join pg_stat_user_tables s on s.relid = c.oid
+      where c.relkind in ('r', 'm', 'p') and n.nspname not in ('pg_catalog', 'information_schema')
+      order by pg_total_relation_size(c.oid) desc
+      limit $1`,
+    [Math.min(Math.max(limit, 1), 100)],
+  );
+  // The write-ahead log, when the role may see it.
+  const wal = await db
+    .query<{ pretty: string }>("select pg_size_pretty(sum(size)) as pretty from pg_ls_waldir()")
+    .then((result) => result.rows[0]?.pretty ?? null)
+    .catch(() => null);
+  return { database: total.rows[0].pretty, databaseBytes: Number(total.rows[0].bytes), tables: rows, wal };
+}
