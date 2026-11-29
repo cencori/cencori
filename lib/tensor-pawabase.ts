@@ -383,8 +383,15 @@ async function makeKey(token: string, ref: string, role: "publishable" | "secret
  * reaches every environment. Keys made before Pawabase 0.32 cannot be shown; then Tensor makes one.
  */
 export async function publishableKey(token: string, ref: string, fetcher?: typeof fetch): Promise<string> {
-  const listed = await management<{ data?: Array<Record<string, unknown>> }>(token, `/projects/${encodeURIComponent(ref)}/api-keys`, {}, fetcher);
-  const usable = (Array.isArray(listed?.data) ? listed.data : [])
+  // A list, or (before Pawabase dropped the wrapper from its responses) a list under `data`.
+  const listed = await management<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>(
+    token,
+    `/projects/${encodeURIComponent(ref)}/api-keys`,
+    {},
+    fetcher,
+  );
+  const rows = Array.isArray(listed) ? listed : Array.isArray(listed?.data) ? listed.data : [];
+  const usable = rows
     .map(keyFrom)
     .filter((one) => one.role === "publishable" && one.active && !one.revokedAt && one.key);
   const best = usable.find((one) => one.environments === "all") ?? usable[0];
