@@ -19,6 +19,7 @@ export default defineConfig({
         'telemetry/index': 'src/telemetry/index.ts',
         'web/index': 'src/web/index.ts',
         'agents/index': 'src/agents-sdk/index.ts',
+        'observe/index': 'src/observe/index.ts',
     },
     format: ['cjs', 'esm'],
     dts: true,

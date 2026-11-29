@@ -87,18 +87,39 @@ function asText(value: AttrValue | undefined): string | null {
  * gathered into a JSON array of { role, content }, in index order.
  */
 function indexedMessages(attrs: Attributes, prefix: string, roleKey: string, contentKey: string): string | null {
-    const messages = new Map<number, { role?: string; content?: string }>();
+    type Entry = { role?: string; content?: string; parts: Map<number, string>; tools: Map<number, { name?: string; arguments?: string }> };
+    const messages = new Map<number, Entry>();
     const pattern = new RegExp(`^${prefix.replace(/\./g, '\\.')}\\.(\\d+)\\.(.+)$`);
     for (const [key, value] of Object.entries(attrs)) {
         const m = pattern.exec(key);
         if (!m) continue;
         const i = Number(m[1]);
-        const entry = messages.get(i) ?? {};
-        if (m[2] === roleKey && typeof value === 'string') entry.role = value;
-        else if (m[2] === contentKey) entry.content = asText(value) ?? undefined;
+        const entry: Entry = messages.get(i) ?? { parts: new Map(), tools: new Map() };
+        const rest = m[2];
+        if (rest === roleKey && typeof value === 'string') entry.role = value;
+        else if (rest === contentKey) entry.content = asText(value) ?? undefined;
+        else {
+            // OpenInference splits content into parts: message.contents.N.message_content.text
+            const part = /^(?:message\.)?contents\.(\d+)\.message_content\.text$/.exec(rest);
+            // Tool calls: message.tool_calls.N.tool_call.function.name (OpenInference), tool_calls.N.name (OpenLLMetry)
+            const tool = /^(?:message\.)?tool_calls\.(\d+)\.(?:tool_call\.function\.)?(name|arguments)$/.exec(rest);
+            if (part && typeof value === 'string') entry.parts.set(Number(part[1]), value);
+            else if (tool) {
+                const call = entry.tools.get(Number(tool[1])) ?? {};
+                call[tool[2] as 'name' | 'arguments'] = asText(value) ?? undefined;
+                entry.tools.set(Number(tool[1]), call);
+            }
+        }
         messages.set(i, entry);
     }
-    const list = [...messages.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v).filter((v) => v.content !== undefined || v.role);
+    const sorted = <T,>(map: Map<number, T>) => [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+    const list = sorted(messages)
+        .map((e) => ({
+            ...(e.role ? { role: e.role } : {}),
+            ...(e.content !== undefined ? { content: e.content } : e.parts.size ? { content: sorted(e.parts).join('') } : {}),
+            ...(e.tools.size ? { tool_calls: sorted(e.tools) } : {}),
+        }))
+        .filter((m) => 'content' in m || 'tool_calls' in m);
     return list.length ? JSON.stringify(list) : null;
 }
 

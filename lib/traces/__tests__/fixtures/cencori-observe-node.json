@@ -1,0 +1,592 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "support-bot"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "cencori-observe"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "@arizeai/openinference-instrumentation-openai",
+      "version": "4.5.0"
+     },
+     "spans": [
+      {
+       "traceId": "6943dcfe3d1d77ade3fddb6f883d1cad",
+       "spanId": "2dfb948c67c6a384",
+       "parentSpanId": "94f9a15082e7c267",
+       "name": "OpenAI Chat Completions",
+       "kind": 1,
+       "startTimeUnixNano": "1795960355403000000",
+       "endTimeUnixNano": "1795960355417541333",
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "user_42"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "chat_7"
+         }
+        },
+        {
+         "key": "tag.tags",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "support"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{}"
+         }
+        },
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "LLM"
+         }
+        },
+        {
+         "key": "llm.model_name",
+         "value": {
+          "stringValue": "gpt-4o-mini"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"system\",\"content\":\"Be brief\"},{\"role\":\"user\",\"content\":\"Where is my order?\"}]}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        },
+        {
+         "key": "llm.invocation_parameters",
+         "value": {
+          "stringValue": "{\"model\":\"gpt-4o-mini\"}"
+         }
+        },
+        {
+         "key": "llm.system",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "127.0.0.1"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "4802"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.role",
+         "value": {
+          "stringValue": "system"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.content",
+         "value": {
+          "stringValue": "Be brief"
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.content",
+         "value": {
+          "stringValue": "Where is my order?"
+         }
+        },
+        {
+         "key": "output.value",
+         "value": {
+          "stringValue": "{\"id\":\"c1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Your order ships Monday.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":42,\"completion_tokens\":7,\"total_tokens\":49}}"
+         }
+        },
+        {
+         "key": "output.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.content",
+         "value": {
+          "stringValue": "Your order ships Monday."
+         }
+        },
+        {
+         "key": "llm.finish_reason",
+         "value": {
+          "stringValue": "stop"
+         }
+        },
+        {
+         "key": "llm.token_count.completion",
+         "value": {
+          "intValue": "7"
+         }
+        },
+        {
+         "key": "llm.token_count.prompt",
+         "value": {
+          "intValue": "42"
+         }
+        },
+        {
+         "key": "llm.token_count.total",
+         "value": {
+          "intValue": "49"
+         }
+        }
+       ],
+       "events": [],
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "6943dcfe3d1d77ade3fddb6f883d1cad",
+       "spanId": "7169a4c4b5e68760",
+       "parentSpanId": "94f9a15082e7c267",
+       "name": "OpenAI Chat Completions",
+       "kind": 1,
+       "startTimeUnixNano": "1795960355418000000",
+       "endTimeUnixNano": "1795960355421019500",
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "user_42"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "chat_7"
+         }
+        },
+        {
+         "key": "tag.tags",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "support"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{}"
+         }
+        },
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "LLM"
+         }
+        },
+        {
+         "key": "llm.model_name",
+         "value": {
+          "stringValue": "gpt-4o-mini"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"model\":\"gpt-4o-mini\",\"stream\":true,\"stream_options\":{\"include_usage\":true},\"messages\":[{\"role\":\"user\",\"content\":\"Stream please\"}]}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        },
+        {
+         "key": "llm.invocation_parameters",
+         "value": {
+          "stringValue": "{\"model\":\"gpt-4o-mini\",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+         }
+        },
+        {
+         "key": "llm.system",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "server.address",
+         "value": {
+          "stringValue": "127.0.0.1"
+         }
+        },
+        {
+         "key": "server.port",
+         "value": {
+          "intValue": "4802"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.content",
+         "value": {
+          "stringValue": "Stream please"
+         }
+        },
+        {
+         "key": "llm.token_count.completion",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "llm.token_count.prompt",
+         "value": {
+          "intValue": "9"
+         }
+        },
+        {
+         "key": "llm.token_count.total",
+         "value": {
+          "intValue": "11"
+         }
+        },
+        {
+         "key": "output.value",
+         "value": {
+          "stringValue": "Streamed"
+         }
+        },
+        {
+         "key": "output.mime_type",
+         "value": {
+          "stringValue": "text/plain"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.content",
+         "value": {
+          "stringValue": "Streamed"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "llm.finish_reason",
+         "value": {
+          "stringValue": "stop"
+         }
+        }
+       ],
+       "events": [],
+       "status": {
+        "code": 1
+       }
+      }
+     ]
+    },
+    {
+     "scope": {
+      "name": "@arizeai/openinference-instrumentation-anthropic",
+      "version": "1.0.3"
+     },
+     "spans": [
+      {
+       "traceId": "6943dcfe3d1d77ade3fddb6f883d1cad",
+       "spanId": "aa586880c3ea506c",
+       "parentSpanId": "94f9a15082e7c267",
+       "name": "Anthropic Messages",
+       "kind": 1,
+       "startTimeUnixNano": "1795960355422000000",
+       "endTimeUnixNano": "1795960355424936208",
+       "attributes": [
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "user_42"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "chat_7"
+         }
+        },
+        {
+         "key": "tag.tags",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "support"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{}"
+         }
+        },
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "LLM"
+         }
+        },
+        {
+         "key": "llm.system",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "llm.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "llm.model_name",
+         "value": {
+          "stringValue": "claude-sonnet-4-5"
+         }
+        },
+        {
+         "key": "llm.request.model_name",
+         "value": {
+          "stringValue": "claude-sonnet-4-5"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.content",
+         "value": {
+          "stringValue": "Say hi in French"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"model\":\"claude-sonnet-4-5\",\"max_tokens\":50,\"messages\":[{\"role\":\"user\",\"content\":\"Say hi in French\"}]}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        },
+        {
+         "key": "llm.invocation_parameters",
+         "value": {
+          "stringValue": "{\"model\":\"claude-sonnet-4-5\",\"max_tokens\":50}"
+         }
+        },
+        {
+         "key": "llm.response.model_name",
+         "value": {
+          "stringValue": "claude-sonnet-4-5"
+         }
+        },
+        {
+         "key": "llm.finish_reason",
+         "value": {
+          "stringValue": "end_turn"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.contents.0.message_content.type",
+         "value": {
+          "stringValue": "text"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.contents.0.message_content.text",
+         "value": {
+          "stringValue": "Bonjour!"
+         }
+        },
+        {
+         "key": "llm.token_count.prompt",
+         "value": {
+          "intValue": "21"
+         }
+        },
+        {
+         "key": "llm.token_count.completion",
+         "value": {
+          "intValue": "4"
+         }
+        },
+        {
+         "key": "llm.token_count.total",
+         "value": {
+          "intValue": "25"
+         }
+        },
+        {
+         "key": "output.value",
+         "value": {
+          "stringValue": "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[{\"type\":\"text\",\"text\":\"Bonjour!\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":21,\"output_tokens\":4}}"
+         }
+        },
+        {
+         "key": "output.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        }
+       ],
+       "events": [],
+       "status": {
+        "code": 1
+       }
+      }
+     ]
+    },
+    {
+     "scope": {
+      "name": "cencori"
+     },
+     "spans": [
+      {
+       "traceId": "6943dcfe3d1d77ade3fddb6f883d1cad",
+       "spanId": "94f9a15082e7c267",
+       "name": "answer-ticket",
+       "kind": 1,
+       "startTimeUnixNano": "1795960355403000000",
+       "endTimeUnixNano": "1795960355424709542",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "AGENT"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "ticket T-1"
+         }
+        },
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "user_42"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "chat_7"
+         }
+        },
+        {
+         "key": "tag.tags",
+         "value": {
+          "arrayValue": {
+           "values": [
+            {
+             "stringValue": "support"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{}"
+         }
+        },
+        {
+         "key": "output.value",
+         "value": {
+          "stringValue": "done"
+         }
+        }
+       ],
+       "events": [],
+       "status": {
+        "code": 0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

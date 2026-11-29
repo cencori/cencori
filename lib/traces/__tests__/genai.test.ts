@@ -57,6 +57,28 @@ describe('extractGenAi', () => {
         expect(extractGenAi(span({ 'openinference.span.kind': 'TOOL', 'tool.name': 'search' }))).toMatchObject({ spanType: 'tool', toolName: 'search' });
     });
 
+    it('reads content parts and tool calls', () => {
+        const ai = extractGenAi(span({
+            'openinference.span.kind': 'LLM',
+            'llm.output_messages.0.message.role': 'assistant',
+            'llm.output_messages.0.message.contents.1.message_content.text': ' there',
+            'llm.output_messages.0.message.contents.0.message_content.text': 'Hi',
+            'llm.output_messages.1.message.role': 'assistant',
+            'llm.output_messages.1.message.tool_calls.0.tool_call.function.name': 'lookup_order',
+            'llm.output_messages.1.message.tool_calls.0.tool_call.function.arguments': '{"id":7}',
+            'gen_ai.completion.0.role': 'assistant',
+        }));
+        expect(JSON.parse(ai.output!)).toEqual([
+            { role: 'assistant', content: 'Hi there' },
+            { role: 'assistant', tool_calls: [{ name: 'lookup_order', arguments: '{"id":7}' }] },
+        ]);
+        expect(JSON.parse(extractGenAi(span({
+            'gen_ai.completion.0.role': 'assistant',
+            'gen_ai.completion.0.tool_calls.0.name': 'search',
+            'gen_ai.completion.0.tool_calls.0.arguments': '{}',
+        })).output!)).toEqual([{ role: 'assistant', tool_calls: [{ name: 'search', arguments: '{}' }] }]);
+    });
+
     it('reads the Vercel AI SDK, counting tokens on the model call only', () => {
         const inner = extractGenAi(span({
             'ai.operationId': 'ai.generateText.doGenerate', 'ai.model.id': 'gpt-4o-mini', 'ai.model.provider': 'openai.chat',

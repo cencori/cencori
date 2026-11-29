@@ -412,6 +412,39 @@ console.log(response.images[0].b64_json); // base64 image data
 | **OpenAI** | `gpt-image-2`, `gpt-image-1.5`, `gpt-image-1`, `gpt-image-1-mini` | Text rendering, creative |
 | **Google** | `gemini-3-pro-image`, `imagen-3` | High photorealism |
 
+## Observe
+
+Traces of your AI app in Cencori → Observability, whatever framework you use and whether or not your model calls go through the Cencori gateway. Your `CENCORI_API_KEY` is the only setting.
+
+```ts
+import 'cencori/observe'; // first line of your app
+```
+
+OpenAI and Anthropic SDK calls are recorded with their prompts, responses, tokens, cost and timing. LangChain chains and tools are recorded too when `@arizeai/openinference-instrumentation-langchain` is installed.
+
+**Next.js, other bundlers, and ESM apps** load your modules before any hook can see them, so pass the clients you use:
+
+```ts
+import OpenAI from 'openai';
+import { observe } from 'cencori/observe';
+
+observe({ openai: OpenAI });
+```
+
+**Who and what.** Put a user, session or tags on everything inside a block, and record your own steps:
+
+```ts
+import { withContext, trace } from 'cencori/observe';
+
+await withContext({ userId: user.id, sessionId: chat.id }, () =>
+  trace('answer-ticket', () => agent.run(ticket), { type: 'agent', input: ticket.text }),
+);
+```
+
+**Serverless.** Spans are sent in batches. Before a function returns, `await flush()` (or `waitUntil(flush())` on Vercel).
+
+Options: `observe({ serviceName, captureContent: false })` keeps prompts and responses out of Cencori. `CENCORI_OBSERVE=false` turns it off. `CENCORI_OBSERVE_DEBUG=1` logs each batch sent. Already running OpenTelemetry? Add `new BatchSpanProcessor(new CencoriSpanExporter())` to your setup.
+
 ## Framework Integrations
 
 ### Vercel AI SDK

@@ -1,7 +1,7 @@
 {
     "$schema": "https://json.schemastore.org/package.json",
     "name": "cencori",
-    "version": "1.17.0",
+    "version": "1.18.0",
     "description": "Cencori - The unified infrastructure layer for AI applications. One SDK for AI Gateway, Agents, Compute, Workflow, and Storage.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
@@ -86,6 +86,11 @@
             "types": "./dist/web/index.d.ts",
             "import": "./dist/web/index.mjs",
             "require": "./dist/web/index.js"
+        },
+        "./observe": {
+            "types": "./dist/observe/index.d.ts",
+            "import": "./dist/observe/index.mjs",
+            "require": "./dist/observe/index.js"
         }
     },
     "files": [
@@ -144,11 +149,23 @@
     "devDependencies": {
         "@ai-sdk/provider": "^3.0.0",
         "@ai-sdk/provider-utils": "^3.0.0",
+        "@anthropic-ai/sdk": "1.14.0",
+        "@arizeai/openinference-instrumentation-langchain": "4.2.1",
         "@tanstack/ai": "^0.2.2",
         "@types/node": "^20.19.43",
         "@types/react": "^19.2.18",
+        "openai": "7.65.0",
         "react": "^19.2.1",
         "tsup": "^8.0.0",
         "typescript": "^5.3.0"
+    },
+    "dependencies": {
+        "@arizeai/openinference-instrumentation-anthropic": "1.0.3",
+        "@arizeai/openinference-instrumentation-openai": "4.5.0",
+        "@opentelemetry/api": "1.9.0",
+        "@opentelemetry/context-async-hooks": "2.12.1",
+        "@opentelemetry/core": "2.12.1",
+        "@opentelemetry/resources": "2.12.1",
+        "@opentelemetry/sdk-trace-base": "2.12.1"
     }
 }
