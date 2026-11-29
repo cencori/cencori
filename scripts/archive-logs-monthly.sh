@@ -1,8 +1,9 @@
 #!/bin/bash
 # Run by launchd once a month (~/Library/LaunchAgents/com.cencori.archive-logs.plist): moves old
 # log rows from production onto this Mac with scripts/archive-logs.mjs, then says how it went.
-# The connection string is kept in the login Keychain (service cencori-archive-database-url),
-# added once by hand, and never written to a file or a log.
+# It goes through Cencori (the database is private to Brimble's network) with the archive's own
+# token, kept in the login Keychain (service cencori-archive-token) and never written to a file
+# or a log.
 
 set -uo pipefail
 OUT="$HOME/Cencori log archive"
@@ -13,13 +14,13 @@ notify() {
   /usr/bin/osascript -e "display notification \"$1\" with title \"Cencori log archive\"" >/dev/null 2>&1 || true
 }
 
-DATABASE_URL="$(/usr/bin/security find-generic-password -a "$USER" -s cencori-archive-database-url -w 2>/dev/null)"
-if [ -z "$DATABASE_URL" ]; then
-  echo "$(date '+%Y-%m-%d %H:%M') no connection string in the Keychain (cencori-archive-database-url)" >> "$LOG"
-  notify "Not run: the database connection string is not in the Keychain."
+CENCORI_ARCHIVE_TOKEN="$(/usr/bin/security find-generic-password -a "$USER" -s cencori-archive-token -w 2>/dev/null)"
+if [ -z "$CENCORI_ARCHIVE_TOKEN" ]; then
+  echo "$(date '+%Y-%m-%d %H:%M') no archive token in the Keychain (cencori-archive-token)" >> "$LOG"
+  notify "Not run: the archive token is not in the Keychain."
   exit 1
 fi
-export DATABASE_URL
+export CENCORI_ARCHIVE_TOKEN
 
 echo "=== $(date '+%Y-%m-%d %H:%M')" >> "$LOG"
 cd "$HOME/cencori" || exit 1
