@@ -35,9 +35,11 @@ function fakeAdmin(link: { user_id: string; auto_fix: boolean } | null) {
   const kept: unknown[] = [];
   const admin = {
     from: (table: string) => ({
-      select: () => ({
-        eq: () => ({ maybeSingle: async () => ({ data: link && { ...link, task_id: TASK }, error: null }) }),
-      }),
+      select: () =>
+        table === "tensor_team_members"
+          ? // A team with no members besides its owner.
+            { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }
+          : { eq: () => ({ maybeSingle: async () => ({ data: link && { ...link, task_id: TASK }, error: null }) }) },
       upsert: async (row: unknown) => {
         if (table === "tensor_cloud_quality_comments") kept.push(row);
         return { error: null };
@@ -107,7 +109,7 @@ describe("Comments on the published app", () => {
       { content: "Bigger logo", event_id: "e3", page_title: "About", page_url: "https://bakery.cencori.app/about", received_at: at(9), task_id: TASK, thread_id: "th_2", user_id: OWNER },
     ];
     const prompt = commentsPrompt(comments);
-    expect(prompt).toContain("3 comments on the published app at https://bakery.cencori.app");
+    expect(prompt).toContain("Someone on this project's team just left 3 comments on the published app at https://bakery.cencori.app");
     expect(prompt).toContain('thread th_1:\n  "Center this."\n  "And make it grey"');
     expect(prompt).toContain("About (https://bakery.cencori.app/about), thread th_2");
     expect(prompt).toContain("tensor.mjs feedback THREAD_ID");

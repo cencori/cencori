@@ -49,6 +49,8 @@ export async function POST(request: NextRequest, context: Context) {
       siteName: deployment.name,
       sitesDomain,
       title: task.title || task.project_name,
+      // Whoever opens it, owner or teammate, lands signed in as themselves.
+      memberId: session.user.id,
     });
     return json({ url });
   } catch (error) {

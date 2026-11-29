@@ -79,6 +79,14 @@ export function plainText(html: string): string {
     .trim();
 }
 
+/** Whether someone is the team's owner or one of its members. */
+async function inTeam(admin: Admin, teamId: string, userId: string): Promise<boolean> {
+  if (userId === teamId) return true;
+  const { data, error } = await admin.from("tensor_team_members").select("user_id").eq("team_id", teamId).eq("user_id", userId).maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
+
 export type Received = { kept: false; why: string } | { kept: true; taskId: string };
 
 /**
@@ -101,8 +109,10 @@ export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Pr
   const quality = link as { task_id: string; user_id: string; auto_fix: boolean } | null;
   if (!quality || quality.user_id !== event.team_id) return { kept: false, why: "not a Tensor project with Quality on" };
   if (!quality.auto_fix) return { kept: false, why: "fixing comments is off" };
-  // Members are synced to Quality with their Tensor ids, so the owner's comments carry theirs.
-  if (event.comment?.author?.id !== quality.user_id) return { kept: false, why: "not the owner's comment" };
+  // Members are synced to Quality with their Tensor ids, so the team's comments carry theirs: the
+  // owner's, and those of the people the team has let in (lib/tensor-teams.ts). A visitor's never.
+  const author = event.comment?.author?.id;
+  if (!author || !(await inTeam(admin, quality.user_id, author))) return { kept: false, why: "not the team's comment" };
 
   const { error: kept } = await admin.from(COMMENTS).upsert(
     {
@@ -135,6 +145,8 @@ export type WaitingComment = {
   page_url: string | null;
   page_title: string | null;
   received_at: string;
+  /** Who left it: the team's owner or one of its members. */
+  author_name?: string | null;
 };
 
 /** What Tensor is asked to do: the owner's comments, as a request from them, and how to finish. */
@@ -147,6 +159,14 @@ export function commentsPrompt(comments: WaitingComment[]): string {
     origin = null;
   }
   const one = comments.length === 1;
+  // Who left them: the project's owner or people on its team (lib/tensor-teams.ts).
+  const authors = [...new Set(comments.map((comment) => comment.author_name?.trim()).filter((name): name is string => Boolean(name)))];
+  const who =
+    authors.length === 0
+      ? "Someone on this project's team"
+      : authors.length === 1
+        ? `${authors[0]}, on this project's team,`
+        : `${authors.slice(0, -1).join(", ")} and ${authors.at(-1)}, on this project's team,`;
   // Replies in one thread read together, in the order they were left.
   const threads = new Map<string, WaitingComment[]>();
   for (const comment of comments) threads.set(comment.thread_id, [...(threads.get(comment.thread_id) ?? []), comment]);
@@ -157,7 +177,7 @@ export function commentsPrompt(comments: WaitingComment[]): string {
   });
 
   return [
-    `The owner of this project just left ${one ? "a comment" : `${comments.length} comments`} on the published app${origin ? ` at ${origin}` : ""}, with the feedback button on the site. Treat ${one ? "it" : "them"} as the owner asking you directly. Nobody is watching this conversation: they expect to come back and find it done.`,
+    `${who} just left ${one ? "a comment" : `${comments.length} comments`} on the published app${origin ? ` at ${origin}` : ""}, with the feedback button on the site. Treat ${one ? "it" : "them"} as ${authors.length > 1 ? "the team" : "them"} asking you directly. Nobody is watching this conversation: they expect to come back and find it done.`,
     "",
     ...listed,
     "",
@@ -176,7 +196,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitingComments(admin: Admin, taskId: string): Promise<WaitingComment[]> {
   const { data, error } = await admin
     .from(COMMENTS)
-    .select("event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at")
+    .select("event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at, author_name")
     .eq("task_id", taskId)
     .is("background_turn_id", null)
     .order("received_at", { ascending: true })
@@ -217,7 +237,7 @@ export async function takeUpComments(
     .update({ background_turn_id: row.id })
     .in("event_id", waiting.map((comment) => comment.event_id))
     .is("background_turn_id", null)
-    .select("event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at");
+    .select("event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at, author_name");
   if (error) throw error;
   const mine = ((claimed ?? []) as WaitingComment[]).sort((a, b) => a.received_at.localeCompare(b.received_at));
   if (mine.length === 0) {

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { readChat, recallFacts, rememberFact, searchChats } from "@/lib/tensor-memory";
-import { memoryCaller, memoryJson, text, threadPlace } from "@/lib/tensor-memory-request";
+import { memoryCaller, memoryJson, memorySpeaker, text, threadPlace } from "@/lib/tensor-memory-request";
 
 /**
  * The agent's memory tools (the sandbox's memory MCP server): remember, recall, search_chats and
@@ -16,7 +16,8 @@ export async function POST(request: NextRequest) {
     return memoryJson({ error: "That request is invalid." }, 400);
   }
   const input = body.input && typeof body.input === "object" ? body.input : {};
-  const { admin, userId, taskId } = caller;
+  // Who the chat is with: a teammate's chat in a team's project is theirs (memorySpeaker).
+  const { admin, userId, taskId } = await memorySpeaker(caller, body.threadId);
 
   try {
     switch (body.tool) {

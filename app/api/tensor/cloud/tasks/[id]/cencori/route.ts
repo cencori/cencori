@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { canManage } from "@/lib/tensor-teams";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { authenticateProjectRequest } from "@/lib/tensor-cloud-project-auth";
-import { readTask } from "@/lib/tensor-cloud-tasks";
+import { readTaskWithRole } from "@/lib/tensor-cloud-tasks";
 import {
   CENCORI_VARIABLE_NAMES,
   CencoriError,
@@ -46,9 +47,12 @@ async function open(request: NextRequest, context: Context) {
   const config = readTensorCloudConfig();
   const app = readCencoriApp();
   if (!config || !app) return { refused: json({ error: "Cencori is not available here yet." }, 503) } as const;
-  const task = await readTask(session.admin, session.user.id, id);
+  const found = await readTaskWithRole(session.admin, session.user.id, id);
+  const task = found?.task ?? null;
   if (!task || !task.project_name) return { refused: json({ error: "That project does not exist." }, 404) } as const;
-  return { session, config, app, task } as const;
+  // A team's project uses its owner's connected account (lib/tensor-teams.ts): owner below is whose
+  // it is, and only the team's owner and admins change what it is linked to.
+  return { session, config, app, task, owner: task.user_id, manage: canManage(found?.role ?? null) } as const;
 }
 
 function failed(error: unknown, what: string) {
@@ -72,8 +76,9 @@ export async function PUT(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
-    const { session, config, app, task } = opened;
-    const token = await cencoriToken(session.admin, config, app, session.user.id);
+    if (!opened.manage) return json({ error: "Only the team's owner or an admin can change this project's Cencori." }, 403);
+    const { session, config, app, task, owner } = opened;
+    const token = await cencoriToken(session.admin, config, app, owner);
     if (!token) return json({ error: "Connect Cencori first.", code: "not_connected" }, 409);
 
     const body = (await request.json().catch(() => null)) as { projectId?: unknown; create?: { name?: unknown } } | null;
@@ -105,10 +110,11 @@ export async function DELETE(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
-    const { session, config, app, task } = opened;
+    if (!opened.manage) return json({ error: "Only the team's owner or an admin can change this project's Cencori." }, 403);
+    const { session, config, app, task, owner } = opened;
     const link = await readCencoriLink(session.admin, task.id);
     if (link) {
-      const token = await cencoriToken(session.admin, config, app, session.user.id);
+      const token = await cencoriToken(session.admin, config, app, owner);
       // Revoked when the connection still works; otherwise the person revokes it in Cencori.
       if (token) await revokeCencoriKey(token, link.project_id, link.key_id).catch(() => {});
       await deleteCencoriLink(session.admin, task.id);

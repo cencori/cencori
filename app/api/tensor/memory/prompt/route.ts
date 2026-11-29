@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { promptContext } from "@/lib/tensor-memory";
-import { memoryCaller, memoryJson, text, threadPlace } from "@/lib/tensor-memory-request";
+import { memoryCaller, memoryJson, memorySpeaker, text, threadPlace } from "@/lib/tensor-memory-request";
 
 /**
  * What Tensor remembers that bears on a message, asked for as the message is sent (the sandbox's
@@ -23,8 +23,10 @@ export async function POST(request: NextRequest) {
   if (!prompt) return memoryJson({ context: "", ids: [] });
   const known = Array.isArray(body.known) ? body.known.filter((id): id is string => typeof id === "string").slice(0, 500) : [];
   try {
+    // Who the chat is with: a teammate's chat in a team's project is theirs (memorySpeaker).
+    const speaker = await memorySpeaker(caller, body.threadId);
     const result = await promptContext(caller.admin, {
-      userId: caller.userId,
+      userId: speaker.userId,
       taskId: caller.taskId,
       prompt,
       first: body.first === true,

@@ -43,7 +43,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     const saved = await setSiteVisibility(
       session.admin,
       config,
-      { id: task.id, user_id: session.user.id },
+      // The project's owner: a team's project is its owner's site.
+      { id: task.id, user_id: task.user_id },
       deployment?.name ?? "unpublished",
       mode,
       password,

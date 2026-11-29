@@ -39,7 +39,8 @@ export async function POST(request: NextRequest, context: Context) {
   try {
     const task = await readTask(session.admin, session.user.id, id);
     if (!task) return json({ error: "That project does not exist." }, 404);
-    const row = await queueBackgroundTurn(session.admin, { prompt, source: "manual", taskId: id, userId: session.user.id });
+    // A team's project runs as, and bills, its owner (lib/tensor-teams.ts).
+    const row = await queueBackgroundTurn(session.admin, { prompt, source: "manual", taskId: id, userId: task.user_id });
     const admin = session.admin;
     after(() =>
       runBackgroundTurn(admin, cloud, row).catch((error) => console.error("[Tensor Background] A turn failed", error)),
@@ -57,10 +58,13 @@ export async function GET(request: NextRequest, context: Context) {
   if (session === "forbidden") return json({ error: "That is not this project's." }, 403);
   if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
   const run = request.nextUrl.searchParams.get("run") ?? "";
+  // The project's owner: whose background turns they are (a team's project's are its owner's).
+  const task = await readTask(session.admin, session.user.id, id).catch(() => null);
+  if (!task) return json({ error: "That project does not exist." }, 404);
   // With no run named: what Tensor changed lately from comments on the site, for the chat.
   if (!run) {
     try {
-      return json({ changes: await recentSiteChanges(session.admin, session.user.id, id) });
+      return json({ changes: await recentSiteChanges(session.admin, task.user_id, id) });
     } catch (error) {
       console.error("[Tensor Background] Reading recent changes failed", error);
       return json({ error: "Tensor could not read that." }, 503);
@@ -68,7 +72,7 @@ export async function GET(request: NextRequest, context: Context) {
   }
   if (!UUID.test(run)) return json({ error: "That request is invalid." }, 400);
   try {
-    const row = await readBackgroundTurn(session.admin, session.user.id, run);
+    const row = await readBackgroundTurn(session.admin, task.user_id, run);
     if (!row || row.task_id !== id) return json({ error: "That run does not exist." }, 404);
     return json({
       run: {

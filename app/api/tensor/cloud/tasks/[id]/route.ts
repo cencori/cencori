@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { FlyMachines, normalizeProjectName, readTensorCloudConfig, sitesFly } from "@/lib/tensor-cloud";
-import { destroyTask, projectJson, readTask, updateTask } from "@/lib/tensor-cloud-tasks";
+import { destroyTask, projectJson, readTaskWithRole, updateTask } from "@/lib/tensor-cloud-tasks";
+import { canManage } from "@/lib/tensor-teams";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -28,8 +29,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
   }
 
   try {
-    const task = await readTask(session.admin, session.user.id, (await context.params).id);
+    const found = await readTaskWithRole(session.admin, session.user.id, (await context.params).id);
+    const task = found?.task;
     if (!task || !task.project_name) return json({ error: "That project does not exist." }, 404);
+    // A team's project is renamed and archived by its owner and admins (lib/tensor-teams.ts).
+    if (!canManage(found.role)) return json({ error: "Only the team's owner or an admin can change this project." }, 403);
 
     const patch: Parameters<typeof updateTask>[2] = {};
     if (body.name !== undefined) {
@@ -75,8 +79,10 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   if (!config) return json({ error: "Tensor on the web is not available yet." }, 503);
 
   try {
-    const task = await readTask(session.admin, session.user.id, (await context.params).id);
-    if (!task) return json({ error: "That project does not exist." }, 404);
+    const found = await readTaskWithRole(session.admin, session.user.id, (await context.params).id);
+    if (!found) return json({ error: "That project does not exist." }, 404);
+    if (!canManage(found.role)) return json({ error: "Only the team's owner or an admin can delete this project." }, 403);
+    const task = found.task;
     await destroyTask(session.admin, new FlyMachines(config), task, sitesFly(config));
     return json({ deleted: true });
   } catch (error) {

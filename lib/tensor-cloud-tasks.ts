@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { authenticateTensorDataRequest, isUuid } from "@/lib/tensor-data";
 import { effectiveTensorPlan, getOrCreateTensorBillingAccount } from "@/lib/tensor-billing";
+import { projectOwnersFor, roleIn, type TeamRole } from "@/lib/tensor-teams";
 import {
   type FlyMachines,
   type FlyResult,
@@ -53,11 +54,28 @@ export type TensorCloudTask = {
   last_model_call_at?: string | null;
   /** When a page last saw a turn end in the project. */
   turn_ended_at?: string | null;
+  /** Who opened it, while it runs: a team's member, whose one running project it is. */
+  running_for?: string | null;
   created_at: string;
   updated_at: string;
 };
 
 const TABLE = "tensor_cloud_tasks";
+
+/**
+ * The projects running for this person: the ones they opened, their team's included, and their
+ * own opened before teams. Each person has one at a time (the database's
+ * tensor_cloud_tasks_one_running_per_person_idx), so opening another puts that one to sleep.
+ */
+export async function listRunningFor(admin: Admin, userId: string): Promise<TensorCloudTask[]> {
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("*")
+    .in("status", ["creating", "ready"])
+    .or(`running_for.eq.${userId},and(running_for.is.null,user_id.eq.${userId})`);
+  if (error) throw error;
+  return (data ?? []) as TensorCloudTask[];
+}
 
 /**
  * How many sandboxes one account may have running at once. A sandbox costs money for every second
@@ -255,22 +273,57 @@ export async function listTasks(admin: Admin, userId: string): Promise<TensorClo
   return (data ?? []) as TensorCloudTask[];
 }
 
-/** One of this account's tasks, or null: another account's task is indistinguishable from none. */
+/**
+ * A task this person may open, or null: one they cannot is indistinguishable from none. Their own,
+ * or one of a team they are in (lib/tensor-teams.ts). The task's user_id stays its owner's: what
+ * the project runs as, pays with and connects through.
+ */
 export async function readTask(
   admin: Admin,
   userId: string,
   taskId: unknown,
 ): Promise<TensorCloudTask | null> {
+  return (await readTaskWithRole(admin, userId, taskId))?.task ?? null;
+}
+
+/** As readTask, with this person's role in the team that owns it ("owner" for their own). */
+export async function readTaskWithRole(
+  admin: Admin,
+  userId: string,
+  taskId: unknown,
+): Promise<{ task: TensorCloudTask; role: TeamRole } | null> {
   if (!isUuid(taskId)) return null;
   const { data, error } = await admin
     .from(TABLE)
     .select("*")
     .eq("id", taskId)
-    .eq("user_id", userId)
     .neq("status", "deleted")
     .maybeSingle();
   if (error) throw error;
-  return (data as TensorCloudTask | null) ?? null;
+  const task = (data as TensorCloudTask | null) ?? null;
+  if (!task) return null;
+  // Their own, without asking about teams: the usual case, and the quick one.
+  if (task.user_id === userId) return { role: "owner", task };
+  const role = await roleIn(admin, task.user_id, userId);
+  return role ? { role, task } : null;
+}
+
+/**
+ * Every task this person may open: their own and their teams', newest first. Limits that belong to
+ * an account (how many it keeps, what it runs) count only its own: listTasks.
+ */
+export async function listAccessibleTasks(admin: Admin, userId: string): Promise<TensorCloudTask[]> {
+  const owners = await projectOwnersFor(admin, userId);
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("*")
+    .in("user_id", owners)
+    .neq("status", "deleted")
+    .neq("status", "spare")
+    .order("created_at", { ascending: false })
+    .limit(MAX_KEPT_TASKS * 2 * owners.length);
+  if (error) throw error;
+  return (data ?? []) as TensorCloudTask[];
 }
 
 export async function insertTask(
@@ -281,12 +334,15 @@ export async function insertTask(
     projectName: string | null;
     repositoryUrl: string | null;
     repositoryRef: string | null;
+    /** A team member making a project in the team: the project's running slot is theirs. */
+    runningFor?: string | null;
   },
 ): Promise<TensorCloudTask> {
   const { data, error } = await admin
     .from(TABLE)
     .insert({
       user_id: input.userId,
+      ...(input.runningFor && input.runningFor !== input.userId ? { running_for: input.runningFor } : {}),
       title: input.title,
       project_name: input.projectName,
       repository_url: input.repositoryUrl,
@@ -304,7 +360,7 @@ export async function updateTask(
   taskId: string,
   patch: Partial<Pick<
     TensorCloudTask,
-    "machine_id" | "volume_id" | "region" | "status" | "last_connected_at" | "project_name" | "archived_at"
+    "machine_id" | "volume_id" | "region" | "status" | "last_connected_at" | "project_name" | "archived_at" | "running_for"
   >>,
 ): Promise<void> {
   const { error } = await admin
@@ -536,7 +592,9 @@ export async function listChats(
 
   const covered = new Set(chats.map((chat) => chat.task_id));
   for (const task of live) {
-    if (covered.has(task.id)) continue;
+    // A team's project this person has not chatted in yet has no chat of theirs, and gets none
+    // here: the first chat under the task's own id is its owner's.
+    if (covered.has(task.id) || task.user_id !== userId) continue;
     const { data: made, error: failed } = await admin
       .from(CHATS)
       .upsert(

@@ -17,7 +17,9 @@ import {
   ensureSpare,
   insertChat,
   insertTask,
+  listAccessibleTasks,
   listChats,
+  listRunningFor,
   listTasks,
   makeRoomFor,
   MAX_KEPT_TASKS,
@@ -29,6 +31,7 @@ import {
   taskJson,
   updateTask,
 } from "@/lib/tensor-cloud-tasks";
+import { roleIn, teamName, teamsOf } from "@/lib/tensor-teams";
 
 /** Runs ensureSpare where a failure is nobody's problem but the log's: it is an optimisation. */
 async function prepareSpare(
@@ -59,20 +62,31 @@ export async function GET(request: NextRequest) {
   if (!config) return json({ error: "Tensor on the web is not available yet." }, 503);
 
   try {
-    const [access, listed] = await Promise.all([
+    const [own, listed, teams] = await Promise.all([
       readCloudAccess(session.admin, session.user.id),
-      listTasks(session.admin, session.user.id),
+      // Their own projects and their teams' (lib/tensor-teams.ts).
+      listAccessibleTasks(session.admin, session.user.id),
+      teamsOf(session.admin, session.user.id),
     ]);
     const tasks = await reconcileTasks(session.admin, new FlyMachines(config), listed);
     const chats = await listChats(session.admin, session.user.id, tasks);
     // Whoever can start a chat gets a spare workspace made behind this response, so their next
-    // chat starts without waiting for one to be built.
-    if (access.tasks) waitUntil(prepareSpare(session.admin, config, session.user.id));
+    // chat starts without waiting for one to be built. A spare is the person's own: a team's
+    // projects are made fresh, on its owner's account.
+    if (own.tasks) waitUntil(prepareSpare(session.admin, config, session.user.id));
+    // Each team's projects carry the team, for the site to say whose they are.
+    const others = teams.filter((team) => team.teamId !== session.user.id);
+    const names = new Map(await Promise.all(others.map(async (team) => [team.teamId, await teamName(session.admin, team.teamId)] as const)));
+    const roles = new Map(others.map((team) => [team.teamId, team.role]));
     return json({
-      access,
+      // A member of a team can build in it on its owner's plan, whatever their own.
+      access: { ...own, tasks: own.tasks || others.length > 0 },
       // Projects are listed in their own right: one exists before its first chat, and after its
       // last, so it cannot be worked out from the chats.
-      projects: projectsAmong(tasks).map(projectJson),
+      projects: projectsAmong(tasks).map((task) => ({
+        ...projectJson(task),
+        team: task.user_id === session.user.id ? null : { id: task.user_id, name: names.get(task.user_id) ?? "Team", role: roles.get(task.user_id) ?? "member" },
+      })),
       chats: chats.map(({ chat, task }) => chatJson(chat, task)),
     });
   } catch (error) {
@@ -121,34 +135,46 @@ export async function POST(request: NextRequest) {
     return json({ error: "Give the project a name.", code: "project_required" }, 400);
   }
 
+  // A project made in a team (body.team, the team's id): it is the team owner's, made on their
+  // plan and counted against their limits, and its machine acts as them (lib/tensor-teams.ts).
+  const viewer = session.user.id;
+  const owner = typeof body.team === "string" && body.team ? body.team : viewer;
+
   try {
-    const access = await readCloudAccess(session.admin, session.user.id);
+    if (owner !== viewer && !(await roleIn(session.admin, owner, viewer))) {
+      return json({ error: "That team is not available to you.", code: "team_unavailable" }, 403);
+    }
+    const access = await readCloudAccess(session.admin, owner);
     if (!access.tasks) {
       return json(
-        { error: "Tensor on the web is part of Tensor's paid plans. Choose a plan to start.", code: "plan_required" },
+        {
+          error:
+            owner === viewer
+              ? "Tensor on the web is part of Tensor's paid plans. Choose a plan to start."
+              : "This team's plan does not include Tensor on the web right now.",
+          code: "plan_required",
+        },
         402,
       );
     }
     const fly = new FlyMachines(config);
-    const existing = await reconcileTasks(
-      session.admin,
-      fly,
-      await listTasks(session.admin, session.user.id),
-    );
+    const existing = await reconcileTasks(session.admin, fly, await listTasks(session.admin, owner));
     if (existing.length >= MAX_KEPT_TASKS) {
       return json(
         { error: "You have reached the number of chats you can keep. Delete one to start another.", code: "kept_limit" },
         409,
       );
     }
-    if (!(await makeRoomFor(session.admin, fly, existing, null))) {
+    // One running project per person: making this one puts the person's own other one to sleep.
+    const running = await reconcileTasks(session.admin, fly, await listRunningFor(session.admin, viewer));
+    if (!(await makeRoomFor(session.admin, fly, running, null))) {
       return json({ error: STILL_WORKING, code: "running_limit" }, 409);
     }
 
     // A chat that starts from nothing takes the account's spare workspace when there is one:
     // the machine already exists and only has to start. An imported repository cannot, because
-    // a machine is told what to clone when it is created.
-    if (!repositoryUrl) {
+    // a machine is told what to clone when it is created. A team's project is made fresh.
+    if (!repositoryUrl && owner === viewer) {
       const claimed = await claimSpare(session.admin, config, {
         userId: session.user.id,
         title,
@@ -178,7 +204,8 @@ export async function POST(request: NextRequest) {
     }
 
     const task = await insertTask(session.admin, {
-      userId: session.user.id,
+      userId: owner,
+      runningFor: viewer,
       title,
       projectName,
       repositoryUrl,
@@ -197,7 +224,8 @@ export async function POST(request: NextRequest) {
       sandboxMachineRequest(
         {
           taskId: task.id,
-          userId: session.user.id,
+          // The machine acts as the project's owner: its credential is good only for them.
+          userId: owner,
           volumeId: volume.value.id,
           repositoryUrl,
           repositoryRef,
@@ -221,9 +249,9 @@ export async function POST(request: NextRequest) {
     });
     const ready = { ...task, status: "ready" as const };
     const chat = title
-      ? await insertChat(session.admin, { taskId: task.id, userId: session.user.id, title })
+      ? await insertChat(session.admin, { taskId: task.id, userId: viewer, title })
       : null;
-    waitUntil(prepareSpare(session.admin, config, session.user.id));
+    if (owner === viewer) waitUntil(prepareSpare(session.admin, config, viewer));
     return json(
       {
         task: taskJson(ready),

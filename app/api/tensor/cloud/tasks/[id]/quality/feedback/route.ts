@@ -28,9 +28,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     }
     const params = request.nextUrl.searchParams;
     const thread = params.get("thread");
-    if (thread) return json(await qualityThread(config, session.user.id, id, thread));
+    if (thread) return json(await qualityThread(config, task.user_id, id, thread));
     return json(
-      await qualityThreads(config, session.user.id, id, {
+      await qualityThreads(config, task.user_id, id, {
         cursor: params.get("cursor") ?? undefined,
         limit: Number(params.get("limit")) || undefined,
         search: params.get("search") ?? undefined,

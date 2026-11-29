@@ -44,6 +44,10 @@ function quality(answers: Record<string, (call: Call) => Response>) {
   return { calls, fetcher: fetcher as unknown as typeof fetch };
 }
 
+/** The database, for a team with these members besides its owner. */
+const teamOf = (members: Array<{ user_id: string; role: "admin" | "member" }> = []) =>
+  ({ from: () => ({ select: () => ({ eq: async () => ({ data: members, error: null }) }) }) }) as never;
+
 const tokenAnswer = (value = "qlo_pt_one") => () =>
   Response.json({ access_token: value, expires_in: 3600, scope: "partner", token_type: "Bearer" });
 
@@ -109,7 +113,7 @@ describe("Tensor x Quality", () => {
       [`/teams/${USER}/members`]: () => Response.json({ members: [] }),
       [`/teams/${USER}`]: () => Response.json({ id: USER, status: "active" }),
     });
-    await syncQualityTeam({} as never, config, USER, fetcher);
+    await syncQualityTeam(teamOf(), config, USER, fetcher);
     const team = calls.find((call) => call.url.endsWith(`/teams/${USER}`));
     expect(JSON.parse(team?.body ?? "{}")).toEqual({
       name: "Bola Banjo",
@@ -197,7 +201,7 @@ describe("Tensor x Quality", () => {
       [`/teams/${USER}`]: () => Response.json({ id: USER }),
     });
     const link = { mode: "members" as const, site_id: "qs_live_abc", task_id: TASK, user_id: USER };
-    const url = await qualitySignInUrl({} as never, config, { link, siteName: "bakery", sitesDomain: "cencori.app", title: "Bakery" }, fetcher);
+    const url = await qualitySignInUrl(teamOf(), config, { link, siteName: "bakery", sitesDomain: "cencori.app", title: "Bakery" }, fetcher);
     expect(url).toBe("https://bakery.cencori.app/#quality-signin=qls_two");
     const sent = calls.filter((call) => !call.url.endsWith("/oauth/apps/token")).map((call) => `${call.method} ${new URL(call.url).pathname}`);
     expect(sent).toEqual([
@@ -219,5 +223,35 @@ describe("Tensor x Quality", () => {
     await expect(
       qualitySignInUrl({} as never, config, { link, siteName: "bakery", sitesDomain: "cencori.app", title: "Bakery" }, fetcher),
     ).rejects.toThrow(QualityError);
+  });
+
+  it("brings a team's members to Quality with their roles, so they too land signed in", async () => {
+    const { syncQualityTeam } = await import("@/lib/tensor-quality");
+    const MEMBER = "33333333-3333-4333-8333-333333333333";
+    const { calls, fetcher } = quality({
+      "/oauth/apps/token": tokenAnswer(),
+      [`/teams/${USER}/members`]: () => Response.json({ members: [] }),
+      [`/teams/${USER}`]: () => Response.json({ id: USER }),
+    });
+    await syncQualityTeam(teamOf([{ role: "admin", user_id: MEMBER }]), config, USER, fetcher);
+    const members = JSON.parse(calls.find((call) => call.url.endsWith("/members"))?.body ?? "{}").members;
+    expect(members.map((member: { id: string; role: string }) => [member.id, member.role])).toEqual([
+      [USER, "owner"],
+      [MEMBER, "admin"],
+    ]);
+  });
+
+  it("signs in whichever member opens the app, not only its owner", async () => {
+    const { qualitySignInUrl } = await import("@/lib/tensor-quality");
+    const MEMBER = "33333333-3333-4333-8333-333333333333";
+    const { calls, fetcher } = quality({
+      "/oauth/apps/token": tokenAnswer(),
+      "/embed/launch": () => Response.json({ url: "https://bakery.cencori.app/#quality-signin=qls_m" }),
+    });
+    const link = { mode: "members" as const, site_id: "qs_live_abc", task_id: TASK, user_id: USER };
+    await qualitySignInUrl(teamOf(), config, { link, memberId: MEMBER, siteName: "bakery", sitesDomain: "cencori.app", title: "Bakery" }, fetcher);
+    expect(new URL(calls.find((call) => call.url.includes("/embed/launch"))?.url ?? "").pathname).toBe(
+      `/api/v1/partner/teams/${USER}/projects/${TASK}/members/${MEMBER}/embed/launch`,
+    );
   });
 });

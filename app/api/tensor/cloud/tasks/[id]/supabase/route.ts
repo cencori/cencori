@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { canManage } from "@/lib/tensor-teams";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { authenticateProjectRequest } from "@/lib/tensor-cloud-project-auth";
-import { readTask } from "@/lib/tensor-cloud-tasks";
+import { readTaskWithRole } from "@/lib/tensor-cloud-tasks";
 import {
   createProject,
   deleteLink,
@@ -61,9 +62,12 @@ async function open(request: NextRequest, context: Context) {
   const config = readTensorCloudConfig();
   const app = readSupabaseApp();
   if (!config || !app) return { refused: json({ error: "Supabase is not available yet." }, 503) } as const;
-  const task = await readTask(session.admin, session.user.id, id);
+  const found = await readTaskWithRole(session.admin, session.user.id, id);
+  const task = found?.task ?? null;
   if (!task || !task.project_name) return { refused: json({ error: "That project does not exist." }, 404) } as const;
-  return { session, config, app, task } as const;
+  // A team's project uses its owner's connected account (lib/tensor-teams.ts): owner below is whose
+  // it is, and only the team's owner and admins change what it is linked to.
+  return { session, config, app, task, owner: task.user_id, manage: canManage(found?.role ?? null) } as const;
 }
 
 function failed(error: unknown, what: string) {
@@ -76,12 +80,12 @@ export async function GET(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
-    const { session, config, app, task } = opened;
+    const { session, config, app, task, owner } = opened;
     const link = await readLink(session.admin, task.id);
     if (!link || link.status === "ready") return json({ link: linkJson(link) });
 
     // Still being made: asked how it is getting on, and finished once it is up.
-    const token = await supabaseToken(session.admin, config, app, session.user.id);
+    const token = await supabaseToken(session.admin, config, app, owner);
     if (!token) return json({ link: linkJson(link) });
     const project = await readProject(token, link.project_ref);
     if (project?.status !== "ACTIVE_HEALTHY") return json({ link: linkJson(link), projectStatus: project?.status ?? null });
@@ -104,8 +108,9 @@ export async function PUT(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
-    const { session, config, app, task } = opened;
-    const token = await supabaseToken(session.admin, config, app, session.user.id);
+    if (!opened.manage) return json({ error: "Only the team's owner or an admin can change this project's Supabase." }, 403);
+    const { session, config, app, task, owner } = opened;
+    const token = await supabaseToken(session.admin, config, app, owner);
     if (!token) return json({ error: "Connect Supabase first.", code: "not_connected" }, 409);
 
     let body: Record<string, unknown>;
@@ -164,6 +169,7 @@ export async function DELETE(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
+    if (!opened.manage) return json({ error: "Only the team's owner or an admin can change this project's Supabase." }, 403);
     const { session, config, task } = opened;
     await deleteLink(session.admin, task.id);
     const remove = request.nextUrl.searchParams.get("variables") === "remove";

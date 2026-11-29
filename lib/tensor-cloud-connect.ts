@@ -3,7 +3,7 @@ import "server-only";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { FlyMachines, signGatewayTicket, type TensorCloudConfig } from "@/lib/tensor-cloud";
 import {
-  listTasks,
+  listRunningFor,
   makeRoomFor,
   readCloudAccess,
   readTask,
@@ -42,8 +42,9 @@ export async function connectSandbox(
     if (found.archived_at) {
       return { ok: false, status: 409, code: "archived", error: "This project is archived. Unarchive it to continue." };
     }
-    // A plan that has lapsed keeps its tasks but cannot run them.
-    if (!(await readCloudAccess(admin, userId)).tasks) {
+    // A plan that has lapsed keeps its tasks but cannot run them. A team's project runs on its
+    // owner's plan (lib/tensor-teams.ts), not on the plan of the member opening it.
+    if (!(await readCloudAccess(admin, found.user_id)).tasks) {
       return {
         ok: false,
         status: 402,
@@ -60,13 +61,15 @@ export async function connectSandbox(
     }
 
     if (task.status === "stopped") {
-      const all = await reconcileTasks(admin, fly, await listTasks(admin, userId));
-      if (!(await makeRoomFor(admin, fly, all, task.id))) {
+      // One running project per person: what makes room is this person's own other one, never a
+      // teammate's (a team's projects all belong to its owner).
+      const mine = await reconcileTasks(admin, fly, await listRunningFor(admin, userId));
+      if (!(await makeRoomFor(admin, fly, mine, task.id))) {
         return { ok: false, status: 409, code: "running_limit", error: STILL_WORKING };
       }
       // The running slot is taken in the database before the machine is started, so two tasks
       // opened at once cannot both start: the second fails here, before it costs anything.
-      await updateTask(admin, task.id, { status: "ready" });
+      await updateTask(admin, task.id, { status: "ready", running_for: userId });
       const started = await startSandbox(fly, config.sandboxImage, task.machine_id);
       if (!started.ok) {
         console.error(

@@ -4,6 +4,7 @@ import { authenticateTensorDataRequest, isUuid, readThreadUsageEntries } from "@
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { invalidateTensorAccess } from "@/lib/config-cache";
 import { finishTensorTurn, reserveTensorTurn } from "@/lib/tensor-turn-reservation";
+import { readTask } from "@/lib/tensor-cloud-tasks";
 
 type TurnBillingBody = {
   action?: unknown;
@@ -12,6 +13,8 @@ type TurnBillingBody = {
   runtimeTurnId?: unknown;
   threadId?: unknown;
   threadTokens?: unknown;
+  /** The project the turn is in, when it is one: a team's project bills its owner. */
+  taskId?: unknown;
 };
 
 export async function POST(request: NextRequest) {
@@ -90,11 +93,20 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // A turn in a team's project is the team owner's to pay for: the project's machine makes its
+  // model calls as the owner, and they are counted against the owner's open reservation
+  // (lib/tensor-teams.ts). Given a project the caller may open, the turn is reserved there.
+  let payer = session.user.id;
+  if (typeof body.taskId === "string" && body.taskId) {
+    const task = await readTask(session.admin, session.user.id, body.taskId).catch(() => null);
+    if (task) payer = task.user_id;
+  }
+
   if (body.action === "reserve") {
     const model = typeof body.model === "string" ? body.model.slice(0, 160) : null;
     let result;
     try {
-      result = await reserveTensorTurn(session.admin, session.user.id, body.clientTurnKey, model);
+      result = await reserveTensorTurn(session.admin, payer, body.clientTurnKey, model);
     } catch (error) {
       console.error("[Tensor Billing] Turn reservation failed", error);
       return NextResponse.json(
@@ -113,7 +125,7 @@ export async function POST(request: NextRequest) {
       typeof body.runtimeTurnId === "string" ? body.runtimeTurnId.slice(0, 200) : null;
     let finished: boolean;
     try {
-      finished = await finishTensorTurn(session.admin, session.user.id, body.clientTurnKey, runtimeTurnId);
+      finished = await finishTensorTurn(session.admin, payer, body.clientTurnKey, runtimeTurnId);
     } catch (error) {
       console.error("[Tensor Billing] Turn finalization failed", error);
       return NextResponse.json(
@@ -129,7 +141,7 @@ export async function POST(request: NextRequest) {
     ]);
     if (usage) {
       const { error: usageError } = await session.admin.rpc("basecode_record_thread_usage", {
-        p_user_id: session.user.id,
+        p_user_id: payer,
         p_threads: [usage],
       });
       if (usageError) {

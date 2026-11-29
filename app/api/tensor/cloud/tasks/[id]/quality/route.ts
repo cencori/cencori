@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { authenticateProjectRequest } from "@/lib/tensor-cloud-project-auth";
-import { readDeployment, readTask, sitesDomainOf } from "@/lib/tensor-cloud-tasks";
+import { readDeployment, readTask, readTaskWithRole, sitesDomainOf } from "@/lib/tensor-cloud-tasks";
+import { canManage } from "@/lib/tensor-teams";
 import {
   disableQuality,
   enableQuality,
@@ -66,14 +67,18 @@ export async function PUT(request: NextRequest, context: Context) {
   const mode: QualityMode = body.mode === "anyone" ? "anyone" : "members";
 
   try {
-    const [task, deployment, existing, sitesDomain] = await Promise.all([
-      readTask(session.admin, session.user.id, id),
+    const [found, deployment, existing, sitesDomain] = await Promise.all([
+      readTaskWithRole(session.admin, session.user.id, id),
       readDeployment(session.admin, id),
       readQualityLink(session.admin, id),
       sitesDomainOf(cloud),
     ]);
+    const task = found?.task;
     if (!task || !task.project_name) return json({ error: "That project does not exist." }, 404);
-    const owner = { id: task.id, user_id: session.user.id };
+    // Quality on a team's project is the owner's Quality team's (lib/tensor-teams.ts), and only the
+    // team's owner and admins turn it on, off, or change it.
+    if (!canManage(found.role)) return json({ error: "Only the team's owner or an admin can change Quality here." }, 403);
+    const owner = { id: task.id, user_id: task.user_id };
     if (!body.enabled) {
       if (existing) {
         await disableQuality(session.admin, cloud, config, owner, deployment?.name ?? "unpublished");

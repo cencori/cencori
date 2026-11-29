@@ -29,6 +29,24 @@ export function threadPlace(caller: MemoryCaller, threadId: unknown): TurnPlace 
   return thread ? { kind: "project", taskId: caller.taskId, threadId: thread } : null;
 }
 
+/**
+ * Whom a sandbox's thread is talking with. The machine's token names its project's owner, which in
+ * a team's project (lib/tensor-teams.ts) is not always who is in the chat: the chat records its
+ * thread and who started it, so a teammate's chat is remembered as theirs, and what Tensor learns
+ * about them stays theirs, not the owner's. The owner, when the thread is not a known chat's.
+ */
+export async function memorySpeaker(caller: MemoryCaller, threadId: unknown): Promise<MemoryCaller> {
+  if (!caller.taskId || typeof threadId !== "string" || !threadId.trim()) return caller;
+  const { data } = await caller.admin
+    .from("tensor_cloud_chats")
+    .select("user_id")
+    .eq("task_id", caller.taskId)
+    .eq("thread_id", threadId.trim().slice(0, 120))
+    .maybeSingle();
+  const speaker = (data as { user_id?: string } | null)?.user_id;
+  return speaker && speaker !== caller.userId ? { ...caller, userId: speaker } : caller;
+}
+
 export function memoryJson(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
 }

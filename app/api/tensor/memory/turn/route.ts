@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { learnFromTurn, recordTurn } from "@/lib/tensor-memory";
-import { memoryCaller, memoryJson, text, threadPlace } from "@/lib/tensor-memory-request";
+import { memoryCaller, memoryJson, memorySpeaker, text, threadPlace } from "@/lib/tensor-memory-request";
 
 /**
  * A finished turn, reported by the sandbox's memory hook: kept so other chats can find it, and
@@ -24,8 +24,10 @@ export async function POST(request: NextRequest) {
   const answer = text(body.answer, 60_000);
   if (!place || place.kind !== "project" || !turnId || !prompt || !answer) return memoryJson({ kept: false });
 
+  // Who the chat is with: a teammate's chat in a team's project is theirs (memorySpeaker).
+  const speaker = await memorySpeaker(caller, body.threadId);
   const kept = await recordTurn(caller.admin, {
-    userId: caller.userId,
+    userId: speaker.userId,
     place,
     turnKey: `project:${place.taskId}:${place.threadId}:${turnId}`,
     prompt,
@@ -33,7 +35,7 @@ export async function POST(request: NextRequest) {
   });
   if (kept) {
     waitUntil(
-      learnFromTurn(caller.admin, { userId: caller.userId, taskId: place.taskId, prompt, answer, source: "project-chat" }),
+      learnFromTurn(caller.admin, { userId: speaker.userId, taskId: place.taskId, prompt, answer, source: "project-chat" }),
     );
   }
   return memoryJson({ kept });

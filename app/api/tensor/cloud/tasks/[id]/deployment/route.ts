@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { canManage } from "@/lib/tensor-teams";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateProjectRequest } from "@/lib/tensor-cloud-project-auth";
 import { refreshQualityAfterPublish } from "@/lib/tensor-quality";
@@ -26,7 +27,7 @@ import {
   markPublished,
   readCloudAccess,
   readDeployment,
-  readTask,
+  readTaskWithRole,
   readVariables,
   siteNameAvailable,
   sitesDomainOf,
@@ -66,9 +67,11 @@ async function open(request: NextRequest, context: Context) {
   if (!session) return { refused: json({ error: "Your Cencori session is invalid." }, 401) } as const;
   const config = readTensorCloudConfig();
   if (!config) return { refused: json({ error: "Tensor on the web is not available yet." }, 503) } as const;
-  const task = await readTask(session.admin, session.user.id, id);
+  const found = await readTaskWithRole(session.admin, session.user.id, id);
+  const task = found?.task;
   if (!task || !task.project_name) return { refused: json({ error: "That project does not exist." }, 404) } as const;
-  return { session, config, task } as const;
+  // A team's project is published as its owner's (their plan, their apps): task.user_id below.
+  return { session, config, task, role: found.role } as const;
 }
 
 /** A free name to start from: the project's own, then the same with a number after it. */
@@ -87,12 +90,12 @@ export async function GET(request: NextRequest, context: Context) {
     if ("refused" in opened) return opened.refused;
     const { session, config, task } = opened;
     const deployment = await readDeployment(session.admin, task.id);
-    const access = await readCloudAccess(session.admin, session.user.id);
+    const access = await readCloudAccess(session.admin, task.user_id);
     // A published app: its plan as it is now is applied (looking is one of the times it is), and
     // what it has used this month is said.
     let usage: SiteUsage | null = null;
     if (deployment?.published_at) {
-      const applied = await applySitePlan(config, deployment, await planFor(session.admin, session.user.id, deployment, access));
+      const applied = await applySitePlan(config, deployment, await planFor(session.admin, task.user_id, deployment, access));
       if (applied.ok) {
         usage = applied.usage;
         // Served again: the grace period, if one had begun, is over.
@@ -133,7 +136,7 @@ export async function POST(request: NextRequest, context: Context) {
       return json({ error: "This project is archived. Unarchive it to publish.", code: "archived" }, 409);
     }
     // Publishing is part of building on the web: a plan that has lapsed cannot publish.
-    const access = await readCloudAccess(session.admin, session.user.id);
+    const access = await readCloudAccess(session.admin, task.user_id);
     if (!access.tasks) {
       return json(
         { error: "Publishing is part of Tensor's paid plans. Choose a plan to continue.", code: "plan_required" },
@@ -169,11 +172,11 @@ export async function POST(request: NextRequest, context: Context) {
       // A project that already has its machine is updating, which is always allowed. A place held
       // by another project's first publish that never finished is given back first.
       if (!before?.machine_id) {
-        await releaseUnpublishedSiteMachines(session.admin, sitesFly(config), session.user.id, task.id).catch((error) => {
+        await releaseUnpublishedSiteMachines(session.admin, sitesFly(config), task.user_id, task.id).catch((error) => {
           console.error("[Tensor Cloud] Releasing unpublished app machines failed", error);
         });
       }
-      if (!before?.machine_id && (await countSiteMachines(session.admin, session.user.id, task.id)) >= access.backendApps) {
+      if (!before?.machine_id && (await countSiteMachines(session.admin, task.user_id, task.id)) >= access.backendApps) {
         const apps = access.backendApps === 1 ? "one published app" : `${access.backendApps} published apps`;
         return json(
           {
@@ -209,7 +212,7 @@ export async function POST(request: NextRequest, context: Context) {
 
     const ticket = signDeployTicket(
       {
-        userId: session.user.id,
+        userId: task.user_id,
         taskId: task.id,
         name,
         action: "publish",
@@ -262,7 +265,9 @@ export async function DELETE(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
-    const { session, config, task } = opened;
+    const { session, config, task, role } = opened;
+    // Unpublishing deletes a published app's live data: a team's owner and admins only.
+    if (!canManage(role)) return json({ error: "Only the team's owner or an admin can unpublish this project." }, 403);
     const deployment = await readDeployment(session.admin, task.id);
     if (!deployment) return json({ removed: true, remove: null });
     // An app's machine and disk go first. If they cannot be destroyed the project stays
@@ -272,7 +277,7 @@ export async function DELETE(request: NextRequest, context: Context) {
     }
     await deleteDeployment(session.admin, task.id);
     const ticket = signDeployTicket(
-      { userId: session.user.id, taskId: task.id, name: deployment.name, action: "remove" },
+      { userId: task.user_id, taskId: task.id, name: deployment.name, action: "remove" },
       config.ticketSecret,
     );
     return json({

@@ -45,7 +45,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     if (!task.project_name) {
       return json({ error: "Only a project can hold more than one chat." }, 409);
     }
-    if (!(await readCloudAccess(session.admin, session.user.id)).tasks) {
+    // A team's project runs on its owner's plan, not on the plan of the member starting a chat.
+    if (!(await readCloudAccess(session.admin, task.user_id)).tasks) {
       return json(
         { error: "Tensor on the web is part of Tensor's paid plans. Choose a plan to continue.", code: "plan_required" },
         402,

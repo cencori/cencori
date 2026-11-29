@@ -123,7 +123,10 @@ async function person(admin: Admin, userId: string) {
   };
 }
 
-/** A person's Tensor team at Quality: theirs alone, with them as its owner. */
+/**
+ * A Tensor team at Quality: its owner, and the people the team has let in (lib/tensor-teams.ts),
+ * so every one of them lands on the team's apps signed in, and their comments reach Tensor.
+ */
 export async function syncQualityTeam(admin: Admin, config: QualityConfig, userId: string, fetcher: typeof fetch = fetch) {
   const owner = await person(admin, userId);
   const name = [owner.first_name, owner.last_name].filter(Boolean).join(" ") || owner.email;
@@ -131,7 +134,24 @@ export async function syncQualityTeam(admin: Admin, config: QualityConfig, userI
     name,
     owner: { email: owner.email, first_name: owner.first_name, id: owner.id, last_name: owner.last_name },
   }, fetcher);
-  await partner(config, "PUT", `/teams/${path(userId)}/members`, { members: [{ ...owner, role: "owner" }] }, fetcher);
+  const { data } = await admin.from("tensor_team_members").select("user_id, role").eq("team_id", userId);
+  const members = await Promise.all(
+    ((data ?? []) as Array<{ user_id: string; role: "admin" | "member" }>).map(async (row) => {
+      try {
+        return { ...(await person(admin, row.user_id)), role: row.role };
+      } catch {
+        // Someone with no email address cannot be a Quality member; the rest still are.
+        return null;
+      }
+    }),
+  );
+  await partner(
+    config,
+    "PUT",
+    `/teams/${path(userId)}/members`,
+    { members: [{ ...owner, role: "owner" }, ...members.filter((member) => member !== null)] },
+    fetcher,
+  );
 }
 
 /** Registers (or updates) a project as an app at its address; returns its site id. */
@@ -309,6 +329,8 @@ export async function qualitySignInUrl(
     sitesDomain: string;
     /** A page of the app to land on, such as "/settings"; the home page when left out. */
     path?: string;
+    /** Who is signed in: a member of the project's team; its owner when left out. */
+    memberId?: string;
   },
   fetcher: typeof fetch = fetch,
 ): Promise<string> {
@@ -322,7 +344,7 @@ export async function qualitySignInUrl(
     partner<{ url?: unknown }>(
       config,
       "POST",
-      `/teams/${path(link.user_id)}/projects/${path(link.task_id)}/members/${path(link.user_id)}/embed/launch`,
+      `/teams/${path(link.user_id)}/projects/${path(link.task_id)}/members/${path(input.memberId ?? link.user_id)}/embed/launch`,
       { url: page.href },
       fetcher,
     );

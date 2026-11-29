@@ -15,7 +15,8 @@ import {
   readGithubApp,
   saveGitConnection,
 } from "@/lib/tensor-cloud-github";
-import { readCloudAccess, readTask } from "@/lib/tensor-cloud-tasks";
+import { readCloudAccess, readTaskWithRole } from "@/lib/tensor-cloud-tasks";
+import { canManage } from "@/lib/tensor-teams";
 
 // The GitHub repository a project pushes to.
 //
@@ -49,9 +50,13 @@ async function open(request: NextRequest, context: Context) {
   const config = readTensorCloudConfig();
   const app = readGithubApp();
   if (!config || !app) return { refused: json({ error: "GitHub is not available yet." }, 503) } as const;
-  const task = await readTask(session.admin, session.user.id, id);
+  const found = await readTaskWithRole(session.admin, session.user.id, id);
+  const task = found?.task;
   if (!task || !task.project_name) return { refused: json({ error: "That project does not exist." }, 404) } as const;
-  return { session, config, app, task } as const;
+  // A team's project goes to GitHub through its owner's connection (lib/tensor-teams.ts), so a
+  // member can push without connecting GitHub themselves; only the owner and admins change which
+  // repository it is.
+  return { session, config, app, task, role: found.role } as const;
 }
 
 export async function GET(request: NextRequest, context: Context) {
@@ -70,7 +75,8 @@ export async function PUT(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
-    const { session, config, app, task } = opened;
+    const { session, config, app, task, role } = opened;
+    if (!canManage(role)) return json({ error: "Only the team's owner or an admin can connect this project to GitHub." }, 403);
 
     let body: Record<string, unknown>;
     try {
@@ -81,11 +87,11 @@ export async function PUT(request: NextRequest, context: Context) {
     const repositoryId = Number(body.repositoryId);
     if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) return json({ error: "Choose a repository." }, 400);
 
-    const access = await readCloudAccess(session.admin, session.user.id);
+    const access = await readCloudAccess(session.admin, task.user_id);
     if (!access.tasks) {
       return json({ error: "Pushing to GitHub is part of Tensor's paid plans. Choose a plan to continue.", code: "plan_required" }, 402);
     }
-    const account = await readGithubAccount(session.admin, config, app, session.user.id);
+    const account = await readGithubAccount(session.admin, config, app, task.user_id);
     if (!account?.token) return json(SIGN_IN, 401);
     const repo = await pushableRepository(account.token, repositoryId);
     if (!repo) return json(NO_ACCESS, 403);
@@ -106,6 +112,7 @@ export async function DELETE(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
+    if (!canManage(opened.role)) return json({ error: "Only the team's owner or an admin can disconnect GitHub here." }, 403);
     await deleteGitConnection(opened.session.admin, opened.task.id);
     return json({ disconnected: true });
   } catch (error) {
@@ -122,11 +129,11 @@ export async function POST(request: NextRequest, context: Context) {
     const connection = await readGitConnection(session.admin, task.id);
     if (!connection) return json({ error: "This project is not connected to a repository." }, 404);
 
-    const access = await readCloudAccess(session.admin, session.user.id);
+    const access = await readCloudAccess(session.admin, task.user_id);
     if (!access.tasks || (connection.private && !access.privateRepositories)) {
       return json({ error: "Your plan no longer includes pushing to this repository. Choose a plan to continue.", code: "plan_required" }, 402);
     }
-    const account = await readGithubAccount(session.admin, config, app, session.user.id);
+    const account = await readGithubAccount(session.admin, config, app, task.user_id);
     if (!account?.token) return json(SIGN_IN, 401);
     // Asked again every time: access given on GitHub can be taken away there.
     const repo = await pushableRepository(account.token, Number(connection.repository_id));

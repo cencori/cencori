@@ -12,7 +12,8 @@ import {
   repositoryName,
   saveGitConnection,
 } from "@/lib/tensor-cloud-github";
-import { readCloudAccess, readTask } from "@/lib/tensor-cloud-tasks";
+import { readCloudAccess, readTaskWithRole } from "@/lib/tensor-cloud-tasks";
+import { canManage } from "@/lib/tensor-teams";
 
 // POST { name, owner? }: make a new repository on one of the accounts the app is installed on (the
 // person's own, or an organization's) and connect this project to it, in one step (v0's "Create
@@ -34,18 +35,21 @@ export async function POST(request: NextRequest, context: Context) {
     const config = readTensorCloudConfig();
     const app = readGithubApp();
     if (!config || !app) return json({ error: "GitHub is not available yet." }, 503);
-    const task = await readTask(session.admin, session.user.id, id);
+    const found = await readTaskWithRole(session.admin, session.user.id, id);
+    const task = found?.task ?? null;
+    // A repository is made in the project owner's GitHub: their owner and admins only.
+    if (found && !canManage(found.role)) return json({ error: "Only the team's owner or an admin can create this project's repository." }, 403);
     if (!task || !task.project_name) return json({ error: "That project does not exist." }, 404);
 
     const body = (await request.json().catch(() => null)) as { name?: unknown; owner?: unknown } | null;
     const name = repositoryName(body?.name);
     if (!name) return json({ error: "Use letters, numbers, hyphens, underscores and periods." }, 400);
 
-    const access = await readCloudAccess(session.admin, session.user.id);
+    const access = await readCloudAccess(session.admin, task.user_id);
     if (!access.tasks) {
       return json({ error: "Pushing to GitHub is part of Tensor's paid plans. Choose a plan to continue.", code: "plan_required" }, 402);
     }
-    const account = await readGithubAccount(session.admin, config, app, session.user.id);
+    const account = await readGithubAccount(session.admin, config, app, task.user_id);
     if (!account?.token) return json({ error: "Sign in with GitHub again to continue.", code: "github_signin" }, 401);
 
     // Where it goes: an account the app is installed on, which this person can reach. GitHub asks
