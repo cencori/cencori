@@ -62,14 +62,12 @@ export const navigationMenus = [
           },
           {
             href: "/agents",
-            label: "Agentic Infrastructure",
-            tagline: "Deploy · operate · observe",
-            description: "Build anywhere. Run agents on Cencori.",
+            label: "Agent Infrastructure",
+            tagline: "Models · runtime · observe",
+            description: "Everything an agent needs in production.",
             preview: [
+              { label: "Models", href: "/ai-gateway" },
               { label: "Agent Runtime", href: "/agents/agent-runtime" },
-              { label: "Deployment", href: "/agents/deployment" },
-              { label: "Persistent Agents", href: "/agents/persistent-agents" },
-              { label: "Scheduled Runs", href: "/agents/scheduled-runs" },
               { label: "API Triggers", href: "/agents/api-triggers" },
               { label: "Webhooks", href: "/agents/webhooks" },
               { label: "Tools", href: "/agents/tools" },

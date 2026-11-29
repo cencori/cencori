@@ -48,11 +48,3 @@ export const docs = defineDocs({
   },
 });
 
-export const arcie = defineDocs({
-  dir: "content/arcie",
-  docs: {
-    schema: pageSchema.extend({
-      order: z.number().optional(),
-    }),
-  },
-});

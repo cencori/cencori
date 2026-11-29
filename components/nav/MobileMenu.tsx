@@ -15,7 +15,7 @@ import styles from "./SiteNav.module.css";
 
 const MOBILE_SHORT_LABELS: Record<string, string> = {
   "Model Infrastructure": "Models",
-  "Agentic Infrastructure": "Agents",
+  "Agent Infrastructure": "Agents",
   "Research & Universities": "Research",
   "Edge & Physical AI": "Edge",
   "Healthcare & Life Sciences": "Healthcare",

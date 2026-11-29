@@ -76,7 +76,7 @@ export default async function AgentCapabilityPage({
 
   return (
     <CapabilityStub
-      eyebrow="Agentic Infrastructure"
+      eyebrow="Agent Infrastructure"
       title={page.title}
       blurb={page.blurb}
       backHref="/agents"

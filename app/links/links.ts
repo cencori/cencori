@@ -39,9 +39,9 @@ export const links: LinkItem[] = [
     href: tagged(`${SITE}/signup`),
   },
   {
-    label: "Arcie",
-    description: "Filesystem-first agent framework",
-    href: tagged(`${SITE}/arcie`),
+    label: "Agent Infrastructure",
+    description: "Everything an agent needs in production",
+    href: tagged(`${SITE}/agents`),
   },
   {
     label: "Docs",

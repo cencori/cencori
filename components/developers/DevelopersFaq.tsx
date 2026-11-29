@@ -59,21 +59,15 @@ const faqData = [
   },
   {
     id: "deploy-agents",
-    question: "Can I deploy agents on Cencori?",
+    question: "Can I run agents on Cencori?",
     answer:
-      "Yes. Cencori Agentic Infrastructure is designed for deploying and operating agents with persistent execution, memory, tools, triggers, observability, secrets, budgets, and other production requirements.",
+      "Yes. Agent Infrastructure gives an agent everything it needs in production: durable sessions, tool calls, human approvals, memory, channels, observability and billing, on any model. Hosting your agent's own code on Cencori is coming next.",
   },
   {
-    id: "arcie-required",
-    question: "Do I have to use Arcie to deploy an agent?",
+    id: "framework-required",
+    question: "Do I have to use a Cencori framework?",
     answer:
-      "No. Arcie is Cencori's first-party agent framework, but Cencori's agentic infrastructure is intended to be framework-agnostic. Developers can use Arcie or bring agents built with other frameworks or their own code.",
-  },
-  {
-    id: "arcie-vs-infra",
-    question: "What is the difference between Arcie and Cencori Agent Infrastructure?",
-    answer:
-      "Arcie is a framework for building agents. Cencori Agent Infrastructure provides the runtime and infrastructure for running and operating agents. Arcie integrates deeply with Cencori, but the runtime is not limited to Arcie.",
+      "No. Build with the Agents SDK, run agents through the Agent API from any language, or keep your own framework (LangChain, the OpenAI or Anthropic SDK, the Vercel AI SDK) and use the pieces you need. Each one works on its own.",
   },
   {
     id: "monetize",
@@ -109,7 +103,7 @@ const faqData = [
     id: "where-start",
     question: "Where should I start?",
     answer:
-      "If you already have an AI application, the fastest starting point is usually the Cencori Gateway. If you are building an agent, start with Agent Infrastructure or Arcie. If you are working with your own models, start with Cencori Models and Compute.",
+      "If you already have an AI application, the fastest starting point is usually the Cencori Gateway. If you are building an agent, start with Agent Infrastructure and the Agents SDK. If you are working with your own models, start with Cencori Models and Compute.",
   },
 ];
 

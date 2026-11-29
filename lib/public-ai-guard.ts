@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { checkCustomRateLimit } from '@/lib/rate-limit';
 
 /**
- * Limits for the keyless assistants (docs Ask AI, Arcie docs, dashboard
+ * Limits for the keyless assistants (docs Ask AI, dashboard
  * Ask AI). They run on Cencori's own provider keys, so without limits anyone
  * could use them as a free model API. The per-IP limit keeps one visitor
  * reasonable; the global cap bounds total spend even if the IP is spoofed.

@@ -117,8 +117,6 @@ const nextConfig: NextConfig = {
         // "View as Markdown" and agents fetch `<docs page>.md`. Rewrites run
         // before dynamic routes, so these win over app/docs/[[...slug]].
         { source: "/docs/:path+.md", destination: "/api/docs/markdown/:path+" },
-        { source: "/arcie/docs.md", destination: "/api/arcie/docs/markdown" },
-        { source: "/arcie/docs/:path+.md", destination: "/api/arcie/docs/markdown/:path+" },
       ],
       fallback: [],
     };
@@ -126,6 +124,10 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       ...portableRedirects,
+      // Arcie was retired on 2026-11-29: agents are built with the Agents SDK on Agent Infrastructure.
+      { source: "/arcie", destination: "/agents", permanent: true },
+      { source: "/arcie/docs", destination: "/docs/agents-sdk/overview", permanent: true },
+      { source: "/arcie/docs/:path*", destination: "/docs/agents-sdk/overview", permanent: true },
       // Tensor has a site of its own. The page that was here is gone; someone returning from a
       // checkout started in the desktop app (billing/checkout/route.ts) lands on its billing page.
       // Not on the admin host: admin.cencori.com/tensor is the internal panel's Tensor page

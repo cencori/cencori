@@ -141,7 +141,7 @@ type ExploreApi = {
 const EXPLORE_APIS: ExploreApi[] = [
     {
         dither: "clouds",
-        title: "Agents API",
+        title: "Agent API",
         description: "Run multi-turn agents with streamed events and human approval on tool calls.",
         docsHref: "/docs/api/sessions",
     },

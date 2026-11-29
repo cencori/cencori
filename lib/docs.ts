@@ -151,7 +151,7 @@ export function getDocsNavigation(): NavSection[] {
         'Getting Started',
         'Platform',
         'AI',
-        'Agents API',
+        'Agent API',
         'Agents SDK',
         'Agent UI',
         'Embedded Agents',
