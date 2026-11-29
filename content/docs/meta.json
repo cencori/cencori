@@ -12,6 +12,7 @@
     "agents",
     "embedded-agents",
     "memory",
+    "observability",
     "api",
     "platform",
     "oauth",

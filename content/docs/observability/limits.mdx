@@ -1,0 +1,55 @@
+---
+title: "Plans and limits"
+description: "How long traces are kept, how many spans each plan includes a month, and the limits on sending them."
+section: "Observability"
+order: 7
+---
+
+A trace is made of **spans**: one for each step, model call or tool call in a run. A simple chat request is usually 1–3 spans, and an agent run 5–30.
+
+## How long traces are kept
+
+Traces follow the same history your plan gives request logs:
+
+| Plan | Kept for |
+|---|---|
+| Free | 7 days |
+| Pro | 30 days |
+| Enterprise | Kept |
+
+On the Team plan, which is no longer offered, traces are kept for 90 days.
+
+Spans older than that are deleted once a day, prompts and replies with them. Upgrading keeps future traces longer, but doesn't bring back ones already deleted.
+
+## Spans per month
+
+Each organization's plan includes a number of spans a month, shared by all its projects:
+
+| Plan | Spans a month |
+|---|---|
+| Free | 25,000 |
+| Pro | 500,000 |
+| Enterprise | Unlimited |
+
+The Team plan includes 2,000,000.
+
+The month runs from the 1st (UTC). Spans count when Cencori stores them; ones refused as invalid don't.
+
+When the month's spans are used up, Cencori stops storing new ones until the 1st. Your app isn't affected: model calls work as before, and `cencori/observe` and OpenTelemetry exporters don't retry. With `CENCORI_OBSERVE_DEBUG=1` you'll see a message saying the allowance is used up and when it resets. To keep tracing, [upgrade your plan](https://cencori.com/pricing).
+
+Gateway calls are not spans: they're in **Request logs**, under your plan's request limits.
+
+## Sending limits
+
+| Limit | Value |
+|---|---|
+| Exports per minute, per project | 600 |
+| Size of one export | 8 MB (32 MB uncompressed) |
+| Spans in one export | 5,000 |
+| Prompt or reply kept per model call | 64 KB each |
+
+`cencori/observe` sends a batch every few seconds, well inside these. A busy app running on many servers at once can hit the per-minute limit; exporters wait and retry when it does.
+
+## What's stored
+
+For each span: its name, timing, status and attributes, and for model calls the model, provider, token counts, estimated cost, and the prompt and reply unless you've [turned that off](/docs/observability/users-and-steps#prompts-and-replies). Traces can only be read by members of your organization, in the dashboard.

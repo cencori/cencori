@@ -1,0 +1,58 @@
+---
+title: "Observability"
+description: "See what your AI app does: every model call, tool and agent step, with prompts, replies, tokens, cost, latency and errors, for any framework or provider."
+section: "Observability"
+order: 1
+---
+
+Observability shows you what your AI app actually did. For every request you can follow the whole run: the steps your code took, each model call with its prompt and reply, the tools it used, how long each part took, what it cost, and where it failed.
+
+It works with whatever you've built on. Your model calls don't have to go through Cencori, and you don't need our agent framework. If your app calls OpenAI, Anthropic, LangChain or the Vercel AI SDK, one line sends its traces to your project.
+
+```ts
+import 'cencori/observe';
+```
+
+Your project's API key is the only setting. [Set it up →](/docs/observability/quickstart)
+
+> [!NOTE]
+> Observability is in beta. If it isn't in your project's sidebar, ask us to turn it on for your organization.
+
+## Three ways in
+
+You can use any of them, or several. They all end up in the same place.
+
+| You... | Use | You get |
+|---|---|---|
+| Call models with OpenAI, Anthropic, LangChain or the Vercel AI SDK | [`cencori/observe`](/docs/observability/quickstart): one import and your key | Every model call and step, with prompts, replies, tokens and cost |
+| Already use OpenTelemetry, or work in another language | [Send OpenTelemetry to Cencori](/docs/observability/opentelemetry) | The same, from your existing setup |
+| Call models through the Cencori gateway | [Three optional headers](/docs/observability/gateway) | Each request's user, plus your calls grouped into conversations |
+
+Agents built with the [Agents SDK](/docs/agents-sdk/tracing), Arcie, embedded agents, the widget or WhatsApp are traced already, with nothing to set up.
+
+## What you see
+
+Open **Observability** in your project.
+
+**Traces** lists every run, newest first: when it ran, how long it took, whether it failed, who it was for, which models it used, and what it cost. Open one to see it step by step:
+
+- **Your steps**: an agent run, a pipeline stage, a tool, as your code named them
+- **Model calls**: the model and provider, the messages sent and the reply, tokens in and out, latency and estimated cost
+- **Tool calls**: what was called, with what arguments, and what came back
+- **Errors**: the step that failed and its message
+
+**Request logs** lists every model call that went through the Cencori gateway, with the end user and trace it belongs to.
+
+Filter either by time, status, user or session, or search.
+
+## Cost
+
+Cencori estimates each model call's cost from the model and its token counts, using the same price list as the gateway. A model Cencori has no price for shows its tokens without a cost.
+
+You're not charged for those model calls. Calls that don't go through the gateway are paid to your provider as usual. Trace storage is part of your plan: see [Plans and limits](/docs/observability/limits).
+
+## Next
+
+- [Quickstart](/docs/observability/quickstart): from no setup to your first trace
+- [Frameworks](/docs/observability/frameworks): OpenAI, Anthropic, LangChain, the Vercel AI SDK, Next.js, Python
+- [Users and steps](/docs/observability/users-and-steps): put a user and session on a run, name your own steps, keep prompts private

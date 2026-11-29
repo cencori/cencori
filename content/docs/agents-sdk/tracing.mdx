@@ -27,3 +27,7 @@ await run(support, input, { metadata: { ticket: 'T-4821', channel: 'email' } });
 ## Request logs
 
 Each model call in a run is also in **Observability → Request logs**, with the prompt, response, latency and cost, linked back to its trace.
+
+## Outside the Agents SDK
+
+For apps built on the OpenAI SDK, Anthropic, LangChain or the Vercel AI SDK, see [Observability](/docs/observability): one import sends their traces to the same place.

@@ -1,0 +1,12 @@
+{
+  "title": "Observability",
+  "pages": [
+    "index",
+    "quickstart",
+    "frameworks",
+    "users-and-steps",
+    "opentelemetry",
+    "gateway",
+    "limits"
+  ]
+}
