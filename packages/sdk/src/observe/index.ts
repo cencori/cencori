@@ -19,8 +19,6 @@ import { context, trace as otelTrace, SpanStatusCode, type Context, type Span } 
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { BasicTracerProvider, BatchSpanProcessor, type ReadableSpan, type SpanProcessor, type Span as SdkSpan } from '@opentelemetry/sdk-trace-base';
-import { OpenAIInstrumentation } from '@arizeai/openinference-instrumentation-openai';
-import { AnthropicInstrumentation } from '@arizeai/openinference-instrumentation-anthropic';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { CencoriSpanExporter, type CencoriExporterOptions } from './exporter';
@@ -57,7 +55,7 @@ type Instrumentation = { setTracerProvider(provider: BasicTracerProvider): void;
 interface State {
     provider: BasicTracerProvider;
     exporter: CencoriSpanExporter;
-    instrumentations: { openai: Instrumentation; anthropic: Instrumentation; langchain: Instrumentation | null };
+    instrumentations: { openai: Instrumentation | null; anthropic: Instrumentation | null; langchain: Instrumentation | null };
     ownsGlobal: boolean;
 }
 
@@ -89,15 +87,27 @@ class ContextSpanProcessor implements SpanProcessor {
     async shutdown(): Promise<void> {}
 }
 
-/** The LangChain instrumentation, when the app has installed it (it is not a dependency of cencori). */
-function loadLangChain(captureContent: boolean): Instrumentation | null {
-    try {
-        const appRequire = createRequire(path.join(process.cwd(), 'noop.js'));
-        const { LangChainInstrumentation } = appRequire('@arizeai/openinference-instrumentation-langchain');
-        return new LangChainInstrumentation({ traceConfig: contentConfig(captureContent) }) as Instrumentation;
-    } catch {
-        return null;
+// Resolves from this file, so the instrumentations installed with cencori are found wherever npm put them.
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore import.meta exists in the ESM build; the CommonJS build has __filename
+const localRequire = createRequire(typeof __filename === 'string' ? __filename : import.meta.url);
+const appRequire = () => createRequire(path.join(process.cwd(), 'noop.js'));
+
+/**
+ * An instrumentation, or null when it cannot load. They are loaded here rather than imported:
+ * OpenAI's requires the `openai` package as it loads, and must not break an app that doesn't use it.
+ * LangChain's is not a dependency of cencori, so it is looked for in the app too.
+ */
+function loadInstrumentation(pkg: string, exportName: string, captureContent: boolean): Instrumentation | null {
+    for (const load of [() => localRequire(pkg), () => appRequire()(pkg)]) {
+        try {
+            const Instrumentation = (load() as Record<string, new (config: unknown) => Instrumentation>)[exportName];
+            if (Instrumentation) return new Instrumentation({ traceConfig: contentConfig(captureContent) });
+        } catch {
+            // Not installed, or its client library isn't: try the next place, then go without.
+        }
     }
+    return null;
 }
 
 const contentConfig = (captureContent: boolean) =>
@@ -129,9 +139,9 @@ function start(options: ObserveOptions): State | null {
     const captureContent = options.captureContent ?? true;
     // Bound to Cencori's provider, not the global one, so AI calls reach Cencori whatever else is set up.
     const instrumentations = {
-        openai: new OpenAIInstrumentation({ traceConfig: contentConfig(captureContent) }) as unknown as Instrumentation,
-        anthropic: new AnthropicInstrumentation({ traceConfig: contentConfig(captureContent) }) as unknown as Instrumentation,
-        langchain: loadLangChain(captureContent),
+        openai: loadInstrumentation('@arizeai/openinference-instrumentation-openai', 'OpenAIInstrumentation', captureContent),
+        anthropic: loadInstrumentation('@arizeai/openinference-instrumentation-anthropic', 'AnthropicInstrumentation', captureContent),
+        langchain: loadInstrumentation('@arizeai/openinference-instrumentation-langchain', 'LangChainInstrumentation', captureContent),
     };
     for (const instrumentation of Object.values(instrumentations)) instrumentation?.setTracerProvider(provider);
 
@@ -153,9 +163,9 @@ export function observe(options: ObserveOptions = {}): boolean {
     const state = start(options);
     if (!state) return false;
     const openai = clientClass(options.openai);
-    if (openai) state.instrumentations.openai.manuallyInstrument({ OpenAI: openai });
+    if (openai) state.instrumentations.openai?.manuallyInstrument({ OpenAI: openai });
     const anthropic = clientClass(options.anthropic);
-    if (anthropic) state.instrumentations.anthropic.manuallyInstrument(anthropic);
+    if (anthropic) state.instrumentations.anthropic?.manuallyInstrument(anthropic);
     if (options.langchain) {
         if (!state.instrumentations.langchain) {
             console.warn('[cencori] observe: install @arizeai/openinference-instrumentation-langchain to record LangChain chains and tools.');

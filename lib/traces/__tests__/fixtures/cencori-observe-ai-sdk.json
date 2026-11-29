@@ -1,0 +1,294 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "support-bot"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "cencori-observe"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "ai"
+     },
+     "spans": [
+      {
+       "traceId": "515061e1c121627350a35f811888b312",
+       "spanId": "20886cd14094def1",
+       "parentSpanId": "0872501ba9974fe5",
+       "name": "ai.generateText.doGenerate",
+       "kind": 1,
+       "startTimeUnixNano": "1795964367103000000",
+       "endTimeUnixNano": "1795964367104040834",
+       "attributes": [
+        {
+         "key": "operation.name",
+         "value": {
+          "stringValue": "ai.generateText.doGenerate"
+         }
+        },
+        {
+         "key": "ai.operationId",
+         "value": {
+          "stringValue": "ai.generateText.doGenerate"
+         }
+        },
+        {
+         "key": "ai.model.provider",
+         "value": {
+          "stringValue": "openai.chat"
+         }
+        },
+        {
+         "key": "ai.model.id",
+         "value": {
+          "stringValue": "gpt-4o-mini"
+         }
+        },
+        {
+         "key": "ai.settings.maxRetries",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "ai.request.headers.user-agent",
+         "value": {
+          "stringValue": "ai/6.0.332"
+         }
+        },
+        {
+         "key": "ai.prompt.messages",
+         "value": {
+          "stringValue": "[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Say hello\"}]}]"
+         }
+        },
+        {
+         "key": "gen_ai.system",
+         "value": {
+          "stringValue": "openai.chat"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "gpt-4o-mini"
+         }
+        },
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "u_ai"
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{}"
+         }
+        },
+        {
+         "key": "ai.response.text",
+         "value": {
+          "stringValue": "Hello from the AI SDK"
+         }
+        },
+        {
+         "key": "ai.response.id",
+         "value": {
+          "stringValue": "aitxt-tbp1vOkZcfoffhVH7oYAeEPj"
+         }
+        },
+        {
+         "key": "ai.response.model",
+         "value": {
+          "stringValue": "gpt-4o-mini"
+         }
+        },
+        {
+         "key": "ai.response.timestamp",
+         "value": {
+          "stringValue": "2026-11-29T14:59:27.103Z"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokens",
+         "value": {
+          "intValue": "15"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokenDetails.noCacheTokens",
+         "value": {
+          "intValue": "15"
+         }
+        },
+        {
+         "key": "ai.usage.outputTokens",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "ai.usage.outputTokenDetails.textTokens",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "ai.usage.totalTokens",
+         "value": {
+          "intValue": "21"
+         }
+        },
+        {
+         "key": "gen_ai.response.id",
+         "value": {
+          "stringValue": "aitxt-tbp1vOkZcfoffhVH7oYAeEPj"
+         }
+        },
+        {
+         "key": "gen_ai.response.model",
+         "value": {
+          "stringValue": "gpt-4o-mini"
+         }
+        },
+        {
+         "key": "gen_ai.usage.input_tokens",
+         "value": {
+          "intValue": "15"
+         }
+        },
+        {
+         "key": "gen_ai.usage.output_tokens",
+         "value": {
+          "intValue": "6"
+         }
+        }
+       ],
+       "events": [],
+       "status": {
+        "code": 0
+       }
+      },
+      {
+       "traceId": "515061e1c121627350a35f811888b312",
+       "spanId": "0872501ba9974fe5",
+       "name": "ai.generateText",
+       "kind": 1,
+       "startTimeUnixNano": "1795964367102000000",
+       "endTimeUnixNano": "1795964367104686125",
+       "attributes": [
+        {
+         "key": "operation.name",
+         "value": {
+          "stringValue": "ai.generateText"
+         }
+        },
+        {
+         "key": "ai.operationId",
+         "value": {
+          "stringValue": "ai.generateText"
+         }
+        },
+        {
+         "key": "ai.model.provider",
+         "value": {
+          "stringValue": "openai.chat"
+         }
+        },
+        {
+         "key": "ai.model.id",
+         "value": {
+          "stringValue": "gpt-4o-mini"
+         }
+        },
+        {
+         "key": "ai.settings.maxRetries",
+         "value": {
+          "intValue": "2"
+         }
+        },
+        {
+         "key": "ai.request.headers.user-agent",
+         "value": {
+          "stringValue": "ai/6.0.332"
+         }
+        },
+        {
+         "key": "ai.prompt",
+         "value": {
+          "stringValue": "{\"prompt\":\"Say hello\"}"
+         }
+        },
+        {
+         "key": "user.id",
+         "value": {
+          "stringValue": "u_ai"
+         }
+        },
+        {
+         "key": "metadata",
+         "value": {
+          "stringValue": "{}"
+         }
+        },
+        {
+         "key": "ai.response.text",
+         "value": {
+          "stringValue": "Hello from the AI SDK"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokens",
+         "value": {
+          "intValue": "15"
+         }
+        },
+        {
+         "key": "ai.usage.inputTokenDetails.noCacheTokens",
+         "value": {
+          "intValue": "15"
+         }
+        },
+        {
+         "key": "ai.usage.outputTokens",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "ai.usage.outputTokenDetails.textTokens",
+         "value": {
+          "intValue": "6"
+         }
+        },
+        {
+         "key": "ai.usage.totalTokens",
+         "value": {
+          "intValue": "21"
+         }
+        }
+       ],
+       "events": [],
+       "status": {
+        "code": 0
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -136,6 +136,7 @@
     },
     "peerDependencies": {
         "@ai-sdk/provider": ">=1.0.0",
+        "@opentelemetry/api": "^1.9.0",
         "react": ">=18.0.0"
     },
     "peerDependenciesMeta": {
@@ -147,6 +148,7 @@
         }
     },
     "devDependencies": {
+        "@opentelemetry/api": "1.9.0",
         "@ai-sdk/provider": "^3.0.0",
         "@ai-sdk/provider-utils": "^3.0.0",
         "@anthropic-ai/sdk": "1.14.0",
@@ -162,7 +164,6 @@
     "dependencies": {
         "@arizeai/openinference-instrumentation-anthropic": "1.0.3",
         "@arizeai/openinference-instrumentation-openai": "4.5.0",
-        "@opentelemetry/api": "1.9.0",
         "@opentelemetry/context-async-hooks": "2.12.1",
         "@opentelemetry/core": "2.12.1",
         "@opentelemetry/resources": "2.12.1",
