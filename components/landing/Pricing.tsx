@@ -19,6 +19,7 @@ import BrainIcon from "@hugeicons/core-free-icons/BrainIcon";
 import SecurityCheckIcon from "@hugeicons/core-free-icons/SecurityCheckIcon";
 import Layers01Icon from "@hugeicons/core-free-icons/Layers01Icon";
 import GlobeIcon from "@hugeicons/core-free-icons/GlobeIcon";
+import BinocularsIcon from "@hugeicons/core-free-icons/BinocularsIcon";
 import { Spinner } from "@/components/ui/spinner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -51,6 +52,7 @@ const tiers: Array<{
             "1 agent",
             "5 knowledge bases",
             "1 project",
+            "Traces: 10,000 spans a month, 7-day history",
             "Just you (no team members)",
             "Community support",
         ],
@@ -90,6 +92,7 @@ const tiers: Array<{
             "Everything in Pro",
             "Custom agent and memory limits",
             "Unlimited memory",
+            "Unlimited traces, all-time history",
             "Enforced SSO (SAML)",
             "Governance controls & audit exports",
             "Volume pricing on usage",
@@ -117,7 +120,8 @@ function webPrice(endpoint: keyof typeof WEB_PRICES_USD, unit: string): Record<T
 }
 
 // Every value here mirrors lib/entitlements.ts (TIER_FEATURES,
-// EMBEDDED_LIMITS, MEMORY_QUOTA, MEMORY_OPS_QUOTA, LOG_RETENTION_RANGE).
+// EMBEDDED_LIMITS, MEMORY_QUOTA, MEMORY_OPS_QUOTA, LOG_RETENTION_RANGE,
+// TRACE_SPAN_QUOTA).
 // Change both together.
 const matrixSections: Array<{
     title: string;
@@ -175,6 +179,45 @@ const matrixSections: Array<{
         ],
     },
     {
+        title: "Observability",
+        icon: BinocularsIcon,
+        description: "See what your agents and AI apps do: every model call and step, with prompts, replies, tokens, cost and errors.",
+        rows: [
+            {
+                feature: "Agent traces (Agents SDK, Arcie, embedded agents, widget, WhatsApp)",
+                values: { free: true, pro: true, enterprise: true },
+            },
+            {
+                feature: "App traces from any framework (cencori/observe, OpenTelemetry)",
+                values: { free: true, pro: true, enterprise: true },
+            },
+            {
+                feature: "Trace spans per month, across your projects",
+                values: { free: "10,000", pro: "250,000", enterprise: "Unlimited" },
+            },
+            {
+                feature: "Trace history",
+                values: { free: "7 days", pro: "30 days", enterprise: "All time" },
+            },
+            {
+                feature: "Request logs for gateway calls",
+                values: { free: "7 days", pro: "30 days", enterprise: "All time" },
+            },
+            {
+                feature: "Log export",
+                values: { free: "Last 7 days", pro: "Last 30 days", enterprise: "All time" },
+            },
+            {
+                feature: "Usage and cost history",
+                values: { free: "7 days", pro: "30 days", enterprise: "All time" },
+            },
+            {
+                feature: "Filter by user, session and tag",
+                values: { free: true, pro: true, enterprise: true },
+            },
+        ],
+    },
+    {
         title: "Web",
         icon: GlobeIcon,
         description: "Search, fetch and crawl the web for your agents. Paid from credits.",
@@ -219,20 +262,8 @@ const matrixSections: Array<{
     {
         title: "Platform",
         icon: Layers01Icon,
-        description: "Logs, projects and support.",
+        description: "Projects, team and support.",
         rows: [
-            {
-                feature: "Request log history",
-                values: { free: "7 days", pro: "30 days", enterprise: "All time" },
-            },
-            {
-                feature: "Log export",
-                values: { free: "Last 7 days", pro: "Last 30 days", enterprise: "All time" },
-            },
-            {
-                feature: "Usage history",
-                values: { free: "7 days", pro: "30 days", enterprise: "All time" },
-            },
             {
                 feature: "Organizations",
                 values: { free: "1 per person", pro: "Unlimited", enterprise: "Unlimited" },

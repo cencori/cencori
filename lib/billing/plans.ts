@@ -38,7 +38,7 @@ export const CENCORI_PAID_PLANS: Record<PaidPlanTier, PaidPlan> = {
       "100 customers",
       "Memory included: 50,000 memories per project",
       "Unlimited projects",
-      "30 days of usage, logs and traces",
+      "Traces: 250,000 spans a month, 30-day history",
       "PII masking, jailbreak detection & audit trails",
       "Invite your team",
       "Priority support",
@@ -95,7 +95,7 @@ export function getMonthlyEquivalentCents(
  * shown first in the dialog. Each names a line of the Pro features above.
  */
 export const UPGRADE_REASONS = {
-  history: "30 days of usage, logs and traces",
+  history: "Traces: 250,000 spans a month, 30-day history",
   agents: "10 agents, 10 running at once",
   knowledge: "100 knowledge bases",
   memory: "Memory included: 50,000 memories per project",

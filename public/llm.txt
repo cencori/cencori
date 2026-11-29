@@ -1530,6 +1530,7 @@ Off by default, available on every plan: project **Settings → General**. Exact
 - Free: 1 project per organization, 1 agent (and 1 running), 5 knowledge bases, 5 customers (tenants), 10 runs a minute. One Free organization per person; other organizations need Pro.
 - Pro: 10 agents (10 running), 100 knowledge bases, 100 customers (tenants), team members, PII protection (security), longer history.
 - Enterprise: governance, audit exports, SSO, all-time history.
+- Observability on every plan (agent, app and gateway traces, request logs, usage and cost): trace spans per month Free 10,000, Pro 250,000, Enterprise unlimited; history Free 7 days, Pro 30, Enterprise all time.
 - Errors: `402 agent_limit_exceeded`, `402 knowledge_limit_exceeded`, `402 tenant_limit_exceeded`, `402 budget_exceeded` (spend budget), `402 plan_paused` (a lapsed paid plan, 7 days after the lapse, or an extra Free organization), `429 run_rate_exceeded` / `run_concurrency_exceeded` with `Retry-After`. Do not retry 402s: they need a plan or budget change in the console.
 
 ## Decision Rules For Code Agents
