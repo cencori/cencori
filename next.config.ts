@@ -75,6 +75,11 @@ const nextConfig: NextConfig = {
     // Coding agents working here are told when the installed Next.js has a
     // published security advisory, and to upgrade.
     agentUpgrade: "security",
+    // proxy.ts runs on every request, and Next.js keeps only the first 10 MB of a body that passes
+    // through it (silently: the route gets a cut-off body). Tensor's model requests carry a whole
+    // chat, images included, and are capped at 32 MB by their own route
+    // (app/api/tensor/inference), which says so plainly; this lets them reach it whole.
+    proxyClientMaxBodySize: "33mb",
     // Static generation forks one worker per CPU Node sees; in a container
     // that can be the host's cores, not the 2 we get, and each worker holds
     // its own copy of the app.

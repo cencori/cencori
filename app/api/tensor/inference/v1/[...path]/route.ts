@@ -19,6 +19,7 @@
  * authenticate the user, check what they may spend, forward under the product key, stream back.
  */
 
+import { keepImagesWithinBudget } from "@/lib/tensor-image-budget";
 import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
@@ -117,6 +118,19 @@ const PRODUCT_KEY = process.env.BASECODE_GATEWAY_API_KEY?.trim();
   accept an arbitrary body. */
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
+/** Said when a chat has grown past what one request to the model can carry. */
+const CHAT_WINDOW_FULL = "Chat window limit reached, start a new task to continue.";
+
+/**
+ * A rejection that means the conversation is too big for the model: too many tokens for its
+ * context, or a body too large for the provider (or one that arrived cut short). Retrying the same
+ * chat cannot help; a new task can.
+ */
+function isChatWindowFull(status: number, raw: string): boolean {
+  if (status === 413) return true;
+  return /context_length_exceeded|context[ _-]?window|maximum context length|prompt is too long|too many (input )?tokens|exceeds the maximum number of tokens|request_too_large|payload too large|invalid_json/i.test(raw);
+}
+
 function json(body: unknown, status: number) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
 }
@@ -150,7 +164,8 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   if (req.method === "POST") {
     body = await req.text();
     if (body.length > (route.maxBodyBytes ?? MAX_BODY_BYTES)) {
-      return json({ error: "This request is too large to send.", code: "request_too_large" }, 413);
+      // A chat sends its whole history every turn: past this, it cannot go on.
+      return json({ error: { message: CHAT_WINDOW_FULL, code: "tensor_chat_window_full" } }, 413);
     }
   }
 
@@ -234,6 +249,9 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
     if (body) {
       try {
         const parsed = JSON.parse(body) as Record<string, unknown>;
+        // A chat's photos, from every turn, are all sent again each turn: the oldest give way.
+        const omitted = keepImagesWithinBudget(parsed);
+        if (omitted > 0) console.info(`[Tensor proxy] Left ${omitted} older image(s) out of a request for user ${session.user.id}`);
         body = JSON.stringify({ ...parsed, user: session.user.id });
       } catch {
         // Unparseable bodies are the gateway's to reject, with its own error rather than ours.
@@ -308,6 +326,12 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
     // failed anyway, so it keeps its client-error status and fails at once. Rate limits (429) and
     // the gateway's own failures (5xx) are worth retrying and say so.
     const rejected = upstream.status >= 400 && upstream.status < 500 && upstream.status !== 429;
+    if (rejected && isChatWindowFull(upstream.status, raw)) {
+      return NextResponse.json(
+        { error: { message: CHAT_WINDOW_FULL, code: "tensor_chat_window_full" } },
+        { status: 413, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     return NextResponse.json(
       {
         error: rejected

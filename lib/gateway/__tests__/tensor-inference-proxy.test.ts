@@ -161,6 +161,16 @@ describe('what reaches the gateway', () => {
         expect(JSON.parse(init.body)).toMatchObject({ model: 'gpt-4o', user: 'user-tensor-1' });
     });
 
+    it("sends a chat's photos from every turn no more than the newest 2 MB of them", async () => {
+        signedIn(true);
+        const photo = (letter: string) => ({ type: 'input_image', image_url: `data:image/jpeg;base64,${letter.repeat(600_000)}` });
+        const turn = (letter: string) => ({ type: 'message', role: 'user', content: [photo(letter)] });
+        await POST(request({ model: 'gpt-4o', input: [turn('A'), turn('B'), turn('C'), turn('D')] }), at('responses'));
+        const [, init] = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string, { body: string }];
+        const sent = JSON.parse(init.body).input as Array<{ content: Array<{ type: string }> }>;
+        expect(sent.map((item) => item.content[0].type)).toEqual(['input_text', 'input_image', 'input_image', 'input_image']);
+    });
+
     it('does not pass the caller their own session as a gateway credential', async () => {
         signedIn(true);
 
@@ -188,6 +198,24 @@ describe('a request the gateway refuses', () => {
         const response = await POST(request(), at('responses'));
         expect(response.status).toBe(400);
         expect((await response.json()).error.code).toBe('tensor_request_rejected');
+    });
+
+    // A chat of photo batches grew past what one request can carry; the request arrived cut short.
+    it('says the chat window is full when the conversation is too big for the model', async () => {
+        for (const [status, body] of [
+            [400, { error: { message: 'Request body must be valid JSON.', code: 'invalid_json' } }],
+            [400, { error: { message: "This model's maximum context length is 200000 tokens.", code: 'context_length_exceeded' } }],
+            [413, { error: { message: 'Payload too large' } }],
+        ] as const) {
+            signedIn(true);
+            gatewayAnswers(status, body);
+            const response = await POST(request(), at('responses'));
+            expect(response.status).toBe(413);
+            expect((await response.json()).error).toEqual({
+                message: 'Chat window limit reached, start a new task to continue.',
+                code: 'tensor_chat_window_full',
+            });
+        }
     });
 
     it('stays retryable when the gateway or its provider fails', async () => {
