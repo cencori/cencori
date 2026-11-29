@@ -54,6 +54,10 @@ Use one of these integration paths:
 - Import: `cencori/react` (`<AgentChat>`, `useAgentChat`)
 - Best for: a chat UI where the agent can answer with charts, tables and forms
 
+9. Observability
+- Import: `cencori/observe`
+- Best for: tracing an AI app's model calls and steps (OpenAI SDK, Anthropic SDK, LangChain, Vercel AI SDK), whether or not its calls go through Cencori
+
 Current minimum versions:
 - Cencori Web TypeScript SDK: `cencori@1.6.1`
 - Cencori Web MCP server: `@cencori/mcp@0.7.1`
@@ -64,6 +68,7 @@ Current minimum versions:
 - Agents SDK + Agent UI (`cencori/agents`, `cencori/react`), incl. MCP servers on agents: `cencori@1.13.0`
 - Human handoff, images/files in `run()`, attachments in `<AgentChat>`: `cencori@1.14.0`
 - `webSearch()` / `webFetch()` web tools for agents: `cencori@1.15.0`
+- `cencori/observe` (tracing): `cencori@1.18.0`; Python: not yet published, use OpenTelemetry (see Observability)
 
 ## Setup Decision
 
@@ -1393,6 +1398,129 @@ Define an agent once in Cencori and run it from anywhere:
 - HTTP: `POST /v1/sessions { agent_id, turn: { input } }`. The stored model and instructions always apply.
 - Browser, no backend: `<AgentChat agent="<id>" publishableKey="cpk_..." />`. A `cpk_` key needs allowed domains, can only start sessions with a stored agent, and is capped per conversation and per minute.
 
+## Observability (`cencori/observe`)
+
+Sends an app's traces to its Cencori project: every model call (model, provider, messages, reply, tokens, latency, estimated cost, errors) and the steps around it. Model calls do NOT need to go through the Cencori gateway. Requires `CENCORI_API_KEY` (secret `csk_*` key, server only; publishable keys get 403). Node.js 18+, Node runtime only (not Edge).
+
+### Node.js server (CommonJS build)
+
+The first line of the server entry file, before any AI library is imported:
+
+```ts
+import 'cencori/observe';
+```
+
+Nothing else. OpenAI (`openai` 5–7) and Anthropic (`@anthropic-ai/sdk`) calls are traced automatically.
+
+### Next.js, other bundlers, and ESM apps
+
+Automatic hooks cannot see bundled or ESM modules. Pass the client class where the client is created:
+
+```ts
+// lib/ai.ts
+import OpenAI from 'openai';
+import Anthropic from '@anthropic-ai/sdk';
+import { observe } from 'cencori/observe';
+
+observe({ openai: OpenAI, anthropic: Anthropic });
+export const openai = new OpenAI();
+```
+
+In Next.js also load it at server start:
+
+```ts
+// instrumentation.ts (project root, or src/)
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    await import('cencori/observe');
+  }
+}
+```
+
+When unsure whether an app is bundled, use the `observe({ openai: OpenAI })` form: it works in both.
+
+### Vercel AI SDK
+
+With `cencori/observe` loaded, turn on the AI SDK's telemetry per call. `metadata.userId` / `metadata.sessionId` become the trace's user and session:
+
+```ts
+await generateText({
+  model,
+  prompt,
+  experimental_telemetry: { isEnabled: true, functionId: 'summarize', metadata: { userId: user.id, sessionId: chat.id } },
+});
+```
+
+### LangChain.js
+
+Model calls through `ChatOpenAI` / `ChatAnthropic` are traced with no extra setup. For chains, agents, tools and retrievers, install `@arizeai/openinference-instrumentation-langchain` (not bundled with `cencori`). In bundled/ESM apps also pass `observe({ langchain: CallbackManagerModule })` where `import * as CallbackManagerModule from '@langchain/core/callbacks/manager'`.
+
+### API
+
+```ts
+import { observe, withContext, trace, flush, shutdown, CencoriSpanExporter } from 'cencori/observe';
+
+// User, session, tags, metadata on every span inside (model calls included). Nests.
+await withContext({ userId: user.id, sessionId: chat.id, tags: ['support'], metadata: { plan: 'pro' } }, () => handle(req));
+
+// A named step; model calls inside become its children. type: 'agent' | 'chain' (default) | 'tool' | 'retriever' | 'llm' | 'embedding'.
+// The return value is recorded as output; a throw marks the step failed and is rethrown.
+const reply = await trace('answer-ticket', () => agent.run(ticket), { type: 'agent', input: ticket.text });
+
+// Serverless: spans are batched; send them before the function ends.
+after(() => flush());   // Next.js route handler (import { after } from 'next/server')
+await flush();          // elsewhere
+```
+
+`observe(options)` options (may be called any time; apply from then on): `serviceName`, `captureContent` (default true; false removes messages, replies and tool arguments in-process before sending), `apiKey`, `baseUrl` (default `https://cencori.com`), `debug`, `openai`, `anthropic`, `langchain`.
+
+Environment variables: `CENCORI_API_KEY` (required), `CENCORI_OBSERVE=false` (off), `CENCORI_OBSERVE_CONTENT=false` (no prompts/replies), `CENCORI_OBSERVE_DEBUG=1` (log each batch), `CENCORI_SERVICE_NAME`, `CENCORI_BASE_URL`.
+
+An app with its own OpenTelemetry setup (Sentry, Datadog, `@vercel/otel`): AI calls still reach Cencori; to send its other spans too, add `new BatchSpanProcessor(new CencoriSpanExporter())` to that setup.
+
+### Other languages and existing OpenTelemetry: OTLP endpoint
+
+```
+POST https://api.cencori.com/v1/traces
+Authorization: Bearer csk_...
+Content-Type: application/x-protobuf | application/json   (optionally Content-Encoding: gzip)
+```
+
+OTLP/HTTP only (no gRPC). Cencori reads OpenTelemetry GenAI (`gen_ai.*`), OpenInference (`llm.*`, `input.value`), OpenLLMetry (`gen_ai.prompt.N.*`, `traceloop.*`) and Vercel AI SDK (`ai.*`) attributes; user and session from `user.id` / `session.id` / `gen_ai.conversation.id`. Python (until a Cencori package exists):
+
+```python
+import os
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
+    endpoint="https://api.cencori.com/v1/traces",
+    headers={"Authorization": f"Bearer {os.environ['CENCORI_API_KEY']}"},
+)))
+trace.set_tracer_provider(provider)
+OpenAIInstrumentor().instrument(tracer_provider=provider)
+```
+
+Responses: `200` (partial failures in `partialSuccess.rejectedSpans` / `errorMessage`, not retried), `400` invalid OTLP, `401`/`403` key, `413` over 8 MB or 5,000 spans, `415` media type or encoding, `429` over 600 exports/minute/project and `503` (both retried after `Retry-After`).
+
+### Gateway calls: user, trace and tags headers
+
+For calls through the Cencori gateway (optional; not needed with `cencori/observe`). All optional; invalid values are ignored, never rejected:
+
+- `X-Cencori-User-Id`: end user (the body's `user` field wins when both are sent)
+- `X-Cencori-Trace-Id`: groups calls into one trace (letters, digits, `. _ : / @ -`, max 128); use a stable chat/task id
+- `X-Cencori-Trace-Name`: readable trace name
+- `X-Cencori-Tags`: comma-separated, max 10
+- `X-Cencori-Metadata`: JSON object of string/number/boolean values, max 20 keys
+
+### Limits
+
+Spans per organization per month (UTC): Free 25,000, Pro 500,000, Enterprise unlimited (Team, no longer sold: 2,000,000). Over the allowance, spans are refused as a partial success until the 1st; the app is unaffected. Retention: Free 7 days, Pro 30, Enterprise kept (Team 90); older spans are deleted daily. Prompt and reply kept per model call: 64 KB each.
+
 ## Response Caching
 
 Off by default, available on every plan: project **Settings → General**. Exact matching returns a stored response for an identical request (model, temperature, max tokens, messages); optional similar-request (semantic) matching works on non-streaming requests above a 0.95 similarity threshold. Cache hits cost nothing. Response header `X-Cencori-Cache: HIT | SEMANTIC-HIT`.
@@ -1418,6 +1546,7 @@ When integrating Cencori into a project:
 8. For existing products, complete the dashboard-to-code checklist before changing application code.
 9. For new apps, prefer `create-cencori-app` over manually assembling a starter.
 10. For agents with your own tools, use `cencori/agents`; for a chat UI on top, `createAgentChatHandler` + `<AgentChat>` from `cencori/react`.
+11. To add tracing or observability to an existing AI app, use `cencori/observe` (one import, or `observe({ openai: OpenAI })` in bundled/ESM apps). Do not move the app's model calls to the gateway or rewrite it onto `cencori/agents` just to get traces, and do not install OpenTelemetry exporters by hand in Node.js.
 
 ## Documentation Links
 
@@ -1434,6 +1563,10 @@ When integrating Cencori into a project:
 - Cencori Web API: https://cencori.com/docs/api/web
 - Build a Web Research Agent: https://cencori.com/docs/guides/build-a-web-research-agent
 - MCP Server: https://cencori.com/docs/mcp
+- Observability: https://cencori.com/docs/observability
+- Observability quickstart: https://cencori.com/docs/observability/quickstart
+- Observability frameworks (OpenAI, Anthropic, Vercel AI SDK, Next.js, LangChain, Python): https://cencori.com/docs/observability/frameworks
+- OpenTelemetry endpoint: https://cencori.com/docs/observability/opentelemetry
 - Agents SDK: https://cencori.com/docs/agents-sdk/overview
 - Running agents (streaming, images and files): https://cencori.com/docs/agents-sdk/running-agents
 - Human handoff: https://cencori.com/docs/agents-sdk/human-handoff
