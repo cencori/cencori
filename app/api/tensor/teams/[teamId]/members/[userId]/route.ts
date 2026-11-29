@@ -31,11 +31,13 @@ export async function PATCH(request: NextRequest, context: Context) {
   }
 }
 
-/** Removes someone from the team, or (their own id) leaves it. */
+/** Removes someone from the team, or (their own id, or "me") leaves it. */
 export async function DELETE(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
   if (!session) return teamJson({ error: "Your Cencori session is invalid." }, 401);
-  const { teamId, userId } = await context.params;
+  const params = await context.params;
+  const teamId = params.teamId;
+  const userId = params.userId === "me" ? session.user.id : params.userId;
   if (!isUuid(teamId) || !isUuid(userId)) return teamJson({ error: "That person is not in this team." }, 404);
   try {
     // Leaving needs no role beyond being in it; a team closed by its owner's plan can still be left.
