@@ -210,6 +210,10 @@
             "destination": "/api/v1/telemetry/web"
         },
         {
+            "source": "/v1/traces",
+            "destination": "/api/v1/traces"
+        },
+        {
             "source": "/v1/web/:path*",
             "destination": "/api/v1/web/:path*"
         },
