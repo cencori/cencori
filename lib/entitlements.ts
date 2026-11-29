@@ -209,7 +209,8 @@ export function logRetentionDays(): Record<SubscriptionTier, number | null> {
 export const TRACE_SPAN_QUOTA: Record<SubscriptionTier, number> = {
   free: 10_000,
   pro: 250_000,
-  team: 2_000_000,
+  // Not sold (lib/billing/plans.ts): a grandfathered Team organization gets Pro's allowance.
+  team: 250_000,
   enterprise: Number.POSITIVE_INFINITY,
 };
 
