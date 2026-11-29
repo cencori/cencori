@@ -46,6 +46,36 @@ describe('toOtlpJson', () => {
     });
 });
 
+describe('content and service name', () => {
+    function withContent() {
+        const memory = new InMemorySpanExporter();
+        const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(memory)] });
+        const span = provider.getTracer('t').startSpan('chat', { attributes: {
+            'llm.model_name': 'gpt-4o', 'llm.token_count.prompt': 5,
+            'input.value': 'secret question', 'output.value': 'secret answer',
+            'llm.input_messages.0.message.content': 'secret question', 'gen_ai.prompt.0.content': 'x',
+            'ai.prompt.messages': '[]', 'ai.response.text': 'y', 'ai.toolCall.args': '{}',
+        } });
+        span.addEvent('gen_ai.user.message', { content: 'secret' });
+        span.addEvent('retry');
+        span.end();
+        return memory.getFinishedSpans();
+    }
+
+    it('drops prompts, replies and tool arguments when content capture is off', () => {
+        const span = toOtlpJson(withContent(), { captureContent: false }).resourceSpans[0].scopeSpans[0].spans[0];
+        expect(span.attributes.map((a) => a.key)).toEqual(['llm.model_name', 'llm.token_count.prompt']);
+        expect(span.events.map((e) => e.name)).toEqual(['retry']);
+        const kept = toOtlpJson(withContent()).resourceSpans[0].scopeSpans[0].spans[0];
+        expect(kept.attributes).toHaveLength(9);
+    });
+
+    it('names the service', () => {
+        const resource = toOtlpJson(withContent(), { serviceName: 'billing-bot' }).resourceSpans[0].resource.attributes;
+        expect(resource).toContainEqual({ key: 'service.name', value: { stringValue: 'billing-bot' } });
+    });
+});
+
 describe('CencoriSpanExporter', () => {
     const fetchMock = vi.fn();
     beforeEach(() => {
@@ -67,6 +97,27 @@ describe('CencoriSpanExporter', () => {
         expect(url).toBe('https://cencori.test/api/v1/traces');
         expect(init.headers).toMatchObject({ Authorization: 'Bearer csk_env', 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' });
         expect(JSON.parse(gunzipSync(init.body).toString()).resourceSpans[0].scopeSpans[0].spans).toHaveLength(2);
+    });
+
+    it('takes options given after it was made, as observe() does after the import started it', async () => {
+        fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+        const exporter = new CencoriSpanExporter();
+        exporter.configure({ apiKey: 'csk_configured', captureContent: false, baseUrl: undefined });
+        await exportOnce(exporter);
+        const [url, init] = fetchMock.mock.calls[0];
+        expect(url).toBe('https://cencori.com/api/v1/traces');
+        expect(init.headers.Authorization).toBe('Bearer csk_configured');
+    });
+
+    it('drops content when CENCORI_OBSERVE_CONTENT=false', async () => {
+        vi.stubEnv('CENCORI_OBSERVE_CONTENT', 'false');
+        fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+        await exportOnce(new CencoriSpanExporter());
+        const body = fetchMock.mock.calls[0][1].body;
+        const json = JSON.parse((Buffer.isBuffer(body) ? gunzipSync(body) : Buffer.from(body)).toString());
+        const keys = json.resourceSpans[0].scopeSpans[0].spans.flatMap((s: { attributes: Array<{ key: string }> }) => s.attributes.map((a) => a.key));
+        expect(keys).not.toContain('input.value');
+        expect(keys).toContain('llm.model_name');
     });
 
     it('reads the key at send time, so a .env loaded after import still works', async () => {

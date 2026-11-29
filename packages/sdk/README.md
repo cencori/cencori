@@ -443,7 +443,7 @@ await withContext({ userId: user.id, sessionId: chat.id }, () =>
 
 **Serverless.** Spans are sent in batches. Before a function returns, `await flush()` (or `waitUntil(flush())` on Vercel).
 
-Options: `observe({ serviceName, captureContent: false })` keeps prompts and responses out of Cencori. `CENCORI_OBSERVE=false` turns it off. `CENCORI_OBSERVE_DEBUG=1` logs each batch sent. Already running OpenTelemetry? Add `new BatchSpanProcessor(new CencoriSpanExporter())` to your setup.
+Options: `observe({ serviceName, captureContent: false })` keeps prompts and responses out of Cencori (or `CENCORI_OBSERVE_CONTENT=false`); options apply even after the import has started it. `CENCORI_OBSERVE=false` turns it off. `CENCORI_OBSERVE_DEBUG=1` logs each batch sent. Already running OpenTelemetry? Add `new BatchSpanProcessor(new CencoriSpanExporter())` to your setup.
 
 ## Framework Integrations
 

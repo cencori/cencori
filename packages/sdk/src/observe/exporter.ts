@@ -19,7 +19,18 @@ export interface CencoriExporterOptions {
     baseUrl?: string;
     /** Print what happens to each batch. Also CENCORI_OBSERVE_DEBUG=1. */
     debug?: boolean;
+    /** Replaces the resource's service.name on everything sent. */
+    serviceName?: string;
+    /** false: drop prompts, replies and tool arguments before they leave the app. Also CENCORI_OBSERVE_CONTENT=false. */
+    captureContent?: boolean;
 }
+
+/**
+ * Attributes and events that carry what was said: prompts, replies, tool arguments and results,
+ * as each instrumentation library names them. Removed when content capture is off.
+ */
+const CONTENT_ATTRIBUTE = /^(gen_ai\.(prompt|completion)\.\d+\.|gen_ai\.(input|output)\.messages$|gen_ai\.tool\.call\.(arguments|result)$|gen_ai\.system_instructions$|llm\.(input|output)_messages\.|llm\.prompts?\b|llm\.prompt_template\.|input\.value$|output\.value$|ai\.prompt|ai\.response\.(text|object|toolCalls|reasoning)|ai\.toolCall\.(args|input|result|output)$|traceloop\.entity\.(input|output)$)/;
+const CONTENT_EVENT = /^gen_ai\.(system|user|assistant|tool)\.message$|^gen_ai\.choice$/;
 
 const DEFAULT_BASE_URL = 'https://cencori.com';
 const TIMEOUT_MS = 10_000;
@@ -42,13 +53,18 @@ function anyValue(value: AttributeValue | null | undefined): AnyValue {
     return {};
 }
 
-const keyValues = (attributes: Attributes | undefined) =>
-    Object.entries(attributes ?? {}).map(([key, value]) => ({ key, value: anyValue(value) }));
+const keyValues = (attributes: Attributes | undefined, dropContent = false) =>
+    Object.entries(attributes ?? {})
+        .filter(([key]) => !dropContent || !CONTENT_ATTRIBUTE.test(key))
+        .map(([key, value]) => ({ key, value: anyValue(value) }));
 
 const nanos = (time: HrTime) => (BigInt(time[0]) * BigInt(1_000_000_000) + BigInt(time[1])).toString();
 
 /** ReadableSpans as an OTLP/JSON ExportTraceServiceRequest, grouped by resource and scope. */
-export function toOtlpJson(spans: ReadableSpan[]) {
+export function toOtlpJson(spans: ReadableSpan[], options: { serviceName?: string; captureContent?: boolean } = {}) {
+    const dropContent = options.captureContent === false;
+    const resourceAttributes = (attributes: Attributes) =>
+        keyValues(options.serviceName ? { ...attributes, 'service.name': options.serviceName } : attributes);
     const byResource = new Map<ReadableSpan['resource'], Map<string, ReadableSpan[]>>();
     for (const span of spans) {
         const scopes = byResource.get(span.resource) ?? new Map<string, ReadableSpan[]>();
@@ -58,7 +74,7 @@ export function toOtlpJson(spans: ReadableSpan[]) {
     }
     return {
         resourceSpans: [...byResource.entries()].map(([resource, scopes]) => ({
-            resource: { attributes: keyValues(resource.attributes) },
+            resource: { attributes: resourceAttributes(resource.attributes) },
             scopeSpans: [...scopes.values()].map((list) => ({
                 scope: { name: list[0].instrumentationScope.name, version: list[0].instrumentationScope.version },
                 spans: list.map((span) => ({
@@ -69,8 +85,10 @@ export function toOtlpJson(spans: ReadableSpan[]) {
                     kind: span.kind + 1, // the API's SpanKind starts at INTERNAL = 0; OTLP's at UNSPECIFIED = 0
                     startTimeUnixNano: nanos(span.startTime),
                     endTimeUnixNano: nanos(span.endTime),
-                    attributes: keyValues(span.attributes),
-                    events: span.events.map((event) => ({ name: event.name, timeUnixNano: nanos(event.time), attributes: keyValues(event.attributes) })),
+                    attributes: keyValues(span.attributes, dropContent),
+                    events: span.events
+                        .filter((event) => !dropContent || !CONTENT_EVENT.test(event.name))
+                        .map((event) => ({ name: event.name, timeUnixNano: nanos(event.time), attributes: keyValues(event.attributes, dropContent) })),
                     status: { code: span.status.code, ...(span.status.message ? { message: span.status.message } : {}) },
                 })),
             })),
@@ -83,7 +101,22 @@ export class CencoriSpanExporter implements SpanExporter {
     private stopped = false;
     private readonly pending = new Set<Promise<void>>();
 
-    constructor(private readonly options: CencoriExporterOptions = {}) {}
+    private options: CencoriExporterOptions;
+
+    constructor(options: CencoriExporterOptions = {}) {
+        this.options = { ...options };
+    }
+
+    /** Change options for batches sent from now on (observe() called after the import started it). */
+    configure(options: CencoriExporterOptions): void {
+        for (const [key, value] of Object.entries(options)) {
+            if (value !== undefined) (this.options as Record<string, unknown>)[key] = value;
+        }
+    }
+
+    private get captureContent() {
+        return this.options.captureContent ?? !/^(0|false|off)$/i.test(process.env.CENCORI_OBSERVE_CONTENT ?? '');
+    }
 
     private get debug() {
         return this.options.debug || process.env.CENCORI_OBSERVE_DEBUG === '1';
@@ -97,7 +130,7 @@ export class CencoriSpanExporter implements SpanExporter {
     }
 
     private async send(spans: ReadableSpan[]): Promise<ExportResult> {
-        const apiKey = this.options.apiKey ?? process.env.CENCORI_API_KEY;
+        const apiKey = this.options.apiKey || process.env.CENCORI_API_KEY;
         if (!apiKey) {
             if (!this.warnedNoKey) {
                 this.warnedNoKey = true;
@@ -105,8 +138,11 @@ export class CencoriSpanExporter implements SpanExporter {
             }
             return { code: ExportResultCode.FAILED, error: new Error('CENCORI_API_KEY is not set') };
         }
-        const base = (this.options.baseUrl ?? process.env.CENCORI_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
-        const json = JSON.stringify(toOtlpJson(spans));
+        const base = (this.options.baseUrl || process.env.CENCORI_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
+        const json = JSON.stringify(toOtlpJson(spans, {
+            serviceName: this.options.serviceName,
+            captureContent: this.captureContent,
+        }));
         const compressed = json.length > 1024;
         const body = compressed ? gzipSync(json) : json;
 

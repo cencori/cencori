@@ -30,8 +30,8 @@ export interface ObserveOptions extends CencoriExporterOptions {
     /** Shown on every trace. Defaults to CENCORI_SERVICE_NAME, OTEL_SERVICE_NAME or your package name. */
     serviceName?: string;
     /**
-     * Record prompts and responses (default true). Off, Cencori still gets the model, tokens,
-     * timing and errors of each call.
+     * Record prompts and responses (default true; CENCORI_OBSERVE_CONTENT=false turns it off).
+     * Off, Cencori still gets the model, tokens, timing and errors of each call.
      */
     captureContent?: boolean;
     /** The OpenAI client class (or a client): needed in bundled and ESM apps, harmless elsewhere. */
@@ -110,6 +110,9 @@ function loadInstrumentation(pkg: string, exportName: string, captureContent: bo
     return null;
 }
 
+const exporterOptions = ({ apiKey, baseUrl, debug, serviceName, captureContent }: ObserveOptions): CencoriExporterOptions =>
+    ({ apiKey, baseUrl, debug, serviceName, captureContent });
+
 const contentConfig = (captureContent: boolean) =>
     captureContent ? undefined : { hideInputs: true, hideOutputs: true, hideInputMessages: true, hideOutputMessages: true };
 
@@ -122,7 +125,7 @@ function start(options: ObserveOptions): State | null {
     const existing = globals[STATE_KEY];
     if (existing) return existing;
 
-    const exporter = new CencoriSpanExporter(options);
+    const exporter = new CencoriSpanExporter(exporterOptions(options));
     const provider = new BasicTracerProvider({
         resource: resourceFromAttributes({ 'service.name': serviceName(options), 'telemetry.sdk.name': 'cencori-observe' }),
         spanProcessors: [new ContextSpanProcessor(), new BatchSpanProcessor(exporter)],
@@ -136,7 +139,7 @@ function start(options: ObserveOptions): State | null {
         );
     }
 
-    const captureContent = options.captureContent ?? true;
+    const captureContent = options.captureContent ?? !/^(0|false|off)$/i.test(process.env.CENCORI_OBSERVE_CONTENT ?? '');
     // Bound to Cencori's provider, not the global one, so AI calls reach Cencori whatever else is set up.
     const instrumentations = {
         openai: loadInstrumentation('@arizeai/openinference-instrumentation-openai', 'OpenAIInstrumentation', captureContent),
@@ -162,6 +165,9 @@ export function observe(options: ObserveOptions = {}): boolean {
     if (/^(0|false|off)$/i.test(process.env.CENCORI_OBSERVE ?? '')) return false;
     const state = start(options);
     if (!state) return false;
+    // Importing this module already started it with defaults; options given now apply from the
+    // next batch (key, URL, service name, and dropping content before it is sent).
+    state.exporter.configure(exporterOptions(options));
     const openai = clientClass(options.openai);
     if (openai) state.instrumentations.openai?.manuallyInstrument({ OpenAI: openai });
     const anthropic = clientClass(options.anthropic);
