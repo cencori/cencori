@@ -53,10 +53,66 @@ create index if not exists trace_spans_project_start_idx on public.trace_spans (
 create index if not exists trace_spans_project_trace_idx on public.trace_spans (project_id, trace_id);
 create index if not exists trace_spans_project_user_idx on public.trace_spans (project_id, end_user_id, start_time desc) where end_user_id is not null;
 create index if not exists trace_spans_project_session_idx on public.trace_spans (project_id, session_id) where session_id is not null;
+-- Retention walks spans oldest first.
+create index if not exists trace_spans_start_idx on public.trace_spans (start_time);
 
 -- Reached only by the server, with the service role.
 alter table public.trace_spans enable row level security;
 revoke all on table public.trace_spans from anon, authenticated;
 grant all on table public.trace_spans to service_role;
+
+-- Retention (/api/cron/trace-retention): delete up to p_limit spans older than their organization's
+-- plan keeps, oldest first, and say how many went. p_days maps a plan to days kept, e.g.
+-- {"free":7,"pro":30,"team":90,"enterprise":null}; null keeps everything, and a plan missing from
+-- it is kept like free. The days come from lib/entitlements.ts (LOG_RETENTION_RANGE), so the
+-- dashboard's history depth and what is deleted cannot drift apart.
+create or replace function public.purge_trace_spans(p_days jsonb, p_limit integer default 5000)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    oldest_cutoff timestamptz;
+    removed integer;
+begin
+    -- Nothing younger than the shortest retention can go: start the scan there.
+    select now() - make_interval(days => min(value::text::integer))
+      into oldest_cutoff
+      from jsonb_each(p_days)
+     where jsonb_typeof(value) = 'number';
+    if oldest_cutoff is null then
+        return 0;
+    end if;
+
+    with doomed as (
+        select s.id
+          from public.trace_spans s
+          join public.projects p on p.id = s.project_id
+          join public.organizations o on o.id = p.organization_id
+         where s.start_time < oldest_cutoff
+           and s.start_time < now() - make_interval(days => (
+                case when p_days ? coalesce(o.subscription_tier, 'free')
+                     then p_days->>coalesce(o.subscription_tier, 'free')
+                     else p_days->>'free' end
+               )::integer)
+         order by s.start_time
+         limit greatest(1, least(p_limit, 50000))
+    )
+    delete from public.trace_spans t using doomed where t.id = doomed.id;
+    get diagnostics removed = row_count;
+    return removed;
+end;
+$$;
+
+revoke all on function public.purge_trace_spans(jsonb, integer) from public;
+do $$ begin
+    if exists (select 1 from pg_roles where rolname = 'anon') then
+        revoke all on function public.purge_trace_spans(jsonb, integer) from anon, authenticated;
+    end if;
+    if exists (select 1 from pg_roles where rolname = 'service_role') then
+        grant execute on function public.purge_trace_spans(jsonb, integer) to service_role;
+    end if;
+end $$;
 
 comment on table public.trace_spans is 'OpenTelemetry spans a project sent to /v1/traces, with their AI fields pulled out (lib/traces).';

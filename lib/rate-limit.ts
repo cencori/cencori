@@ -153,6 +153,42 @@ export async function checkCustomRateLimit(
     }
 }
 
+/**
+ * A fixed-window allowance counted in units (e.g. spans), not calls: reserves
+ * `amount` and says how many of them fit. What did not fit stays counted, which
+ * only matters once the window is already full.
+ */
+export async function reserveQuota(
+    key: string,
+    amount: number,
+    limit: number,
+    windowSeconds: number,
+): Promise<{ granted: number; used: number; reset: number; available: boolean }> {
+    const now = Date.now();
+    const flags = getGatewayFeatureFlags();
+    const open = { granted: amount, used: 0, reset: now + windowSeconds * 1000, available: false };
+    if (!flags.rateLimitEnabled || amount <= 0) return { ...open, available: true };
+    const client = getRedisClient();
+    if (!client) return flags.rateLimitFailOpen ? open : { ...open, granted: 0 };
+    try {
+        const redisKey = `policy_quota:${key}`;
+        const pipeline = client.pipeline();
+        pipeline.incrby(redisKey, amount);
+        pipeline.ttl(redisKey);
+        const [total, ttlRaw] = await pipeline.exec<[number, number]>();
+        let ttl = ttlRaw;
+        if (total === amount || ttl < 0) {
+            await client.expire(redisKey, windowSeconds);
+            ttl = windowSeconds;
+        }
+        if (!(ttl > 0)) ttl = windowSeconds;
+        const before = total - amount;
+        return { granted: Math.max(0, Math.min(amount, limit - before)), used: Math.min(total, limit), reset: now + ttl * 1000, available: true };
+    } catch {
+        return flags.rateLimitFailOpen ? open : { ...open, granted: 0 };
+    }
+}
+
 export async function checkRateLimit(
     projectId: string,
     context?: RateLimitTelemetryContext,

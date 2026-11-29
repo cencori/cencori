@@ -7,6 +7,7 @@ import { loadApiKeyConfig } from '@/lib/gateway-middleware';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { decodeOtlpJson, decodeOtlpProtobuf, OtlpDecodeError, type OtlpSpan } from '@/lib/traces/otlp';
 import { priceRows, spansToRows, storeRows } from '@/lib/traces/ingest';
+import { reserveSpans } from '@/lib/traces/quota';
 
 /**
  * POST /v1/traces: OpenTelemetry traces in (OTLP/HTTP, protobuf or JSON, optionally gzipped),
@@ -86,6 +87,7 @@ export async function POST(req: NextRequest) {
     // A publishable key ships inside browsers and apps, where anyone can read it: it may not write.
     if (key.key_type === 'publishable') return error(403, 'Send traces with a secret key, not a publishable one.', 'publishable_key');
     const projectId = key.project_id as string;
+    const organization = (key.projects as { organizations?: { id?: string; subscription_tier?: string | null } } | null)?.organizations;
 
     const limit = await checkRateLimit(projectId, { requestId, route: '/v1/traces' }, { limit: REQUESTS_PER_MINUTE, keySuffix: ':traces' });
     if (!limit.allowed) {
@@ -122,7 +124,24 @@ export async function POST(req: NextRequest) {
     if (spans.length > MAX_SPANS) return error(413, `At most ${MAX_SPANS} spans per export. Send smaller batches.`, 'too_many_spans');
     if (spans.length === 0) return success(protobuf, 0, null);
 
-    const { rows, rejected } = spansToRows(spans, { projectId, apiKeyId: (key.id as string) ?? null });
+    const converted = spansToRows(spans, { projectId, apiKeyId: (key.id as string) ?? null });
+    const invalid = converted.rejected;
+    let rows = converted.rows;
+
+    // The plan's monthly allowance. Over it, spans are refused as a partial success, which
+    // exporters do not retry, rather than a 429 they would keep resending.
+    let overQuota = 0;
+    let quotaMessage: string | null = null;
+    if (rows.length && organization?.id) {
+        const allowance = await reserveSpans(organization.id, organization.subscription_tier, rows.length);
+        if (allowance.accepted < rows.length) {
+            overQuota = rows.length - allowance.accepted;
+            rows = rows.slice(0, allowance.accepted);
+            quotaMessage = `Your plan's ${allowance.limit.toLocaleString('en-US')} spans this month are used up; ${overQuota} span(s) were not stored. `
+                + `The allowance resets ${allowance.resetsAt.slice(0, 10)}. Upgrade for more at https://cencori.com/pricing.`;
+        }
+    }
+
     await priceRows(rows);
     const stored = await storeRows(admin, rows);
     if (stored.error) {
@@ -130,5 +149,9 @@ export async function POST(req: NextRequest) {
         return error(503, 'Cencori could not store these spans. The exporter will retry.', 'storage_unavailable', { 'Retry-After': '10' });
     }
 
-    return success(protobuf, rejected, rejected ? `${rejected} span(s) had an invalid trace id, span id or start time.` : null);
+    const messages = [
+        invalid ? `${invalid} span(s) had an invalid trace id, span id or start time.` : null,
+        quotaMessage,
+    ].filter(Boolean);
+    return success(protobuf, invalid + overQuota, messages.length ? messages.join(' ') : null);
 }

@@ -21,6 +21,7 @@ on:
           - anomaly-alerts
           - cache-cleanup
           - expire-sessions
+          - trace-retention
           - gateway-maintenance
           - owner-alerts
           - payments
@@ -178,6 +179,56 @@ jobs:
             echo "### Expire Sessions"
             echo
             echo "- URL: \`$BASE_URL/api/cron/expire-sessions\`"
+            echo "- Triggered at: \`$(date -u +"%Y-%m-%dT%H:%M:%SZ")\`"
+            echo
+            echo '```json'
+            cat "$RESPONSE_FILE"
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  trace-retention:
+    name: Delete trace spans past plan retention
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: >
+      (github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.target == 'all' || github.event.inputs.target == 'trace-retention')) ||
+      (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *')
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      CENCORI_CRON_BASE_URL: ${{ vars.CENCORI_CRON_BASE_URL }}
+    steps:
+      - name: Validate configuration
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Missing required GitHub secret: CRON_SECRET" >&2
+            exit 1
+          fi
+
+      - name: Invoke trace retention cron
+        run: |
+          BASE_URL="${CENCORI_CRON_BASE_URL:-https://cencori.com}"
+          BASE_URL="${BASE_URL%/}"
+          RESPONSE_FILE="$(mktemp)"
+
+          curl --fail-with-body --silent --show-error \
+            --max-time 70 \
+            --retry 2 \
+            --retry-delay 10 \
+            --request POST \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            --header "Content-Type: application/json" \
+            "$BASE_URL/api/cron/trace-retention" \
+            --output "$RESPONSE_FILE"
+
+          echo "Triggered $BASE_URL/api/cron/trace-retention"
+          cat "$RESPONSE_FILE"
+
+          {
+            echo "### Trace Retention"
+            echo
+            echo "- URL: \`$BASE_URL/api/cron/trace-retention\`"
             echo "- Triggered at: \`$(date -u +"%Y-%m-%dT%H:%M:%SZ")\`"
             echo
             echo '```json'

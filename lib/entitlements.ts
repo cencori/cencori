@@ -189,6 +189,35 @@ const RETENTION_DAYS: Record<TimeRange, number | null> = {
 };
 
 /**
+ * Days of history each plan keeps, from LOG_RETENTION_RANGE (null: kept).
+ * OpenTelemetry spans (trace_spans) are deleted past this by
+ * /api/cron/trace-retention; request logs are only hidden past it.
+ */
+export function logRetentionDays(): Record<SubscriptionTier, number | null> {
+  return Object.fromEntries(
+    (Object.keys(LOG_RETENTION_RANGE) as SubscriptionTier[]).map((tier) => [tier, RETENTION_DAYS[LOG_RETENTION_RANGE[tier]]]),
+  ) as Record<SubscriptionTier, number | null>;
+}
+
+// ── Trace span quotas ──
+// OpenTelemetry spans sent to /v1/traces (cencori/observe or any exporter),
+// per organization per month, shared by its projects. Spans cost storage, not
+// model calls, and one span can hold 64 KB of prompt and reply each way; the
+// cap and the retention above are what bound a plan's trace storage. An agent
+// run is typically 5–30 spans. Over the cap, spans are refused (as an OTLP
+// partial success, which exporters don't retry) until the month resets.
+export const TRACE_SPAN_QUOTA: Record<SubscriptionTier, number> = {
+  free: 25_000,
+  pro: 500_000,
+  team: 2_000_000,
+  enterprise: Number.POSITIVE_INFINITY,
+};
+
+export function getTraceSpanQuota(tier: SubscriptionTier | string | null | undefined): number {
+  return TRACE_SPAN_QUOTA[(tier as SubscriptionTier)] ?? TRACE_SPAN_QUOTA.free;
+}
+
+/**
  * The oldest request log a plan can see or export (Free 7 days, Pro 30,
  * Team 90, Enterprise everything), as an ISO time, or null for no limit.
  * Every read of request logs (list, single request, export) starts here.
