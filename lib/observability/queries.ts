@@ -40,6 +40,9 @@ export function requestLogsApiQuery(filters: RequestLogFilters): string {
     if (filters.status) q.set('status', filters.status);
     if (filters.model) q.set('model', filters.model);
     if (filters.key) q.set('api_key_id', filters.key);
+    if (filters.user) q.set('end_user_id', filters.user);
+    if (filters.trace) q.set('trace_id', filters.trace);
+    if (filters.tag) q.set('tag', filters.tag);
     if (filters.q) q.set('search', filters.q);
     return q.toString();
 }

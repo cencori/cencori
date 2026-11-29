@@ -33,6 +33,11 @@ export async function GET(
         // all rows for the project are returned. The param is accepted for
         // backward compat and ignored.
         const apiKeyId = searchParams.get('api_key_id');
+        // What callers attach with X-Cencori-* headers (lib/gateway/request-tags.ts).
+        const endUserId = searchParams.get('end_user_id')?.trim().slice(0, 256) || null;
+        const traceId = searchParams.get('trace_id')?.trim().slice(0, 128) || null;
+        const tag = searchParams.get('tag')?.trim().toLowerCase().slice(0, 64) || null;
+        const tagged = Boolean(endUserId || traceId || tag);
         // count=none skips the exact row count (a scan of the whole window) for
         // callers that only need the newest rows, e.g. the overview's request summary.
         const skipCount = searchParams.get('count') === 'none';
@@ -75,7 +80,7 @@ export async function GET(
         let query = supabaseAdmin
             .from('ai_requests')
             // Only the first message for the preview; the full request_payload is tens of KB per row.
-            .select('id, created_at, status, model, provider, environment, api_key_id, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms, safety_score, error_message, filtered_reasons, first_message:request_payload->messages->0', { count: skipCount ? undefined : 'exact' })
+            .select('id, created_at, status, model, provider, environment, api_key_id, end_user_id, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms, safety_score, error_message, filtered_reasons, first_message:request_payload->messages->0', { count: skipCount ? undefined : 'exact' })
             .eq('project_id', projectId);
 
         if (apiKeyId && apiKeyId !== 'all') {
@@ -85,6 +90,10 @@ export async function GET(
         if (status && status !== 'all') {
             query = query.eq('status', status);
         }
+
+        if (endUserId) query = query.eq('end_user_id', endUserId);
+        if (traceId) query = query.eq('trace_id', traceId);
+        if (tag) query = query.filter('metadata->tags', 'cs', JSON.stringify([tag]));
 
         if (model && model !== 'all') {
             query = query.eq('model', model);
@@ -148,6 +157,7 @@ export async function GET(
                 api_key_id: req.api_key_id,
                 api_key_name: keyInfo?.name || (req.api_key_id ? 'Unknown' : 'No key'),
                 api_key_prefix: keyInfo?.prefix || (req.api_key_id ? 'unknown' : 'no-key'),
+                end_user_id: req.end_user_id ?? null,
                 prompt_tokens: req.prompt_tokens,
                 completion_tokens: req.completion_tokens,
                 total_tokens: req.total_tokens,
@@ -161,9 +171,10 @@ export async function GET(
             };
         }) || [];
 
-        const shouldIncludeSecurityIncidents =
+        // Incidents carry no end user, trace or tag, so a tagged view leaves them out.
+        const shouldIncludeSecurityIncidents = !tagged && (
             !status || status === 'all' ||
-            ['filtered', 'blocked_output', 'rate_limited', 'blocked'].includes(status);
+            ['filtered', 'blocked_output', 'rate_limited', 'blocked'].includes(status));
 
         let securityIncidents: any[] = [];
 

@@ -24,6 +24,8 @@ const RANGE_MS: Record<string, number | null> = {
 const STATUSES = new Set(['active', 'paused', 'completed', 'failed']);
 /** PostgREST filters per source, OR-ed together when several are picked. */
 const SOURCE_FILTERS: Record<string, string> = {
+    // Not a sessions filter: picks gateway traces (from ai_requests), handled apart below.
+    gateway: '',
     sdk: 'metadata->>sdk.eq.cencori/agents',
     widget: 'metadata->>source.in.(widget,link)',
     whatsapp: 'metadata->>source.eq.whatsapp',
@@ -42,7 +44,9 @@ interface FilterBuilder {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface SessionListItem {
+    /** A session's id, or a gateway trace's caller-chosen trace id (kind: 'gateway'). */
     id: string;
+    kind?: 'session' | 'gateway';
     status: string;
     source: SessionSource;
     agent: string | null;
@@ -54,6 +58,60 @@ export interface SessionListItem {
     parent_session_id: string | null;
     created_at: string;
     updated_at: string;
+    /** Gateway traces: who the calls were for, when the caller said. */
+    end_user_id?: string | null;
+}
+
+interface GatewayTraceRow {
+    trace_id: string;
+    started_at: string;
+    updated_at: string;
+    requests: number;
+    cost_usd: number;
+    status: 'completed' | 'failed';
+    end_user_id: string | null;
+    trace_name: string | null;
+    preview: string | null;
+}
+
+/**
+ * The project's gateway traces (calls grouped by X-Cencori-Trace-Id), newest first. Empty, not an
+ * error, before database/brimble/4000_ai_requests_trace_id.sql has run: Traces still lists sessions.
+ */
+async function gatewayTraces(
+    admin: ReturnType<typeof createAdminClient>,
+    projectId: string,
+    opts: { since: string | null; search: string; statuses: string[]; limit: number },
+): Promise<SessionListItem[]> {
+    // Session statuses that a gateway trace can have: it either ended well or its last call failed.
+    const statuses = opts.statuses.length ? opts.statuses.filter((v) => v === 'completed' || v === 'failed') : null;
+    if (statuses && statuses.length === 0) return [];
+    const { data, error } = await admin.rpc('gateway_traces', {
+        p_project_id: projectId,
+        p_since: opts.since,
+        p_search: opts.search || null,
+        p_statuses: statuses,
+        p_limit: opts.limit,
+    });
+    if (error) {
+        console.error('[Sessions] gateway traces failed', error.message);
+        return [];
+    }
+    return ((data ?? []) as GatewayTraceRow[]).map((t) => ({
+        id: t.trace_id,
+        kind: 'gateway' as const,
+        status: t.status,
+        source: 'gateway' as const,
+        agent: t.trace_name ?? t.end_user_id ?? null,
+        turns: Number(t.requests ?? 0),
+        cost_usd: Number(t.cost_usd ?? 0),
+        preview: t.preview ? sessionPreview(t.preview).text : null,
+        attachments: [],
+        parent_session_id: null,
+        created_at: t.started_at,
+        updated_at: t.updated_at,
+        end_user_id: t.end_user_id,
+    }));
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ projectId: string }> }) {
@@ -70,7 +128,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
     const offset = Math.max(parseInt(sp.get('offset') || '0', 10) || 0, 0);
     // Several statuses or sources at once: status=paused,failed&source=sdk,arcie
     const statuses = (sp.get('status') || '').split(',').filter((v) => STATUSES.has(v));
-    const sources = (sp.get('source') || '').split(',').filter((v) => SOURCE_FILTERS[v]);
+    const sources = (sp.get('source') || '').split(',').filter((v) => v in SOURCE_FILTERS);
+    // Gateway traces come from ai_requests; sessions from sessions. Either source may be filtered out.
+    const wantGateway = sources.length === 0 || sources.includes('gateway');
+    const sessionSources = sources.filter((v) => v !== 'gateway');
+    const wantSessions = sources.length === 0 || sessionSources.length > 0;
     const search = (sp.get('search') || '').trim();
 
     const tier = projectTier || 'free';
@@ -84,7 +146,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
         let out = q as unknown as FilterBuilder;
         if (since) out = out.gte('updated_at', since);
         if (statuses.length) out = out.in('status', statuses);
-        if (sources.length) out = out.or(sources.map((v) => SOURCE_FILTERS[v]).join(','));
+        if (sessionSources.length) out = out.or(sessionSources.map((v) => SOURCE_FILTERS[v]).join(','));
         if (search) {
             if (UUID.test(search)) out = out.eq('id', search);
             else {
@@ -99,12 +161,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
         .select('id, status, agent_id, metadata, tenant_id, installation_id, last_turn_number, total_cost_usd, created_at, updated_at')
         .eq('project_id', projectId));
 
-    // The page of rows and the activity histogram (first page only) in parallel.
-    const [{ data, error }, timesResult] = await Promise.all([
-        query
-            .order('updated_at', { ascending: false })
-            .range(offset, offset + limit), // one extra row tells us there's a next page
-        offset === 0
+    // Sessions and gateway traces are two lists merged by last activity, so each is read from the
+    // top through this page (plus one row to tell whether there is a next page) and the merged
+    // list is cut at the offset. Deep pages cost more; the list is paged 50 at a time.
+    const window = Math.min(offset + limit + 1, 1000);
+    const empty = Promise.resolve({ data: [] as Record<string, unknown>[], error: null });
+    const [{ data, error }, gatewayItems, timesResult] = await Promise.all([
+        wantSessions
+            ? query.order('updated_at', { ascending: false }).range(0, window - 1)
+            : empty,
+        wantGateway ? gatewayTraces(admin, projectId, { since, search, statuses, limit: window }) : Promise.resolve([]),
+        offset === 0 && wantSessions
             ? filtered(admin.from('sessions').select('updated_at').eq('project_id', projectId))
                 .order('updated_at', { ascending: false })
                 .limit(5000)
@@ -115,7 +182,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
         return NextResponse.json({ error: 'Failed to load sessions' }, { status: 500 });
     }
 
-    const rows = (data ?? []).slice(0, limit);
+    // Which sessions land on this page once merged with the gateway traces.
+    const merged = [
+        ...(data ?? []).map((r) => ({ at: r.updated_at as string, session: r, gateway: null as SessionListItem | null })),
+        ...gatewayItems.map((g) => ({ at: g.updated_at, session: null, gateway: g })),
+    ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    const pageEntries = merged.slice(offset, offset + limit);
+    const rows = pageEntries.flatMap((e) => (e.session ? [e.session] : []));
     const ids = rows.map((r) => r.id as string);
     const agentIds = [...new Set(rows.map((r) => r.agent_id).filter(Boolean))] as string[];
 
@@ -131,7 +204,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
     const previews = new Map((previewsResult.data ?? []).map((p) => [p.session_id as string, (p.input as string | null) ?? null]));
     const agentNames = new Map((agentsResult.data ?? []).map((a) => [a.id as string, a.name as string]));
 
-    const sessions: SessionListItem[] = rows.map((r) => {
+    const sessionItems = new Map<string, SessionListItem>(rows.map((r) => {
         const metadata = (r.metadata ?? {}) as Record<string, unknown>;
         const preview = sessionPreview(previews.get(r.id as string));
         return {
@@ -147,13 +220,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
             created_at: r.created_at as string,
             updated_at: r.updated_at as string,
         };
-    });
+    }).map((item) => [item.id, item]));
+    const sessions: SessionListItem[] = pageEntries.map((e) => e.gateway ?? sessionItems.get(e.session!.id as string)!);
 
     // Activity over the range, for the timeline strip (first page only).
     let histogram: { start: string; end: string; buckets: number[] } | null = null;
-    if (timesResult) {
-        const times = timesResult.data;
-        const stamps = (times ?? []).map((t) => Date.parse(t.updated_at as string)).filter(Number.isFinite);
+    if (offset === 0) {
+        const times = timesResult?.data;
+        const stamps = [
+            ...(times ?? []).map((t) => Date.parse(t.updated_at as string)),
+            ...gatewayItems.map((g) => Date.parse(g.updated_at)),
+        ].filter(Number.isFinite);
         const end = Date.now();
         const start = since ? Date.parse(since) : (stamps.length ? Math.min(...stamps) : end - 7 * 864e5);
         const width = Math.max(1, (end - start) / HISTOGRAM_BUCKETS);
@@ -165,7 +242,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ proj
     return NextResponse.json({
         sessions,
         histogram,
-        has_more: (data ?? []).length > limit,
+        has_more: merged.length > offset + limit,
         meta: {
             requested_time_range: requested,
             applied_time_range: timeRange,

@@ -26,6 +26,7 @@ export const SOURCE_OPTIONS = [
     { value: 'widget', label: 'Widget & links' },
     { value: 'whatsapp', label: 'WhatsApp' },
     { value: 'embedded', label: 'Embedded' },
+    { value: 'gateway', label: 'Gateway traces' },
 ] as const;
 
 export const DEFAULT_RANGE = '7d';

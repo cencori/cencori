@@ -38,6 +38,7 @@ interface RequestLog {
     cost_usd: number;
     latency_ms: number;
     request_preview: string;
+    end_user_id?: string | null;
 }
 
 interface LogsPage {
@@ -63,6 +64,10 @@ interface RequestDetail {
     latency_ms: number;
     session_id?: string | null;
     end_user_id?: string | null;
+    trace_id?: string | null;
+    trace_name?: string | null;
+    tags?: string[];
+    attributes?: Record<string, string> | null;
     error_message?: string | null;
     filtered_reasons?: string[] | null;
     safety_score?: number | null;
@@ -72,7 +77,7 @@ interface RequestDetail {
     security_incidents?: Array<{ id: string; incident_type: string; severity: string; risk_score: number }>;
 }
 
-const COLUMNS = 'grid-cols-[170px_100px_minmax(120px,200px)_minmax(0,1fr)_80px_90px_80px]';
+const COLUMNS = 'grid-cols-[170px_100px_minmax(120px,200px)_minmax(80px,160px)_minmax(0,1fr)_80px_90px_80px]';
 
 function responseText(payload: RequestDetail['response_payload']): string {
     if (!payload) return '';
@@ -82,7 +87,10 @@ function responseText(payload: RequestDetail['response_payload']): string {
     return typeof content === 'string' ? content : '';
 }
 
-function RequestPanel({ projectId, logId, tracesHref, onClose }: { projectId: string; logId: string; tracesHref: string; onClose: () => void }) {
+function RequestPanel({ projectId, logId, tracesHref, onClose, onFilter }: {
+    projectId: string; logId: string; tracesHref: string; onClose: () => void;
+    onFilter: (next: { user?: string; trace?: string; tag?: string }) => void;
+}) {
     const { data: r, isLoading, error } = useQuery<RequestDetail>({
         queryKey: ['request-log', projectId, logId],
         queryFn: async ({ signal }) => {
@@ -122,7 +130,7 @@ function RequestPanel({ projectId, logId, tracesHref, onClose }: { projectId: st
                 ['Tokens', `${r.prompt_tokens.toLocaleString()} → ${r.completion_tokens.toLocaleString()}`],
                 ['Cost', formatSessionCost(Number(r.cost_usd ?? 0))],
                 r.api_key ? ['API key', r.api_key.name] : null,
-                r.end_user_id ? ['End user', r.end_user_id, r.end_user_id] : null,
+                r.end_user_id ? ['End user', <button key="u" type="button" title="Show this user's requests" onClick={() => onFilter({ user: r.end_user_id! })} className="hover:underline">{r.end_user_id}</button>, r.end_user_id] : null,
                 r.error_message ? ['Error', r.error_message] : null,
             ]} />
             {r.session_id && (
@@ -130,6 +138,22 @@ function RequestPanel({ projectId, logId, tracesHref, onClose }: { projectId: st
                     <span>Part of a trace</span>
                     <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground">{r.session_id.slice(0, 8)}… <ExternalLink className="h-3 w-3" /></span>
                 </Link>
+            )}
+            {r.trace_id && (
+                <Link href={`${tracesHref}/gateway/${encodeURIComponent(r.trace_id)}`} className="flex items-center justify-between rounded-md border border-border/50 px-3 py-2 text-xs hover:bg-muted/40">
+                    <span>{r.trace_name ? `Trace · ${r.trace_name}` : 'Part of a gateway trace'}</span>
+                    <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground"><span className="max-w-[16ch] truncate">{r.trace_id}</span> <ExternalLink className="h-3 w-3" /></span>
+                </Link>
+            )}
+            {(r.tags?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                    {r.tags!.map((tag) => (
+                        <button key={tag} type="button" title="Show requests with this tag" onClick={() => onFilter({ tag })} className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted/50">{tag}</button>
+                    ))}
+                </div>
+            )}
+            {r.attributes && Object.keys(r.attributes).length > 0 && (
+                <Card title="Metadata" summary={`${Object.keys(r.attributes).length} keys`} defaultOpen><Pre value={r.attributes} /></Card>
             )}
             <Card title="Prompt" summary={prompt.text ? `${prompt.text.length} chars` : 'none'} defaultOpen>
                 <Pre value={prompt.text} empty="No prompt was logged for this request." />
@@ -211,8 +235,8 @@ export default function RequestLogsPage({ params }: PageProps) {
 
                 <div className={cn('relative min-h-0 flex-1 overflow-auto transition-opacity', isPlaceholderData && 'opacity-60')}>
                     {isPlaceholderData && <div className="sticky top-0 z-20 h-0.5 w-full animate-pulse bg-foreground/60" aria-label="Loading" />}
-                    <div className={cn('sticky top-0 z-10 hidden min-w-[860px] gap-3 border-b border-border/50 bg-background px-3 py-2 text-xs text-muted-foreground md:grid', COLUMNS)}>
-                        <span>Time</span><span>Status</span><span>Model</span><span>Request</span>
+                    <div className={cn('sticky top-0 z-10 hidden min-w-[960px] gap-3 border-b border-border/50 bg-background px-3 py-2 text-xs text-muted-foreground md:grid', COLUMNS)}>
+                        <span>Time</span><span>Status</span><span>Model</span><span>User</span><span>Request</span>
                         <span className="text-right">Tokens</span><span className="text-right">Cost</span><span className="text-right">Latency</span>
                     </div>
                     {isLoading || projectLoading ? (
@@ -231,11 +255,12 @@ export default function RequestLogsPage({ params }: PageProps) {
                             {requests.map((r) => (
                                 <button
                                     key={r.id} type="button" onClick={() => go(r.id === selected ? null : r.id)}
-                                    className={cn('block w-full border-b border-border/30 px-3 py-2 text-left hover:bg-muted/40 md:grid md:min-w-[860px] md:items-center md:gap-3', COLUMNS, r.id === selected && 'bg-muted/60')}
+                                    className={cn('block w-full border-b border-border/30 px-3 py-2 text-left hover:bg-muted/40 md:grid md:min-w-[960px] md:items-center md:gap-3', COLUMNS, r.id === selected && 'bg-muted/60')}
                                 >
                                     <span className="font-mono text-xs text-muted-foreground">{formatSessionTime(r.created_at)}</span>
                                     <span className="hidden md:block"><StatusBadge status={r.status} variant="code" /></span>
                                     <span className="hidden truncate font-mono text-xs md:block">{r.model}</span>
+                                    <span className="hidden truncate font-mono text-xs text-muted-foreground md:block">{r.end_user_id ?? '—'}</span>
                                     <span className="block truncate font-mono text-xs md:inline">{r.request_preview || <span className="text-muted-foreground">—</span>}</span>
                                     <span className="hidden text-right font-mono text-xs text-muted-foreground md:block">{r.total_tokens.toLocaleString()}</span>
                                     <span className="hidden text-right font-mono text-xs text-muted-foreground md:block">{formatSessionCost(Number(r.cost_usd))}</span>
@@ -257,7 +282,10 @@ export default function RequestLogsPage({ params }: PageProps) {
 
             {selected && projectId && (
                 <aside className="min-h-0 min-w-0 overflow-y-auto border-t border-border/50 p-4 lg:border-l lg:border-t-0">
-                    <RequestPanel projectId={projectId} logId={selected} tracesHref={tracesHref} onClose={() => go(null)} />
+                    <RequestPanel
+                        projectId={projectId} logId={selected} tracesHref={tracesHref} onClose={() => go(null)}
+                        onFilter={(next) => replaceQuery(pathname, writeRequestLogFilters({ ...filters, ...next }, selected))}
+                    />
                 </aside>
             )}
         </div>

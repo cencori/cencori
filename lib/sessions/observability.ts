@@ -4,7 +4,8 @@
  * functions, so the API routes stay thin and this stays testable.
  */
 
-export type SessionSource = 'sdk' | 'arcie' | 'widget' | 'link' | 'whatsapp' | 'embedded' | 'api';
+/** 'gateway' is never a session's: it marks a gateway trace (model calls sharing X-Cencori-Trace-Id). */
+export type SessionSource = 'sdk' | 'arcie' | 'widget' | 'link' | 'whatsapp' | 'embedded' | 'api' | 'gateway';
 
 export const SESSION_SOURCE_LABELS: Record<SessionSource, string> = {
     sdk: 'Agents SDK',
@@ -14,6 +15,7 @@ export const SESSION_SOURCE_LABELS: Record<SessionSource, string> = {
     whatsapp: 'WhatsApp',
     embedded: 'Embedded',
     api: 'API',
+    gateway: 'Gateway',
 };
 
 export interface SessionRowLike {

@@ -30,6 +30,7 @@ import {
     loadProjectNetworkPolicy,
 } from '@/lib/networking/project-network-policy';
 import { requestCountry } from '@/lib/geo/ip-country';
+import { readRequestTags, requestTagMetadata, REQUEST_TAG_HEADERS, type RequestTags } from '@/lib/gateway/request-tags';
 
 // ──────────────────────────────────────────────
 // Types
@@ -78,6 +79,8 @@ export interface GatewayContext {
         remaining: number;
         reset: number;
     };
+    /** The caller's end user, trace, tags and metadata, from X-Cencori-* headers (lib/gateway/request-tags.ts). */
+    tags?: RequestTags;
 }
 
 export type GatewayValidationResult =
@@ -272,6 +275,16 @@ export async function loadApiKeyConfig(supabase: ReturnType<typeof createAdminCl
 }
 
 export async function validateGatewayRequest(
+    req: NextRequest,
+    performance?: GatewayPerformanceTracker,
+): Promise<GatewayValidationResult> {
+    const result = await authenticateGatewayRequest(req, performance);
+    // Read once here so every route that logs through this context records them.
+    if (result.success) result.context.tags = readRequestTags(req.headers);
+    return result;
+}
+
+async function authenticateGatewayRequest(
     req: NextRequest,
     performance?: GatewayPerformanceTracker,
 ): Promise<GatewayValidationResult> {
@@ -972,7 +985,7 @@ export function addGatewayHeaders(response: NextResponse, options: HeaderOptions
     // CORS headers
     response.headers.set('Access-Control-Allow-Origin', '*');
     response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, CENCORI_API_KEY, X-Agent-ID, X-Skip-Cache, X-Public-Playground, X-Playground-Project-ID, X-Playground-Environment, X-Cencori-User-IP, X-Cencori-User-Country, X-Cencori-Prompt, X-Cencori-Prompt-Vars');
+    response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, CENCORI_API_KEY, X-Agent-ID, X-Skip-Cache, X-Public-Playground, X-Playground-Project-ID, X-Playground-Environment, X-Cencori-User-IP, X-Cencori-User-Country, X-Cencori-Prompt, X-Cencori-Prompt-Vars, ' + REQUEST_TAG_HEADERS.join(', '));
     response.headers.set('Access-Control-Expose-Headers', 'X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Cache, X-Cencori-Cache, X-Cache-Similarity');
 
     return response;
@@ -985,7 +998,7 @@ export function handleCorsPreFlight(): NextResponse {
     const response = new NextResponse(null, { status: 204 });
     response.headers.set('Access-Control-Allow-Origin', '*');
     response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
-    response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, CENCORI_API_KEY, X-Agent-ID, X-Skip-Cache, X-Public-Playground, X-Playground-Project-ID, X-Playground-Environment, X-Cencori-User-IP, X-Cencori-User-Country, X-Cencori-Prompt, X-Cencori-Prompt-Vars');
+    response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, CENCORI_API_KEY, X-Agent-ID, X-Skip-Cache, X-Public-Playground, X-Playground-Project-ID, X-Playground-Environment, X-Cencori-User-IP, X-Cencori-User-Country, X-Cencori-Prompt, X-Cencori-Prompt-Vars, ' + REQUEST_TAG_HEADERS.join(', '));
     response.headers.set('Access-Control-Max-Age', '86400');
     return response;
 }
@@ -1088,7 +1101,7 @@ export async function logGatewayRequest(context: GatewayContext, params: LogRequ
             latency_ms: latencyMs,
             ip_address: context.clientIp,
             country_code: context.countryCode,
-            end_user_id: params.endUserId,
+            end_user_id: params.endUserId || context.tags?.endUserId || null,
             // M3 embedded attribution (nullable; pre-M3 rows stay null).
             tenant_id: embeddedDims.tenantId ?? null,
             agent_id: embeddedDims.agentId ?? context.agentId ?? null,
@@ -1096,7 +1109,7 @@ export async function logGatewayRequest(context: GatewayContext, params: LogRequ
             session_id: embeddedDims.sessionId ?? null,
             run_id: embeddedDims.runId ?? null,
             error_message: params.errorMessage,
-            metadata: { ...(params.metadata || {}), billing_mode: requestBillingMode(context, params) },
+            metadata: { ...requestTagMetadata(context.tags), ...(params.metadata || {}), billing_mode: requestBillingMode(context, params) },
             // request_payload is NOT NULL in the live schema — omitting it makes
             // the whole insert fail silently (see catch below), losing the log.
             request_payload: params.requestPayload || {},
@@ -1105,10 +1118,20 @@ export async function logGatewayRequest(context: GatewayContext, params: LogRequ
             fallback_provider: params.fallbackProvider,
             fallback_model: params.fallbackModel,
         };
+        // Only sent when the caller named a trace, so a database without the column
+        // (database/brimble/4000_ai_requests_trace_id.sql) still takes every untagged row.
+        if (context.tags?.traceId) row.trace_id = context.tags.traceId;
         const bucketColumns = tokenBucketColumns(params);
 
         let { data, error } = await context.supabase.from('ai_requests')
             .insert({ ...row, ...bucketColumns }).select('id').single();
+
+        if (error && 'trace_id' in row && /trace_id/.test(error.message ?? '')) {
+            console.warn(`[Gateway] ai_requests.trace_id is missing; logging ${context.requestId} without its trace: ${error.message}`);
+            delete row.trace_id;
+            ({ data, error } = await context.supabase.from('ai_requests')
+                .insert({ ...row, ...bucketColumns }).select('id').single());
+        }
 
         // The bucket columns arrive by migration (20261014_120000_costgraph_finops), and
         // migrations here are applied by hand. Until that has run, PostgREST rejects the whole row

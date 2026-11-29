@@ -86,14 +86,19 @@ function RequestLogFiltersPanel({ projectId, listPath }: { projectId?: string; l
     const queryClient = useQueryClient();
     const searchParams = useSearchParams();
     const filters = readRequestLogFilters(searchParams);
-    const [open, setOpen] = useState<Record<string, boolean>>({ timeline: true, status: true, model: false, key: false });
+    const [open, setOpen] = useState<Record<string, boolean>>({ timeline: true, status: true, model: false, key: false, tagged: false });
     const rangeChoice = useRangeChoice();
     const flip = (id: string) => setOpen((o) => ({ ...o, [id]: !o[id] }));
 
     // Open a group that has a filter set, so the choice is visible.
     useEffect(() => {
-        setOpen((o) => ({ ...o, model: o.model || Boolean(filters.model), key: o.key || Boolean(filters.key) }));
-    }, [filters.model, filters.key]);
+        setOpen((o) => ({
+            ...o,
+            model: o.model || Boolean(filters.model),
+            key: o.key || Boolean(filters.key),
+            tagged: o.tagged || Boolean(filters.user || filters.trace || filters.tag),
+        }));
+    }, [filters.model, filters.key, filters.user, filters.trace, filters.tag]);
 
     // The URL changes in place (no server round trip); the page's list reads it.
     const update = (next: RequestLogFilters) => replaceQuery(pathname, writeRequestLogFilters(next));
@@ -127,7 +132,7 @@ function RequestLogFiltersPanel({ projectId, listPath }: { projectId?: string; l
             <div className="mb-1 flex items-center justify-between px-2">
                 <span className="text-sm font-medium">Filters</span>
                 {hasActiveRequestLogFilters(filters) && (
-                    <button type="button" onClick={() => update({ range: DEFAULT_REQUEST_LOG_RANGE, status: null, model: null, key: null, q: '' })} className="text-xs text-muted-foreground hover:text-foreground">
+                    <button type="button" onClick={() => update({ range: DEFAULT_REQUEST_LOG_RANGE, status: null, model: null, key: null, user: null, trace: null, tag: null, q: '' })} className="text-xs text-muted-foreground hover:text-foreground">
                         Reset
                     </button>
                 )}
@@ -155,6 +160,17 @@ function RequestLogFiltersPanel({ projectId, listPath }: { projectId?: string; l
                 {modelsLoading && <OptionSkeletons />}
                 {!modelsLoading && models.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">No models in this range.</p>}
             </FilterGroup>
+            <FilterGroup
+                title="User, trace & tag"
+                count={[filters.user, filters.trace, filters.tag].filter(Boolean).length}
+                open={open.tagged}
+                onToggle={() => flip('tagged')}
+            >
+                {/* Set by callers with X-Cencori-User-Id (or the body's `user`), X-Cencori-Trace-Id and X-Cencori-Tags. */}
+                <TextFilter label="End user" value={filters.user} onChange={(user) => update({ ...filters, user })} />
+                <TextFilter label="Trace ID" value={filters.trace} onChange={(trace) => update({ ...filters, trace })} />
+                <TextFilter label="Tag" value={filters.tag} onChange={(tag) => update({ ...filters, tag: tag?.toLowerCase() ?? null })} />
+            </FilterGroup>
             <FilterGroup title="API key" count={filters.key ? 1 : 0} open={open.key} onToggle={() => flip('key')}>
                 <FilterOption radio selected={!filters.key} label="All keys" onClick={() => update({ ...filters, key: null })} onHover={() => prefetch({ ...filters, key: null })} />
                 {keysLoading && <OptionSkeletons />}
@@ -163,6 +179,29 @@ function RequestLogFiltersPanel({ projectId, listPath }: { projectId?: string; l
                 ))}
             </FilterGroup>
         </div>
+    );
+}
+
+/** An exact-match filter typed in by hand: applied on Enter or when the field loses focus. */
+function TextFilter({ label, value, onChange }: { label: string; value: string | null; onChange: (next: string | null) => void }) {
+    const [draft, setDraft] = useState(value ?? '');
+    useEffect(() => setDraft(value ?? ''), [value]);
+    const apply = () => {
+        const next = draft.trim() || null;
+        if (next !== value) onChange(next);
+    };
+    return (
+        <label className="block px-2 py-1">
+            <span className="mb-1 block text-[11px] text-muted-foreground">{label}</span>
+            <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={apply}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }}
+                placeholder="Any"
+                className="h-7 w-full rounded-md border border-border/60 bg-transparent px-2 font-mono text-xs outline-none placeholder:text-muted-foreground/60 focus:border-border"
+            />
+        </label>
     );
 }
 

@@ -97,6 +97,10 @@ export async function GET(
             fallback_model: request.fallback_model ?? null,
             session_id: request.session_id ?? null,
             end_user_id: request.end_user_id ?? null,
+            trace_id: request.trace_id ?? null,
+            trace_name: request.metadata?.trace_name ?? null,
+            tags: Array.isArray(request.metadata?.tags) ? request.metadata.tags : [],
+            attributes: request.metadata?.attributes ?? null,
 
             request_payload: request.request_payload,
             response_payload: request.response_payload,

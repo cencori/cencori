@@ -1402,7 +1402,7 @@ export async function authenticateTensorCloudTask(
  */
 export async function authenticateTensorInferenceRequest(
   authorization: string | null,
-): Promise<{ admin: Admin; user: { id: string } } | null> {
+): Promise<{ admin: Admin; user: { id: string }; taskId?: string } | null> {
   const bearer = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
   if (!isTaskToken(bearer)) return authenticateTensorDataRequest(authorization);
 
@@ -1414,5 +1414,5 @@ export async function authenticateTensorInferenceRequest(
   void noteModelCall(admin, task.taskId).catch((error) => {
     console.error(`[Tensor Cloud] Noting a model call of task ${task.taskId} failed`, error);
   });
-  return { admin, user: { id: task.userId } };
+  return { admin, user: { id: task.userId }, taskId: task.taskId };
 }

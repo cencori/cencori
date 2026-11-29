@@ -33,6 +33,7 @@ import {
 import { HELPER_DAILY_LIMIT, helperBody } from "@/lib/tensor-helpers";
 import { warmTensorGateway } from "@/lib/gateway/tensor-warm";
 import { TENSOR_MODEL_POLICY_HEADER, TENSOR_USER_HEADER } from "@/lib/tensor-entitlement";
+import { tensorObservabilityHeaders } from "@/lib/tensor-observability";
 import {
     buildServerTiming,
     PROXY_AUTH_MS_HEADER,
@@ -266,6 +267,13 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
     [PROXY_AUTH_MS_HEADER]: String(authMs),
     [PROXY_STARTED_AT_HEADER]: String(handlerStartedAt),
     ...(leaseMs !== null ? { [PROXY_LEASE_MS_HEADER]: String(leaseMs) } : {}),
+    // Who, which conversation, and where from, for the product project's Observability.
+    ...tensorObservabilityHeaders({
+      userId: session.user.id,
+      taskId: session.taskId,
+      route: path.join("/"),
+      incoming: req.headers,
+    }),
     // Whose task this is. One product key carries every user's calls, so without this the gateway
     // cannot record what the call cost against the task that made it. Built here from the verified
     // session and never copied from the incoming request.

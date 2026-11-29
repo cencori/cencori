@@ -2,6 +2,7 @@
  * Request logs filters, kept in the URL like the Traces filters, so the
  * Observability sidebar sets them and the page reads them.
  *   ?range=24h&status=error&model=gpt-oss-120b&key=<api key id>&q=refund&request=<log id>
+ *   &user=<end user>&trace=<trace id>&tag=<tag>   (what callers send as X-Cencori-* headers)
  */
 
 export const REQUEST_LOG_RANGES = [
@@ -29,6 +30,9 @@ export interface RequestLogFilters {
     status: string | null;
     model: string | null;
     key: string | null;
+    user: string | null;
+    trace: string | null;
+    tag: string | null;
     q: string;
 }
 
@@ -40,6 +44,9 @@ export function readRequestLogFilters(params: { get(name: string): string | null
         status: REQUEST_LOG_STATUSES.some((s) => s.value === status) ? status : null,
         model: params.get('model') || null,
         key: params.get('key') || null,
+        user: params.get('user') || null,
+        trace: params.get('trace') || null,
+        tag: params.get('tag') || null,
         q: (params.get('q') ?? '').trim(),
     };
 }
@@ -51,11 +58,14 @@ export function writeRequestLogFilters(filters: RequestLogFilters, request?: str
     if (filters.status) params.set('status', filters.status);
     if (filters.model) params.set('model', filters.model);
     if (filters.key) params.set('key', filters.key);
+    if (filters.user) params.set('user', filters.user);
+    if (filters.trace) params.set('trace', filters.trace);
+    if (filters.tag) params.set('tag', filters.tag);
     if (filters.q) params.set('q', filters.q);
     if (request) params.set('request', request);
     return params.toString();
 }
 
 export function hasActiveRequestLogFilters(filters: RequestLogFilters): boolean {
-    return filters.range !== DEFAULT_REQUEST_LOG_RANGE || Boolean(filters.status || filters.model || filters.key || filters.q);
+    return filters.range !== DEFAULT_REQUEST_LOG_RANGE || Boolean(filters.status || filters.model || filters.key || filters.user || filters.trace || filters.tag || filters.q);
 }

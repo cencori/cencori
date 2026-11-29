@@ -87,7 +87,11 @@ export default function TracesPage({ params }: PageProps) {
     const histogram = data?.pages[0]?.histogram ?? null;
     const meta = data?.pages[0]?.meta;
     const filtered = hasActiveFilters(filters);
-    const open = (id: string) => router.push(`${pathname.replace(/\/$/, '')}/${id}`);
+    const open = (s: SessionListItem) => router.push(
+        s.kind === 'gateway'
+            ? `${pathname.replace(/\/$/, '')}/gateway/${encodeURIComponent(s.id)}`
+            : `${pathname.replace(/\/$/, '')}/${s.id}`,
+    );
     const submitSearch = () => {
         replaceQuery(pathname, writeSessionFilters({ ...filters, q: searchInput.trim() }));
     };
@@ -115,7 +119,7 @@ export default function TracesPage({ params }: PageProps) {
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
                         onBlur={() => { if (searchInput.trim() !== filters.q) submitSearch(); }}
-                        placeholder="Search traces by session id or agent..."
+                        placeholder="Search by session id, agent, trace id or end user..."
                         className="h-8 w-full rounded-md border border-border/60 bg-transparent pl-8 pr-3 text-sm outline-none placeholder:text-muted-foreground/60 focus:border-border"
                     />
                 </form>
@@ -139,7 +143,7 @@ export default function TracesPage({ params }: PageProps) {
                 {isPlaceholderData && <div className="sticky top-0 z-20 h-0.5 w-full animate-pulse bg-foreground/60" aria-label="Loading" />}
                 <div className={cn('sticky top-0 z-10 hidden min-w-[900px] gap-3 border-b border-border/50 bg-background px-3 py-2 text-xs text-muted-foreground md:grid', COLUMNS)}>
                     <span>Time</span><span>Status</span><span>Source</span><span>Agent</span><span>First message</span>
-                    <span className="text-right">Turns</span><span className="text-right">Cost</span>
+                    <span className="text-right" title="Turns for a session, model calls for a gateway trace">Turns</span><span className="text-right">Cost</span>
                 </div>
 
                 {isLoading || projectLoading ? (
@@ -150,16 +154,16 @@ export default function TracesPage({ params }: PageProps) {
                     <ObservabilityEmptyState
                         icon={BinocularsIcon}
                         title={`No traces${filtered ? ' match these filters' : ' yet'}`}
-                        description={filtered ? 'Change the filters in the sidebar.' : 'Run an agent with cencori/agents, Arcie or an embedded agent and its traces show up here.'}
+                        description={filtered ? 'Change the filters in the sidebar.' : 'Run an agent with cencori/agents, Arcie or an embedded agent, or send X-Cencori-Trace-Id with your gateway calls, and its traces show up here.'}
                         otherSources={[{ href: pathname.replace(/\/traces\/?$/, '/request-logs'), icon: LeftToRightListDashIcon, label: 'Request logs', description: 'Every model call through Cencori' }]}
                     />
                 ) : (
                     <>
                         {sessions.map((s) => (
                             <button
-                                key={s.id}
+                                key={`${s.kind ?? 'session'}:${s.id}`}
                                 type="button"
-                                onClick={() => open(s.id)}
+                                onClick={() => open(s)}
                                 className={cn('block w-full border-b border-border/30 px-3 py-2 text-left hover:bg-muted/40 md:grid md:min-w-[900px] md:items-center md:gap-3', COLUMNS)}
                             >
                                 <span className="font-mono text-xs text-muted-foreground">{formatSessionTime(s.updated_at)}</span>
@@ -179,7 +183,7 @@ export default function TracesPage({ params }: PageProps) {
                                 <span className="hidden text-right font-mono text-xs text-muted-foreground md:block">{s.turns}</span>
                                 <span className="hidden text-right font-mono text-xs text-muted-foreground md:block">{formatSessionCost(s.cost_usd)}</span>
                                 <span className="mt-0.5 block font-mono text-[10px] text-muted-foreground md:hidden">
-                                    {SESSION_SOURCE_LABELS[s.source as SessionSource]}{s.agent ? ` · ${s.agent}` : ''} · {s.turns} turns · {formatSessionCost(s.cost_usd)}
+                                    {SESSION_SOURCE_LABELS[s.source as SessionSource]}{s.agent ? ` · ${s.agent}` : ''} · {s.turns} {s.kind === 'gateway' ? 'calls' : 'turns'} · {formatSessionCost(s.cost_usd)}
                                 </span>
                             </button>
                         ))}

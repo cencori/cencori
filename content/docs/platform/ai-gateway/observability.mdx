@@ -40,6 +40,45 @@ Go to **AI Gateway → Logs** to see every request. Each entry includes:
 
 Filter by status, model, time range, and API key, or search. Click any request to open its details. See [AI Request Logs](/docs/guides/audit-logs) for exporting and how far back you can view.
 
+## Users, traces and tags
+
+Tell Cencori who a request was for and which conversation it belongs to, and Observability can show your traffic by user and by conversation. Send any of these headers with a gateway call. All are optional, and a value that's malformed or too long is ignored, never rejected.
+
+| Header | What it does |
+| :--- | :--- |
+| `X-Cencori-User-Id` | Your end user's id (up to 256 characters). The body's OpenAI-style `user` field does the same and wins when both are sent. |
+| `X-Cencori-Trace-Id` | Groups calls into one trace: a chat, a task, a job. Letters, digits and `. _ : / @ -`, up to 128 characters. |
+| `X-Cencori-Trace-Name` | A readable name for the trace, such as the chat's title. |
+| `X-Cencori-Tags` | Comma-separated tags, e.g. `checkout,beta` (up to 10, lowercased). |
+| `X-Cencori-Metadata` | A JSON object of string, number or boolean values, e.g. `{"plan":"pro","region":"ng"}` (up to 20 keys). |
+
+```typescript
+import OpenAI from 'openai';
+
+const client = new OpenAI({
+  apiKey: process.env.CENCORI_API_KEY,
+  baseURL: 'https://api.cencori.com/v1',
+});
+
+await client.chat.completions.create(
+  { model: 'gpt-4o-mini', messages, user: currentUser.id },
+  {
+    headers: {
+      'X-Cencori-Trace-Id': `chat:${chat.id}`,
+      'X-Cencori-Trace-Name': chat.title,
+      'X-Cencori-Tags': 'support',
+    },
+  },
+);
+```
+
+In **Observability**:
+
+- **Traces** lists every trace next to your agent sessions, under the **Gateway** source. Open one to read it as a conversation: each call's latest user message and the reply, with its model, latency, tokens and cost.
+- **Request logs** shows each request's end user, and you can filter by **End user**, **Trace ID** or **Tag** in the sidebar. A request's details show its tags, its metadata, and a link to its trace.
+
+The headers are labels you choose. Cencori doesn't use them for identity or permissions, so don't put secrets in them.
+
 ## Web telemetry
 
 You can report your application's own web requests to Cencori:
