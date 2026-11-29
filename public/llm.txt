@@ -1519,7 +1519,7 @@ For calls through the Cencori gateway (optional; not needed with `cencori/observ
 
 ### Limits
 
-Spans per organization per month (UTC): Free 25,000, Pro 500,000, Enterprise unlimited (Team, no longer sold: 2,000,000). Over the allowance, spans are refused as a partial success until the 1st; the app is unaffected. Retention: Free 7 days, Pro 30, Enterprise kept (Team 90); older spans are deleted daily. Prompt and reply kept per model call: 64 KB each.
+Spans per organization per month (UTC): Free 10,000, Pro 250,000, Enterprise unlimited (Team, no longer sold: 2,000,000). Over the allowance, spans are refused as a partial success until the 1st; the app is unaffected. Retention: Free 7 days, Pro 30, Enterprise kept (Team 90); older spans are deleted daily. Prompt and reply kept per model call: 64 KB each.
 
 ## Response Caching
 

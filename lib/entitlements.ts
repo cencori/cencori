@@ -207,8 +207,8 @@ export function logRetentionDays(): Record<SubscriptionTier, number | null> {
 // run is typically 5–30 spans. Over the cap, spans are refused (as an OTLP
 // partial success, which exporters don't retry) until the month resets.
 export const TRACE_SPAN_QUOTA: Record<SubscriptionTier, number> = {
-  free: 25_000,
-  pro: 500_000,
+  free: 10_000,
+  pro: 250_000,
   team: 2_000_000,
   enterprise: Number.POSITIVE_INFINITY,
 };

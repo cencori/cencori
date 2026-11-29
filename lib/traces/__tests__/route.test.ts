@@ -36,7 +36,7 @@ beforeEach(() => {
         data: { id: 'key-1', project_id: 'proj-1', key_type: 'secret', projects: { organizations: { id: 'org-1', subscription_tier: 'pro' } } },
         error: null,
     });
-    reserveSpans.mockReset().mockImplementation(async (_org: string, _tier: string, count: number) => ({ accepted: count, limit: 500_000, resetsAt: '2026-12-01T00:00:00.000Z' }));
+    reserveSpans.mockReset().mockImplementation(async (_org: string, _tier: string, count: number) => ({ accepted: count, limit: 250_000, resetsAt: '2026-12-01T00:00:00.000Z' }));
     checkRateLimit.mockReset().mockResolvedValue({ allowed: true, reset: Date.now() + 60_000 });
 });
 
@@ -81,12 +81,12 @@ describe('POST /v1/traces', () => {
     });
 
     it("stores only what fits in the plan's month, and says so without asking for a retry", async () => {
-        reserveSpans.mockImplementationOnce(async () => ({ accepted: 1, limit: 25_000, resetsAt: '2026-12-01T00:00:00.000Z' }));
+        reserveSpans.mockImplementationOnce(async () => ({ accepted: 1, limit: 10_000, resetsAt: '2026-12-01T00:00:00.000Z' }));
         const res = await post(JSON.stringify(toJson(agentRun(LLM))), { 'Content-Type': 'application/json' });
         expect(res.status).toBe(200);
         const { partialSuccess } = await res.json();
         expect(partialSuccess.rejectedSpans).toBe('2');
-        expect(partialSuccess.errorMessage).toContain('25,000 spans this month are used up');
+        expect(partialSuccess.errorMessage).toContain('10,000 spans this month are used up');
         expect(partialSuccess.errorMessage).toContain('2026-12-01');
         expect(reserveSpans).toHaveBeenCalledWith('org-1', 'pro', 3);
         expect(upsert.mock.calls[0][0]).toHaveLength(1);

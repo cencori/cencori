@@ -17,12 +17,12 @@ describe('reserveSpans', () => {
         const [key, amount, limit, seconds] = reserveQuota.mock.calls[0];
         expect(key).toBe('trace_spans:org:org-1:2026-11');
         expect(amount).toBe(120);
-        expect(limit).toBe(500_000);
+        expect(limit).toBe(250_000);
         expect(seconds).toBe(36 * 3600 + 86_400); // to midnight on the 1st, plus a day
     });
 
     it('takes what fits when the month is nearly used up', async () => {
-        reserveQuota.mockResolvedValue({ granted: 30, used: 25_000, reset: 0, available: true });
+        reserveQuota.mockResolvedValue({ granted: 30, used: 10_000, reset: 0, available: true });
         expect((await reserveSpans('org-1', 'free', 100)).accepted).toBe(30);
     });
 
