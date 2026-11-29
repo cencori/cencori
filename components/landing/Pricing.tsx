@@ -127,6 +127,8 @@ const matrixSections: Array<{
     title: string;
     description: string;
     icon: IconSvgElement;
+    /** Shown with a Beta badge: available, but still behind a flag for some organizations. */
+    beta?: boolean;
     rows: Array<{
         feature: string;
         values: Record<Tier, MatrixValue>;
@@ -181,14 +183,15 @@ const matrixSections: Array<{
     {
         title: "Observability",
         icon: BinocularsIcon,
+        beta: true,
         description: "See what your agents and AI apps do: every model call and step, with prompts, replies, tokens, cost and errors.",
         rows: [
             {
-                feature: "Agent traces (Agents SDK, Arcie, embedded agents, widget, WhatsApp)",
+                feature: "Agent traces",
                 values: { free: true, pro: true, enterprise: true },
             },
             {
-                feature: "App traces from any framework (cencori/observe, OpenTelemetry)",
+                feature: "App traces from any framework",
                 values: { free: true, pro: true, enterprise: true },
             },
             {
@@ -515,7 +518,14 @@ export function Pricing() {
                                                         <HugeiconsIcon icon={section.icon} size={20} strokeWidth={1.6} className="text-foreground" />
                                                     </span>
                                                     <div>
-                                                        <p className="text-base font-bold">{section.title}</p>
+                                                        <p className="flex items-center gap-2 text-base font-bold">
+                                                            {section.title}
+                                                            {section.beta && (
+                                                                <Badge className="rounded-[4px] border-0 bg-foreground/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground/70">
+                                                                    Beta
+                                                                </Badge>
+                                                            )}
+                                                        </p>
                                                         <p className="text-xs text-muted-foreground">{section.description}</p>
                                                     </div>
                                                 </div>
