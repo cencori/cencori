@@ -36,8 +36,8 @@ function fakeAdmin(link: { user_id: string; auto_fix: boolean } | null) {
   const admin = {
     from: (table: string) => ({
       select: () =>
-        table === "tensor_team_members"
-          ? // A team with no members besides its owner.
+        table === "tensor_project_members"
+          ? // A project shared with nobody besides its owner.
             { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }
           : { eq: () => ({ maybeSingle: async () => ({ data: link && { ...link, task_id: TASK }, error: null }) }) },
       upsert: async (row: unknown) => {

@@ -1,7 +1,7 @@
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { authenticateTensorDataRequest, isUuid } from "@/lib/tensor-data";
 import { effectiveTensorPlan, getOrCreateTensorBillingAccount } from "@/lib/tensor-billing";
-import { projectOwnersFor, roleIn, type TeamRole } from "@/lib/tensor-teams";
+import { projectRole, sharedWith, type TeamRole } from "@/lib/tensor-teams";
 import {
   type FlyMachines,
   type FlyResult,
@@ -302,28 +302,35 @@ export async function readTaskWithRole(
   if (error) throw error;
   const task = (data as TensorCloudTask | null) ?? null;
   if (!task) return null;
-  // Their own, without asking about teams: the usual case, and the quick one.
+  // Their own, without asking who it is shared with: the usual case, and the quick one.
   if (task.user_id === userId) return { role: "owner", task };
-  const role = await roleIn(admin, task.user_id, userId);
+  const role = await projectRole(admin, task, userId);
   return role ? { role, task } : null;
 }
 
 /**
- * Every task this person may open: their own and their teams', newest first. Limits that belong to
- * an account (how many it keeps, what it runs) count only its own: listTasks.
+ * Every task this person may open: their own and those shared with them, newest first. Limits
+ * that belong to an account (how many it keeps, what it runs) count only its own: listTasks.
  */
 export async function listAccessibleTasks(admin: Admin, userId: string): Promise<TensorCloudTask[]> {
-  const owners = await projectOwnersFor(admin, userId);
-  const { data, error } = await admin
+  const shared = (await sharedWith(admin, userId)).map((one) => one.taskId);
+  const own = admin
     .from(TABLE)
     .select("*")
-    .in("user_id", owners)
+    .eq("user_id", userId)
     .neq("status", "deleted")
     .neq("status", "spare")
     .order("created_at", { ascending: false })
-    .limit(MAX_KEPT_TASKS * 2 * owners.length);
-  if (error) throw error;
-  return (data ?? []) as TensorCloudTask[];
+    .limit(MAX_KEPT_TASKS * 2);
+  const others = shared.length
+    ? admin.from(TABLE).select("*").in("id", shared).neq("status", "deleted")
+    : Promise.resolve({ data: [], error: null });
+  const [mine, theirs] = await Promise.all([own, others]);
+  if (mine.error) throw mine.error;
+  if (theirs.error) throw theirs.error;
+  return [...((mine.data ?? []) as TensorCloudTask[]), ...((theirs.data ?? []) as TensorCloudTask[])].sort((a, b) =>
+    b.created_at.localeCompare(a.created_at),
+  );
 }
 
 export async function insertTask(

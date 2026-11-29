@@ -31,7 +31,7 @@ import {
   taskJson,
   updateTask,
 } from "@/lib/tensor-cloud-tasks";
-import { roleIn, teamName, teamsOf } from "@/lib/tensor-teams";
+import { person, sharedWith } from "@/lib/tensor-teams";
 
 /** Runs ensureSpare where a failure is nobody's problem but the log's: it is an optimisation. */
 async function prepareSpare(
@@ -62,11 +62,11 @@ export async function GET(request: NextRequest) {
   if (!config) return json({ error: "Tensor on the web is not available yet." }, 503);
 
   try {
-    const [own, listed, teams] = await Promise.all([
+    const [own, listed, shared] = await Promise.all([
       readCloudAccess(session.admin, session.user.id),
-      // Their own projects and their teams' (lib/tensor-teams.ts).
+      // Their own projects and those shared with them (lib/tensor-teams.ts).
       listAccessibleTasks(session.admin, session.user.id),
-      teamsOf(session.admin, session.user.id),
+      sharedWith(session.admin, session.user.id),
     ]);
     const tasks = await reconcileTasks(session.admin, new FlyMachines(config), listed);
     const chats = await listChats(session.admin, session.user.id, tasks);
@@ -74,18 +74,20 @@ export async function GET(request: NextRequest) {
     // chat starts without waiting for one to be built. A spare is the person's own: a team's
     // projects are made fresh, on its owner's account.
     if (own.tasks) waitUntil(prepareSpare(session.admin, config, session.user.id));
-    // Each team's projects carry the team, for the site to say whose they are.
-    const others = teams.filter((team) => team.teamId !== session.user.id);
-    const names = new Map(await Promise.all(others.map(async (team) => [team.teamId, await teamName(session.admin, team.teamId)] as const)));
-    const roles = new Map(others.map((team) => [team.teamId, team.role]));
+    // A shared project carries whose it is and the viewer's role on it, for the site to show.
+    const roles = new Map(shared.map((one) => [one.taskId, one.role]));
+    const owners = [...new Set(shared.map((one) => one.ownerId))];
+    const names = new Map(
+      await Promise.all(owners.map(async (id) => [id, (await person(session.admin, id).catch(() => null))?.name ?? "Someone"] as const)),
+    );
     return json({
-      // A member of a team can build in it on its owner's plan, whatever their own.
-      access: { ...own, tasks: own.tasks || others.length > 0 },
+      // Someone a project is shared with builds in it on its owner's plan, whatever their own.
+      access: { ...own, tasks: own.tasks || shared.length > 0 },
       // Projects are listed in their own right: one exists before its first chat, and after its
       // last, so it cannot be worked out from the chats.
       projects: projectsAmong(tasks).map((task) => ({
         ...projectJson(task),
-        team: task.user_id === session.user.id ? null : { id: task.user_id, name: names.get(task.user_id) ?? "Team", role: roles.get(task.user_id) ?? "member" },
+        team: task.user_id === session.user.id ? null : { id: task.user_id, name: names.get(task.user_id) ?? "Someone", role: roles.get(task.id) ?? "member" },
       })),
       chats: chats.map(({ chat, task }) => chatJson(chat, task)),
     });
@@ -135,15 +137,12 @@ export async function POST(request: NextRequest) {
     return json({ error: "Give the project a name.", code: "project_required" }, 400);
   }
 
-  // A project made in a team (body.team, the team's id): it is the team owner's, made on their
-  // plan and counted against their limits, and its machine acts as them (lib/tensor-teams.ts).
+  // A project is always made in the account of whoever makes it; it is shared afterwards, from
+  // its settings (lib/tensor-teams.ts). viewer and owner are kept apart for what follows.
   const viewer = session.user.id;
-  const owner = typeof body.team === "string" && body.team ? body.team : viewer;
+  const owner = viewer;
 
   try {
-    if (owner !== viewer && !(await roleIn(session.admin, owner, viewer))) {
-      return json({ error: "That team is not available to you.", code: "team_unavailable" }, 403);
-    }
     const access = await readCloudAccess(session.admin, owner);
     if (!access.tasks) {
       return json(

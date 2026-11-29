@@ -9,7 +9,8 @@ import { TeamError } from "@/lib/tensor-teams";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-// What the team routes (app/api/tensor/teams/**) share.
+// What the routes for a project's people share (app/api/tensor/cloud/tasks/[id]/people/**,
+// app/api/tensor/teams/invites/**).
 
 export function teamJson(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -28,9 +29,9 @@ export function inviteUrl(token: string): string {
 }
 
 /**
- * After the team's people change: Quality is told, so new members land on the team's apps signed
- * in and people who left no longer do. Only for a team that has Quality on somewhere. Never fails
- * the change it follows.
+ * After the people an owner shares with change: Quality is told, so new people land on the
+ * owner's apps signed in and people who left no longer do. Only for an owner with Quality on
+ * somewhere (their Quality team is keyed by their id). Never fails the change it follows.
  */
 export async function teamChanged(admin: Admin, teamId: string): Promise<void> {
   try {

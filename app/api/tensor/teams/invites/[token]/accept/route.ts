@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { teamChanged, teamFailed, teamJson } from "@/lib/tensor-teams-http";
-import { acceptInvite, teamName } from "@/lib/tensor-teams";
+import { acceptInvite } from "@/lib/tensor-teams";
 
 type Context = { params: Promise<{ token: string }> };
 
@@ -15,8 +15,10 @@ export async function POST(request: NextRequest, context: Context) {
       email: session.user.email ?? null,
       id: session.user.id,
     });
-    waitUntil(teamChanged(session.admin, joined.teamId));
-    return teamJson({ team: { id: joined.teamId, name: await teamName(session.admin, joined.teamId), role: joined.role } });
+    const { data } = await session.admin.from("tensor_cloud_tasks").select("user_id").eq("id", joined.taskId).maybeSingle();
+    const owner = (data as { user_id: string } | null)?.user_id;
+    if (owner) waitUntil(teamChanged(session.admin, owner));
+    return teamJson({ project: { id: joined.taskId, role: joined.role } });
   } catch (error) {
     return teamFailed(error, "Accepting an invitation");
   }

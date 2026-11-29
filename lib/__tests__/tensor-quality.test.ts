@@ -45,8 +45,16 @@ function quality(answers: Record<string, (call: Call) => Response>) {
 }
 
 /** The database, for a team with these members besides its owner. */
+/** The owner's projects (one) and the people it is shared with, as lib/tensor-teams.ts reads them. */
 const teamOf = (members: Array<{ user_id: string; role: "admin" | "member" }> = []) =>
-  ({ from: () => ({ select: () => ({ eq: async () => ({ data: members, error: null }) }) }) }) as never;
+  ({
+    from: (table: string) => ({
+      select: () =>
+        table === "tensor_cloud_tasks"
+          ? { eq: () => ({ neq: async () => ({ data: [{ id: "task-1" }], error: null }) }) }
+          : { in: async () => ({ data: members, error: null }) },
+    }),
+  }) as never;
 
 const tokenAnswer = (value = "qlo_pt_one") => () =>
   Response.json({ access_token: value, expires_in: 3600, scope: "partner", token_type: "Bearer" });

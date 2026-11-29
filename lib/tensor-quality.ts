@@ -1,5 +1,6 @@
 import "server-only";
 
+import { peopleOf } from "@/lib/tensor-teams";
 import { adminUsers } from "@/lib/auth/admin-users";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { gatewayHttpUrl, signDeployTicket, type TensorCloudConfig } from "@/lib/tensor-cloud";
@@ -124,8 +125,9 @@ async function person(admin: Admin, userId: string) {
 }
 
 /**
- * A Tensor team at Quality: its owner, and the people the team has let in (lib/tensor-teams.ts),
- * so every one of them lands on the team's apps signed in, and their comments reach Tensor.
+ * An owner's team at Quality: the owner, and everyone they share a project with
+ * (lib/tensor-teams.ts), so each of them lands on the owner's apps signed in, and their comments
+ * reach Tensor.
  */
 export async function syncQualityTeam(admin: Admin, config: QualityConfig, userId: string, fetcher: typeof fetch = fetch) {
   const owner = await person(admin, userId);
@@ -134,9 +136,11 @@ export async function syncQualityTeam(admin: Admin, config: QualityConfig, userI
     name,
     owner: { email: owner.email, first_name: owner.first_name, id: owner.id, last_name: owner.last_name },
   }, fetcher);
-  const { data } = await admin.from("tensor_team_members").select("user_id, role").eq("team_id", userId);
+  // Everyone the owner shares a project with, once each: Quality's team is the owner's, across
+  // all their apps.
+  const shared = await peopleOf(admin, userId);
   const members = await Promise.all(
-    ((data ?? []) as Array<{ user_id: string; role: "admin" | "member" }>).map(async (row) => {
+    shared.map((one) => ({ role: one.role, user_id: one.userId })).map(async (row) => {
       try {
         return { ...(await person(admin, row.user_id)), role: row.role };
       } catch {

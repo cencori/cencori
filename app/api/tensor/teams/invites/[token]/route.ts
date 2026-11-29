@@ -6,7 +6,7 @@ import { previewInvite } from "@/lib/tensor-teams";
 type Context = { params: Promise<{ token: string }> };
 
 /**
- * What an invitation's page shows before it is accepted: the team, who invited, the address it is
+ * What an invitation's page shows before it is accepted: the project, whose it is, who invited, the address it is
  * for, and whether it can still be used. Whoever holds the link may see it; accepting needs the
  * invited address signed in.
  */

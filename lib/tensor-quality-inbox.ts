@@ -79,10 +79,10 @@ export function plainText(html: string): string {
     .trim();
 }
 
-/** Whether someone is the team's owner or one of its members. */
-async function inTeam(admin: Admin, teamId: string, userId: string): Promise<boolean> {
-  if (userId === teamId) return true;
-  const { data, error } = await admin.from("tensor_team_members").select("user_id").eq("team_id", teamId).eq("user_id", userId).maybeSingle();
+/** Whether someone is the project's owner or one of the people it is shared with. */
+async function onProject(admin: Admin, ownerId: string, taskId: string, userId: string): Promise<boolean> {
+  if (userId === ownerId) return true;
+  const { data, error } = await admin.from("tensor_project_members").select("user_id").eq("task_id", taskId).eq("user_id", userId).maybeSingle();
   if (error) throw error;
   return Boolean(data);
 }
@@ -109,10 +109,11 @@ export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Pr
   const quality = link as { task_id: string; user_id: string; auto_fix: boolean } | null;
   if (!quality || quality.user_id !== event.team_id) return { kept: false, why: "not a Tensor project with Quality on" };
   if (!quality.auto_fix) return { kept: false, why: "fixing comments is off" };
-  // Members are synced to Quality with their Tensor ids, so the team's comments carry theirs: the
-  // owner's, and those of the people the team has let in (lib/tensor-teams.ts). A visitor's never.
+  // People are synced to Quality with their Tensor ids, so comments carry theirs: the owner's, and
+  // those of the people this project is shared with (lib/tensor-teams.ts). A visitor's never, nor
+  // someone's who is on another of the owner's projects but not this one.
   const author = event.comment?.author?.id;
-  if (!author || !(await inTeam(admin, quality.user_id, author))) return { kept: false, why: "not the team's comment" };
+  if (!author || !(await onProject(admin, quality.user_id, taskId, author))) return { kept: false, why: "not the project's people" };
 
   const { error: kept } = await admin.from(COMMENTS).upsert(
     {
