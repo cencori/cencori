@@ -13,7 +13,6 @@ import { SiteNav } from "@/components/nav/SiteNav";
 import { SiteCTA } from "@/components/marketing/SiteCTA";
 import { SiteFooter } from "@/components/marketing/SiteFooter";
 import { NewsBanner, type NewsBannerProps } from "@/components/marketing/NewsBanner";
-import { arcieBrand } from "@/lib/arcie-brand";
 import { stories, storyHref } from "@/lib/stories";
 import styles from "./CencoriFuturePage.module.css";
 
@@ -621,21 +620,21 @@ export function CencoriFuturePage({
               <article className={styles.pinCard} data-card="">
                 <Link
                   className={styles.pinPoster}
-                  href="/arcie"
-                  aria-label="Explore Arcie"
+                  href="/agents"
+                  aria-label="Explore Cencori Agents"
                 >
                   <Image
-                    alt="Arcie"
+                    alt="Asking a Cencori agent to watch new signups and welcome each one"
                     className={styles.pinPosterImage}
-                    height={720}
+                    height={1440}
                     sizes="(max-width: 900px) 100vw, 33vw"
-                    src="/brand/arcie-studio.jpg"
-                    width={720}
+                    src="/brand/agents-pixel-dawn.jpg"
+                    width={1440}
                   />
                 </Link>
 
                 <div className={styles.pinStatement}>
-                  <h2>{arcieBrand.definition}.</h2>
+                  <h2>Agents: build anywhere, run your agents on Cencori.</h2>
                 </div>
               </article>
             </div>
