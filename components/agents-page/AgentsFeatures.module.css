@@ -1,0 +1,50 @@
+/* "What you can build": the WhatsApp mock-up's header reads "typing…" while
+   its card is hovered or focused, as WhatsApp does while the agent writes. */
+
+.typingLabel {
+  opacity: 0;
+  animation: typing-label 8s steps(1, end) infinite;
+}
+
+.status {
+  animation: status 8s steps(1, end) infinite;
+}
+
+/* Two typing spells per 8s cycle, with pauses between. */
+@keyframes typing-label {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  32.5% { opacity: 0; }
+  45% { opacity: 1; }
+  56% { opacity: 0; }
+}
+
+@keyframes status {
+  0% { opacity: 1; }
+  20% { opacity: 0; }
+  32.5% { opacity: 1; }
+  45% { opacity: 0; }
+  56% { opacity: 1; }
+}
+
+/* ------------------------- Play on hover --------------------------- */
+
+.card .mock * {
+  animation-play-state: paused;
+}
+
+.card:hover .mock *,
+.card:focus-within .mock * {
+  animation-play-state: running;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status {
+    animation: none;
+  }
+
+  .typingLabel {
+    animation: none;
+    opacity: 0;
+  }
+}

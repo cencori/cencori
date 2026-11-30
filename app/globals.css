@@ -805,3 +805,25 @@ html[data-studio]::-webkit-scrollbar,
 html[data-studio] *::-webkit-scrollbar {
     display: none;
 }
+
+/* Marketing pages drawn on white (see components/marketing/lightRoutes.ts). */
+.editorial-light {
+    color-scheme: light;
+    --background: #ffffff;
+    --foreground: #000000;
+    --card: #ffffff;
+    --card-foreground: #000000;
+    --popover: #ffffff;
+    --popover-foreground: #000000;
+    --primary: #000000;
+    --primary-foreground: #ffffff;
+    --secondary: #f7f7f7;
+    --secondary-foreground: #000000;
+    --muted: #f7f7f7;
+    --muted-foreground: #737373;
+    --accent: #f7f7f7;
+    --accent-foreground: #000000;
+    --border: #e5e5e5;
+    --input: #e5e5e5;
+    --ring: #000000;
+}

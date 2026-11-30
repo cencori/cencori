@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { motion, useScroll, useTransform } from "framer-motion";
 import { useMarketingPath } from "@/components/marketing/useMarketingPath";
+import { isLightMarketingPath } from "@/components/marketing/lightRoutes";
 import { SiteNav } from "./SiteNav";
 
 const TRANSPARENT_ROUTES = ["/about"];
@@ -51,7 +52,7 @@ export function MarketingNav() {
   const transparent = TRANSPARENT_ROUTES.some(
     (route) => pathname === route || pathname.startsWith(`${route}/`),
   );
-  if (!transparent) return <SiteNav solid />;
+  if (!transparent) return <SiteNav solid light={isLightMarketingPath(pathname)} />;
   return <TransparentAboutNav />;
 }
 

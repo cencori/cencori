@@ -322,8 +322,11 @@ export function SiteNav({
   solid = false,
   developers = false,
   business = false,
+  light = false,
 }: {
   className?: string;
+  // Drawn on white, for marketing pages with a white background.
+  light?: boolean;
   solid?: boolean;
   // The business.cencori.com variant: the main menus with a "Business"
   // wordmark, and Log in / Sign up into a business trial.
@@ -388,6 +391,7 @@ export function SiteNav({
       className={[
         styles.navShell,
         solid ? styles.siteNavSolid : "",
+        light ? styles.navLight : "",
         activeMenuData ? styles.navShellOpen : "",
         className,
       ]

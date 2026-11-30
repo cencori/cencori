@@ -76,9 +76,15 @@ function getMenuSections(
   return [{ links: [...primary, ...secondary] }];
 }
 
-export function SiteFooter({ bottomGlow }: { bottomGlow?: React.ReactNode }) {
+export function SiteFooter({
+  bottomGlow,
+  light = false,
+}: {
+  bottomGlow?: React.ReactNode;
+  light?: boolean;
+}) {
   return (
-    <footer className={styles.footer}>
+    <footer className={light ? `${styles.footer} ${styles.footerLight}` : styles.footer}>
       {bottomGlow ? (
         <div
           aria-hidden="true"

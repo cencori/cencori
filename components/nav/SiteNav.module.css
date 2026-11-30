@@ -891,3 +891,118 @@
     animation: none;
   }
 }
+
+/* White variant */
+.navShell.navLight {
+  --ink: #ffffff;
+  --signal: #0a9f4c;
+  background: #fff;
+}
+
+.navLight .logo {
+  filter: invert(1);
+}
+
+.navLight .navTrigger,
+.navLight .navLogin,
+.navLight .menuButton {
+  color: #050505;
+}
+
+.navLight .navCta,
+.navLight .mobileMenuCta {
+  color: #fff;
+  background: #050505;
+}
+
+.navLight .navCta:hover,
+.navLight .mobileMenuCta:hover {
+  background: #2a2a2a;
+}
+
+.navLight .navConsole,
+.navLight .mobileMenuConsole {
+  color: #050505;
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.navLight .navConsole:hover,
+.navLight .mobileMenuConsole:hover {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.navLight .navBackdrop,
+.navLight .navBackdropSolid {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.navLight .megaMenu {
+  border-top-color: rgba(0, 0, 0, 0.08);
+  color: #050505;
+  box-shadow: 0 2.5rem 5rem rgba(0, 0, 0, 0.08);
+}
+
+.navLight .megaKicker,
+.navLight .productGroupLabel,
+.navLight .megaMenuInnerCompany .productGroupLabel,
+.navLight .productTagline {
+  color: rgba(0, 0, 0, 0.5);
+}
+
+.navLight .megaPrimaryLink,
+.navLight .megaSecondaryLink,
+.navLight .deployLink,
+.navLight .productItem,
+.navLight .productChips a,
+.navLight .productPreviewDesc {
+  color: rgba(0, 0, 0, 0.72);
+}
+
+.navLight .megaSecondaryLink {
+  border-bottom-color: rgba(0, 0, 0, 0.1);
+}
+
+.navLight .megaPrimaryLink:hover,
+.navLight .megaPrimaryLink:focus-visible,
+.navLight .megaSecondaryLink:hover,
+.navLight .megaSecondaryLink:focus-visible,
+.navLight .deployLink:hover,
+.navLight .deployLink:focus-visible,
+.navLight .megaMenuInnerCompany .deployLink,
+.navLight .productItem:hover,
+.navLight .productItem:focus-visible,
+.navLight .productItemActive,
+.navLight .productChips a:hover,
+.navLight .productChips a:focus-visible,
+.navLight .productPreviewTitle,
+.navLight .productPreviewLink {
+  color: #050505;
+}
+
+.navLight .mobileMenu {
+  background: #fff;
+}
+
+.navLight .mobileMenu .mobileMenuList a,
+.navLight .mobileMenu .mobileMenuList button,
+.navLight .mobileMenu .mobileBack,
+.navLight .mobileMenuLogin,
+.navLight .mobileSocials a:hover,
+.navLight .mobileSocials a:focus-visible {
+  color: #050505;
+}
+
+.navLight .mobileMenuDesc,
+.navLight .mobileMenu .mobileMenuList .mobileChips a,
+.navLight .mobileSocials a {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.navLight .mobileKicker,
+.navLight .mobileSubLabel {
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.navLight .mobileSecondaryList a {
+  color: rgba(0, 0, 0, 0.88);
+}

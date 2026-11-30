@@ -1,7 +1,14 @@
 import type { Metadata } from "next";
 import { AgentsHero } from "@/components/agents-page/AgentsHero";
-import { AgentsLayers, AgentsWays, AgentsWhy } from "@/components/agents-page/AgentsSections";
-import { DevelopersCTA } from "@/components/developers/DevelopersCTA";
+import { AgentsCta } from "@/components/agents-page/AgentsCta";
+import { AgentsFaq } from "@/components/agents-page/AgentsFaq";
+import { AgentsFeatures } from "@/components/agents-page/AgentsFeatures";
+import { AgentsFrameworks } from "@/components/agents-page/AgentsFrameworks";
+import { AgentsInfrastructure } from "@/components/agents-page/AgentsInfrastructure";
+import { AgentsIntegrations } from "@/components/agents-page/AgentsIntegrations";
+import { AgentsNews } from "@/components/agents-page/AgentsNews";
+import { AgentsStory } from "@/components/agents-page/AgentsStory";
+import { AgentsWays } from "@/components/agents-page/AgentsWays";
 
 const title = "Agent Infrastructure | Everything an agent needs in production";
 const description =
@@ -10,18 +17,32 @@ const description =
 export const metadata: Metadata = {
   title,
   description,
-  openGraph: { title: "Cencori Agent Infrastructure", description, url: "https://cencori.com/agents", siteName: "Cencori", type: "website" },
-  twitter: { card: "summary_large_image", title: "Cencori Agent Infrastructure", description },
+  // Its own canonical: the root layout's points at the homepage, which would mark this page a duplicate.
+  alternates: { canonical: "https://cencori.com/agents" },
+  openGraph: {
+    title: "Cencori Agent Infrastructure",
+    description,
+    url: "https://cencori.com/agents",
+    siteName: "Cencori",
+    type: "website",
+    images: ["/agents/og"],
+  },
+  twitter: { card: "summary_large_image", title: "Cencori Agent Infrastructure", description, images: ["/agents/og"] },
 };
 
 export default function AgentsPage() {
   return (
-    <main>
+    <div className="bg-background font-inter text-foreground">
       <AgentsHero />
       <AgentsWays />
-      <AgentsLayers />
-      <AgentsWhy />
-      <DevelopersCTA />
-    </main>
+      <AgentsFeatures />
+      <AgentsStory />
+      <AgentsIntegrations />
+      <AgentsInfrastructure />
+      <AgentsFrameworks />
+      <AgentsNews />
+      <AgentsFaq />
+      <AgentsCta />
+    </div>
   );
 }

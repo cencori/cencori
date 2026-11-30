@@ -11,6 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     const corePages = [
         { url: baseUrl, priority: 1.0, changeFrequency: 'daily' as const },
         { url: `${baseUrl}/pricing`, priority: 0.9, changeFrequency: 'weekly' as const },
+        { url: `${baseUrl}/agents`, priority: 0.9, changeFrequency: 'weekly' as const },
         // The two front doors, on their own subdomains.
         { url: 'https://business.cencori.com', priority: 0.9, changeFrequency: 'weekly' as const },
         { url: 'https://developers.cencori.com', priority: 0.9, changeFrequency: 'weekly' as const },

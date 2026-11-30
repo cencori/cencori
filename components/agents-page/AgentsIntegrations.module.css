@@ -1,0 +1,32 @@
+/* Logo cloud: two rows drifting in opposite directions. Each track holds its
+   list twice, so moving it by half its width loops without a seam. */
+
+.row {
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+}
+
+.track {
+  display: flex;
+  width: max-content;
+  animation: drift 60s linear infinite;
+}
+
+.reverse {
+  animation-direction: reverse;
+}
+
+.row:hover .track {
+  animation-play-state: paused;
+}
+
+@keyframes drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track {
+    animation: none;
+  }
+}

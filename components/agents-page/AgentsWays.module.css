@@ -1,0 +1,197 @@
+/* Isometric, mechanical illustrations for "Three ways to build".
+   Motion is machine-like: hard ease in and out, long holds, stepped rotation. */
+
+.scene {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.gearA,
+.gearB,
+.dial,
+.index {
+  transform-box: view-box;
+  transform-origin: 0 0;
+}
+
+/* ---------------------------- Console ----------------------------- */
+
+.gearA {
+  animation: spin 6s steps(24) infinite;
+}
+
+.gearB {
+  animation: spin-back 4.5s steps(18) infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes spin-back {
+  to { transform: rotate(-360deg); }
+}
+
+.dial {
+  animation: spin 6s steps(12) infinite;
+}
+
+/* Blades sit 34 units out along +y, slide in and lock, then eject. */
+.blade {
+  animation: blade 6s cubic-bezier(0.75, 0, 0.2, 1) infinite;
+}
+
+@keyframes blade {
+  0%, 8% { transform: translate(-29.4px, 17px); }
+  20%, 76% { transform: translate(0, 0); }
+  90%, 100% { transform: translate(-29.4px, 17px); }
+}
+
+/* A dot that rides along a path: a near-zero dash with a round cap,
+   moved by dashoffset. The path carries pathLength="100". */
+.signal {
+  stroke-dasharray: 0.01 200;
+  opacity: 0;
+  animation: signal 6s cubic-bezier(0.6, 0, 0.3, 1) infinite;
+}
+
+@keyframes signal {
+  0% { stroke-dashoffset: 0; opacity: 0; }
+  3% { opacity: 1; }
+  28% { stroke-dashoffset: -100; opacity: 1; }
+  32%, 100% { stroke-dashoffset: -100; opacity: 0; }
+}
+
+.ping {
+  stroke: #9a9a9a;
+  color: #9a9a9a;
+  animation: ping 6s steps(1, end) infinite;
+}
+
+@keyframes ping {
+  0% { stroke: #9a9a9a; color: #9a9a9a; }
+  28% { stroke: #0a0a0a; color: #0a0a0a; }
+  60%, 100% { stroke: #9a9a9a; color: #9a9a9a; }
+}
+
+/* ---------------------------- Agent API ---------------------------- */
+
+.liftMid {
+  animation: lift-mid 7s cubic-bezier(0.75, 0, 0.2, 1) infinite;
+}
+
+.liftTop {
+  animation: lift-top 7s cubic-bezier(0.75, 0, 0.2, 1) infinite;
+}
+
+@keyframes lift-mid {
+  0%, 40% { transform: translateY(0); }
+  50%, 66% { transform: translateY(22px); }
+  76%, 100% { transform: translateY(0); }
+}
+
+@keyframes lift-top {
+  0%, 40% { transform: translateY(0); }
+  50%, 66% { transform: translateY(44px); }
+  76%, 100% { transform: translateY(0); }
+}
+
+.hl {
+  stroke: #9a9a9a;
+  animation: hl 7s steps(1, end) infinite;
+}
+
+@keyframes hl {
+  0% { stroke: #0a0a0a; }
+  12%, 100% { stroke: #9a9a9a; }
+}
+
+.packet {
+  opacity: 0;
+  animation: packet 7s cubic-bezier(0.6, 0, 0.4, 1) infinite;
+}
+
+@keyframes packet {
+  0% { transform: translateY(0); opacity: 0; }
+  2% { transform: translateY(0); opacity: 1; }
+  15% { transform: translateY(-54px); opacity: 1; }
+  17%, 100% { transform: translateY(-54px); opacity: 0; }
+}
+
+/* ------------------------- Embedded Agents ------------------------- */
+
+/* The index turns 90° per customer: right, front, left, back. */
+.index {
+  animation: index 8s cubic-bezier(0.75, 0, 0.2, 1) infinite;
+}
+
+@keyframes index {
+  0%, 18% { transform: rotate(-45deg); }
+  24%, 43% { transform: rotate(45deg); }
+  49%, 68% { transform: rotate(135deg); }
+  74%, 93% { transform: rotate(225deg); }
+  99%, 100% { transform: rotate(315deg); }
+}
+
+.shuttle {
+  opacity: 0;
+  animation: shuttle 8s cubic-bezier(0.7, 0, 0.3, 1) infinite;
+}
+
+@keyframes shuttle {
+  0% { transform: translateX(44px); opacity: 0; }
+  2% { transform: translateX(44px); opacity: 1; }
+  15% { transform: translateX(78px); opacity: 1; }
+  19%, 100% { transform: translateX(78px); opacity: 0; }
+}
+
+.tenant {
+  stroke: #9a9a9a;
+  animation: tenant 8s steps(1, end) infinite;
+}
+
+@keyframes tenant {
+  0% { stroke: #9a9a9a; }
+  15% { stroke: #0a0a0a; }
+  27%, 100% { stroke: #9a9a9a; }
+}
+
+/* ------------------------- Play on hover --------------------------- */
+/* Scenes rest paused and run while their card is hovered or focused.
+   Leaving pauses in place, so the next hover picks up where it stopped. */
+
+.card .scene * {
+  animation-play-state: paused;
+}
+
+.card:hover .scene *,
+.card:focus-visible .scene * {
+  animation-play-state: running;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gearA,
+  .gearB,
+  .dial,
+  .blade,
+  .ping,
+  .liftMid,
+  .liftTop,
+  .hl,
+  .tenant {
+    animation: none;
+  }
+
+  .index {
+    animation: none;
+    transform: rotate(-45deg);
+  }
+
+  .signal,
+  .packet,
+  .shuttle {
+    animation: none;
+    opacity: 0;
+  }
+}

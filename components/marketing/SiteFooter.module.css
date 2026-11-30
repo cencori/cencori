@@ -199,3 +199,26 @@
     justify-self: center;
   }
 }
+
+/* White variant */
+.footerLight {
+  background: #fff;
+}
+
+.footerLight .footerNav,
+.footerLight .footerColTitle,
+.footerLight .footerColSubTitle,
+.footerLight .footerMeta,
+.footerLight .footerSocials a {
+  color: rgba(0, 0, 0, 0.52);
+}
+
+.footerLight .footerColList a,
+.footerLight .footerSocials a:hover {
+  color: #050505;
+}
+
+.footerLight .footerMark,
+.footerLight .footerWordmark {
+  filter: invert(1);
+}
