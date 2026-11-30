@@ -7,18 +7,6 @@ const PAGES: Record<string, { title: string; blurb: string }> = {
     title: "Agent Runtime",
     blurb: "Run agents from any framework on Cencori infrastructure.",
   },
-  deployment: {
-    title: "Deployment",
-    blurb: "Deploy agents to production in one step.",
-  },
-  "persistent-agents": {
-    title: "Persistent Agents",
-    blurb: "Agents that remember, across sessions and restarts.",
-  },
-  "scheduled-runs": {
-    title: "Scheduled Runs",
-    blurb: "Run agents on a schedule, hands-free.",
-  },
   "api-triggers": {
     title: "API Triggers",
     blurb: "Invoke agents from any system over HTTP.",

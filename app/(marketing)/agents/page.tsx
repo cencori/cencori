@@ -1,20 +1,27 @@
 import type { Metadata } from "next";
-import { CapabilityStub } from "@/components/marketing/CapabilityStub";
+import { AgentsHero } from "@/components/agents-page/AgentsHero";
+import { AgentsLayers, AgentsWays, AgentsWhy } from "@/components/agents-page/AgentsSections";
+import { DevelopersCTA } from "@/components/developers/DevelopersCTA";
+
+const title = "Agent Infrastructure | Everything an agent needs in production";
+const description =
+  "Models, runtime, memory, tools, control, observability and billing for agents. Build in the console, with the Agents SDK, Agent UI or the Agent API, or bring your own framework.";
 
 export const metadata: Metadata = {
-  title: "Agents — Build anywhere. Run agents on Cencori",
-  description:
-    "Cencori agent infrastructure: runtime, deployment, persistent agents, scheduled runs, tools, state, approvals, and traces.",
+  title,
+  description,
+  openGraph: { title: "Cencori Agent Infrastructure", description, url: "https://cencori.com/agents", siteName: "Cencori", type: "website" },
+  twitter: { card: "summary_large_image", title: "Cencori Agent Infrastructure", description },
 };
 
 export default function AgentsPage() {
   return (
-    <CapabilityStub
-      eyebrow="Infrastructure"
-      title="Agents"
-      blurb="Build anywhere. Run agents on Cencori."
-      backHref="/"
-      backLabel="Back to home"
-    />
+    <main>
+      <AgentsHero />
+      <AgentsWays />
+      <AgentsLayers />
+      <AgentsWhy />
+      <DevelopersCTA />
+    </main>
   );
 }
