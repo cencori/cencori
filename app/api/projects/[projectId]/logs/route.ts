@@ -77,50 +77,62 @@ export async function GET(
             .select('id, name, key_prefix, environment')
             .eq('project_id', projectId);
 
-        let query = supabaseAdmin
-            .from('ai_requests')
-            // Only the first message for the preview; the full request_payload is tens of KB per row.
-            .select('id, created_at, status, model, provider, environment, api_key_id, end_user_id, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms, safety_score, error_message, filtered_reasons, first_message:request_payload->messages->0', { count: skipCount ? undefined : 'exact' })
-            .eq('project_id', projectId);
+        // The preview is what the user asked: prompt_preview, a computed field
+        // (database/brimble/4200_ai_requests_prompt_preview.sql) returning the last
+        // user message, so the list never ships request_payload (tens of KB a row).
+        // A database without that function falls back to the first message.
+        const buildQuery = (withPromptPreview: boolean) => {
+            let query = supabaseAdmin
+                .from('ai_requests')
+                .select(`id, created_at, status, model, provider, environment, api_key_id, end_user_id, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms, safety_score, error_message, filtered_reasons, ${withPromptPreview ? 'prompt_preview' : 'first_message:request_payload->messages->0'}`, { count: skipCount ? undefined : 'exact' })
+                .eq('project_id', projectId);
 
-        if (apiKeyId && apiKeyId !== 'all') {
-            query = query.eq('api_key_id', apiKeyId);
-        }
-
-        if (status && status !== 'all') {
-            query = query.eq('status', status);
-        }
-
-        if (endUserId) query = query.eq('end_user_id', endUserId);
-        if (traceId) query = query.eq('trace_id', traceId);
-        if (tag) query = query.filter('metadata->tags', 'cs', JSON.stringify([tag]));
-
-        if (model && model !== 'all') {
-            query = query.eq('model', model);
-        }
-
-        if (startTime) {
-            query = query.gte('created_at', startTime.toISOString());
-        }
-
-        if (search) {
-            // PostgREST `or` splits on commas, and `->>` returns text while
-            // `->` traverses JSON — the old
-            // `request_payload->>messages->>0->>content` chain was invalid and
-            // made search fail closed. Sanitize + use the correct traversal.
-            const sanitized = search.replace(/[,%()"]/g, ' ').trim().slice(0, 100);
-            if (sanitized) {
-                const escaped = sanitized.replace(/%/g, '\\%').replace(/_/g, '\\_');
-                query = query.or(`error_message.ilike.%${escaped}%,request_payload->messages->0->>content.ilike.%${escaped}%`);
+            if (apiKeyId && apiKeyId !== 'all') {
+                query = query.eq('api_key_id', apiKeyId);
             }
+
+            if (status && status !== 'all') {
+                query = query.eq('status', status);
+            }
+
+            if (endUserId) query = query.eq('end_user_id', endUserId);
+            if (traceId) query = query.eq('trace_id', traceId);
+            if (tag) query = query.filter('metadata->tags', 'cs', JSON.stringify([tag]));
+
+            if (model && model !== 'all') {
+                query = query.eq('model', model);
+            }
+
+            if (startTime) {
+                query = query.gte('created_at', startTime.toISOString());
+            }
+
+            if (search) {
+                // PostgREST `or` splits on commas, and `->>` returns text while
+                // `->` traverses JSON — the old
+                // `request_payload->>messages->>0->>content` chain was invalid and
+                // made search fail closed. Sanitize + use the correct traversal.
+                const sanitized = search.replace(/[,%()"]/g, ' ').trim().slice(0, 100);
+                if (sanitized) {
+                    const escaped = sanitized.replace(/%/g, '\\%').replace(/_/g, '\\_');
+                    const previewField = withPromptPreview ? 'prompt_preview' : 'request_payload->messages->0->>content';
+                    query = query.or(`error_message.ilike.%${escaped}%,${previewField}.ilike.%${escaped}%`);
+                }
+            }
+
+            const offset = (page - 1) * perPage;
+            query = query
+                .order('created_at', { ascending: false })
+                .range(offset, offset + perPage - 1);
+            return query;
+        };
+
+        let result = await buildQuery(true);
+        if (result.error && /prompt_preview/.test(result.error.message ?? '')) {
+            result = await buildQuery(false);
         }
-
-        const offset = (page - 1) * perPage;
-        query = query
-            .order('created_at', { ascending: false })
-            .range(offset, offset + perPage - 1);
-
-        const [{ data: requests, error, count }, { data: allApiKeys }] = await Promise.all([query, apiKeysPromise]);
+        const { data: requests, error, count } = result;
+        const { data: allApiKeys } = await apiKeysPromise;
         const apiKeyMap: Record<string, { name: string; prefix: string }> = {};
         allApiKeys?.forEach(k => {
             apiKeyMap[k.id] = { name: k.name, prefix: k.key_prefix };
@@ -137,10 +149,11 @@ export async function GET(
         const formattedRequests = requests?.map(req => {
             let requestPreview = '';
             try {
-                const firstMessage = req.first_message as { content?: string; text?: string } | null;
-                if (firstMessage) {
-                    requestPreview = (firstMessage.content || firstMessage.text || '').substring(0, 100);
-                }
+                const row = req as { prompt_preview?: unknown; first_message?: { content?: unknown; text?: unknown } | null };
+                const text = typeof row.prompt_preview === 'string'
+                    ? row.prompt_preview
+                    : row.first_message?.content || row.first_message?.text;
+                if (typeof text === 'string') requestPreview = text.substring(0, 100);
             } catch (e) {
                 requestPreview = '';
             }

@@ -6,14 +6,20 @@ import { isBetterAuthEnabled } from '@/lib/auth/flags';
 // After the RFC-0001 cutover there is no Supabase Realtime: the same stream is
 // fed by polling the project's newest requests (index project_id, created_at).
 const POLL_INTERVAL_MS = 3000;
-const POLL_COLUMNS =
-    'id, created_at, status, model, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms, safety_score, error_message, filtered_reasons, first_message:request_payload->messages->0';
+// prompt_preview is the last user message (database/brimble/4200_ai_requests_prompt_preview.sql);
+// a database without it falls back to the first message.
+const BASE_COLUMNS =
+    'id, created_at, status, model, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms, safety_score, error_message, filtered_reasons';
+const POLL_COLUMNS = `${BASE_COLUMNS}, prompt_preview`;
+const FALLBACK_POLL_COLUMNS = `${BASE_COLUMNS}, first_message:request_payload->messages->0`;
 
 type RequestRow = Record<string, unknown> & { id: string; created_at: string };
 type FirstMessage = { content?: unknown; text?: unknown } | null | undefined;
 
 function formatRequest(req: RequestRow, firstMessage: FirstMessage) {
-    const text = firstMessage?.content || firstMessage?.text;
+    const text = typeof req.prompt_preview === 'string'
+        ? req.prompt_preview
+        : firstMessage?.content || firstMessage?.text;
     const requestPreview = typeof text === 'string' ? text.substring(0, 100) : '';
     return {
         id: req.id,
@@ -66,22 +72,27 @@ export async function GET(
                 let since = new Date().toISOString();
                 let sentAtSince = new Set<string>();
                 let polling = false;
+                let columns = POLL_COLUMNS;
                 const poll = setInterval(async () => {
                     if (polling) return;
                     polling = true;
                     try {
                         const { data: rows, error } = await supabaseAdmin
                             .from('ai_requests')
-                            .select(POLL_COLUMNS)
+                            .select(columns)
                             .eq('project_id', projectId)
                             .gte('created_at', since)
                             .order('created_at', { ascending: true })
                             .limit(100);
                         if (error) {
+                            if (columns === POLL_COLUMNS && /prompt_preview/.test(error.message)) {
+                                columns = FALLBACK_POLL_COLUMNS;
+                                return;
+                            }
                             console.error('[SSE] Poll error:', error.message);
                             return;
                         }
-                        for (const row of (rows ?? []) as RequestRow[]) {
+                        for (const row of (rows ?? []) as unknown as RequestRow[]) {
                             if (row.created_at === since && sentAtSince.has(row.id)) continue;
                             if (row.created_at !== since) {
                                 since = row.created_at;
