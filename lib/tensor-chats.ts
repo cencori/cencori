@@ -214,6 +214,7 @@ export function researchInstructions(research: ResearchState): string {
     "- Building and coding are not research. Offer at most once per topic; if they decline, drop it.",
     "- A follow-up on research already done in this chat (more on one part, a different citation style, a narrower question) is a new deep_research run: it carries on from the earlier sources.",
     "Any reference you give in a normal answer must come from a page you actually opened in this chat. Never cite from memory.",
+    "Never say deep research is unavailable, limited or failed unless deep_research itself told you so in this answer; then pass on what it said, in your own words, without adding a reason.",
   ];
   if (research.kind === "plan_required") {
     when.push(

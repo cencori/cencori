@@ -453,7 +453,17 @@ export async function POST(request: NextRequest, context: Context) {
           for (const call of calls) {
             const action = readAction(call);
             if (!action) {
-              conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: "That is not something you can do here." }) });
+              // A call that could not be read is said back exactly, so the model can fix it and
+              // try again rather than invent a reason it could not do it.
+              const known = TOOLS.find((tool) => tool.function.name === call.function.name);
+              console.warn(
+                `[Tensor Chats] Unreadable ${call.function.name} call`,
+                (call.function.arguments ?? "").slice(0, 300),
+              );
+              const error = known
+                ? `That ${call.function.name} call was missing what it needs (${("required" in known.function.parameters ? [...known.function.parameters.required] : []).join(", ") || "valid arguments"}). Call it again with them filled in.`
+                : "That is not something you can do here.";
+              conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error }) });
               continue;
             }
             send({ type: "action", name: action.name, input: action.input });
@@ -776,7 +786,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
   if (call.function.name === "deep_research") {
-    const question = text("question", 500);
+    const question = text("question", 500) || text("query", 500) || text("topic", 500);
     const brief = text("brief", 4000);
     return question ? { name: "deep_research", input: { question, brief: brief || question } } : null;
   }
