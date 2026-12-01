@@ -21,8 +21,8 @@ const PRODUCTS = [
       "One OpenAI-compatible API to 100+ frontier models, with routing, fallbacks and guardrails built in.",
   },
   {
-    href: "/arcie",
-    name: "Arcie",
+    href: "/agents",
+    name: "Agents",
     square: true,
     description: "",
   },
@@ -98,7 +98,7 @@ export function DevelopersProducts() {
                     ? "lg:order-2"
                     : product.href === "/compute"
                       ? "lg:order-3"
-                      : product.href === "/arcie"
+                      : product.href === "/agents"
                         ? "lg:order-4"
                         : "lg:order-5";
             return (
@@ -294,7 +294,7 @@ export function DevelopersProducts() {
                     <ArcieChatSim />
                   </div>
                   <h3 className="pt-4 text-base font-semibold tracking-tight text-white">
-                    {product.name} <span className="font-normal text-white/50">— Agent Framework</span>
+                    {product.name}
                   </h3>
                 </div>
               ) : (

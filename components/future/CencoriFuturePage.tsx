@@ -603,10 +603,10 @@ export function CencoriFuturePage({
                   <Image
                     alt="A developer working with Tensor"
                     className={styles.pinPosterImage}
-                    height={1086}
+                    height={1440}
                     sizes="(max-width: 900px) 100vw, 33vw"
-                    src="/brand/tensor-studio.jpg"
-                    width={1448}
+                    src="/brand/tensor-desk-mark.jpg"
+                    width={1440}
                   />
                 </Link>
 

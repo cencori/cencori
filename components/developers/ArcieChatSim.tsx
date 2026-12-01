@@ -107,7 +107,7 @@ export function ArcieChatSim() {
       {step === 3 ? <Thinking /> : null}
       {step >= 4 ? (
         <div className={styles.msgEnter}>
-          <StreamingText text="I'm an intelligent agent built with Arcie and running on the Cencori Cloud." />
+          <StreamingText text="I'm an intelligent agent running on the Cencori Cloud." />
         </div>
       ) : null}
       {step >= 4 ? <AssistantActions /> : null}
