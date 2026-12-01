@@ -193,7 +193,47 @@ export function describeProject(project: ProjectSummary): string {
  * computer here to run anything on, so building happens in a project, and it says so when the talk
  * turns that way.
  */
-export function plainChatInstructions(projects: ProjectSummary[], today: Date, memory = ""): string {
+/** Whether deep research can run for this person now (lib/tensor-research.ts). */
+export type ResearchState =
+  | { kind: "available" }
+  /** Their plan does not include Tensor's cloud, where research runs. */
+  | { kind: "plan_required" }
+  /** A run is already under way in this chat. */
+  | { kind: "running"; question: string };
+
+/**
+ * When Tensor goes deep, in a plain chat: the same instinct a project's chat has
+ * (research-instinct.md in the Tensor repo), with the tool that starts a run here.
+ */
+export function researchInstructions(research: ResearchState): string {
+  const when = [
+    "Deep research. Tensor has no research mode: you decide when a question deserves more than a quick answer, and you offer it.",
+    "- Quick questions (a fact, a definition, how to do something, anything a search or two settles): answer them. No offer.",
+    "- Questions whose answer lives in a body of evidence (what the studies show, the state of a field, a literature review, a comparison that needs sources, anything for a thesis, report, essay, grant or decision): give the honest short answer first, then offer to go deeper in one line. Make the offer yours: brief, warm, a little playful, never a menu, and say roughly what the deep version is (real papers read, every citation checked, a sourced report right here in this chat, in about ten to fifteen minutes). For example: \"That's the elevator version. Want the full rabbit hole? I'll read the actual papers, check every citation, and bring you a sourced write-up right here.\"",
+    "- When they already asked for depth (\"research this properly\", \"literature review\", \"with sources\", \"go deeper\"), or say yes to your offer, start it: call deep_research with the question and a brief (what they want it for, scope, level, region, years, citation style if they named one, and anything agreed in this chat). Then say in one short line that it has started and the report will land here; do not write the report yourself.",
+    "- Building and coding are not research. Offer at most once per topic; if they decline, drop it.",
+    "- A follow-up on research already done in this chat (more on one part, a different citation style, a narrower question) is a new deep_research run: it carries on from the earlier sources.",
+    "Any reference you give in a normal answer must come from a page you actually opened in this chat. Never cite from memory.",
+  ];
+  if (research.kind === "plan_required") {
+    when.push(
+      "Deep research runs in Tensor's cloud, which their plan does not include: do not offer it or call deep_research. If they ask for it, say it comes with Tensor's paid plans, and answer as well as you can with web search meanwhile.",
+    );
+  }
+  if (research.kind === "running") {
+    when.push(
+      `Deep research on "${research.question}" is running in this chat right now. Do not start another; if they ask about it, say it is still working and the report will appear here when done (they can watch its card). You can keep talking about anything else meanwhile.`,
+    );
+  }
+  return when.join("\n");
+}
+
+export function plainChatInstructions(
+  projects: ProjectSummary[],
+  today: Date,
+  memory = "",
+  research: ResearchState = { kind: "available" },
+): string {
   const list = projects.length
     ? projects.map(describeProject).join("\n")
     : "None yet.";
@@ -219,6 +259,8 @@ export function plainChatInstructions(projects: ProjectSummary[], today: Date, m
     "You have memory across chats. Tensor remembers on its own what matters from each conversation; what it remembers about this person comes below, when there is any. When they say \"remember…\", or you learn something lasting about them that should not be lost (their name, work, preferences, decisions), save it with remember. Saving happens in the background: never tell them you saved, updated or corrected your memory, and never say what it now holds; just answer, using what you learned. When they refer to an earlier conversation (\"like we discussed\", \"the other chat\", \"what did we decide about…\"), in a plain chat or in one of their projects, look with search_chats and then read_chat before asking them to repeat it.",
     "",
     "Everything you do with a tool is shown to the person as it happens, so there is no need to announce it at length; a short line before is enough.",
+    "",
+    researchInstructions(research),
     "",
     "Their projects, most recently worked on first:",
     list,
@@ -265,7 +307,9 @@ export type ChatAction =
   | "continue_in_project"
   | "remember"
   | "search_chats"
-  | "read_chat";
+  | "read_chat"
+  | "deep_research"
+  | "research_report";
 
 export type TracePart =
   | { type: "text"; text: string }
@@ -312,6 +356,10 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `searched their earlier chats for "${action.input.query ?? ""}"`;
       case "read_chat":
         return "read one of their earlier chats";
+      case "deep_research":
+        return `started deep research on "${action.input.question ?? "their question"}" (a research card under your answer shows its progress, and the report will be posted in this chat when it is done)`;
+      case "research_report":
+        return `posted the deep research report on "${action.input.question ?? "their question"}" (with its sources and BibTeX to download)`;
       default:
         return null;
     }

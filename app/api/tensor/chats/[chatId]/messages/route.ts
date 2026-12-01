@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -18,6 +18,7 @@ import {
   saveTrace,
   titleFromMessage,
   type ChatAction,
+  type ResearchState,
   type TracePart,
   updatePlainChat,
   type ProjectSummary,
@@ -32,6 +33,12 @@ import { fetchWebResource } from "@/lib/web/fetch";
 import { extractWebDocument } from "@/lib/web/html";
 import { liveWebSearch, takeWebSearchSlot } from "@/lib/web/live-search";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
+import { readTensorCloudConfig } from "@/lib/tensor-cloud";
+import { readCloudAccess } from "@/lib/tensor-cloud-tasks";
+import { createResearchRun, openResearchRun, runResearch } from "@/lib/tensor-research";
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+
+type Admin = ReturnType<typeof createAdminClient>;
 
 /** The model a plain chat answers with: the one the web's project chats use, open to every plan. */
 const CHAT_MODEL = "maximo-atlas-1.5";
@@ -164,6 +171,26 @@ const TOOLS = [
         type: "object",
         properties: { chat_id: { type: "string", description: "The chat's id." } },
         required: ["chat_id"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "deep_research",
+      description:
+        "Start a deep research run on a question, right here in this chat: Tensor reads the real papers and sources, checks every citation, and posts a sourced report in this chat when it is done (about ten to fifteen minutes; the person sees its progress meanwhile). Use it when they ask for depth or say yes to your offer to go deeper. One run at a time per chat.",
+      parameters: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "The research question, as one clear sentence." },
+          brief: {
+            type: "string",
+            description:
+              "What the research is for and its scope: purpose (thesis, report, decision...), level, field, region, years, citation style if named, and anything agreed in this chat. At most 300 words.",
+          },
+        },
+        required: ["question", "brief"],
       },
     },
   },
@@ -323,8 +350,9 @@ export async function POST(request: NextRequest, context: Context) {
     place: { kind: "plain", chatId: chat.id },
   }).catch(() => ({ context: "", ids: [] as string[] }));
 
+  const research = await researchState(admin, user.id, chat.id);
   const conversation: ChatMessage[] = [
-    { role: "system", content: plainChatInstructions(projects, new Date(), memory.context) },
+    { role: "system", content: plainChatInstructions(projects, new Date(), memory.context, research) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
     // it, so the model knows the cards under its answers are there.
     ...contextMessages(withActionNotes([...history, saved], traces, Boolean(chat.project_task_id))),
@@ -485,6 +513,14 @@ export async function POST(request: NextRequest, context: Context) {
               const usage = await readUsage(admin, user.id);
               step = usage ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: "Usage could not be read." };
               result = usage ?? { error: "Usage could not be read just now." };
+            } else if (action.name === "deep_research") {
+              const begun = await beginResearch(admin, user.id, chat.id, action.input);
+              step = begun.ok
+                ? { type: "action", ...action, input: { question: action.input.question, runId: begun.runId }, status: "done" }
+                : { type: "action", ...action, input: { question: action.input.question }, status: "failed", error: begun.error };
+              result = begun.ok
+                ? { started: "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself." }
+                : { error: begun.error };
             } else if (proposed) {
               step = { type: "action", ...action, status: "failed", error: "Only one proposal per answer." };
               result = { error: "You already proposed something in this answer." };
@@ -674,6 +710,45 @@ async function readUsage(admin: Parameters<typeof readPlainMessages>[0], userId:
 }
 
 /** A tool call as one of the chat's actions, with what it was asked, or null when it is not one. */
+/** Whether deep research can start in this chat now, for the instructions. Unknown reads as available. */
+async function researchState(admin: Admin, userId: string, chatId: string): Promise<ResearchState> {
+  try {
+    const [running, access] = await Promise.all([openResearchRun(admin, chatId), readCloudAccess(admin, userId)]);
+    if (running) return { kind: "running", question: running.question };
+    if (!readTensorCloudConfig() || !access.tasks) return { kind: "plan_required" };
+  } catch (error) {
+    console.error("[Tensor Chats] Reading research state failed", error);
+  }
+  return { kind: "available" };
+}
+
+/** Records a research run and starts it after this answer; the run outlives the request. */
+async function beginResearch(
+  admin: Admin,
+  userId: string,
+  chatId: string,
+  input: Record<string, string>,
+): Promise<{ ok: true; runId: string } | { ok: false; error: string }> {
+  const cloud = readTensorCloudConfig();
+  if (!cloud) return { ok: false, error: "Deep research is not available right now." };
+  try {
+    if (!(await readCloudAccess(admin, userId)).tasks) {
+      return { ok: false, error: "Deep research runs in Tensor's cloud, which is part of the paid plans." };
+    }
+    if (await openResearchRun(admin, chatId)) {
+      return { ok: false, error: "Research is already running in this chat. Wait for its report." };
+    }
+    const run = await createResearchRun(admin, { brief: input.brief, chatId, question: input.question, userId });
+    after(() =>
+      runResearch(admin, cloud, run).catch((error) => console.error(`[Tensor Research] Run ${run.id} broke`, error)),
+    );
+    return { ok: true, runId: run.id };
+  } catch (error) {
+    console.error("[Tensor Chats] Starting research failed", error);
+    return { ok: false, error: "The research could not be started. Try again shortly." };
+  }
+}
+
 function readAction(call: ToolCall): { name: ChatAction; input: Record<string, string> } | null {
   let args: Record<string, unknown>;
   try {
@@ -700,6 +775,11 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "deep_research") {
+    const question = text("question", 500);
+    const brief = text("brief", 4000);
+    return question ? { name: "deep_research", input: { question, brief: brief || question } } : null;
+  }
   if (call.function.name === "remember") {
     const fact = text("fact", 600);
     return fact ? { name: "remember", input: { fact } } : null;

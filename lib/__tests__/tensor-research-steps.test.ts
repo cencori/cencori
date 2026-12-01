@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import { buildResearchPrompt, stepFromNotification } from "@/lib/tensor-research-steps";
+
+const AT = "2026-12-01T08:00:00.000Z";
+const started = (item: Record<string, unknown>) => ({ method: "item/started", params: { item, threadId: "t" } });
+
+describe("stepFromNotification", () => {
+  it("turns scholarly tool calls into steps and counts", () => {
+    expect(stepFromNotification(started({ type: "mcpToolCall", server: "tensor_scholar", tool: "search_papers", arguments: { query: "social media sleep adolescents" } }), AT)).toEqual({
+      count: { by: 1, stat: "searches" },
+      step: { at: AT, kind: "search", text: "Searching papers: “social media sleep adolescents”" },
+    });
+    expect(stepFromNotification(started({ type: "mcpToolCall", server: "tensor_scholar", tool: "verify_citations", arguments: { citations: [{}, {}, {}] } }), AT)).toEqual({
+      count: { by: 3, stat: "checked" },
+      step: { at: AT, kind: "verify", text: "Checking 3 citations against the registries" },
+    });
+    expect(stepFromNotification(started({ type: "mcpToolCall", server: "tensor_scholar", tool: "research_method", arguments: {} }), AT)?.step?.kind).toBe("plan");
+  });
+
+  it("ignores other servers' tools", () => {
+    expect(stepFromNotification(started({ type: "mcpToolCall", server: "tensor_memory", tool: "recall", arguments: {} }), AT)).toBeNull();
+  });
+
+  it("reads fetches and PDFs from shell commands", () => {
+    expect(stepFromNotification(started({ type: "commandExecution", command: "curl -sL 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC123/' | head" }), AT)).toEqual({
+      count: { by: 1, stat: "reads" },
+      step: { at: AT, kind: "read", text: "Reading ncbi.nlm.nih.gov" },
+    });
+    expect(stepFromNotification(started({ type: "commandExecution", command: "pdftotext paper.pdf -" }), AT)?.step?.text).toBe("Reading a paper's full text");
+    expect(stepFromNotification(started({ type: "commandExecution", command: "ls -la" }), AT)).toBeNull();
+  });
+
+  it("notices the report and the ledger being written", () => {
+    const changed = (path: string) => ({ method: "item/completed", params: { item: { type: "fileChange", changes: [{ path }] } } });
+    expect(stepFromNotification(changed("/data/repo/research/report.md"), AT)?.step?.text).toBe("Writing the report");
+    expect(stepFromNotification(changed("/data/repo/research/sources.md"), AT)?.step?.text).toBe("Adding to the source list");
+    expect(stepFromNotification(changed("/data/repo/src/app.ts"), AT)).toBeNull();
+  });
+});
+
+describe("buildResearchPrompt", () => {
+  it("tells the run not to ask, to follow the method, and to write the report for the chat", () => {
+    const prompt = buildResearchPrompt({ brief: "Final-year project, UK, APA", earlier: false, question: "Does social media harm teen sleep?" });
+    expect(prompt).toContain("do not offer, ask or wait");
+    expect(prompt).toContain("research_method");
+    expect(prompt).toContain("research/report.md");
+    expect(prompt).toContain("Final-year project, UK, APA");
+    expect(prompt).not.toContain("previous-report.md");
+  });
+
+  it("builds on earlier research when there is some", () => {
+    expect(buildResearchPrompt({ brief: "b", earlier: true, question: "q" })).toContain("research/previous-report.md");
+  });
+});

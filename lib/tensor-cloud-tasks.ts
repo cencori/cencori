@@ -56,6 +56,11 @@ export type TensorCloudTask = {
   turn_ended_at?: string | null;
   /** Who opened it, while it runs: a team's member, whose one running project it is. */
   running_for?: string | null;
+  /**
+   * What it is for: a project (the default), or the hidden workspace of a research run started
+   * from a plain chat (lib/tensor-research.ts), which is never listed as a project or a chat.
+   */
+  purpose?: "project" | "research";
   created_at: string;
   updated_at: string;
 };
@@ -267,6 +272,7 @@ export async function listTasks(admin: Admin, userId: string): Promise<TensorClo
     .eq("user_id", userId)
     .neq("status", "deleted")
     .neq("status", "spare")
+    .neq("purpose", "research")
     .order("created_at", { ascending: false })
     .limit(MAX_KEPT_TASKS * 2);
   if (error) throw error;
@@ -320,6 +326,7 @@ export async function listAccessibleTasks(admin: Admin, userId: string): Promise
     .eq("user_id", userId)
     .neq("status", "deleted")
     .neq("status", "spare")
+    .neq("purpose", "research")
     .order("created_at", { ascending: false })
     .limit(MAX_KEPT_TASKS * 2);
   const others = shared.length

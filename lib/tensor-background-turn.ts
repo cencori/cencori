@@ -85,6 +85,14 @@ export type BackgroundTurnDeps = {
   alive?: () => Promise<void>;
   turnTimeoutMs?: number;
   reconnectDelayMs?: number;
+  /** Told everything the runtime says about the turn's conversation, as it says it. */
+  notified?: (notification: RuntimeNotification) => void;
+  /** Run on the machine before a new turn starts: files the turn should find, say. */
+  prepare?: (client: RuntimeClient) => Promise<void>;
+  /** Run on the machine once the turn has ended, before the connection closes: what it made. */
+  collect?: (client: RuntimeClient) => Promise<void>;
+  /** Aborted to stop the turn (the person pressed Stop): it is interrupted and followed to its end. */
+  stop?: AbortSignal;
 };
 
 const failed = (error: string, threadId: string | null = null, turnId: string | null = null): BackgroundTurnResult => ({
@@ -144,8 +152,10 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
   // before the turn is started, since a short turn can end before turn/start answers.
   const ended = new Map<string, Turn>();
   const said = new Map<string, string>();
-  const hear = ({ method, params }: RuntimeNotification) => {
+  const hear = (notification: RuntimeNotification) => {
+    const { method, params } = notification;
     if (params.threadId !== undefined && params.threadId !== threadId) return;
+    deps.notified?.(notification);
     if (method === "turn/completed") {
       const turn = params.turn as Turn;
       if (turn?.id) ended.set(turn.id, turn);
@@ -198,6 +208,7 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
         sandbox: "workspace-write",
       });
       threadId = thread.thread.id;
+      await deps.prepare?.(client);
 
       const started = await client.request<{ turn: Turn }>("turn/start", {
         input: [{ text: input.prompt, text_elements: [], type: "text" }],
@@ -227,12 +238,32 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
         }),
         client.closed.then(() => "closed" as const),
         sleep(Math.max(0, left)).then(() => "timeout" as const),
+        ...(deps.stop
+          ? [
+              new Promise<"stop">((resolve) => {
+                if (deps.stop?.aborted) resolve("stop");
+                else deps.stop?.addEventListener("abort", () => resolve("stop"), { once: true });
+              }),
+            ]
+          : []),
       ]);
       if (outcome === "ended") break;
+      if (outcome === "stop") {
+        await client.request("turn/interrupt", { threadId, turnId }, 15_000).catch(() => undefined);
+        for (let waited = 0; waited < 10_000 && !ended.has(turnId); waited += 250) await sleep(250);
+        if (!ended.has(turnId)) {
+          await deps.collect?.(client).catch(() => undefined);
+          return { error: "Stopped.", reply: said.get(turnId) ?? null, status: "interrupted", threadId, turnId };
+        }
+        break;
+      }
       if (outcome === "timeout") {
         await client.request("turn/interrupt", { threadId, turnId }, 15_000).catch(() => undefined);
         for (let waited = 0; waited < 5_000 && !ended.has(turnId); waited += 250) await sleep(250);
-        if (!ended.has(turnId)) return { error: "The turn took too long and was stopped.", reply: said.get(turnId) ?? null, status: "interrupted", threadId, turnId };
+        if (!ended.has(turnId)) {
+          await deps.collect?.(client).catch(() => undefined);
+          return { error: "The turn took too long and was stopped.", reply: said.get(turnId) ?? null, status: "interrupted", threadId, turnId };
+        }
         break;
       }
       // The connection dropped; the turn goes on on the machine. Open it again and look.
@@ -251,6 +282,9 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
     }
 
     const turn = ended.get(turnId) as Turn;
+    if (deps.collect) {
+      await deps.collect(client).catch((error) => console.error("[Tensor Background] Collecting what a turn made failed", error));
+    }
     return {
       error: turn.status === "completed" ? null : turn.error?.message ?? `The turn ended ${turn.status}.`,
       reply: said.get(turnId) ?? lastWords(turn.items),

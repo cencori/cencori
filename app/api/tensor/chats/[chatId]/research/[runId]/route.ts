@@ -1,0 +1,62 @@
+import { NextRequest, NextResponse } from "next/server";
+import { noStoreHeaders } from "@/lib/tensor-auth";
+import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
+import { isUuid } from "@/lib/tensor-chats";
+import {
+  readResearchRun,
+  requestResearchStop,
+  RESEARCH_FILES,
+  researchRunJson,
+  type ResearchFile,
+} from "@/lib/tensor-research";
+
+type Context = { params: Promise<{ chatId: string; runId: string }> };
+
+function json(body: unknown, status = 200) {
+  return NextResponse.json(body, { headers: noStoreHeaders(), status });
+}
+
+/**
+ * A research run in a plain chat (lib/tensor-research.ts): how it is going, for the card the page
+ * polls while it runs. With `?file=report|sources|bibliography`, one of the files it made, to
+ * download.
+ */
+export async function GET(request: NextRequest, context: Context) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  const { chatId, runId } = await context.params;
+  if (!isUuid(runId)) return json({ error: "That research does not exist." }, 404);
+  try {
+    const run = await readResearchRun(session.admin, session.user.id, runId);
+    if (!run || run.chat_id !== chatId) return json({ error: "That research does not exist." }, 404);
+    const file = request.nextUrl.searchParams.get("file");
+    if (file === null) return json({ run: researchRunJson(run) });
+    if (!(file in RESEARCH_FILES)) return json({ error: "There is no such file." }, 404);
+    const text = run[file as ResearchFile];
+    if (!text) return json({ error: "This research did not make that file." }, 404);
+    const { name, type } = RESEARCH_FILES[file as ResearchFile];
+    return new NextResponse(text, {
+      headers: { ...noStoreHeaders(), "content-disposition": `attachment; filename="${name}"`, "content-type": type },
+    });
+  } catch (error) {
+    console.error("[Tensor Research] Reading a run failed", error);
+    return json({ error: "Tensor could not load this research." }, 503);
+  }
+}
+
+/** Stops a run: its turn is interrupted, and whatever report it has written so far is kept. */
+export async function DELETE(request: NextRequest, context: Context) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  const { chatId, runId } = await context.params;
+  if (!isUuid(runId)) return json({ error: "That research does not exist." }, 404);
+  try {
+    const run = await readResearchRun(session.admin, session.user.id, runId);
+    if (!run || run.chat_id !== chatId) return json({ error: "That research does not exist." }, 404);
+    const stopping = await requestResearchStop(session.admin, session.user.id, runId);
+    return json({ run: researchRunJson(stopping ?? run) });
+  } catch (error) {
+    console.error("[Tensor Research] Stopping a run failed", error);
+    return json({ error: "Tensor could not stop this research." }, 503);
+  }
+}
