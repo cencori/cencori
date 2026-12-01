@@ -46,13 +46,27 @@ function quality(answers: Record<string, (call: Call) => Response>) {
 
 /** The database, for a team with these members besides its owner. */
 /** The owner's projects (one) and the people it is shared with, as lib/tensor-teams.ts reads them. */
-const teamOf = (members: Array<{ user_id: string; role: "admin" | "member" }> = []) =>
+/**
+ * An owner with two projects: task-1 has Quality on (unless `withQuality` says otherwise), task-2
+ * does not. People are on task-1 unless they say which.
+ */
+const teamOf = (
+  members: Array<{ user_id: string; role: "admin" | "member"; task_id?: string }> = [],
+  withQuality: string[] = ["task-1"],
+) =>
   ({
     from: (table: string) => ({
       select: () =>
         table === "tensor_cloud_tasks"
-          ? { eq: () => ({ neq: async () => ({ data: [{ id: "task-1" }], error: null }) }) }
-          : { in: async () => ({ data: members, error: null }) },
+          ? { eq: () => ({ neq: async () => ({ data: [{ id: "task-1" }, { id: "task-2" }], error: null }) }) }
+          : table === "tensor_cloud_quality"
+            ? { eq: async () => ({ data: withQuality.map((task_id) => ({ task_id })), error: null }) }
+            : {
+                in: async (_column: string, ids: string[]) => ({
+                  data: members.filter((member) => ids.includes(member.task_id ?? "task-1")),
+                  error: null,
+                }),
+              },
     }),
   }) as never;
 
@@ -174,14 +188,17 @@ describe("Tensor x Quality", () => {
     const claims = JSON.parse(Buffer.from(ticket.split(".")[1], "base64url").toString());
     expect(claims).toMatchObject({ action: "quality", name: "bakery", sub: USER, task: TASK });
   });
-  it("changes only the app when Quality is already on for the project", async () => {
+  it("puts the team right and changes the app, but not the gateway, when Quality is already on", async () => {
     const { enableQuality } = await import("@/lib/tensor-quality");
     const { calls, fetcher } = quality({
       "/oauth/apps/token": tokenAnswer(),
       [`/projects/${TASK}`]: () => Response.json({ site_id: "qs_live_abc" }),
+      [`/teams/${USER}/members`]: () => Response.json({ members: [] }),
+      [`/teams/${USER}`]: () => Response.json({ id: USER }),
     });
     const upsert = vi.fn(async () => ({ error: null }));
-    const admin = { from: () => ({ upsert }) } as never;
+    const team = teamOf() as unknown as { from: (table: string) => object };
+    const admin = { from: (table: string) => ({ ...team.from(table), upsert }) } as never;
     const existing = { mode: "members" as const, site_id: "qs_live_abc", task_id: TASK, user_id: USER };
     const link = await enableQuality(
       admin,
@@ -192,7 +209,12 @@ describe("Tensor x Quality", () => {
     );
     expect(link.mode).toBe("anyone");
     const sent = calls.filter((call) => !call.url.endsWith("/oauth/apps/token")).map((call) => new URL(call.url).pathname);
-    expect(sent).toEqual([`/api/v1/partner/teams/${USER}/projects/${TASK}`]);
+    // Its people are brought up to date every time; the gateway already has the site id.
+    expect(sent).toEqual([
+      `/api/v1/partner/teams/${USER}`,
+      `/api/v1/partner/teams/${USER}/members`,
+      `/api/v1/partner/teams/${USER}/projects/${TASK}`,
+    ]);
   });
   it("opens the app signed in with a one-time link from Quality, on a page of that app only", async () => {
     const { qualitySignInUrl } = await import("@/lib/tensor-quality");
@@ -271,6 +293,33 @@ describe("Tensor x Quality", () => {
       [USER, "owner"],
       [MEMBER, "admin"],
     ]);
+  });
+
+  it("brings to Quality only the people on projects with Quality on", async () => {
+    // Shared tmstyles (no Quality) with someone: they must not see Portfolio's threads (Quality on).
+    const { syncQualityTeam } = await import("@/lib/tensor-quality");
+    const ON = "33333333-3333-4333-8333-333333333333";
+    const OFF = "55555555-5555-4555-8555-555555555555";
+    const { calls, fetcher } = quality({
+      "/oauth/apps/token": tokenAnswer(),
+      [`/teams/${USER}/members`]: () => Response.json({ members: [] }),
+      [`/teams/${USER}`]: () => Response.json({ id: USER }),
+    });
+    const people = [
+      { role: "member" as const, task_id: "task-1", user_id: ON },
+      { role: "member" as const, task_id: "task-2", user_id: OFF },
+    ];
+    await syncQualityTeam(teamOf(people), config, USER, fetcher);
+    const ids = (call: { body?: string }) => JSON.parse(call.body ?? "{}").members.map((member: { id: string }) => member.id);
+    expect(ids(calls.filter((call) => call.url.endsWith("/members")).at(-1) ?? {})).toEqual([USER, ON]);
+
+    // Turning Quality on for task-2 brings its people in, before its link is kept.
+    await syncQualityTeam(teamOf(people, ["task-1"]), config, USER, fetcher, "task-2");
+    expect(ids(calls.filter((call) => call.url.endsWith("/members")).at(-1) ?? {})).toEqual([USER, ON, OFF]);
+
+    // No project with Quality: only the owner.
+    await syncQualityTeam(teamOf(people, []), config, USER, fetcher);
+    expect(ids(calls.filter((call) => call.url.endsWith("/members")).at(-1) ?? {})).toEqual([USER]);
   });
 
   it("signs in whichever member opens the app, not only its owner", async () => {

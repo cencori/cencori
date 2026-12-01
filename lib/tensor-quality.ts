@@ -125,20 +125,32 @@ async function person(admin: Admin, userId: string) {
 }
 
 /**
- * An owner's team at Quality: the owner, and everyone they share a project with
- * (lib/tensor-teams.ts), so each of them lands on the owner's apps signed in, and their comments
- * reach Tensor.
+ * An owner's team at Quality: the owner, and the people they share a project with Quality on
+ * (lib/tensor-teams.ts), so each of them lands on that app signed in, and their comments reach
+ * Tensor. Only those projects' people: Quality's team spans all of the owner's apps, so someone
+ * shared one project without Quality would otherwise see the threads and get the emails of the
+ * ones with it (found 2026-12-01). `including`: a project whose Quality is being turned on now,
+ * before its link is kept.
  */
-export async function syncQualityTeam(admin: Admin, config: QualityConfig, userId: string, fetcher: typeof fetch = fetch) {
+export async function syncQualityTeam(
+  admin: Admin,
+  config: QualityConfig,
+  userId: string,
+  fetcher: typeof fetch = fetch,
+  including?: string,
+) {
   const owner = await person(admin, userId);
   const name = [owner.first_name, owner.last_name].filter(Boolean).join(" ") || owner.email;
   await partner(config, "PUT", `/teams/${path(userId)}`, {
     name,
     owner: { email: owner.email, first_name: owner.first_name, id: owner.id, last_name: owner.last_name },
   }, fetcher);
-  // Everyone the owner shares a project with, once each: Quality's team is the owner's, across
-  // all their apps.
-  const shared = await peopleOf(admin, userId);
+  // The people on the owner's projects with Quality on, once each: Quality's team is the owner's,
+  // across all their apps.
+  const { data: linked, error: unread } = await admin.from(TABLE).select("task_id").eq("user_id", userId);
+  if (unread) throw unread;
+  const withQuality = [...new Set([...((linked ?? []) as Array<{ task_id: string }>).map((row) => row.task_id), ...(including ? [including] : [])])];
+  const shared = withQuality.length > 0 ? await peopleOf(admin, userId, withQuality) : [];
   const members = await Promise.all(
     shared.map((one) => ({ role: one.role, user_id: one.userId })).map(async (row) => {
       try {
@@ -357,7 +369,8 @@ export async function enableQuality(
   },
   fetcher: typeof fetch = fetch,
 ): Promise<QualityLink> {
-  if (!input.existing) await syncQualityTeam(admin, config, input.task.user_id, fetcher);
+  // Every time, not only the first: it is also how the team is put right after its people change.
+  await syncQualityTeam(admin, config, input.task.user_id, fetcher, input.task.id);
   const siteId = await upsertQualityApp(config, {
     mode: input.mode,
     name: input.title,
@@ -387,6 +400,10 @@ export async function disableQuality(
     if (!(error instanceof QualityError && error.status === 404)) throw error;
   });
   await deleteQualityLink(admin, task.id);
+  // People who were on this project only are no longer on the owner's Quality team.
+  await syncQualityTeam(admin, config, task.user_id, fetcher).catch((error: unknown) =>
+    console.error("[Tensor Quality] Updating the team after turning Quality off failed", error),
+  );
 }
 
 /**

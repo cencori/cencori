@@ -127,11 +127,19 @@ export async function person(admin: Admin, userId: string): Promise<TeamPerson> 
    Seats: each person once across all of an owner's projects
    --------------------------------------------------------------------------- */
 
-/** Everyone the owner shares any project with; an admin on any of them counts as an admin. */
-export async function peopleOf(admin: Admin, ownerId: string): Promise<Array<{ userId: string; role: "admin" | "member" }>> {
+/**
+ * Everyone the owner shares any project with, or only these of the owner's projects when given;
+ * an admin on any of them counts as an admin.
+ */
+export async function peopleOf(
+  admin: Admin,
+  ownerId: string,
+  onlyTasks?: string[],
+): Promise<Array<{ userId: string; role: "admin" | "member" }>> {
   const { data: tasks, error: failed } = await admin.from("tensor_cloud_tasks").select("id").eq("user_id", ownerId).neq("status", "deleted");
   if (failed) throw failed;
-  const ids = ((tasks ?? []) as Array<{ id: string }>).map((task) => task.id);
+  const wanted = onlyTasks ? new Set(onlyTasks) : null;
+  const ids = ((tasks ?? []) as Array<{ id: string }>).map((task) => task.id).filter((id) => !wanted || wanted.has(id));
   if (ids.length === 0) return [];
   const { data, error } = await admin.from(MEMBERS).select("user_id, role").in("task_id", ids);
   if (error) throw error;
