@@ -47,9 +47,11 @@ import {
  * needs no work (a thanks, a joke, an "ok") gets a reaction that fits it, not a turn
  * (lib/tensor-quality-reactions.ts).
  *
- * A comment waits until 30 seconds pass with no other, so a burst of comments is one turn, and one
- * publish. Tensor says "On it" in each thread as the turn starts, edits that into what it did when
- * it ends, and resolves the thread when the change is live.
+ * A new thread that does not name Tensor waits until 30 seconds pass with no other comment, so a
+ * burst of them is one turn, and one publish. A comment that @-mentions Tensor, or answers it in its
+ * own thread, is taken up at once: someone is waiting on Tensor (Bola, 2026-12-01). Tensor says
+ * "On it" in each thread as the turn starts, edits that into what it did when it ends, and
+ * resolves the thread when the change is live.
  *
  * Docs: https://docs.usequality.app/docs/connect/script/cencori (Step 9, webhooks; Step 11, threads).
  */
@@ -132,7 +134,11 @@ async function onProject(admin: Admin, ownerId: string, taskId: string, userId: 
 /** Where a comment is, as Quality's thread calls take it. */
 export type ThreadAt = { userId: string; taskId: string; threadId: string };
 
-export type Received = { kept: false; why: string } | { kept: true; taskId: string };
+/**
+ * `now`: someone is talking to Tensor (an @Tensor, or a reply in a thread Tensor is in), so it is
+ * taken up at once; otherwise it waits out QUIET_MS for the comments that follow it.
+ */
+export type Received = { kept: false; why: string } | { kept: true; taskId: string; now: boolean };
 
 /** Whether a comment @-mentions someone (Tensor's own mention is said apart, by Quality). */
 function mentionsSomeone(text: string): boolean {
@@ -218,7 +224,7 @@ export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Pr
     { ignoreDuplicates: true, onConflict: "event_id" },
   );
   if (kept) throw kept;
-  return { kept: true, taskId };
+  return { kept: true, now: mentioned || inThread, taskId };
 }
 
 // ---------------------------------------------------------------------------------------------

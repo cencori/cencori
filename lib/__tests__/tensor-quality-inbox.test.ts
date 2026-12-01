@@ -115,7 +115,8 @@ describe("Comments on the published app", () => {
 
   it("keeps the owner's comment, as plain text, once per event", async () => {
     const { admin, kept } = fakeAdmin({ auto_fix: true, user_id: OWNER });
-    expect(await receiveQualityEvent(admin, event())).toEqual({ kept: true, taskId: TASK });
+    // A new thread that does not name Tensor waits for the comments that follow it.
+    expect(await receiveQualityEvent(admin, event())).toEqual({ kept: true, now: false, taskId: TASK });
     expect(kept[0]).toMatchObject({ content: "Center this.", event_id: "thread.created:abc", thread_id: "th_1", user_id: OWNER });
   });
 
@@ -124,7 +125,8 @@ describe("Comments on the published app", () => {
     const quality = "c843f257-8979-4394-bf22-13b7146c5138";
     const asked = { author: { id: quality, name: "Bola Banjo", type: "member" }, content: "<p>@Tensor move this up</p>", id: "c_7", mentions_partner: true };
     const member = fakeAdmin({ auto_fix: false, user_id: OWNER });
-    expect(await receiveQualityEvent(member.admin, event({ comment: asked }))).toEqual({ kept: true, taskId: TASK });
+    // Asked by name: taken up at once, not after the quiet wait.
+    expect(await receiveQualityEvent(member.admin, event({ comment: asked }))).toEqual({ kept: true, now: true, taskId: TASK });
 
     const guest = fakeAdmin({ auto_fix: false, user_id: OWNER });
     expect((await receiveQualityEvent(guest.admin, event({ comment: { ...asked, author: { id: quality, type: "guest" } } }))).kept).toBe(false);

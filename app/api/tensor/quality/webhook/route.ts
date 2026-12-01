@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     }
     if (received.kept && cloud) {
       after(() =>
-        takeUpComments(admin, cloud, received.taskId).catch((error) =>
+        takeUpComments(admin, cloud, received.taskId, received.now ? { quietMs: 0 } : {}).catch((error) =>
           console.error("[Tensor Quality] Acting on comments failed", error),
         ),
       );
