@@ -5,6 +5,7 @@
  */
 
 import { customToolInput, translateCustomTools } from '@/lib/gateway/responses-custom-tools';
+import { namespacedCall, translateNamespaceTools, type NamespacedName } from '@/lib/gateway/responses-namespace-tools';
 import { asNestedFunctionTool } from '@/lib/gateway/function-tools';
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
@@ -69,7 +70,7 @@ export type ResponseFormat =
  */
 export type ResponseInputItem =
     | { type: 'message'; role: 'user' | 'assistant' | 'system'; content: string | ResponsesContentPart[] }
-    | { type: 'function_call'; id: string; call_id: string; name: string; arguments: string; status?: string }
+    | { type: 'function_call'; id: string; call_id: string; name: string; namespace?: string; arguments: string; status?: string }
     | { type: 'function_call_output'; call_id: string; output: string | ResponsesContentPart[] }
     | { type: 'file'; filename: string; content: string; mime_type?: string }
     | { type: 'reasoning'; summary?: unknown; content?: unknown; text?: unknown };
@@ -130,6 +131,8 @@ export type ResponsesOutputItem = {
     }> | string;
     call_id?: string;
     name?: string;
+    /** The namespace a call's tool was offered in (see responses-namespace-tools.ts). */
+    namespace?: string;
     arguments?: string;
     /** A `custom_tool_call`'s text (see responses-custom-tools.ts). */
     input?: string;
@@ -291,6 +294,8 @@ function buildResponsesJson(params: {
     functionCalls?: Array<{ id: string; name: string; arguments: string; callId: string }>;
     /** Tools the client offered as `custom`: their calls go back as `custom_tool_call`. */
     customToolNames?: ReadonlySet<string>;
+    /** Tools the client offered inside a namespace: their calls go back carrying it. */
+    namespacedNames?: ReadonlyMap<string, NamespacedName>;
     usage: {
         promptTokens: number;
         completionTokens: number;
@@ -346,13 +351,14 @@ function buildResponsesJson(params: {
 
     if (params.functionCalls) {
         for (const fc of params.functionCalls) {
+            const named = namespacedCall(fc.name, params.namespacedNames);
             if (params.customToolNames?.has(fc.name)) {
                 output.push({
                     id: generateId('ctc'),
                     type: 'custom_tool_call',
                     status: 'completed',
                     call_id: fc.callId,
-                    name: fc.name,
+                    ...named,
                     input: customToolInput(fc.arguments),
                 });
                 continue;
@@ -362,7 +368,7 @@ function buildResponsesJson(params: {
                 type: 'function_call',
                 status: 'completed',
                 call_id: fc.callId,
-                name: fc.name,
+                ...named,
                 arguments: fc.arguments,
             });
         }
@@ -519,7 +525,10 @@ export async function runV1ResponsesExecution(
 
         // Separate function tools from built-in tools
         // Custom tools (Codex's apply_patch) become function tools every provider can call.
-        const { tools: requestTools, customToolNames } = translateCustomTools(body.tools);
+        // So do namespaces (every MCP server's tools, from Tensor's runtime), flattened first so a
+        // custom tool inside one is translated too.
+        const { tools: flatTools, namespacedNames } = translateNamespaceTools(body.tools);
+        const { tools: requestTools, customToolNames } = translateCustomTools(flatTools);
         const { functionTools, builtInTools } = extractTools(requestTools as ResponsesTool[] | undefined);
         // Tools this endpoint can't run are refused by name. Dropping one
         // quietly left the model without the tool the caller asked for, and a
@@ -961,6 +970,7 @@ export async function runV1ResponsesExecution(
                 toolOutputs: codeOutputs,
                 functionCalls: openAiToolCalls,
                 customToolNames,
+                namespacedNames,
                 usage: result.usage,
                 annotations,
                 metadata: isEmptyCompletion
@@ -1586,6 +1596,7 @@ export async function runV1ResponsesExecution(
                                     callId: tc.id,
                                 })),
                                 customToolNames,
+                                namespacedNames,
                                 usage: { promptTokens, completionTokens, totalTokens, cacheReadTokens },
                                 annotations,
                                 metadata: isEmptyCompletion

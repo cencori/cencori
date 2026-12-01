@@ -32,13 +32,14 @@
 import type { UnifiedImagePart, UnifiedMessage } from '@/lib/providers/base';
 import { normalizeResponsesContent, toolOutputTurns } from '@/lib/gateway/responses-content';
 import { customToolArguments } from '@/lib/gateway/responses-custom-tools';
+import { flatToolName } from '@/lib/gateway/responses-namespace-tools';
 
 /** Structural subset of the Responses input items this translator reads. */
 export type TranslatableInputItem =
     | { type: 'message'; role: 'user' | 'assistant' | 'system'; content: unknown }
-    | { type: 'function_call'; id: string; call_id: string; name: string; arguments: string; status?: string }
+    | { type: 'function_call'; id: string; call_id: string; name: string; namespace?: string; arguments: string; status?: string }
     | { type: 'function_call_output'; call_id: string; output: unknown }
-    | { type: 'custom_tool_call'; call_id: string; name: string; input: string }
+    | { type: 'custom_tool_call'; call_id: string; name: string; namespace?: string; input: string }
     | { type: 'custom_tool_call_output'; call_id: string; output: unknown }
     | { type: 'file'; filename: string; content: string; mime_type?: string }
     | { type: 'reasoning'; summary?: unknown; content?: unknown; text?: unknown }
@@ -47,8 +48,8 @@ export type TranslatableInputItem =
 /** Stored Responses output items replayed via `previous_response_id`. */
 export type TranslatableOutputItem =
     | { type: 'message'; content?: Array<{ text?: string }> }
-    | { type: 'function_call'; id: string; call_id?: string; name?: string; arguments?: string }
-    | { type: 'custom_tool_call'; id: string; call_id?: string; name?: string; input?: string }
+    | { type: 'function_call'; id: string; call_id?: string; name?: string; namespace?: string; arguments?: string }
+    | { type: 'custom_tool_call'; id: string; call_id?: string; name?: string; namespace?: string; input?: string }
     | { type: 'reasoning'; summary?: unknown; content?: unknown }
     | { type: string };
 
@@ -243,16 +244,17 @@ export function translateResponsesInputItems(
                     id: string;
                     call_id: string;
                     name: string;
+                    namespace?: string;
                     arguments: string;
                 };
-                pending.addCall(call.call_id, call.name, call.arguments);
+                pending.addCall(call.call_id, flatToolName(call.namespace, call.name), call.arguments);
                 break;
             }
             // A custom tool rides the chat wire as a function with one `input` argument
             // (responses-custom-tools.ts), so its history is replayed in that same shape.
             case 'custom_tool_call': {
-                const call = item as { call_id: string; name: string; input: string };
-                pending.addCall(call.call_id, call.name, customToolArguments(call.input ?? ''));
+                const call = item as { call_id: string; name: string; namespace?: string; input: string };
+                pending.addCall(call.call_id, flatToolName(call.namespace, call.name), customToolArguments(call.input ?? ''));
                 break;
             }
             case 'custom_tool_call_output':
@@ -327,23 +329,23 @@ export function translateResponsesOutputItems(output: TranslatableOutputItem[]):
                 break;
             }
             case 'function_call': {
-                const call = item as { id: string; call_id?: string; name?: string; arguments?: string };
+                const call = item as { id: string; call_id?: string; name?: string; namespace?: string; arguments?: string };
                 const callId = call.call_id || call.id;
                 if (typeof call.name !== 'string' || typeof call.arguments !== 'string') {
                     dropped.push(`stored function_call item '${callId}' with no name or arguments`);
                     break;
                 }
-                pending.addCall(callId, call.name, call.arguments);
+                pending.addCall(callId, flatToolName(call.namespace, call.name), call.arguments);
                 break;
             }
             case 'custom_tool_call': {
-                const call = item as { id: string; call_id?: string; name?: string; input?: string };
+                const call = item as { id: string; call_id?: string; name?: string; namespace?: string; input?: string };
                 const callId = call.call_id || call.id;
                 if (typeof call.name !== 'string' || typeof call.input !== 'string') {
                     dropped.push(`stored custom_tool_call item '${callId}' with no name or input`);
                     break;
                 }
-                pending.addCall(callId, call.name, customToolArguments(call.input));
+                pending.addCall(callId, flatToolName(call.namespace, call.name), customToolArguments(call.input));
                 break;
             }
             case 'reasoning': {
