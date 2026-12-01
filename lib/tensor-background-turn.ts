@@ -472,6 +472,20 @@ export async function adoptOrphanedTurns(
   return adopted;
 }
 
+/**
+ * Tensor's note on a turn from comments, as a chat reads it: its replies to each thread
+ * (`THREAD id | state | reply`, lib/tensor-quality-inbox.ts) are kept as plain lines.
+ */
+function siteNote(reply: string | null): string | null {
+  if (!reply) return reply;
+  return reply
+    .split("\n")
+    .filter((line) => !/^REACT\s+\S+\s*\|/i.test(line.trim()))
+    .map((line) => line.trim().match(/^THREAD\s+\S+\s*\|\s*[\w-]+\s*\|\s*(.+)$/i)?.[1] ?? line)
+    .join("\n")
+    .trim();
+}
+
 export type SiteChange = { id: string; at: string; asked: string[]; did: string | null; status: string };
 
 /**
@@ -504,7 +518,7 @@ export async function recentSiteChanges(admin: Admin, userId: string, taskId: st
   for (const comment of (comments ?? []) as Array<{ background_turn_id: string; content: string }>) {
     asked.set(comment.background_turn_id, [...(asked.get(comment.background_turn_id) ?? []), comment.content]);
   }
-  return turns.map((turn) => ({ asked: asked.get(turn.id) ?? [], at: turn.finished_at, did: turn.reply, id: turn.id, status: turn.status }));
+  return turns.map((turn) => ({ asked: asked.get(turn.id) ?? [], at: turn.finished_at, did: siteNote(turn.reply), id: turn.id, status: turn.status }));
 }
 
 export type BackgroundWork = { taskId: string; title: string | null; asked: string[]; source: string; startedAt: string | null };

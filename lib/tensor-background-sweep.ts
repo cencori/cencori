@@ -4,7 +4,7 @@ import { createAdminClient } from "@/lib/supabaseAdmin";
 import { adoptOrphanedTurns } from "@/lib/tensor-background-turn";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { adoptOrphanedResearch } from "@/lib/tensor-research";
-import { sweepQualityInbox } from "@/lib/tensor-quality-inbox";
+import { runAdoptedTurn, sweepQualityInbox } from "@/lib/tensor-quality-inbox";
 
 /**
  * Once a minute, on every server (started from instrumentation.ts): turns and comments that the
@@ -26,7 +26,7 @@ export function startBackgroundSweep(): void {
     if (!cloud) return;
     const admin = createAdminClient();
     try {
-      const adopted = await adoptOrphanedTurns(admin, cloud);
+      const adopted = await adoptOrphanedTurns(admin, cloud, (row) => runAdoptedTurn(admin, cloud, row));
       if (adopted) console.info(`[Tensor Background] Took up ${adopted} turn(s) left by another server`);
       const research = await adoptOrphanedResearch(admin, cloud);
       if (research) console.info(`[Tensor Research] Took up ${research} research run(s) left by another server`);

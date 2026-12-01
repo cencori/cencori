@@ -64,6 +64,30 @@ describe("Tensor x Quality", () => {
     vi.resetModules();
   });
 
+  it("replies, edits, resolves and reacts in a thread as Tensor", async () => {
+    const { editQualityReply, reactToQualityComment, replyInQualityThread, setQualityProfile, setQualityThreadStatus } = await import("@/lib/tensor-quality");
+    const { calls, fetcher } = quality({
+      "/oauth/apps/token": tokenAnswer(),
+      "/api/v1/partner": (call) => (call.url.endsWith("/reactions") ? new Response(null, { status: 204 }) : Response.json({ id: "r_1" })),
+    });
+    const at = { taskId: TASK, threadId: "th_1", userId: USER };
+    await setQualityProfile(config, { avatarUrl: "https://tensorade.app/logo.png", name: "Tensor" }, fetcher);
+    await replyInQualityThread(config, at, { content: "On it.", id: "r_1" }, fetcher);
+    await editQualityReply(config, at, { content: "Done.", id: "r_1" }, fetcher);
+    await setQualityThreadStatus(config, at, "resolved", fetcher);
+    await reactToQualityComment(config, at, "c_1", "👍", fetcher);
+
+    const base = `https://quality.test/api/v1/partner/teams/${USER}/projects/${TASK}/threads/th_1`;
+    const partnerCalls = calls.filter((call) => call.url.includes("/api/v1/partner"));
+    expect(partnerCalls.map((call) => [call.method, call.url, call.body && JSON.parse(call.body)])).toEqual([
+      ["PUT", "https://quality.test/api/v1/partner/profile", { avatar_url: "https://tensorade.app/logo.png", name: "Tensor" }],
+      ["POST", `${base}/comments`, { content: "On it.", id: "r_1" }],
+      ["PATCH", `${base}/comments/r_1`, { content: "Done." }],
+      ["PATCH", base, { status: "resolved" }],
+      ["POST", `${base}/comments/c_1/reactions`, { emoji: "👍" }],
+    ]);
+  });
+
   it("registers a project as an app with one token, and returns its site id", async () => {
     const { upsertQualityApp } = await import("@/lib/tensor-quality");
     const { calls, fetcher } = quality({

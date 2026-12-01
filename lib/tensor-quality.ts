@@ -79,7 +79,7 @@ async function partnerToken(config: QualityConfig, fetcher: typeof fetch, fresh 
 /** A call to the partner API, with a fresh token once if the cached one was turned down. */
 async function partner<T>(
   config: QualityConfig,
-  method: "GET" | "PUT" | "POST" | "DELETE",
+  method: "GET" | "PUT" | "POST" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   fetcher: typeof fetch = fetch,
@@ -216,6 +216,81 @@ export async function qualityThread(
     optional("actions?limit=100"),
   ]);
   return { actions, console: consoleLog, network, thread };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tensor in the thread (Step 11 of the guide)
+
+/** Tensor's name and picture in threads, set once (scripts/quality-webhook.ts profile). */
+export function setQualityProfile(config: QualityConfig, profile: { name: string; avatarUrl?: string }, fetcher: typeof fetch = fetch) {
+  return partner<{ name?: string; avatar_url?: string }>(
+    config,
+    "PUT",
+    "/profile",
+    { name: profile.name, ...(profile.avatarUrl === undefined ? {} : { avatar_url: profile.avatarUrl }) },
+    fetcher,
+  );
+}
+
+const threadPath = (userId: string, taskId: string, threadId: string) =>
+  `/teams/${path(userId)}/projects/${path(taskId)}/threads/${path(threadId)}`;
+
+/**
+ * Replies in a thread as Tensor, under an id Tensor chooses: the same id again is the same reply,
+ * so a retry never posts twice, and the reply can be edited later by that id. Markdown is fine.
+ */
+export function replyInQualityThread(
+  config: QualityConfig,
+  at: { userId: string; taskId: string; threadId: string },
+  reply: { id: string; content: string },
+  fetcher: typeof fetch = fetch,
+) {
+  return partner<{ id?: string }>(config, "POST", `${threadPath(at.userId, at.taskId, at.threadId)}/comments`, {
+    content: reply.content.slice(0, 10_000),
+    id: reply.id,
+  }, fetcher);
+}
+
+/** Edits one of Tensor's own replies ("On it" becomes what was done). */
+export function editQualityReply(
+  config: QualityConfig,
+  at: { userId: string; taskId: string; threadId: string },
+  reply: { id: string; content: string },
+  fetcher: typeof fetch = fetch,
+) {
+  return partner<{ id?: string }>(
+    config,
+    "PATCH",
+    `${threadPath(at.userId, at.taskId, at.threadId)}/comments/${path(reply.id)}`,
+    { content: reply.content.slice(0, 10_000) },
+    fetcher,
+  );
+}
+
+/** Resolves a thread, or opens it again, as Tensor. */
+export function setQualityThreadStatus(
+  config: QualityConfig,
+  at: { userId: string; taskId: string; threadId: string },
+  status: "resolved" | "open",
+  fetcher: typeof fetch = fetch,
+) {
+  return partner<unknown>(config, "PATCH", threadPath(at.userId, at.taskId, at.threadId), { status }, fetcher);
+}
+
+/** One thread as Quality has it, comments included, without the recording around it. */
+export function readQualityThread(config: QualityConfig, at: { userId: string; taskId: string; threadId: string }, fetcher: typeof fetch = fetch) {
+  return partner<unknown>(config, "GET", threadPath(at.userId, at.taskId, at.threadId), undefined, fetcher);
+}
+
+/** Reacts to a comment as Tensor; a reaction already there is fine. */
+export function reactToQualityComment(
+  config: QualityConfig,
+  at: { userId: string; taskId: string; threadId: string },
+  commentId: string,
+  emoji: string,
+  fetcher: typeof fetch = fetch,
+) {
+  return partner<void>(config, "POST", `${threadPath(at.userId, at.taskId, at.threadId)}/comments/${path(commentId)}/reactions`, { emoji }, fetcher);
 }
 
 // ---------------------------------------------------------------------------------------------

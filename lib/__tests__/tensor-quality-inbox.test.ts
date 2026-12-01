@@ -11,10 +11,31 @@ vi.mock("@/lib/tensor-background-turn", () => ({
   })),
   runBackgroundTurn: vi.fn(),
 }));
+vi.mock("@/lib/tensor-quality", () => ({
+  QualityError: class QualityError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+    }
+  },
+  editQualityReply: vi.fn(),
+  reactToQualityComment: vi.fn(),
+  readQualityConfig: () => null,
+  readQualityThread: vi.fn(),
+  replyInQualityThread: vi.fn(),
+  setQualityThreadStatus: vi.fn(),
+}));
+vi.mock("@/lib/tensor-helper-call", () => ({ serverHelperCall: vi.fn(async () => null) }));
 let turns = 0;
 
+import { QualityError } from "@/lib/tensor-quality";
 import {
   commentsPrompt,
+  replyId,
+  runAdoptedTurn,
+  threadOutcomes,
+  type ThreadVoice,
   takeUpComments,
   plainText,
   receiveQualityEvent,
@@ -30,16 +51,32 @@ const TASK = "22222222-2222-4222-8222-222222222222";
 const sign = (body: string, t = Math.floor(Date.now() / 1000), secret = SECRET) =>
   `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${body}`).digest("hex")}`;
 
-/** Just enough of the admin client: the Quality row it is asked for, and what is kept. */
-function fakeAdmin(link: { user_id: string; auto_fix: boolean } | null) {
+const MEMBER = "44444444-4444-4444-8444-444444444444";
+
+/**
+ * Just enough of the admin client: the Quality row it is asked for, what is kept, the people the
+ * project is shared with, and whether Tensor is in the thread already.
+ */
+function fakeAdmin(link: { user_id: string; auto_fix: boolean } | null, options: { members?: string[]; inThread?: boolean } = {}) {
   const kept: unknown[] = [];
   const admin = {
     from: (table: string) => ({
       select: () =>
         table === "tensor_project_members"
-          ? // A project shared with nobody besides its owner.
-            { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }
-          : { eq: () => ({ maybeSingle: async () => ({ data: link && { ...link, task_id: TASK }, error: null }) }) },
+          ? {
+              eq: () => ({
+                eq: (_column: string, userId: string) => ({
+                  maybeSingle: async () => ({ data: options.members?.includes(userId) ? { user_id: userId } : null, error: null }),
+                }),
+              }),
+            }
+          : table === "tensor_cloud_quality_comments"
+            ? {
+                eq: () => ({
+                  eq: () => ({ neq: () => ({ limit: async () => ({ data: options.inThread ? [{ event_id: "earlier" }] : [], error: null }) }) }),
+                }),
+              }
+            : { eq: () => ({ maybeSingle: async () => ({ data: link && { ...link, task_id: TASK }, error: null }) }) },
       upsert: async (row: unknown) => {
         if (table === "tensor_cloud_quality_comments") kept.push(row);
         return { error: null };
@@ -50,7 +87,7 @@ function fakeAdmin(link: { user_id: string; auto_fix: boolean } | null) {
 }
 
 const event = (overrides: Partial<QualityEvent> = {}): QualityEvent => ({
-  comment: { author: { id: OWNER, name: "Bola Banjo" }, content: "<p>Center this.</p>", id: "c_1" },
+  comment: { author: { id: OWNER, name: "Bola Banjo", type: "member" }, content: "<p>Center this.</p>", id: "c_1", mentions_partner: false },
   id: "thread.created:abc",
   project_id: TASK,
   team_id: OWNER,
@@ -101,6 +138,187 @@ describe("Comments on the published app", () => {
     expect((await receiveQualityEvent(none.admin, event({ type: "thread.resolved" }))).kept).toBe(false);
   });
 
+  it("never answers itself, a visitor, or a guest", async () => {
+    const { admin, kept } = fakeAdmin({ auto_fix: true, user_id: OWNER });
+    for (const type of ["partner", "visitor", "guest", "agent"]) {
+      const said = await receiveQualityEvent(admin, event({ comment: { author: { id: OWNER, type }, content: "<p>Done.</p>", id: "c_9" } }));
+      expect(said.kept).toBe(false);
+    }
+    expect(kept).toHaveLength(0);
+  });
+
+  it("takes a teammate's new thread only when it asks @Tensor", async () => {
+    const teammate = { author: { id: MEMBER, name: "Ada", type: "member" }, content: "<p>Make it blue</p>", id: "c_2" };
+    const quiet = fakeAdmin({ auto_fix: true, user_id: OWNER }, { members: [MEMBER] });
+    expect((await receiveQualityEvent(quiet.admin, event({ comment: teammate }))).kept).toBe(false);
+
+    const asked = fakeAdmin({ auto_fix: true, user_id: OWNER }, { members: [MEMBER] });
+    expect((await receiveQualityEvent(asked.admin, event({ comment: { ...teammate, mentions_partner: true } }))).kept).toBe(true);
+    // Typed out rather than picked from the menu, it is still asking Tensor.
+    const typed = fakeAdmin({ auto_fix: true, user_id: OWNER }, { members: [MEMBER] });
+    expect((await receiveQualityEvent(typed.admin, event({ comment: { ...teammate, content: "<p>@Tensor make it blue</p>" } }))).kept).toBe(true);
+  });
+
+  it("follows a thread it is in, unless the reply is for someone else", async () => {
+    const reply = (content: string) =>
+      event({ comment: { author: { id: MEMBER, name: "Ada", type: "member" }, content, id: "c_3" }, id: "comment.created:3", type: "comment.created" });
+    const inThread = fakeAdmin({ auto_fix: true, user_id: OWNER }, { inThread: true, members: [MEMBER] });
+    expect((await receiveQualityEvent(inThread.admin, reply("<p>And a bit bigger</p>"))).kept).toBe(true);
+    expect((await receiveQualityEvent(inThread.admin, reply("<p>@Bola what do you think?</p>"))).kept).toBe(false);
+
+    const notIn = fakeAdmin({ auto_fix: true, user_id: OWNER }, { members: [MEMBER] });
+    expect((await receiveQualityEvent(notIn.admin, reply("<p>And a bit bigger</p>"))).kept).toBe(false);
+  });
+
+  it("answers only an explicit @Tensor when fixing comments is off, including one added by an edit", async () => {
+    const off = fakeAdmin({ auto_fix: false, user_id: OWNER });
+    expect((await receiveQualityEvent(off.admin, event())).kept).toBe(false);
+    const mention = { author: { id: OWNER, type: "member" }, content: "<p>@Tensor centre this</p>", id: "c_1", mentions_partner: true };
+    expect((await receiveQualityEvent(off.admin, event({ comment: mention }))).kept).toBe(true);
+    expect((await receiveQualityEvent(off.admin, event({ comment: mention, id: "comment.mentioned:1", type: "comment.mentioned" }))).kept).toBe(true);
+  });
+
+  it("reacts to chatter with an emoji that fits, and gives only the rest to a turn", async () => {
+    const now = Date.now();
+    const rows = [
+      { background_turn_id: null as string | null, comment_id: "c_1", content: "haha this is great", event_id: "e1", page_title: null, page_url: null, received_at: new Date(now - 45_000).toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
+      { background_turn_id: null as string | null, comment_id: "c_2", content: "Make the header red", event_id: "e2", page_title: null, page_url: null, received_at: new Date(now - 40_000).toISOString(), task_id: TASK, thread_id: "th_2", user_id: OWNER },
+      { background_turn_id: null as string | null, comment_id: "c_3", content: "ok", event_id: "e3", page_title: null, page_url: null, received_at: new Date(now - 35_000).toISOString(), task_id: TASK, thread_id: "th_3", user_id: OWNER },
+    ];
+    const reacted: string[] = [];
+    const voice: ThreadVoice = {
+      edit: vi.fn(async () => undefined),
+      react: vi.fn(async (_at, commentId, emoji) => void reacted.push(`${commentId} ${emoji}`)),
+      read: vi.fn(async () => null),
+      reply: vi.fn(async () => undefined),
+      status: vi.fn(async () => undefined),
+    };
+    const triage = vi.fn(async (comment: WaitingComment) =>
+      comment.content.startsWith("haha") ? ({ emoji: "😂", kind: "react" } as const) : comment.content === "ok" ? ({ kind: "nothing" } as const) : ({ kind: "work" } as const),
+    );
+    const run = vi.fn(async () => undefined);
+    const row = await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage, voice, wait: false });
+    expect(reacted).toEqual(["c_1 😂"]);
+    expect(rows.find((r) => r.event_id === "e1")).toMatchObject({ background_turn_id: null, reaction: "😂" });
+    expect(rows.find((r) => r.event_id === "e3")).toMatchObject({ background_turn_id: null, reaction: "" });
+    expect(row?.prompt).toContain("Make the header red");
+    expect(row?.prompt).not.toContain("haha");
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("starts no turn when every comment was only chatter", async () => {
+    const rows = [
+      { background_turn_id: null as string | null, comment_id: "c_1", content: "thanks!", event_id: "e1", page_title: null, page_url: null, received_at: new Date(Date.now() - 45_000).toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
+    ];
+    const voice: ThreadVoice = { edit: vi.fn(), react: vi.fn(async () => undefined), read: vi.fn(async () => null), reply: vi.fn(), status: vi.fn() };
+    const run = vi.fn(async () => undefined);
+    expect(
+      await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage: async () => ({ emoji: "🙏", kind: "react" }), voice, wait: false }),
+    ).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    expect(voice.reply).not.toHaveBeenCalled();
+  });
+
+  it("applies the reactions a turn chose, to its own comments only", async () => {
+    const rows = [
+      { background_turn_id: null as string | null, comment_id: "c_1", content: "Love it, now make the logo bigger", event_id: "e1", page_title: null, page_url: null, received_at: new Date(Date.now() - 45_000).toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
+    ];
+    const reacted: string[] = [];
+    const voice: ThreadVoice = {
+      edit: vi.fn(async () => undefined),
+      react: vi.fn(async (_at, commentId, emoji) => void reacted.push(`${commentId} ${emoji}`)),
+      read: vi.fn(async () => null),
+      reply: vi.fn(async () => undefined),
+      status: vi.fn(async () => undefined),
+    };
+    const run = vi.fn(async () => ({
+      error: null,
+      reply: "THREAD th_1 | done | Bigger now.\nREACT c_1 | ❤️\nREACT c_other | 🎉\nREACT c_1 | 🦄",
+      status: "completed" as const,
+      threadId: "t",
+      turnId: "u",
+    }));
+    const row = await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage: async () => ({ kind: "work" }), voice, wait: false });
+    expect(row?.prompt).toContain('[comment c_1] "Love it, now make the logo bigger"');
+    expect(row?.prompt).toContain("REACT <comment id> | <emoji>");
+    expect(reacted).toEqual(["c_1 ❤️"]);
+  });
+
+  it("reads Tensor's reply to each thread, and gives each turn's reply a stable id", () => {
+    const outcomes = threadOutcomes("All done.\nTHREAD th_1 | done | Centred the footer.\nTHREAD th_2 | needs-you | Which logo, the old or new?");
+    expect(outcomes.get("th_1")).toEqual({ reply: "Centred the footer.", state: "done" });
+    expect(outcomes.get("th_2")?.state).toBe("needs-you");
+    expect(replyId("turn_1", "th_1")).toBe(replyId("turn_1", "th_1"));
+    expect(replyId("turn_1", "th_1")).not.toBe(replyId("turn_1", "th_2"));
+    expect(replyId("turn_1", "th_1")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it("says On it in each thread, then what it did, and resolves what it finished", async () => {
+    const now = Date.now();
+    const rows = [
+      { background_turn_id: null as string | null, content: "Center this.", event_id: "e1", page_title: null, page_url: null, received_at: new Date(now - 40_000).toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
+      { background_turn_id: null as string | null, content: "Which font?", event_id: "e2", page_title: null, page_url: null, received_at: new Date(now - 35_000).toISOString(), task_id: TASK, thread_id: "th_2", user_id: OWNER },
+    ];
+    const said: string[] = [];
+    const voice: ThreadVoice = {
+      edit: vi.fn(async (at, _id, content) => void said.push(`edit ${at.threadId}: ${content}`)),
+      react: vi.fn(),
+      read: vi.fn(async () => null),
+      reply: vi.fn(async (at, _id, content) => void said.push(`reply ${at.threadId}: ${content}`)),
+      status: vi.fn(async (at, status) => void said.push(`${status} ${at.threadId}`)),
+    };
+    const run = vi.fn(async () => {
+      said.push("turn");
+      return {
+        error: null,
+        reply: "THREAD th_1 | done | Centred it.\nTHREAD th_2 | answered | It's Inter.",
+        status: "completed" as const,
+        threadId: "t",
+        turnId: "u",
+      };
+    });
+    await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, voice, wait: false });
+    expect(said.slice(0, 3).sort()).toEqual(["reply th_1: On it.", "reply th_2: On it.", "turn"].sort());
+    expect(said.indexOf("turn")).toBe(2);
+    expect(said).toContain("edit th_1: Centred it.");
+    expect(said).toContain("resolved th_1");
+    expect(said).toContain("edit th_2: It's Inter.");
+    expect(said).not.toContain("resolved th_2");
+  });
+
+  it("tells the thread when the turn could not finish, and never resolves it", async () => {
+    const rows = [
+      { background_turn_id: null as string | null, content: "Center this.", event_id: "e1", page_title: null, page_url: null, received_at: new Date(Date.now() - 40_000).toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
+    ];
+    const statuses: string[] = [];
+    const replies: string[] = [];
+    const voice: ThreadVoice = {
+      // "On it" never reached Quality, so the edit finds nothing and the answer is posted instead.
+      edit: vi.fn(async () => {
+        throw new QualityError(404, "Not found");
+      }),
+      react: vi.fn(),
+      read: vi.fn(async () => null),
+      reply: vi.fn(async (_at, _id, content) => void replies.push(content)),
+      status: vi.fn(async (_at, status) => void statuses.push(status)),
+    };
+    const run = vi.fn(async () => ({ error: "boom", reply: "THREAD th_1 | done | Centred it.", status: "failed" as const, threadId: null, turnId: null }));
+    await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, voice, wait: false });
+    expect(replies.at(-1)).toMatch(/couldn't finish/);
+    expect(statuses).toEqual(["open"]);
+  });
+
+  it("answers in the threads of a turn taken over after a restart", async () => {
+    const rows = [
+      { background_turn_id: "turn_x", content: "Center this.", event_id: "e1", page_title: null, page_url: null, received_at: new Date().toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
+    ];
+    const edits: string[] = [];
+    const voice: ThreadVoice = { edit: vi.fn(async (_a, _i, c) => void edits.push(c)), react: vi.fn(), read: vi.fn(), reply: vi.fn(), status: vi.fn(async () => undefined) };
+    const run = vi.fn(async () => ({ error: null, reply: "THREAD th_1 | done | Centred it.", status: "completed" as const, threadId: "t", turnId: "u" }));
+    await runAdoptedTurn(inbox(rows), {} as never, { id: "turn_x", source: "quality" } as never, { run, voice });
+    expect(edits).toEqual(["Centred it."]);
+  });
+
   it("asks Tensor to read each thread, commit each fix, publish, and answer like a teammate", () => {
     const at = (s: number) => new Date(Date.UTC(2026, 10, 26, 10, 0, s)).toISOString();
     const comments: WaitingComment[] = [
@@ -115,6 +333,7 @@ describe("Comments on the published app", () => {
     expect(prompt).toContain("tensor.mjs feedback THREAD_ID");
     expect(prompt).toContain("tensor.mjs publish");
     expect(prompt).toMatch(/Commit each change on its own/);
+    expect(prompt).toContain("THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread>");
   });
 
   it("waits for the owner to stop, then gives every waiting comment to one turn", async () => {
@@ -154,7 +373,9 @@ function inbox(rows: Row[]) {
     const chain = {
       eq: (column: string, value: unknown) => query((row) => filter(row) && row[column] === value),
       in: (column: string, values: unknown[]) => query((row) => filter(row) && values.includes(row[column])),
-      is: (column: string, value: unknown) => query((row) => filter(row) && row[column] === value),
+      is: (column: string, value: unknown) => query((row) => filter(row) && (row[column] ?? null) === value),
+      neq: (column: string, value: unknown) => query((row) => filter(row) && row[column] !== value),
+      not: (column: string, _op: string, value: unknown) => query((row) => filter(row) && (row[column] ?? null) !== value),
       limit: () => chain,
       order: () => chain,
       then: (resolve: (value: { data: Row[]; error: null }) => void) =>
@@ -169,8 +390,9 @@ function inbox(rows: Row[]) {
       update: (patch: Partial<Row>) => {
         if (table !== "tensor_cloud_quality_comments") return { eq: async () => ({ error: null }) };
         const updating = (filter: (row: Row) => boolean): Record<string, unknown> => ({
+          eq: (column: string, value: unknown) => updating((row) => filter(row) && row[column] === value),
           in: (column: string, values: unknown[]) => updating((row) => filter(row) && values.includes(row[column])),
-          is: (column: string, value: unknown) => updating((row) => filter(row) && row[column] === value),
+          is: (column: string, value: unknown) => updating((row) => filter(row) && (row[column] ?? null) === value),
           select: async () => {
             const hit = rows.filter(filter);
             for (const row of hit) Object.assign(row, patch);

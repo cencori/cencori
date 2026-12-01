@@ -1,22 +1,57 @@
 import "server-only";
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import { queueBackgroundTurn, runBackgroundTurn, type BackgroundTurnRow } from "@/lib/tensor-background-turn";
+import {
+  queueBackgroundTurn,
+  runBackgroundTurn,
+  type BackgroundTurnResult,
+  type BackgroundTurnRow,
+} from "@/lib/tensor-background-turn";
 import type { TensorCloudConfig } from "@/lib/tensor-cloud";
+import { serverHelperCall } from "@/lib/tensor-helper-call";
+import {
+  editQualityReply,
+  QualityError,
+  reactToQualityComment,
+  readQualityConfig,
+  readQualityThread,
+  replyInQualityThread,
+  setQualityThreadStatus,
+} from "@/lib/tensor-quality";
+import {
+  CHATTER_MAX_CHARS,
+  onlyThanks,
+  REACTIONS,
+  readTriage,
+  threadLines,
+  triageMessages,
+  turnReactions,
+  type Triage,
+} from "@/lib/tensor-quality-reactions";
 
 /**
  * Tensor as a teammate on the published app: a comment its owner leaves there with Quality is
  * picked up and fixed with nobody opening Tensor.
  *
  * Quality's webhook (app/api/tensor/quality/webhook) hands each new thread and reply here. Only
- * the project's owner's comments are acted on, and only with "fix my comments" on: a visitor's
+ * the project's own people are listened to (its owner, and those it is shared with): a visitor's
  * comment (Quality's "Anyone" mode) never runs the agent, or anyone could edit the site and spend
- * the owner's credits by typing. A comment waits until 30 seconds pass with no other from them, so
- * a burst of comments is one turn, and one publish.
+ * the owner's credits by typing. Of theirs, Tensor takes up (decided 2026-11-26, cloud/ROADMAP.md
+ * in the Tensor repository):
+ * - with "fix my comments" on: a thread the owner starts, and any reply in a thread Tensor is
+ *   already in, unless it @-mentions someone else;
+ * - always: a comment that @-mentions Tensor (Quality says so in `mentions_partner`).
+ * A teammate's new thread, or a thread Tensor is not in, needs "@Tensor". A short comment that
+ * needs no work (a thanks, a joke, an "ok") gets a reaction that fits it, not a turn
+ * (lib/tensor-quality-reactions.ts).
  *
- * Docs: https://docs.usequality.app/docs/connect/script/cencori (Step 9, webhooks).
+ * A comment waits until 30 seconds pass with no other, so a burst of comments is one turn, and one
+ * publish. Tensor says "On it" in each thread as the turn starts, edits that into what it did when
+ * it ends, and resolves the thread when the change is live.
+ *
+ * Docs: https://docs.usequality.app/docs/connect/script/cencori (Step 9, webhooks; Step 11, threads).
  */
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -60,7 +95,14 @@ export type QualityEvent = {
   team_id?: string;
   project_id?: string;
   thread?: { id?: string; status?: string; page_url?: string; page_title?: string };
-  comment?: { id?: string; content?: string; author?: { id?: string; name?: string } };
+  comment?: {
+    id?: string;
+    content?: string;
+    /** member (the team's owner and members), guest, visitor, agent, or partner (Tensor's own). */
+    author?: { id?: string; name?: string; type?: string };
+    /** Whether the comment @-mentions Tensor. */
+    mentions_partner?: boolean;
+  };
 };
 
 /** A comment as plain text: Quality sends HTML. */
@@ -87,14 +129,44 @@ async function onProject(admin: Admin, ownerId: string, taskId: string, userId: 
   return Boolean(data);
 }
 
+/** Where a comment is, as Quality's thread calls take it. */
+export type ThreadAt = { userId: string; taskId: string; threadId: string };
+
 export type Received = { kept: false; why: string } | { kept: true; taskId: string };
 
+/** Whether a comment @-mentions someone (Tensor's own mention is said apart, by Quality). */
+function mentionsSomeone(text: string): boolean {
+  return /(?:^|\s)@[\p{L}\p{N}_]/u.test(text.replace(/(?:^|\s)@tensor\b/gi, " "));
+}
+
+/** "@Tensor" typed out, not picked from Quality's menu, is still asking Tensor. */
+const TYPED_MENTION = /(?:^|\s)@tensor\b/i;
+
+/** Whether Tensor is in a thread already: a comment there was kept for it before. */
+async function tensorInThread(admin: Admin, taskId: string, threadId: string, eventId: string): Promise<boolean> {
+  const { data, error } = await admin
+    .from(COMMENTS)
+    .select("event_id")
+    .eq("task_id", taskId)
+    .eq("thread_id", threadId)
+    .neq("event_id", eventId)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
 /**
- * Keeps a new thread or reply for Tensor to act on, if it is the project's owner's and they have
- * "fix my comments" on. Safe to receive the same event again.
+ * Keeps a new thread or reply for Tensor to act on, if it is for Tensor (see the top of this
+ * file). Safe to receive the same event again.
  */
 export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Promise<Received> {
-  if (event.type !== "thread.created" && event.type !== "comment.created") return { kept: false, why: "not a comment" };
+  if (event.type !== "thread.created" && event.type !== "comment.created" && event.type !== "comment.mentioned") {
+    return { kept: false, why: "not a comment" };
+  }
+  // Tensor's own replies come back as events too; it never answers itself.
+  const kind = event.comment?.author?.type;
+  if (kind === "partner") return { kept: false, why: "Tensor's own" };
+  if (kind !== undefined && kind !== "member") return { kept: false, why: "not the project's people" };
   const taskId = event.project_id;
   const threadId = event.thread?.id;
   const content = plainText(event.comment?.content ?? "");
@@ -108,13 +180,22 @@ export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Pr
   if (error) throw error;
   const quality = link as { task_id: string; user_id: string; auto_fix: boolean } | null;
   if (!quality || quality.user_id !== event.team_id) return { kept: false, why: "not a Tensor project with Quality on" };
-  if (!quality.auto_fix) return { kept: false, why: "fixing comments is off" };
+  const mentioned = event.comment?.mentions_partner === true || TYPED_MENTION.test(content);
+  // Edited to add "@Tensor": only that mention is news.
+  if (event.type === "comment.mentioned" && !mentioned) return { kept: false, why: "not for Tensor" };
+  if (!quality.auto_fix && !mentioned) return { kept: false, why: "fixing comments is off" };
   // People are synced to Quality with their Tensor ids, so comments carry theirs: the owner's, and
   // those of the people this project is shared with (lib/tensor-teams.ts). A visitor's never, nor
   // someone's who is on another of the owner's projects but not this one.
   const author = event.comment?.author?.id;
   if (!author || !(await onProject(admin, quality.user_id, taskId, author))) return { kept: false, why: "not the project's people" };
 
+  const inThread = event.type === "thread.created" ? false : await tensorInThread(admin, taskId, threadId, event.id);
+  if (!mentioned) {
+    const ownersThread = event.type === "thread.created" && author === quality.user_id;
+    if (!ownersThread && !inThread) return { kept: false, why: "not for Tensor: no @Tensor" };
+    if (mentionsSomeone(content)) return { kept: false, why: "meant for someone else" };
+  }
   const { error: kept } = await admin.from(COMMENTS).upsert(
     {
       author_id: event.comment?.author?.id ?? null,
@@ -148,10 +229,14 @@ export type WaitingComment = {
   received_at: string;
   /** Who left it: the team's owner or one of its members. */
   author_name?: string | null;
+  /** Quality's id for the comment, to react to it. */
+  comment_id?: string | null;
 };
 
+const WAITING_COLUMNS = "event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at, author_name, comment_id";
+
 /** What Tensor is asked to do: the owner's comments, as a request from them, and how to finish. */
-export function commentsPrompt(comments: WaitingComment[]): string {
+export function commentsPrompt(comments: WaitingComment[], recentReactions: string[] = []): string {
   const site = comments.map((comment) => comment.page_url).find(Boolean);
   let origin: string | null = null;
   try {
@@ -174,7 +259,9 @@ export function commentsPrompt(comments: WaitingComment[]): string {
   const listed = [...threads.entries()].map(([thread, said]) => {
     const page = said[0].page_title || said[0].page_url || "the site";
     const where = said[0].page_url && said[0].page_title ? `${said[0].page_title} (${said[0].page_url})` : page;
-    return `- On ${where}, thread ${thread}:\n${said.map((comment) => `  "${comment.content.replace(/\n+/g, " ")}"`).join("\n")}`;
+    return `- On ${where}, thread ${thread}:\n${said
+      .map((comment) => `  ${comment.comment_id ? `[comment ${comment.comment_id}] ` : ""}"${comment.content.replace(/\n+/g, " ")}"`)
+      .join("\n")}`;
   });
 
   return [
@@ -186,9 +273,20 @@ export function commentsPrompt(comments: WaitingComment[]): string {
     "- Commit each change on its own as soon as it works, with a plain message that says what changed and that it was asked for on the site, such as \"Centre the footer copyright line (asked for on the site)\". These commits are how the change is found and undone later.",
     "- When everything is done and works, publish with `node /data/home/tools/tensor.mjs publish`. They asked for these changes on the live site, so publishing them is what they want.",
     "- If a comment is unclear, or needs something only they can give (a key, a choice between options), do not guess: leave it and say why.",
-    "- A comment that asks a question and asks for no change: answer it and change nothing.",
+    "- A comment that asks a question and asks for no change: answer it and change nothing. A question about what changed is answered from `git log` and what you remember of the project.",
     "",
-    "Finish with a short note to them, one plain sentence per comment on what you did (or why not), as you would tell a teammate. Do not quote the comments back.",
+    "Your answer goes into each thread as your reply there, where the team reads it. Finish with exactly one line per thread, and nothing after them:",
+    "THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread>",
+    "- done: the change is made and published. The thread is resolved.",
+    "- answered: you answered a question and changed nothing.",
+    "- needs-you: you could not do it, or need something from them; the reply says what, or asks the question.",
+    "The reply is one or two plain sentences, as you would tell a teammate; Markdown is fine. Do not quote the comment back.",
+    "",
+    "You may also react to a comment, as a teammate would in a chat (a 🎉 for good news, a 😂 for a joke), with a line after the THREAD lines:",
+    "REACT <comment id> | <emoji>",
+    `Only when it fits, at most one per comment, from: ${REACTIONS.join(" ")}.${
+      recentReactions.length > 0 ? ` You reacted with ${[...new Set(recentReactions)].slice(0, 8).join(" ")} lately here: vary.` : ""
+    }`,
   ].join("\n");
 }
 
@@ -197,13 +295,216 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitingComments(admin: Admin, taskId: string): Promise<WaitingComment[]> {
   const { data, error } = await admin
     .from(COMMENTS)
-    .select("event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at, author_name")
+    .select(WAITING_COLUMNS)
     .eq("task_id", taskId)
     .is("background_turn_id", null)
+    .is("reaction", null)
     .order("received_at", { ascending: true })
     .limit(50);
   if (error) throw error;
   return (data ?? []) as WaitingComment[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tensor in the thread
+
+/** How a thread was left: resolved (done), as it was (answered), or open for them (needs-you). */
+export type ThreadOutcome = { state: "done" | "answered" | "needs-you"; reply: string };
+
+/** What Tensor's last message says for each thread: its `THREAD id | state | reply` lines. */
+export function threadOutcomes(words: string | null): Map<string, ThreadOutcome> {
+  const outcomes = new Map<string, ThreadOutcome>();
+  for (const line of (words ?? "").split("\n")) {
+    const match = line.trim().match(/^THREAD\s+(\S+)\s*\|\s*(done|answered|needs-you)\s*\|\s*(.+)$/i);
+    if (match) outcomes.set(match[1], { reply: match[3].trim(), state: match[2].toLowerCase() as ThreadOutcome["state"] });
+  }
+  return outcomes;
+}
+
+/** Tensor's last message without its thread lines: the note a chat is shown later. */
+export function withoutThreadLines(words: string): string {
+  const outcomes = [...threadOutcomes(words).values()];
+  const note = words
+    .split("\n")
+    .filter((line) => !/^(?:THREAD|REACT)\s+\S+\s*\|/i.test(line.trim()))
+    .join("\n")
+    .trim();
+  return note || outcomes.map((outcome) => outcome.reply).join("\n");
+}
+
+/**
+ * The id of Tensor's reply in one thread for one turn. Quality takes ids Tensor chooses, and the
+ * same id again is the same reply, so it is made from the turn and the thread: "On it" is posted
+ * once whatever is retried, and edited later by the same id.
+ */
+export function replyId(turnId: string, threadId: string): string {
+  const hex = createHash("sha256").update(`tensor-quality-reply:${turnId}:${threadId}`).digest("hex");
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** What Tensor says in the threads; each call may fail without stopping the work. */
+export type ThreadVoice = {
+  reply: (at: ThreadAt, id: string, content: string) => Promise<unknown>;
+  edit: (at: ThreadAt, id: string, content: string) => Promise<unknown>;
+  status: (at: ThreadAt, status: "resolved" | "open") => Promise<unknown>;
+  react: (at: ThreadAt, commentId: string, emoji: string) => Promise<unknown>;
+  /** The thread as Quality has it, for what was said before a comment. */
+  read: (at: ThreadAt) => Promise<unknown>;
+};
+
+/** Tensor's voice in Quality, or null when Quality is not set up here. */
+export function qualityVoice(): ThreadVoice | null {
+  const config = readQualityConfig();
+  if (!config) return null;
+  return {
+    edit: (at, id, content) => editQualityReply(config, at, { content, id }),
+    react: (at, commentId, emoji) => reactToQualityComment(config, at, commentId, emoji),
+    read: (at) => readQualityThread(config, at),
+    reply: (at, id, content) => replyInQualityThread(config, at, { content, id }),
+    status: (at, status) => setQualityThreadStatus(config, at, status),
+  };
+}
+
+const ON_IT = "On it.";
+
+const quietly = (what: string) => (failure: unknown) => console.error(`[Tensor Quality] ${what} failed`, failure);
+
+/** Says "On it" in each thread a turn takes up. */
+async function sayOnIt(voice: ThreadVoice, turnId: string, comments: WaitingComment[]): Promise<void> {
+  const threads = [...new Set(comments.map((comment) => comment.thread_id))];
+  await Promise.all(
+    threads.map((threadId) =>
+      voice
+        .reply({ taskId: comments[0].task_id, threadId, userId: comments[0].user_id }, replyId(turnId, threadId), ON_IT)
+        .catch(quietly("Saying On it")),
+    ),
+  );
+}
+
+/** What a thread is told when the turn gave no line for it. */
+function fallbackReply(result: BackgroundTurnResult, threads: number): ThreadOutcome {
+  if (result.status === "busy") {
+    return { reply: "I couldn't get to this in time. Leave another comment and I'll pick it up.", state: "needs-you" };
+  }
+  if (result.status !== "completed") {
+    return { reply: "I couldn't finish this one. Open the project in Tensor to see where it got to.", state: "needs-you" };
+  }
+  const note = result.reply ? withoutThreadLines(result.reply) : "";
+  // One thread: Tensor's note is about it. Several: the note may be about another one.
+  if (threads === 1 && note) return { reply: note, state: "answered" };
+  return { reply: "Done. Open the project in Tensor for the details.", state: "answered" };
+}
+
+/** Turns "On it" in each thread into what Tensor did, and resolves the threads it finished. */
+export async function sayHowItWent(voice: ThreadVoice, turnId: string, comments: WaitingComment[], result: BackgroundTurnResult): Promise<void> {
+  const threads = [...new Set(comments.map((comment) => comment.thread_id))];
+  const outcomes = result.status === "busy" ? new Map<string, ThreadOutcome>() : threadOutcomes(result.reply);
+  await Promise.all(
+    threads.map(async (threadId) => {
+      const at = { taskId: comments[0].task_id, threadId, userId: comments[0].user_id };
+      const fallback = fallbackReply(result, threads.length);
+      let outcome = outcomes.get(threadId) ?? fallback;
+      // Only a turn that ended well resolves anything.
+      if (outcome.state === "done" && result.status !== "completed") outcome = fallback;
+      const id = replyId(turnId, threadId);
+      await voice.edit(at, id, outcome.reply).catch(async (failure: unknown) => {
+        // "On it" never made it (Quality was down then): the reply is posted now instead.
+        if (failure instanceof QualityError && failure.status === 404) return voice.reply(at, id, outcome.reply);
+        throw failure;
+      }).catch(quietly("Answering in a thread"));
+      if (outcome.state === "done") await voice.status(at, "resolved").catch(quietly("Resolving a thread"));
+      // A reply in a thread resolved earlier that Tensor could not finish: it is open for them.
+      else if (outcome.state === "needs-you") await voice.status(at, "open").catch(quietly("Reopening a thread"));
+    }),
+  );
+  // Reactions the turn chose, to the comments it was given and no others.
+  if (result.status === "busy") return;
+  const given = new Map(comments.filter((comment) => comment.comment_id).map((comment) => [comment.comment_id as string, comment]));
+  await Promise.all(
+    turnReactions(result.reply).map(({ commentId, emoji }) => {
+      const comment = given.get(commentId);
+      if (!comment) return undefined;
+      return voice
+        .react({ taskId: comment.task_id, threadId: comment.thread_id, userId: comment.user_id }, commentId, emoji)
+        .catch(quietly("Reacting"));
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Comments that need a reaction, not a turn
+
+/** What Tensor reacted with lately in a project, newest first, so it can vary. */
+async function recentReactions(admin: Admin, taskId: string): Promise<string[]> {
+  const { data, error } = await admin
+    .from(COMMENTS)
+    .select("reaction")
+    .eq("task_id", taskId)
+    .not("reaction", "is", null)
+    .neq("reaction", "")
+    .order("received_at", { ascending: false })
+    .limit(8);
+  if (error) return [];
+  return ((data ?? []) as Array<{ reaction: string | null }>).map((row) => row.reaction).filter((emoji): emoji is string => Boolean(emoji));
+}
+
+/**
+ * Asks the helper model whether a short comment needs work or only a reaction, with the thread so
+ * far. Without an answer (no key, the day's helper calls used), a plain thanks gets a 👍 and
+ * everything else is work.
+ */
+async function triageComment(voice: ThreadVoice, comment: WaitingComment, recent: string[]): Promise<Triage> {
+  const at = { taskId: comment.task_id, threadId: comment.thread_id, userId: comment.user_id };
+  const thread = threadLines(await voice.read(at).catch(() => null), plainText);
+  // The thread as Quality has it may already end with this comment.
+  if (thread.at(-1)?.said === comment.content.replace(/\s+/g, " ").slice(0, 400)) thread.pop();
+  const answer = await serverHelperCall(
+    comment.user_id,
+    triageMessages({ author: comment.author_name ?? null, comment: comment.content, recent, thread }),
+    { route: "quality-reaction", taskId: comment.task_id },
+  );
+  if (answer === null) return onlyThanks(comment.content) ? { emoji: "👍", kind: "react" } : { kind: "work" };
+  return readTriage(answer);
+}
+
+/**
+ * Takes the short comments that need no work out of what is waiting: each gets its reaction (or
+ * nothing) and is marked handled. What is left needs a turn.
+ */
+async function reactToChatter(
+  admin: Admin,
+  voice: ThreadVoice,
+  waiting: WaitingComment[],
+  triage: (comment: WaitingComment, recent: string[]) => Promise<Triage>,
+): Promise<WaitingComment[]> {
+  const short = waiting.filter((comment) => comment.comment_id && comment.content.length <= CHATTER_MAX_CHARS);
+  if (short.length === 0) return waiting;
+  const recent = await recentReactions(admin, waiting[0].task_id);
+  const handled = new Set<string>();
+  for (const comment of short) {
+    const decided = await triage(comment, recent).catch((): Triage => ({ kind: "work" }));
+    if (decided.kind === "work") continue;
+    const reaction = decided.kind === "react" ? decided.emoji : "";
+    // Marked first, only while it still waits, so two calls never both react.
+    const { data: marked, error } = await admin
+      .from(COMMENTS)
+      .update({ reaction })
+      .eq("event_id", comment.event_id)
+      .is("background_turn_id", null)
+      .is("reaction", null)
+      .select("event_id");
+    if (error) throw error;
+    if (!marked || marked.length === 0) continue;
+    handled.add(comment.event_id);
+    if (decided.kind === "react") {
+      recent.unshift(decided.emoji);
+      await voice
+        .react({ taskId: comment.task_id, threadId: comment.thread_id, userId: comment.user_id }, comment.comment_id as string, decided.emoji)
+        .catch(quietly("Reacting"));
+    }
+  }
+  return waiting.filter((comment) => !handled.has(comment.event_id));
 }
 
 /**
@@ -215,20 +516,34 @@ export async function takeUpComments(
   admin: Admin,
   cloud: TensorCloudConfig,
   taskId: string,
-  options: { quietMs?: number; run?: (row: BackgroundTurnRow) => Promise<unknown>; wait?: boolean } = {},
+  options: {
+    quietMs?: number;
+    run?: (row: BackgroundTurnRow) => Promise<BackgroundTurnResult | void>;
+    wait?: boolean;
+    voice?: ThreadVoice | null;
+    triage?: (comment: WaitingComment, recent: string[]) => Promise<Triage>;
+  } = {},
 ): Promise<BackgroundTurnRow | null> {
   const quietMs = options.quietMs ?? QUIET_MS;
   if (quietMs > 0 && options.wait !== false) await sleep(quietMs);
 
-  const waiting = await waitingComments(admin, taskId);
-  if (waiting.length === 0) return null;
-  const newest = Date.parse(waiting.at(-1)?.received_at ?? "");
+  const everything = await waitingComments(admin, taskId);
+  if (everything.length === 0) return null;
+  const newest = Date.parse(everything.at(-1)?.received_at ?? "");
   if (Number.isFinite(newest) && Date.now() - newest < quietMs - 1_000) return null;
+
+  const voice = options.voice === undefined ? qualityVoice() : options.voice;
+  // A thanks or a joke gets a reaction; only what is left needs a turn.
+  const waiting = voice
+    ? await reactToChatter(admin, voice, everything, options.triage ?? ((comment, recent) => triageComment(voice, comment, recent)))
+    : everything;
+  if (waiting.length === 0) return null;
+  const recent = voice ? await recentReactions(admin, taskId) : [];
 
   // The turn is put on record first, then the comments claimed for it; another call that got
   // here at the same moment claims none, and its turn is taken back.
   const row = await queueBackgroundTurn(admin, {
-    prompt: commentsPrompt(waiting),
+    prompt: commentsPrompt(waiting, recent),
     source: "quality",
     taskId,
     userId: waiting[0].user_id,
@@ -238,7 +553,7 @@ export async function takeUpComments(
     .update({ background_turn_id: row.id })
     .in("event_id", waiting.map((comment) => comment.event_id))
     .is("background_turn_id", null)
-    .select("event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at, author_name");
+    .select(WAITING_COLUMNS);
   if (error) throw error;
   const mine = ((claimed ?? []) as WaitingComment[]).sort((a, b) => a.received_at.localeCompare(b.received_at));
   if (mine.length === 0) {
@@ -246,12 +561,38 @@ export async function takeUpComments(
     return null;
   }
   if (mine.length !== waiting.length) {
-    row.prompt = commentsPrompt(mine);
+    row.prompt = commentsPrompt(mine, recent);
     await admin.from(BACKGROUND).update({ prompt: row.prompt }).eq("id", row.id);
   }
 
-  await (options.run ?? ((queued) => runBackgroundTurn(admin, cloud, queued)))(row);
+  if (voice) await sayOnIt(voice, row.id, mine);
+  const result = await (options.run ?? ((queued) => runBackgroundTurn(admin, cloud, queued)))(row);
+  if (voice && result) await sayHowItWent(voice, row.id, mine, result);
   return row;
+}
+
+/**
+ * Runs a turn the sweep took over from a server that went away, and for a turn on comments,
+ * answers in their threads as takeUpComments would have.
+ */
+export async function runAdoptedTurn(
+  admin: Admin,
+  cloud: TensorCloudConfig,
+  row: BackgroundTurnRow,
+  options: { run?: (row: BackgroundTurnRow) => Promise<BackgroundTurnResult>; voice?: ThreadVoice | null } = {},
+): Promise<BackgroundTurnResult> {
+  const result = await (options.run ?? ((queued) => runBackgroundTurn(admin, cloud, queued)))(row);
+  if (row.source !== "quality") return result;
+  const voice = options.voice === undefined ? qualityVoice() : options.voice;
+  if (!voice) return result;
+  const { data, error } = await admin
+    .from(COMMENTS)
+    .select(WAITING_COLUMNS)
+    .eq("background_turn_id", row.id);
+  if (error) throw error;
+  const comments = (data ?? []) as WaitingComment[];
+  if (comments.length > 0) await sayHowItWent(voice, row.id, comments, result);
+  return result;
 }
 
 /**

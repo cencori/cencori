@@ -11,6 +11,8 @@
  *   npx tsx scripts/quality-webhook.ts register --rotate --out ~/quality-webhook-secret.txt
  *   npx tsx scripts/quality-webhook.ts show      (where events go now)
  *   npx tsx scripts/quality-webhook.ts test      (Quality sends a ping)
+ *   npx tsx scripts/quality-webhook.ts profile   (Tensor's name and picture in threads; once)
+ *   npx tsx scripts/quality-webhook.ts profile --name Tensor --avatar https://…/logo.png
  */
 
 import fs from 'node:fs';
@@ -18,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const URL_DEFAULT = 'https://cencori.com/api/tensor/quality/webhook';
+const AVATAR_DEFAULT = 'https://www.tensorade.app/logo512.png';
 
 for (const file of ['.env.local', '.env']) {
   if (!fs.existsSync(file)) continue;
@@ -56,8 +59,8 @@ async function token(): Promise<string> {
   return said.access_token;
 }
 
-async function call(method: string, suffix: string, body?: unknown) {
-  const response = await fetch(`${api}/api/v1/partner/webhook${suffix}`, {
+async function call(method: string, suffix: string, body?: unknown, base = '/webhook') {
+  const response = await fetch(`${api}/api/v1/partner${base}${suffix}`, {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     headers: { authorization: `Bearer ${await token()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     method,
@@ -86,8 +89,11 @@ async function main() {
   } else if (command === 'test') {
     await call('POST', '/test');
     console.log('Quality sent a test event.');
+  } else if (command === 'profile') {
+    const said = await call('PUT', '', { avatar_url: option('avatar') ?? AVATAR_DEFAULT, name: option('name') ?? 'Tensor' }, '/profile');
+    console.log(`Tensor shows in threads as ${String(said.name)} (${String(said.avatar_url || 'no picture')}).`);
   } else {
-    console.error('Usage: quality-webhook.ts register --out <file> [--rotate] [--url <url>] | show | test');
+    console.error('Usage: quality-webhook.ts register --out <file> [--rotate] [--url <url>] | show | test | profile [--name <name>] [--avatar <https url>]');
     process.exit(2);
   }
 }
