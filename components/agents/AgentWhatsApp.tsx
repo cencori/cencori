@@ -229,7 +229,8 @@ export function AgentWhatsApp() {
     }
 
     const disabled = !canManage || !!busy;
-    const viaKapso = !!query.data?.kapso;
+    // Meta's own signup when it's open to this user (App Review approved 2026-11-16); Kapso otherwise.
+    const viaKapso = !query.data?.signup && !!query.data?.kapso;
     const signupAvailable = viaKapso || !!query.data?.signup;
     // The form is for a business's own Meta app: shown when signup isn't available, chosen, or editing such a number.
     const showForm = (!channel && (!signupAvailable || ownApp)) || (editing && !channel?.managed);
