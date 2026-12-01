@@ -28,6 +28,7 @@ import {
   threadLines,
   triageMessages,
   turnReactions,
+  type ThreadLine,
   type Triage,
 } from "@/lib/tensor-quality-reactions";
 
@@ -40,9 +41,9 @@ import {
  * comment (Quality's "Anyone" mode) never runs the agent, or anyone could edit the site and spend
  * the owner's credits by typing. Of theirs, Tensor takes up (decided 2026-11-26, cloud/ROADMAP.md
  * in the Tensor repository):
- * - with "fix my comments" on: a thread the owner starts, and any reply in a thread Tensor is
- *   already in, unless it @-mentions someone else;
- * - always: a comment that @-mentions Tensor (Quality says so in `mentions_partner`).
+ * - always: a comment that @-mentions Tensor (Quality says so in `mentions_partner`), and any
+ *   reply in a thread Tensor is in, until someone else is named there (lastAddressed);
+ * - with "fix my comments" on, also: a new thread the owner starts.
  * A teammate's new thread, or a thread Tensor is not in, needs "@Tensor". A short comment that
  * needs no work (a thanks, a joke, an "ok") gets a reaction that fits it, not a turn
  * (lib/tensor-quality-reactions.ts).
@@ -224,7 +225,6 @@ export async function receiveQualityEvent(
   const mentioned = event.comment?.mentions_partner === true || TYPED_MENTION.test(content);
   // Edited to add "@Tensor": only that mention is news.
   if (event.type === "comment.mentioned" && !mentioned) return { kept: false, why: "not for Tensor" };
-  if (!quality.auto_fix && !mentioned) return { kept: false, why: "fixing comments is off" };
   // People are synced to Quality with their Tensor ids, but comments come back with Quality's own
   // id for the author (seen 2026-12-01), and nothing Quality returns maps one to the other. Until
   // Quality sends ours, a "member" is enough: Quality marks only the people Cencori synced into
@@ -245,8 +245,11 @@ export async function receiveQualityEvent(
   }
   if (!mentioned) {
     // Without our id the owner cannot be told from a teammate; either one's new thread counts.
+    // A conversation Tensor is already in goes on whatever the setting. "Fix my comments" decides
+    // only whether a new thread that does not name Tensor is taken up.
     const ownersThread = event.type === "thread.created" && (author === quality.user_id || !byTensorId);
-    if (!ownersThread && !inThread) return { kept: false, why: "not for Tensor: no @Tensor" };
+    if (!inThread && !ownersThread) return { kept: false, why: "not for Tensor: no @Tensor" };
+    if (!inThread && !quality.auto_fix) return { kept: false, why: "fixing comments is off" };
     if (mentionsSomeone(content)) return { kept: false, why: "meant for someone else" };
   }
   const { error: kept } = await admin.from(COMMENTS).upsert(
@@ -289,7 +292,12 @@ export type WaitingComment = {
 const WAITING_COLUMNS = "event_id, task_id, user_id, thread_id, content, page_url, page_title, received_at, author_name, comment_id";
 
 /** What Tensor is asked to do: the owner's comments, as a request from them, and how to finish. */
-export function commentsPrompt(comments: WaitingComment[], recentReactions: string[] = []): string {
+export function commentsPrompt(
+  comments: WaitingComment[],
+  recentReactions: string[] = [],
+  /** Each thread so far, before these comments, so Tensor answers as part of the conversation. */
+  history: Map<string, ThreadLine[]> = new Map(),
+): string {
   const site = comments.map((comment) => comment.page_url).find(Boolean);
   let origin: string | null = null;
   try {
@@ -312,17 +320,21 @@ export function commentsPrompt(comments: WaitingComment[], recentReactions: stri
   const listed = [...threads.entries()].map(([thread, said]) => {
     const page = said[0].page_title || said[0].page_url || "the site";
     const where = said[0].page_url && said[0].page_title ? `${said[0].page_title} (${said[0].page_url})` : page;
-    return `- On ${where}, thread ${thread}:\n${said
+    const before = history.get(thread) ?? [];
+    const earlier = before.length > 0 ? `  Earlier in this thread:\n${before.map((line) => `    ${line.who}: ${line.said}`).join("\n")}\n  New:\n` : "";
+    return `- On ${where}, thread ${thread}:\n${earlier}${said
       .map((comment) => `  ${comment.comment_id ? `[comment ${comment.comment_id}] ` : ""}"${comment.content.replace(/\n+/g, " ")}"`)
       .join("\n")}`;
   });
 
   return [
-    `${who} just left ${one ? "a comment" : `${comments.length} comments`} on the published app${origin ? ` at ${origin}` : ""}, with the feedback button on the site. Treat ${one ? "it" : "them"} as ${authors.length > 1 ? "the team" : "them"} asking you directly. Nobody is watching this conversation: they expect to come back and find it done.`,
+    `${who} just left ${one ? "a comment" : `${comments.length} comments`} on the published app${origin ? ` at ${origin}` : ""}, in the comment threads on the site. Treat ${one ? "it" : "them"} as ${authors.length > 1 ? "the team" : "them"} talking to you directly, as a teammate.`,
     "",
     ...listed,
     "",
-    "For each thread, first run `node /data/home/tools/tensor.mjs feedback THREAD_ID` to see exactly which element they pinned it to and what the page was doing, then make the change.",
+    "Some comments are just conversation: a greeting, small talk, a question. Answer those the way a teammate would in a chat: short and natural, replying to what they actually said, in the light of the thread so far. Do not tell them the site is live, sum up the project, or offer to make changes unless they asked about that, and do not repeat what you already said in the thread.",
+    "",
+    "When a comment asks for a change, first run `node /data/home/tools/tensor.mjs feedback THREAD_ID` to see exactly which element they pinned it to and what the page was doing, then make the change.",
     "- Commit each change on its own as soon as it works, with a plain message that says what changed and that it was asked for on the site, such as \"Centre the footer copyright line (asked for on the site)\". These commits are how the change is found and undone later.",
     "- When everything is done and works, publish with `node /data/home/tools/tensor.mjs publish`. They asked for these changes on the live site, so publishing them is what they want.",
     "- If a comment is unclear, or needs something only they can give (a key, a choice between options), do not guess: leave it and say why.",
@@ -333,7 +345,7 @@ export function commentsPrompt(comments: WaitingComment[], recentReactions: stri
     "- done: the change is made and published. The thread is resolved.",
     "- answered: you answered a question and changed nothing.",
     "- needs-you: you could not do it, or need something from them; the reply says what, or asks the question.",
-    "The reply is one or two plain sentences, as you would tell a teammate; Markdown is fine. Do not quote the comment back.",
+    "The reply is one or two plain sentences, as you would tell a teammate; Markdown is fine. Do not quote the comment back. Say what you did only when you did something.",
     "",
     "You may also react to a comment, as a teammate would in a chat (a 🎉 for good news, a 😂 for a joke), with a line after the THREAD lines:",
     "REACT <comment id> | <emoji>",
@@ -341,6 +353,24 @@ export function commentsPrompt(comments: WaitingComment[], recentReactions: stri
       recentReactions.length > 0 ? ` You reacted with ${[...new Set(recentReactions)].slice(0, 8).join(" ")} lately here: vary.` : ""
     }`,
   ].join("\n");
+}
+
+/** Each thread as Quality has it, without the comments about to be answered: what came before them. */
+async function threadsSoFar(voice: ThreadVoice, comments: WaitingComment[]): Promise<Map<string, ThreadLine[]>> {
+  const history = new Map<string, ThreadLine[]>();
+  const threads = new Map<string, WaitingComment[]>();
+  for (const comment of comments) threads.set(comment.thread_id, [...(threads.get(comment.thread_id) ?? []), comment]);
+  await Promise.all(
+    [...threads].map(async ([threadId, said]) => {
+      const at = { taskId: said[0].task_id, threadId, userId: said[0].user_id };
+      const lines = threadLines(await voice.read(at).catch(() => null), plainText, 12);
+      const fresh = new Set(said.map((comment) => comment.content.replace(/\s+/g, " ").slice(0, 400)));
+      // The thread as Quality has it ends with the new comments; what is before them is history.
+      while (lines.length > 0 && fresh.has(lines.at(-1)?.said ?? "")) lines.pop();
+      if (lines.length > 0) history.set(threadId, lines);
+    }),
+  );
+  return history;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -618,11 +648,12 @@ export async function takeUpComments(
   const waiting = sorted.left;
   if (waiting.length === 0) return null;
   const recent = voice ? await recentReactions(admin, taskId) : [];
+  const history = voice ? await threadsSoFar(voice, waiting) : new Map<string, ThreadLine[]>();
 
   // The turn is put on record first, then the comments claimed for it; another call that got
   // here at the same moment claims none, and its turn is taken back.
   const row = await queueBackgroundTurn(admin, {
-    prompt: commentsPrompt(waiting, recent),
+    prompt: commentsPrompt(waiting, recent, history),
     source: "quality",
     taskId,
     userId: waiting[0].user_id,
@@ -640,7 +671,7 @@ export async function takeUpComments(
     return null;
   }
   if (mine.length !== waiting.length) {
-    row.prompt = commentsPrompt(mine, recent);
+    row.prompt = commentsPrompt(mine, recent, history);
     await admin.from(BACKGROUND).update({ prompt: row.prompt }).eq("id", row.id);
   }
 

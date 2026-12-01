@@ -200,6 +200,22 @@ describe("Comments on the published app", () => {
     expect((await receiveQualityEvent(notIn.admin, reply("<p>And a bit bigger</p>"))).kept).toBe(false);
   });
 
+  it("keeps a conversation with Tensor going with fixing comments off, until someone else is named", async () => {
+    // Quality's ids, as they really come: the owner's comment carries Quality's id, not Tensor's.
+    const reply = (content: string) =>
+      event({ comment: { author: { id: "c843f257-8979-4394-bf22-13b7146c5138", type: "member" }, content, id: "c_9" }, id: "comment.created:9", type: "comment.created" });
+    const off = fakeAdmin({ auto_fix: false, user_id: OWNER }, { inThread: true });
+    expect(await receiveQualityEvent(off.admin, reply("<p>How's it going with you?</p>"))).toEqual({ kept: true, now: true, taskId: TASK });
+
+    const tensor = '<span class="mention-tag" data-type="mention" data-label="Tensor">@Tensor</span>';
+    const ada = '<span class="mention-tag" data-type="mention" data-label="Ada">@Ada</span>';
+    const thread = (earlier: string) => async () => ({ comments: [{ author: { type: "member" }, content: earlier, id: "c_1" }, { author: { type: "member" }, content: "<p>x</p>", id: "c_9" }] });
+    const withTensor = fakeAdmin({ auto_fix: false, user_id: OWNER }, { inThread: true });
+    expect((await receiveQualityEvent(withTensor.admin, reply("<p>And bigger</p>"), thread(`<p>${tensor} hi</p>`))).kept).toBe(true);
+    const withAda = fakeAdmin({ auto_fix: false, user_id: OWNER }, { inThread: true });
+    expect((await receiveQualityEvent(withAda.admin, reply("<p>I like it</p>"), thread(`<p>${ada} thoughts?</p>`))).kept).toBe(false);
+  });
+
   it("answers only an explicit @Tensor when fixing comments is off, including one added by an edit", async () => {
     const off = fakeAdmin({ auto_fix: false, user_id: OWNER });
     expect((await receiveQualityEvent(off.admin, event())).kept).toBe(false);
@@ -351,6 +367,13 @@ describe("Comments on the published app", () => {
     const run = vi.fn(async () => ({ error: null, reply: "THREAD th_1 | done | Centred it.", status: "completed" as const, threadId: "t", turnId: "u" }));
     await runAdoptedTurn(inbox(rows), {} as never, { id: "turn_x", source: "quality" } as never, { run, voice });
     expect(edits).toEqual(["Centred it."]);
+  });
+
+  it("gives Tensor the thread so far, and tells it to just talk back when someone is just talking", () => {
+    const comment: WaitingComment = { content: "How's it going with you?", event_id: "e1", page_title: "Home", page_url: "https://porfolio.cencori.app/", received_at: new Date().toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER };
+    const prompt = commentsPrompt([comment], [], new Map([["th_1", [{ said: "@Tensor Hi", who: "Bola" }, { said: "Hi Bola, what's up?", who: "Tensor (you)" }]]]));
+    expect(prompt).toContain("Earlier in this thread:\n    Bola: @Tensor Hi\n    Tensor (you): Hi Bola, what's up?\n  New:");
+    expect(prompt).toContain("Do not tell them the site is live");
   });
 
   it("asks Tensor to read each thread, commit each fix, publish, and answer like a teammate", () => {
