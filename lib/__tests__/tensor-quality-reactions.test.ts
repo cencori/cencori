@@ -19,11 +19,16 @@ describe("Tensor reacting in Quality threads", () => {
   it("reads the helper's answer, and treats anything unclear as work", () => {
     expect(readTriage("REACT 😂")).toEqual({ emoji: "😂", kind: "react" });
     expect(readTriage("Thinking...\nREACT ❤")).toEqual({ emoji: "❤️", kind: "react" });
-    expect(readTriage("REACT 🦄")).toEqual({ kind: "work" });
-    expect(readTriage("WORK")).toEqual({ kind: "work" });
+    expect(readTriage("REACT 🦄")).toEqual({ ack: null, kind: "work" });
+    expect(readTriage("WORK")).toEqual({ ack: null, kind: "work" });
     expect(readTriage("NONE")).toEqual({ kind: "nothing" });
-    expect(readTriage("")).toEqual({ kind: "work" });
-    expect(readTriage(null)).toEqual({ kind: "work" });
+    expect(readTriage("TALK")).toEqual({ kind: "talk" });
+    expect(readTriage("")).toEqual({ ack: null, kind: "work" });
+    expect(readTriage(null)).toEqual({ ack: null, kind: "work" });
+    // Work comes with Tensor's own first line for that request, read as one short sentence.
+    expect(readTriage('WORK "Moving the intro up now."')).toEqual({ ack: "Moving the intro up now.", kind: "work" });
+    expect(readTriage("WORK: Looking into why the form won't send.")).toEqual({ ack: "Looking into why the form won't send.", kind: "work" });
+    expect(readTriage(`WORK ${"x".repeat(200)}`)).toEqual({ ack: null, kind: "work" });
     expect(asReaction("🫡")).toBe("🫡");
   });
 
@@ -36,6 +41,8 @@ describe("Tensor reacting in Quality threads", () => {
     });
     expect(system.content).toContain(REACTIONS.join(" "));
     expect(system.content).toContain("You recently reacted with 😂 🎉");
+    expect(system.content).toContain("TALK");
+    expect(system.content).toContain("Never a stock phrase");
     expect(user.content).toContain("Tensor (you): Centred it.");
     expect(user.content).toContain("New comment from Ada:\nhaha nice");
   });

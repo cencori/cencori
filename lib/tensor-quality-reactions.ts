@@ -26,10 +26,28 @@ export function asReaction(text: string): Reaction | null {
   return REACTIONS.find((emoji) => bare(emoji) === wanted) ?? null;
 }
 
-/** What to do with a short comment: react to it, take it up in a turn, or leave it be. */
-export type Triage = { kind: "react"; emoji: Reaction } | { kind: "work" } | { kind: "nothing" };
+/**
+ * What to do with a comment: react to it; answer it in a turn (talk: a greeting or a question, so
+ * nothing is said before the answer); do something in a turn (work, with the line Tensor says first
+ * so they know it is on it, written for that request, or null when the helper gave none); or leave
+ * it be.
+ */
+export type Triage =
+  | { kind: "react"; emoji: Reaction }
+  | { kind: "talk" }
+  | { kind: "work"; ack: string | null }
+  | { kind: "nothing" };
 
-/** The helper's one-line answer, read safely: anything unclear is work. */
+/** What Tensor says before it starts work: one short line, never a stock phrase. */
+export const ACK_MAX_CHARS = 160;
+
+function readAck(text: string): string | null {
+  const line = text.replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, "").replace(/\s+/g, " ").trim();
+  if (!line || line.length > ACK_MAX_CHARS) return null;
+  return line;
+}
+
+/** The helper's one-line answer, read safely: anything unclear is work with nothing said first. */
 export function readTriage(answer: string | null): Triage {
   const line = (answer ?? "")
     .split("\n")
@@ -39,10 +57,12 @@ export function readTriage(answer: string | null): Triage {
   const react = line.match(/^REACT\s+(.+)$/i);
   if (react) {
     const emoji = asReaction(react[1]);
-    return emoji ? { emoji, kind: "react" } : { kind: "work" };
+    return emoji ? { emoji, kind: "react" } : { ack: null, kind: "work" };
   }
   if (/^NONE\b/i.test(line)) return { kind: "nothing" };
-  return { kind: "work" };
+  if (/^TALK\b/i.test(line)) return { kind: "talk" };
+  const work = line.match(/^WORK\b\s*[:|-]?\s*(.*)$/i);
+  return { ack: work ? readAck(work[1]) : null, kind: "work" };
 }
 
 /** A comment that only says thanks, or that it looks good: the fallback when no helper answers. */
@@ -69,7 +89,8 @@ export function triageMessages(input: { comment: string; author: string | null; 
         "Decide what a good teammate would do, and answer with exactly one line:",
         "REACT <emoji> - the comment needs no reply and no change: a thanks, praise, a joke, an acknowledgement like \"ok\" or \"got it\". Pick the one emoji that best fits its tone and words, from: " +
           REACTIONS.join(" "),
-        "WORK - it asks for a change, asks a question (even a small one), reports a problem, or you are not sure.",
+        "TALK - it is a greeting, a question, or conversation that you answer in words, with nothing to change on the site.",
+        "WORK <line> - it asks for a change to the site or reports a problem to fix, or you are not sure. <line> is what you say in the thread right away, before you start, so they know you have it: one short sentence in your own voice that names what you are about to do, the way a teammate would (\"Moving the intro up now.\", \"Looking into why the form won't send.\"). Never a stock phrase like \"On it\" or \"I acknowledge your request\", no greeting, no promise of when, no emoji. Write it in the comment's language.",
         "NONE - it is clearly not meant for you and needs nothing.",
         recent.length > 0
           ? `You recently reacted with ${recent.join(" ")} in this project. Vary: pick another unless one of those is clearly the best fit.`

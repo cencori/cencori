@@ -208,7 +208,7 @@ describe("Comments on the published app", () => {
       status: vi.fn(async () => undefined),
     };
     const triage = vi.fn(async (comment: WaitingComment) =>
-      comment.content.startsWith("haha") ? ({ emoji: "😂", kind: "react" } as const) : comment.content === "ok" ? ({ kind: "nothing" } as const) : ({ kind: "work" } as const),
+      comment.content.startsWith("haha") ? ({ emoji: "😂", kind: "react" } as const) : comment.content === "ok" ? ({ kind: "nothing" } as const) : ({ ack: null, kind: "work" } as const),
     );
     const run = vi.fn(async () => undefined);
     const row = await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage, voice, wait: false });
@@ -252,7 +252,7 @@ describe("Comments on the published app", () => {
       threadId: "t",
       turnId: "u",
     }));
-    const row = await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage: async () => ({ kind: "work" }), voice, wait: false });
+    const row = await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage: async () => ({ ack: null, kind: "work" }), voice, wait: false });
     expect(row?.prompt).toContain('[comment c_1] "Love it, now make the logo bigger"');
     expect(row?.prompt).toContain("REACT <comment id> | <emoji>");
     expect(reacted).toEqual(["c_1 ❤️"]);
@@ -267,7 +267,7 @@ describe("Comments on the published app", () => {
     expect(replyId("turn_1", "th_1")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
-  it("says On it in each thread, then what it did, and resolves what it finished", async () => {
+  it("says its own first line where work was asked, only the answer to a question, and resolves what it finished", async () => {
     const now = Date.now();
     const rows = [
       { background_turn_id: null as string | null, content: "Center this.", event_id: "e1", page_title: null, page_url: null, received_at: new Date(now - 40_000).toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
@@ -291,13 +291,17 @@ describe("Comments on the published app", () => {
         turnId: "u",
       };
     });
-    await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, voice, wait: false });
-    expect(said.slice(0, 3).sort()).toEqual(["reply th_1: On it.", "reply th_2: On it.", "turn"].sort());
-    expect(said.indexOf("turn")).toBe(2);
+    const triage = vi.fn(async (comment: WaitingComment) =>
+      comment.content === "Center this." ? ({ ack: "Centring the heading now.", kind: "work" } as const) : ({ kind: "talk" } as const),
+    );
+    await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage, voice, wait: false });
+    // Before the turn: the line written for the request, and nothing in the thread that asked a question.
+    expect(said.slice(0, 2)).toEqual(["reply th_1: Centring the heading now.", "turn"]);
     expect(said).toContain("edit th_1: Centred it.");
     expect(said).toContain("resolved th_1");
-    expect(said).toContain("edit th_2: It's Inter.");
+    expect(said).toContain("reply th_2: It's Inter.");
     expect(said).not.toContain("resolved th_2");
+    expect(said.join("\n")).not.toContain("On it");
   });
 
   it("tells the thread when the turn could not finish, and never resolves it", async () => {
