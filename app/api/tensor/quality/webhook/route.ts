@@ -36,6 +36,20 @@ export async function POST(request: NextRequest) {
   const cloud = readTensorCloudConfig();
   try {
     const received = await receiveQualityEvent(admin, event);
+    // Why a comment was not taken up, with its shape and no words: a dropped comment is
+    // otherwise silent, and the thread just never hears from Tensor.
+    if (!received.kept) {
+      console.log("[Tensor Quality] Not taken up", {
+        authorType: event.comment?.author?.type ?? null,
+        event: event.id,
+        hasAuthorId: Boolean(event.comment?.author?.id),
+        hasTeamId: Boolean(event.team_id),
+        mentionsPartner: event.comment?.mentions_partner ?? null,
+        project: event.project_id ?? null,
+        type: event.type,
+        why: received.why,
+      });
+    }
     if (received.kept && cloud) {
       after(() =>
         takeUpComments(admin, cloud, received.taskId).catch((error) =>
