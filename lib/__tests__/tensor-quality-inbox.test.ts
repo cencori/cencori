@@ -42,6 +42,7 @@ import {
   verifyQualitySignature,
   type QualityEvent,
   type WaitingComment,
+  lastAddressed,
 } from "@/lib/tensor-quality-inbox";
 
 const SECRET = "whsec_test";
@@ -131,6 +132,21 @@ describe("Comments on the published app", () => {
     const guest = fakeAdmin({ auto_fix: false, user_id: OWNER });
     expect((await receiveQualityEvent(guest.admin, event({ comment: { ...asked, author: { id: quality, type: "guest" } } }))).kept).toBe(false);
     expect(guest.kept).toHaveLength(0);
+  });
+
+  it("keeps talking with Tensor without @Tensor each time, until someone else is brought in", () => {
+    const tensor = '<span class="mention-tag" data-type="mention" data-id="t" data-label="Tensor">@Tensor</span>';
+    const ada = '<span class="mention-tag" data-type="mention" data-id="a" data-label="Ada">@Ada</span>';
+    const thread = (...contents: Array<[string, string, string?]>) => ({
+      comments: contents.map(([id, content, type]) => ({ author: { type: type ?? "member" }, content, id })),
+    });
+    // Started with @Tensor; Tensor answered; a plain reply is still for Tensor.
+    expect(lastAddressed(thread(["c1", `<p>${tensor} Hello</p>`], ["c2", "<p>Hi! What can I do?</p>", "partner"], ["c3", "<p>Move it up</p>"]), "c3")).toBe("tensor");
+    // Ada was brought in: what follows is for her.
+    expect(lastAddressed(thread(["c1", `<p>${tensor} Hello</p>`], ["c2", `<p>${ada} what do you think?</p>`], ["c3", "<p>I like it</p>"]), "c3")).toBe("someone");
+    // Back to Tensor by name.
+    expect(lastAddressed(thread(["c1", `<p>${ada} hi</p>`], ["c2", `<p>${tensor} make it blue</p>`], ["c3", "<p>and bigger</p>"]), "c3")).toBe("tensor");
+    expect(lastAddressed(null, "c1")).toBeNull();
   });
 
   it("never acts on a visitor's comment, or when fixing comments is off", async () => {

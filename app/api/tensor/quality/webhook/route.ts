@@ -2,6 +2,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import {
+  qualityVoice,
   receiveQualityEvent,
   sweepQualityInbox,
   takeUpComments,
@@ -35,7 +36,8 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const cloud = readTensorCloudConfig();
   try {
-    const received = await receiveQualityEvent(admin, event);
+    const voice = qualityVoice();
+    const received = await receiveQualityEvent(admin, event, voice ? (at) => voice.read(at) : undefined);
     // Why a comment was not taken up, with its shape and no words: a dropped comment is
     // otherwise silent, and the thread just never hears from Tensor.
     if (!received.kept) {

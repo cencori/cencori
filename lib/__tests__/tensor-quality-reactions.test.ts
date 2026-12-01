@@ -77,5 +77,11 @@ describe("Tensor reacting in Quality threads", () => {
     expect(onlyThanks("Perfect, thanks Tensor 🙌")).toBe(true);
     expect(onlyThanks("🙏")).toBe(true);
     expect(onlyThanks("thanks, now make the header red")).toBe(false);
+    // Agreeing and signing off count as well, as people really write them.
+    for (const said of ["okay", "Alright", "all right", "bet", "ok bet", "sounds good", "say less", "Thank you so much!", "aight thanks bro", "got it 👍"]) {
+      expect(onlyThanks(said), said).toBe(true);
+    }
+    // An answer to something Tensor asked is not chatter.
+    for (const said of ["yes", "sure", "done", "ok make it blue"]) expect(onlyThanks(said), said).toBe(false);
   });
 });

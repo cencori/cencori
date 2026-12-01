@@ -65,7 +65,10 @@ export function readTriage(answer: string | null): Triage {
   return { ack: work ? readAck(work[1]) : null, kind: "work" };
 }
 
-/** A comment that only says thanks, or that it looks good: the fallback when no helper answers. */
+/**
+ * A comment that only thanks, agrees or signs off ("thank you so much", "alright", "bet", "sounds
+ * good"): the fallback when no helper answers.
+ */
 export function onlyThanks(text: string): boolean {
   const words = text
     .toLowerCase()
@@ -74,8 +77,24 @@ export function onlyThanks(text: string): boolean {
     .replace(/\s+/g, " ")
     .trim();
   if (!words) return /\p{Extended_Pictographic}/u.test(text);
-  return /^(?:(?:thanks?|thank you|thx|ty|cheers|great|perfect|nice|awesome|amazing|brilliant|lovely|love it|looks good|looks great|lgtm|good job|great job|well done|nice one|ok|okay)(?: (?:so much|a lot|again|tensor|man|mate|bro|boss))*\s*)+$/.test(words);
+  return new RegExp(`^(?:(?:${ACKNOWLEDGEMENTS})(?: (?:${TAGS}))*\\s*)+$`).test(words);
 }
+
+/**
+ * Words that only thank, agree or sign off, as people really write them. Not "yes", "sure" or
+ * "done": those can answer something Tensor asked, which is work.
+ */
+const ACKNOWLEDGEMENTS = [
+  "thanks?", "thank you", "thank u", "thanku", "thx", "tnx", "ty", "tysm", "cheers", "appreciate it", "much appreciated",
+  "great", "perfect", "nice", "awesome", "amazing", "brilliant", "lovely", "love it", "love this", "beautiful", "sweet",
+  "cool", "dope", "fire", "excellent", "fantastic", "superb", "neat", "solid", "legend", "goat",
+  "looks good", "looks great", "looks perfect", "lgtm", "good job", "great job", "well done", "nice one", "nice work", "great work",
+  "ok", "okay", "okey", "k", "kk", "okk", "alright", "all right", "aight", "ight", "bet",
+  "got it", "gotcha", "noted", "understood", "roger", "roger that", "copy", "copy that", "word", "say less", "fair",
+  "sounds good", "sounds great", "works", "works for me", "that works", "all good", "no worries", "no problem", "np",
+  "makes sense", "facts", "lol", "lmao", "haha", "hahaha",
+].join("|");
+const TAGS = ["so much", "a lot", "again", "very much", "tensor", "man", "mate", "bro", "boss", "chief", "fam", "g", "then", "now"].join("|");
 
 export type ThreadLine = { who: string; said: string };
 
@@ -87,7 +106,7 @@ export function triageMessages(input: { comment: string; author: string | null; 
       content: [
         "You are Tensor, an AI teammate that builds and fixes this team's web app. Someone left a comment in a feedback thread on the live site.",
         "Decide what a good teammate would do, and answer with exactly one line:",
-        "REACT <emoji> - the comment needs no reply and no change: a thanks, praise, a joke, an acknowledgement like \"ok\" or \"got it\". Pick the one emoji that best fits its tone and words, from: " +
+        "REACT <emoji> - the comment needs no reply and no change: a thanks in any form (\"thank you so much\", \"appreciate it\"), praise, a joke, an agreement or sign-off (\"ok\", \"okay\", \"alright\", \"bet\", \"got it\", \"sounds good\", \"say less\", \"cool\"), however it is spelled. But when your last message in the thread asked them something, a \"yes\", \"ok\" or \"go ahead\" is their answer: that is WORK. Pick the one emoji that best fits its tone and words, from: " +
           REACTIONS.join(" "),
         "TALK - it is a greeting, a question, or conversation that you answer in words, with nothing to change on the site.",
         "WORK <line> - it asks for a change to the site or reports a problem to fix, or you are not sure. <line> is what you say in the thread right away, before you start, so they know you have it: one short sentence in your own voice that names what you are about to do, the way a teammate would (\"Moving the intro up now.\", \"Looking into why the form won't send.\"). Never a stock phrase like \"On it\" or \"I acknowledge your request\", no greeting, no promise of when, no emoji. Write it in the comment's language.",

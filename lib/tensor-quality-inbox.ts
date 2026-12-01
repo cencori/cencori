@@ -149,6 +149,35 @@ function mentionsSomeone(text: string): boolean {
 /** "@Tensor" typed out, not picked from Quality's menu, is still asking Tensor. */
 const TYPED_MENTION = /(?:^|\s)@tensor\b/i;
 
+/**
+ * Who the last comment before this one that named anyone was talking to, in a thread as Quality
+ * returns it: "tensor" when it named Tensor, "someone" when it named only other people, null when
+ * no earlier comment named anyone (or the thread could not be read). Tensor's own replies name no
+ * one. A conversation with Tensor goes on without "@Tensor" each time until someone else is
+ * brought in (Bola, 2026-12-01).
+ */
+export function lastAddressed(thread: unknown, commentId: string | undefined): "tensor" | "someone" | null {
+  const root = thread && typeof thread === "object" ? (thread as Record<string, unknown>) : {};
+  const inner = root.thread && typeof root.thread === "object" ? (root.thread as Record<string, unknown>) : root;
+  const comments = (Array.isArray(inner.comments) ? inner.comments : Array.isArray(root.comments) ? root.comments : []) as Array<
+    Record<string, unknown>
+  >;
+  const at = commentId ? comments.findIndex((comment) => comment?.id === commentId) : -1;
+  const before = at >= 0 ? comments.slice(0, at) : comments;
+  for (const comment of [...before].reverse()) {
+    const author = comment?.author && typeof comment.author === "object" ? (comment.author as Record<string, unknown>) : {};
+    if (author.type === "partner" || typeof comment?.content !== "string") continue;
+    const html = comment.content;
+    // Quality's picked mentions: <span class="mention-tag" data-type="mention" data-label="Ada">.
+    const labels = [...html.matchAll(/<span\b[^>]*data-type="mention"[^>]*>/gi)].map((tag) => tag[0].match(/data-label="([^"]*)"/i)?.[1] ?? "");
+    const text = plainText(html);
+    const tensor = labels.some((label) => /^tensor$/i.test(label.trim())) || TYPED_MENTION.test(text);
+    if (tensor) return "tensor";
+    if (labels.length > 0 || mentionsSomeone(text)) return "someone";
+  }
+  return null;
+}
+
 /** Whether Tensor is in a thread already: a comment there was kept for it before. */
 async function tensorInThread(admin: Admin, taskId: string, threadId: string, eventId: string): Promise<boolean> {
   const { data, error } = await admin
@@ -166,7 +195,12 @@ async function tensorInThread(admin: Admin, taskId: string, threadId: string, ev
  * Keeps a new thread or reply for Tensor to act on, if it is for Tensor (see the top of this
  * file). Safe to receive the same event again.
  */
-export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Promise<Received> {
+export async function receiveQualityEvent(
+  admin: Admin,
+  event: QualityEvent,
+  /** The thread as Quality has it, to see who a reply without a mention is for; left out, it is Tensor's. */
+  readThread?: (at: ThreadAt) => Promise<unknown>,
+): Promise<Received> {
   if (event.type !== "thread.created" && event.type !== "comment.created" && event.type !== "comment.mentioned") {
     return { kept: false, why: "not a comment" };
   }
@@ -202,7 +236,13 @@ export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Pr
   const byTensorId = await onProject(admin, quality.user_id, taskId, author);
   if (!byTensorId && kind !== "member") return { kept: false, why: "not the project's people" };
 
-  const inThread = event.type === "thread.created" ? false : await tensorInThread(admin, taskId, threadId, event.id);
+  let inThread = event.type === "thread.created" ? false : await tensorInThread(admin, taskId, threadId, event.id);
+  // Tensor is in the thread, but the last comment that named anyone may have brought someone
+  // else in: then a reply without "@Tensor" is for them. A thread that cannot be read is Tensor's.
+  if (inThread && !mentioned && readThread) {
+    const thread = await readThread({ taskId, threadId, userId: quality.user_id }).catch(() => null);
+    if (lastAddressed(thread, event.comment?.id) === "someone") inThread = false;
+  }
   if (!mentioned) {
     // Without our id the owner cannot be told from a teammate; either one's new thread counts.
     const ownersThread = event.type === "thread.created" && (author === quality.user_id || !byTensorId);
