@@ -1,0 +1,97 @@
+---
+title: "Introducing Agent Infrastructure"
+slug: "introducing-agent-infrastructure"
+date: "2026-12-01"
+excerpt: "Everything an AI agent needs to run in production, in one place: models, a durable runtime, memory, tools, channels, controls, traces and billing. Build an agent in the console, in code, or inside your own product."
+coverImage: "/newsroom/images/covers/introducing-agent-infrastructure.jpg"
+authors:
+  - bola
+tags: ["Product", "Launch", "Agents", "AI Agents", "Embedded Agents"]
+category: "product"
+published: true
+---
+Today we're launching **[Agent Infrastructure](/agents)**: everything an AI agent needs to run in production, in one place.
+
+Building the first version of an agent takes an afternoon. Getting it in front of real customers takes months. The agent needs a model, and a fallback for when that model is down. It needs to remember who it's talking to, read your help pages, and call your systems. It needs to live where your customers are: your website, your app, WhatsApp. Someone has to approve the risky actions, see what went wrong when it misbehaves, and pay for every token it spends.
+
+Most teams build that from five or six vendors and a lot of glue code. Then they maintain the glue instead of the agent.
+
+Cencori gives you all of it on one platform, with one API key and one bill.
+
+## What's in it
+
+- **Models.** One API to over 100 models from OpenAI, Anthropic, Google, Mistral and others. If a provider fails, the call falls back to another model.
+- **Runtime.** Durable sessions, tool calls, handoffs between agents, and versioned agents. A run can wait hours for a person to approve a step, and its state survives restarts.
+- **Knowledge and memory.** Knowledge bases, web search, and memory of each user, so the agent knows your product and remembers your customer.
+- **Tools and channels.** MCP servers and app connections for acting in your systems. Your website, a share link and WhatsApp for talking to customers.
+- **Trust and control.** Approvals, PII protection, guardrails, and an audit ledger of what every agent did.
+- **Observability.** A trace of every run, with the cost and timing of each step. *(Beta)*
+- **Billing.** Usage is metered for each of your customers, so you can charge them with your own prices, quotas and invoices.
+
+Use one piece or all of them. If you already have an agent built with LangChain, the Vercel AI SDK or anything else, point its models, memory or controls at Cencori and keep the rest of your stack.
+
+## Three ways to build
+
+**In the console.** Describe the job, add your knowledge and tools, and publish to your website, a link or WhatsApp. No code. A restaurant can have an agent taking orders on WhatsApp before lunch.
+
+**In code.** The Agent API works from any language. In TypeScript, the Agents SDK defines agents and tools in a few lines. Your tools run in your own process, with your database and secrets:
+
+```ts
+import { Agent, run, tool } from "cencori/agents";
+import { z } from "zod";
+
+const getOrder = tool({
+  name: "get_order",
+  description: "Look up an order by id.",
+  parameters: z.object({ id: z.string() }),
+  execute: async ({ id }) => db.orders.find(id),
+});
+
+const support = new Agent({
+  name: "Support",
+  instructions: "Help customers with their orders. Be brief.",
+  tools: [getOrder],
+});
+
+const result = await run(support, "Where is order 1042?");
+console.log(result.finalOutput);
+```
+
+Every run is traced, every model call goes through your quotas and PII rules, and Agent UI gives you a chat where the agent can answer with charts, tables and forms.
+
+**Inside your product.** Embedded Agents give each of your customers their own agent, with separate data, separate approvals and usage billed to them. This is how you build a product on agents, not just a feature.
+
+## What people build
+
+- **Take orders on WhatsApp.** Customers browse, order and pay in the chat they already use.
+- **Run the front desk.** Book visits and tables, and flag call-backs for your team.
+- **Answer support on your site.** Answer from your help pages and hand upset customers to a person.
+- **Automate the busywork.** Act in your systems through MCP, with a person approving what matters.
+- **Put a copilot in your app.** A chat that knows your product and remembers each user.
+
+[Dayroom](/customers/dayroom) builds its team-chat companion on Cencori.
+
+> "Cencori has been a really great product for me to use, especially building agents right here on Dayroom."
+>
+> Fikayo Adeleke, Founder, Dayroom
+
+## Build a company on it
+
+The point of putting all of this in one place is that you can stop building infrastructure and start building a business.
+
+Pick a job people pay for: answering a clinic's phones, running a shop's WhatsApp, handling a SaaS company's support. Build the agent once. Give each customer their own copy with Embedded Agents. Charge them for what they use with Cencori's billing. The models, runtime, memory, controls and invoices are already done. What's left is the part only you can do: knowing your customers.
+
+That is a startup. We'd like to see a lot more of them.
+
+## Pricing
+
+Start free with one agent and pay only for the models it uses. Pro is $20 a month (₦20,000) for 10 agents, memory and traces. Enterprise plans have custom limits. You can buy credits in naira.
+
+## Get started
+
+- **[Build your first agent](/docs/agents/overview)** in the console.
+- **[Agents SDK quickstart](/docs/agents-sdk/quickstart)** if you'd rather write code. Coming from the OpenAI Agents SDK? See **[Coming from OpenAI](/docs/agents-sdk/migrate-from-openai)**.
+- **[Embedded Agents](/docs/embedded-agents/overview)** to give your customers their own agents.
+- **[Talk to us](/contact)** about agents for your team.
+
+Everything above is live today, except hosting your agent's own code on Cencori, which is coming next. We'll have more to share soon.

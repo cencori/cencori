@@ -685,11 +685,19 @@ export function CencoriFuturePage({
           </p>
         </div>
         <div className={styles.partnerViewport}>
+          {/* The list four times: on mobile the rail drifts by half its width
+              (two lists, always wider than the screen) and loops without a
+              seam. Desktop hides the copies and stays centred. */}
           <ul className={styles.partnerRail}>
-            {partners.map((partner) => (
-              <li data-wide={partner.wide ? "" : undefined} key={partner.name}>
+            {[...partners, ...partners, ...partners, ...partners].map((partner, index) => (
+              <li
+                aria-hidden={index >= partners.length ? true : undefined}
+                data-copy={index >= partners.length ? "" : undefined}
+                data-wide={partner.wide ? "" : undefined}
+                key={`${partner.name}-${index}`}
+              >
                 <Image
-                  alt={partner.name}
+                  alt={index >= partners.length ? "" : partner.name}
                   className={styles.partnerLogo}
                   data-invert={partner.invert ? "" : undefined}
                   style={
@@ -728,7 +736,7 @@ export function CencoriFuturePage({
                   alt={`${post.title} cover`}
                   className={styles.storyImage}
                   fill
-                  sizes="(max-width: 900px) 100vw, 33vw"
+                  sizes="(max-width: 900px) 78vw, 33vw"
                   src={post.cover}
                 />
               </span>
@@ -776,7 +784,7 @@ export function CencoriFuturePage({
                       alt={`${story.company} cover`}
                       className={styles.storyImage}
                       fill
-                      sizes="(max-width: 900px) 100vw, 33vw"
+                      sizes="(max-width: 900px) 78vw, 33vw"
                       src={story.cover}
                     />
                   </span>

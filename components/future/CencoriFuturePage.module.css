@@ -617,6 +617,16 @@
   border-left: 1px solid var(--paper-line);
 }
 
+/* The marquee copy only shows on mobile. */
+.partnerRail li[data-copy] {
+  display: none;
+}
+
+@keyframes partnerDrift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
 .partnerRail li[data-wide] {
   padding-inline: clamp(0.35rem, 0.6vw, 0.6rem);
 }
@@ -1129,9 +1139,27 @@
     gap: 1.25rem;
   }
 
+  /* News, Stories and Business swipe sideways on mobile, edge to edge, with
+     the next card peeking in. */
   .storiesGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 2rem 0.85rem;
+    display: flex;
+    gap: 0.85rem;
+    margin-inline: -1.25rem;
+    padding-inline: 1.25rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: 1.25rem;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+
+  .storiesGrid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .storiesGrid > .storyCard {
+    flex: 0 0 min(78%, 22rem);
+    scroll-snap-align: start;
   }
   /* Option 1: the header pins on its own, the cards leave the pinned pane and
      scroll up over it. Full-width squares are far taller than a viewport, so
@@ -1240,6 +1268,22 @@
     margin-right: -1.25rem;
   }
 
+  /* The rail is wider than a phone: it drifts and loops instead of clipping
+     both ends. Moving by half its width lands the copy where the list began. */
+  .partnerRail {
+    width: max-content;
+    justify-content: start;
+    animation: partnerDrift 60s linear infinite;
+  }
+
+  .partnerRail li[data-copy] {
+    display: flex;
+  }
+
+  .partnerRail li:last-child {
+    border-right: 0;
+  }
+
   .heroContent {
     width: min(44rem, 78vw);
   }
@@ -1270,11 +1314,6 @@
 }
 
 @media (max-width: 640px) {
-  .storiesGrid {
-    grid-template-columns: 1fr;
-    gap: 2.75rem;
-  }
-
   .storyName {
     font-size: clamp(1.02rem, 4.4vw, 1.15rem);
   }
@@ -1424,7 +1463,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .heroImage,
-  .heroContent {
+  .heroContent,
+  .partnerRail {
     animation: none;
   }
 
