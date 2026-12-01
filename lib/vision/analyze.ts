@@ -14,6 +14,7 @@ import { resolveProviderKey } from '@/lib/providers/byok-store';
 import { getCreditsBalance } from '@/lib/credits';
 import { getGoogleApiKey } from '@/lib/providers/google-env';
 import { geminiCompletionTokens } from '@/lib/providers/gemini';
+import { defaultClaudeMaxTokens, defaultGeminiMaxTokens } from '@/lib/providers/output-limits';
 import {
     OPENAI_COMPATIBLE_ENDPOINTS,
     openAICompatibleHeaders,
@@ -117,6 +118,8 @@ export interface VisionImage {
     url?: string;                 // https:// or data: URL
     base64?: string;              // raw base64 (no data: prefix)
     mimeType?: string;            // required with base64; auto-detected from url otherwise
+    /** OpenAI's image detail level. Dense pages (scans, OCR) need "high"; other providers ignore it. */
+    detail?: 'auto' | 'low' | 'high';
 }
 
 export interface VisionAnalyzeRequest {
@@ -339,6 +342,7 @@ interface NormalizedImage {
     base64: string;       // raw base64 only (no data: prefix)
     mimeType: string;
     isRemote: boolean;
+    detail?: 'auto' | 'low' | 'high';
 }
 
 async function normalizeImage(image: VisionImage): Promise<NormalizedImage> {
@@ -403,7 +407,10 @@ function resolveImageList(request: VisionAnalyzeRequest): VisionImage[] {
 }
 
 async function normalizeImages(images: VisionImage[]): Promise<NormalizedImage[]> {
-    return Promise.all(images.map(normalizeImage));
+    return Promise.all(images.map(async (image) => {
+        const normalized = await normalizeImage(image);
+        return image.detail ? { ...normalized, detail: image.detail } : normalized;
+    }));
 }
 
 // ── Validation ─────────────────────────────────────────────────
@@ -452,7 +459,10 @@ export function validateImageForProvider(img: NormalizedImage, provider: VisionP
 function openaiImageContent(imgs: NormalizedImage[]) {
     return imgs.map(img => ({
         type: 'image_url' as const,
-        image_url: { url: img.isRemote ? img.dataUrl : `data:${img.mimeType};base64,${img.base64}` },
+        image_url: {
+            url: img.isRemote ? img.dataUrl : `data:${img.mimeType};base64,${img.base64}`,
+            ...(img.detail ? { detail: img.detail } : {}),
+        },
     }));
 }
 
@@ -472,7 +482,7 @@ function openAICompatibleClient(provider: OpenAICompatibleVisionProvider, apiKey
         apiKey,
         baseURL: endpoint.baseURL,
         fetch: safeProviderFetch,
-        timeout: 55_000,
+        timeout: 180_000,
         maxRetries: 0,
         defaultHeaders: openAICompatibleHeaders(provider),
     });
@@ -484,11 +494,13 @@ async function analyzeOpenAI(
     prompt: string,
     imgs: NormalizedImage[],
     opts: { maxTokens?: number; temperature?: number; jsonMode?: boolean; reasoningEffort?: string },
-    client: OpenAI = new OpenAI({ apiKey, timeout: 55_000, maxRetries: 0 })
+    client: OpenAI = new OpenAI({ apiKey, timeout: 180_000, maxRetries: 0 })
 ): Promise<{ analysis: string; promptTokens: number; completionTokens: number }> {
     const response = await client.chat.completions.create({
         model,
-        max_tokens: opts.maxTokens ?? 1024,
+        // No hidden cap: with no limit from the caller the model's own applies, as when calling
+        // the provider directly. A 1,024 default cut OCR of a dense page short.
+        ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
         temperature: opts.temperature,
         ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort as OpenAI.ReasoningEffort } : {}),
         response_format: opts.jsonMode ? { type: 'json_object' } : undefined,
@@ -530,7 +542,7 @@ async function analyzeAnthropic(
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
         model,
-        max_tokens: opts.maxTokens ?? 1024,
+        max_tokens: opts.maxTokens ?? defaultClaudeMaxTokens(model, false),
         temperature: opts.temperature,
         messages: [
             {
@@ -570,7 +582,7 @@ async function analyzeGoogle(
     const genModel = genAI.getGenerativeModel({
         model,
         generationConfig: {
-            maxOutputTokens: opts.maxTokens ?? 1024,
+            maxOutputTokens: opts.maxTokens ?? defaultGeminiMaxTokens(model),
             temperature: opts.temperature,
         },
     });
@@ -613,11 +625,13 @@ async function* streamOpenAI(
     prompt: string,
     imgs: NormalizedImage[],
     opts: { maxTokens?: number; temperature?: number; reasoningEffort?: string },
-    client: OpenAI = new OpenAI({ apiKey, timeout: 55_000, maxRetries: 0 })
+    client: OpenAI = new OpenAI({ apiKey, timeout: 180_000, maxRetries: 0 })
 ): AsyncGenerator<{ delta: string } | { done: true; promptTokens: number; completionTokens: number }> {
     const stream = await client.chat.completions.create({
         model,
-        max_tokens: opts.maxTokens ?? 1024,
+        // No hidden cap: with no limit from the caller the model's own applies, as when calling
+        // the provider directly. A 1,024 default cut OCR of a dense page short.
+        ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
         temperature: opts.temperature,
         ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort as OpenAI.ReasoningEffort } : {}),
         stream: true,
@@ -655,7 +669,7 @@ async function* streamAnthropic(
     const client = new Anthropic({ apiKey });
     const stream = client.messages.stream({
         model,
-        max_tokens: opts.maxTokens ?? 1024,
+        max_tokens: opts.maxTokens ?? defaultClaudeMaxTokens(model, true),
         temperature: opts.temperature,
         messages: [
             {
@@ -691,7 +705,7 @@ async function* streamGoogle(
     const genModel = genAI.getGenerativeModel({
         model,
         generationConfig: {
-            maxOutputTokens: opts.maxTokens ?? 1024,
+            maxOutputTokens: opts.maxTokens ?? defaultGeminiMaxTokens(model),
             temperature: opts.temperature,
         },
     });

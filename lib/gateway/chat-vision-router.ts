@@ -15,7 +15,7 @@
  */
 
 import { NextResponse } from 'next/server';
-import { analyzeVision, streamVision, type VisionAnalyzeRequest } from '@/lib/vision/analyze';
+import { analyzeVision, streamVision, type VisionAnalyzeRequest, type VisionImage } from '@/lib/vision/analyze';
 import {
     logGatewayRequest,
     incrementUsage,
@@ -194,8 +194,9 @@ export function extractVisionRequest(
     opts: { maxTokens?: number; temperature?: number; stream?: boolean; reasoningEffort?: string }
 ): ExtractedVision {
     const textParts: string[] = [];
-    let image: { url?: string; base64?: string; mimeType?: string } | null = null;
-    let imageCount = 0;
+    // Every image, in order: a multi-page scan sent as one request must reach the model whole.
+    // This used to keep only the last image, so OCR of several pages returned one page.
+    const images: VisionImage[] = [];
 
     for (const msg of messages) {
         if (typeof msg.content === 'string') {
@@ -209,7 +210,7 @@ export function extractVisionRequest(
             const p = part as {
                 type?: string;
                 text?: string;
-                image_url?: string | { url?: string };
+                image_url?: string | { url?: string; detail?: unknown };
                 source?: { type?: string; media_type?: string; data?: string; url?: string };
                 image?: string;
             };
@@ -217,29 +218,29 @@ export function extractVisionRequest(
             if (p.type === 'text' && typeof p.text === 'string') {
                 textParts.push(p.text);
             } else if (p.type === 'image_url' && p.image_url) {
-                imageCount += 1;
-                // Keep the last image — matches how single-image vision APIs behave
                 const url = typeof p.image_url === 'string' ? p.image_url : p.image_url.url;
-                if (url) image = { url };
+                // Keep the caller's detail level ("high" for dense scans) rather than letting it drop.
+                const detail = typeof p.image_url === 'object' ? p.image_url.detail : undefined;
+                if (url) {
+                    images.push(detail === 'auto' || detail === 'low' || detail === 'high' ? { url, detail } : { url });
+                }
             } else if (p.type === 'image' && p.source) {
-                imageCount += 1;
                 if (p.source.type === 'base64' && p.source.data) {
-                    image = { base64: p.source.data, mimeType: p.source.media_type ?? 'image/jpeg' };
+                    images.push({ base64: p.source.data, mimeType: p.source.media_type ?? 'image/jpeg' });
                 } else if (p.source.type === 'url' && p.source.url) {
-                    image = { url: p.source.url };
+                    images.push({ url: p.source.url });
                 }
             } else if (p.type === 'input_image' && typeof p.image === 'string') {
-                imageCount += 1;
-                image = { url: p.image };
+                images.push({ url: p.image });
             }
         }
     }
 
-    if (!image) throw new Error('chat-vision-router: image content declared but no extractable image found');
+    if (images.length === 0) throw new Error('chat-vision-router: image content declared but no extractable image found');
 
     return {
         request: {
-            image,
+            images,
             prompt: textParts.join('\n\n') || 'Describe this image in detail.',
             model,
             maxTokens: opts.maxTokens,
@@ -247,7 +248,7 @@ export function extractVisionRequest(
             temperature: opts.temperature,
             stream: opts.stream,
         },
-        imageCount,
+        imageCount: images.length,
     };
 }
 

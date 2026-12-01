@@ -119,6 +119,8 @@ type ChatRequestBody = {
     stream_options?: { include_usage?: boolean };
     temperature?: number;
     max_tokens?: number;
+    /** OpenAI's newer name for max_tokens; the OpenAI SDK sends this for current models. */
+    max_completion_tokens?: number;
     frequency_penalty?: number;
     frequencyPenalty?: number;
     presence_penalty?: number;
@@ -516,7 +518,7 @@ export async function POST(req: NextRequest) {
         }
         const visionSourceMessages = isVisionRequest ? [...messages] : null;
 
-        let effectiveMaxTokens = body.max_tokens;
+        let effectiveMaxTokens = body.max_tokens ?? body.max_completion_tokens;
         let hedgeDelayMs: number | undefined;
         if (routingProfile === 'speed' && !isVisionRequest && !isAutoRouterModel(model)) {
             const speed = applySpeedProfile({
