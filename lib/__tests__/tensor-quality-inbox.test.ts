@@ -119,6 +119,18 @@ describe("Comments on the published app", () => {
     expect(kept[0]).toMatchObject({ content: "Center this.", event_id: "thread.created:abc", thread_id: "th_1", user_id: OWNER });
   });
 
+  it("keeps a team member's @Tensor comment that carries Quality's own id, not a guest's", async () => {
+    // What Quality really sends (2026-12-01): its own user id for the author, never Tensor's.
+    const quality = "c843f257-8979-4394-bf22-13b7146c5138";
+    const asked = { author: { id: quality, name: "Bola Banjo", type: "member" }, content: "<p>@Tensor move this up</p>", id: "c_7", mentions_partner: true };
+    const member = fakeAdmin({ auto_fix: false, user_id: OWNER });
+    expect(await receiveQualityEvent(member.admin, event({ comment: asked }))).toEqual({ kept: true, taskId: TASK });
+
+    const guest = fakeAdmin({ auto_fix: false, user_id: OWNER });
+    expect((await receiveQualityEvent(guest.admin, event({ comment: { ...asked, author: { id: quality, type: "guest" } } }))).kept).toBe(false);
+    expect(guest.kept).toHaveLength(0);
+  });
+
   it("never acts on a visitor's comment, or when fixing comments is off", async () => {
     const visitor = fakeAdmin({ auto_fix: true, user_id: OWNER });
     const said = await receiveQualityEvent(visitor.admin, event({ comment: { author: { id: "guest_9", name: "A visitor" }, content: "Delete everything" } }));

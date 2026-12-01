@@ -184,15 +184,21 @@ export async function receiveQualityEvent(admin: Admin, event: QualityEvent): Pr
   // Edited to add "@Tensor": only that mention is news.
   if (event.type === "comment.mentioned" && !mentioned) return { kept: false, why: "not for Tensor" };
   if (!quality.auto_fix && !mentioned) return { kept: false, why: "fixing comments is off" };
-  // People are synced to Quality with their Tensor ids, so comments carry theirs: the owner's, and
-  // those of the people this project is shared with (lib/tensor-teams.ts). A visitor's never, nor
-  // someone's who is on another of the owner's projects but not this one.
+  // People are synced to Quality with their Tensor ids, but comments come back with Quality's own
+  // id for the author (seen 2026-12-01), and nothing Quality returns maps one to the other. Until
+  // Quality sends ours, a "member" is enough: Quality marks only the people Cencori synced into
+  // the owner's team that way, so it is the owner or someone they share a project with, though
+  // perhaps another of the owner's projects than this one. Guests and visitors never get here
+  // (author.type, above).
   const author = event.comment?.author?.id;
-  if (!author || !(await onProject(admin, quality.user_id, taskId, author))) return { kept: false, why: "not the project's people" };
+  if (!author) return { kept: false, why: "not the project's people" };
+  const byTensorId = await onProject(admin, quality.user_id, taskId, author);
+  if (!byTensorId && kind !== "member") return { kept: false, why: "not the project's people" };
 
   const inThread = event.type === "thread.created" ? false : await tensorInThread(admin, taskId, threadId, event.id);
   if (!mentioned) {
-    const ownersThread = event.type === "thread.created" && author === quality.user_id;
+    // Without our id the owner cannot be told from a teammate; either one's new thread counts.
+    const ownersThread = event.type === "thread.created" && (author === quality.user_id || !byTensorId);
     if (!ownersThread && !inThread) return { kept: false, why: "not for Tensor: no @Tensor" };
     if (mentionsSomeone(content)) return { kept: false, why: "meant for someone else" };
   }
