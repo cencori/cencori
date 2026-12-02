@@ -15,6 +15,7 @@ vi.mock('@/lib/gateway/chat-executor', () => ({
 }));
 
 import {
+    RECONCILE_SYSTEM_PROMPT,
     parseReconcilePlan,
     reconcileFacts,
     hashContent,
@@ -97,6 +98,29 @@ describe('parseReconcilePlan', () => {
         const plan = parseReconcilePlan(raw, f, cands);
         expect(plan.updates).toHaveLength(0);
         expect(plan.adds).toEqual([{ content: 'new fact', importance: 0.7 }]);
+    });
+
+    it('retires every copy a correction denies: one rewritten, the rest deleted (seen 2026-12-01)', () => {
+        const f = facts('Bola does not work in finance; saying so was a test of memory.');
+        const cands = [
+            candidate('c0', 'Works in the finance department and prefers short answers.'),
+            candidate('c1', 'Their name is Bola; they work in the finance department and prefer short answers.'),
+            candidate('c2', 'Earlier notes suggested Bola Banjo works in finance, but this appears to be incorrect.'),
+        ];
+        const raw = JSON.stringify({
+            operations: [
+                { action: 'UPDATE', new: 0, existing: 0, content: 'Prefers short answers.' },
+                { action: 'DELETE', existing: 1 },
+                { action: 'DELETE', existing: 2 },
+            ],
+        });
+        const plan = parseReconcilePlan(raw, f, cands);
+        expect(plan.updates).toEqual([{ id: 'c0', content: 'Prefers short answers.', importance: 0.7 }]);
+        expect(plan.deletes).toEqual(['c1', 'c2']);
+        expect(plan.adds).toEqual([]);
+        // The model is told so: denials retire, and every copy goes.
+        expect(RECONCILE_SYSTEM_PROMPT).toContain('Treat a denial or correction as a retirement signal');
+        expect(RECONCILE_SYSTEM_PROMPT).toContain('Retire every copy, not just one');
     });
 
     it('lets at most one op target a given existing memory', () => {

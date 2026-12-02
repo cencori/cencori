@@ -17,6 +17,10 @@ describe("A plain chat's answer around a tool call", () => {
     expect(afterWords(null, said)).toMatchObject({ result: null });
   });
 
+  it("fixes a correction with correct_memory, not by saving one more note", () => {
+    expect(plainChatInstructions([], new Date("2026-12-01T10:00:00Z"))).toContain("fix it with correct_memory");
+  });
+
   it("tells the model never to answer again after a tool", () => {
     expect(plainChatInstructions([], new Date("2026-12-01T10:00:00Z"))).toContain("never answer again after a tool");
   });

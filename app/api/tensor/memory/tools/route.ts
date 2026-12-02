@@ -1,10 +1,10 @@
 import { NextRequest } from "next/server";
-import { readChat, recallFacts, rememberFact, searchChats } from "@/lib/tensor-memory";
+import { answerMemoryNote, readChat, recallFacts, rememberFact, searchChats } from "@/lib/tensor-memory";
 import { memoryCaller, memoryJson, memorySpeaker, text, threadPlace } from "@/lib/tensor-memory-request";
 
 /**
- * The agent's memory tools (the sandbox's memory MCP server): remember, recall, search_chats and
- * read_chat. Body: `{ tool, input, threadId }`. Answers the tool's result as JSON, or `{ error }`.
+ * The agent's memory tools (the sandbox's memory MCP server): remember, correct_memory, recall,
+ * search_chats and read_chat. Body: `{ tool, input, threadId }`. Answers the tool's result as JSON, or `{ error }`.
  */
 export async function POST(request: NextRequest) {
   const caller = await memoryCaller(request.headers.get("authorization"));
@@ -25,6 +25,13 @@ export async function POST(request: NextRequest) {
         const about = input.about === "project" ? "project" : "you";
         const result = await rememberFact(admin, { userId, taskId, about, content: text(input.fact, 2000) });
         return memoryJson(result.ok ? { saved: true, about } : { error: result.error });
+      }
+      case "correct_memory": {
+        // The same as a note in Settings, Memory: every note of what is wrong goes, the truth stays.
+        const correction = text(input.correction, 1000);
+        if (!correction) return memoryJson({ error: "Say what is wrong." });
+        const fixed = await answerMemoryNote(admin, userId, correction);
+        return memoryJson(fixed.ok ? { corrected: true } : { error: fixed.error });
       }
       case "recall": {
         const query = text(input.query, 1000);

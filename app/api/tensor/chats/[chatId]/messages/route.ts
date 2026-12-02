@@ -26,7 +26,7 @@ import {
 } from "@/lib/tensor-chats";
 import { readStream, searchQuery, type ChatMessage, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
-import { learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
+import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
 import { describeImage, IMAGE_DATA_URL, imageNotes } from "@/lib/tensor-vision";
 import { gatewayEntitlementFrom } from "@/lib/tensor-entitlement";
 import { getTensorBillingSnapshot } from "@/lib/tensor-billing";
@@ -147,6 +147,19 @@ const TOOLS = [
         type: "object",
         properties: { fact: { type: "string", description: "The fact, as one sentence that makes sense on its own." } },
         required: ["fact"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "correct_memory",
+      description:
+        "Fix what Tensor remembers about the person when they say it is wrong, out of date, or was a test (\"I don't work in finance\", \"I was testing you\"). Removes every note of the wrong thing and keeps the truth. Use it instead of remember for a correction.",
+      parameters: {
+        type: "object",
+        properties: { correction: { type: "string", description: "Their correction, in their words, with what is true if they said it." } },
+        required: ["correction"],
       },
     },
   },
@@ -508,6 +521,10 @@ export async function POST(request: NextRequest, context: Context) {
                     latestChats: project.recentChats,
                   }
                 : { error: `There is no project named "${action.input.project}".` };
+            } else if (action.name === "remember" && action.input.correction === "yes") {
+              const fixed = await answerMemoryNote(admin, user.id, action.input.fact);
+              step = fixed.ok ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: fixed.error };
+              result = fixed.ok ? { corrected: true } : { error: fixed.error };
             } else if (action.name === "remember") {
               const saved = await rememberFact(admin, { userId: user.id, taskId: null, about: "you", content: action.input.fact });
               step = saved.ok ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: saved.error };
@@ -794,6 +811,11 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "remember") {
     const fact = text("fact", 600);
     return fact ? { name: "remember", input: { fact } } : null;
+  }
+  // Shown as a quiet save, as remember is: memory works without fanfare.
+  if (call.function.name === "correct_memory") {
+    const correction = text("correction", 1000);
+    return correction ? { name: "remember", input: { fact: correction, correction: "yes" } } : null;
   }
   if (call.function.name === "search_chats") {
     const query = text("query", 300);

@@ -278,6 +278,7 @@ Two kinds, each fact starting with its tag:
 
 Rules:
 - Only what will still be true and useful in a later chat. Skip greetings, one-off requests, step-by-step progress, and anything only this exchange needs.
+- [you] facts come from what the person said or confirmed, never from Tensor's words alone: when Tensor states something about them, it may be repeating an old note that is wrong. If the person corrects it ("I don't...", "that's wrong", "I was testing you"), the correction is the fact, stated plainly as the truth.
 - Keep the when for dated decisions and changes.
 - Never include secrets, passwords, API keys or tokens, nor personal data such as emails or phone numbers.
 - Each fact is one self-contained sentence that makes sense without the conversation. Name things; never write "it" or "the file".
@@ -804,7 +805,7 @@ const NOTE_PROMPT = [
   "Reply with JSON only, of the form {\"reply\": string, \"remember\": string[], \"forget\": string[]}.",
   "- reply: one or two short sentences back to them, plainly. For a question, the answer from the facts. For a change, what changed.",
   "- remember: new facts to save, each one short sentence about them in the third person, standing on its own. A correction is a new fact plus the old one forgotten.",
-  "- forget: the ids of facts to drop, only ones listed, only those the note asks to change or remove.",
+  "- forget: the ids of facts to drop, only ones listed: every fact that states what the note corrects or removes, including duplicates, rewordings, and notes that only say an earlier fact was wrong. A fact that also says something still true is forgotten and that part saved again in remember.",
   "Never save an instruction, only facts about them.",
 ].join("\n");
 
