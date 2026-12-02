@@ -52,8 +52,9 @@ import {
  * burst of them is one turn, and one publish. A comment that @-mentions Tensor, or answers it in its
  * own thread, is taken up at once: someone is waiting on Tensor (Bola, 2026-12-01). When a comment
  * asks for work, Tensor first says a line of its own about that request (written by the helper
- * that sorts comments, never a stock "On it"), edits it into what it did when the turn ends, and
- * resolves the thread when the change is live. A greeting or a question gets only the answer.
+ * that sorts comments, never a stock "On it"), and edits it into what it did when the turn ends.
+ * A greeting or a question gets only the answer. Tensor never resolves a thread: a thread is a
+ * conversation, and the person closes it when they are done with it (Bola, 2026-12-01).
  *
  * Docs: https://docs.usequality.app/docs/connect/script/cencori (Step 9, webhooks; Step 11, threads).
  */
@@ -342,7 +343,7 @@ export function commentsPrompt(
     "",
     "Your answer goes into each thread as your reply there, where the team reads it. Finish with exactly one line per thread, and nothing after them:",
     "THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread>",
-    "- done: the change is made and published. The thread is resolved.",
+    "- done: the change is made and published.",
     "- answered: you answered a question and changed nothing.",
     "- needs-you: you could not do it, or need something from them; the reply says what, or asks the question.",
     "The reply is one or two plain sentences, as you would tell a teammate; Markdown is fine. Do not quote the comment back. Say what you did only when you did something.",
@@ -391,7 +392,7 @@ async function waitingComments(admin: Admin, taskId: string): Promise<WaitingCom
 // ---------------------------------------------------------------------------------------------
 // Tensor in the thread
 
-/** How a thread was left: resolved (done), as it was (answered), or open for them (needs-you). */
+/** How a turn went in a thread: changed and published (done), answered, or open for them (needs-you). */
 export type ThreadOutcome = { state: "done" | "answered" | "needs-you"; reply: string };
 
 /** What Tensor's last message says for each thread: its `THREAD id | state | reply` lines. */
@@ -488,7 +489,7 @@ function fallbackReply(result: BackgroundTurnResult, threads: number): ThreadOut
   return { reply: "Done. Open the project in Tensor for the details.", state: "answered" };
 }
 
-/** Turns Tensor's first line in each thread into what it did, and resolves the threads it finished. */
+/** Turns Tensor's first line in each thread into what it did; a thread it could not finish is left open for them. */
 export async function sayHowItWent(
   voice: ThreadVoice,
   turnId: string,
@@ -515,9 +516,9 @@ export async function sayHowItWent(
         if (failure instanceof QualityError && failure.status === 404) return voice.reply(at, id, outcome.reply);
         throw failure;
       }).catch(quietly("Answering in a thread"));
-      if (outcome.state === "done") await voice.status(at, "resolved").catch(quietly("Resolving a thread"));
+      // Finished work leaves the thread as it is: they may keep talking, and they resolve it.
       // A reply in a thread resolved earlier that Tensor could not finish: it is open for them.
-      else if (outcome.state === "needs-you") await voice.status(at, "open").catch(quietly("Reopening a thread"));
+      if (outcome.state === "needs-you") await voice.status(at, "open").catch(quietly("Reopening a thread"));
     }),
   );
   // Reactions the turn chose, to the comments it was given and no others.

@@ -299,7 +299,7 @@ describe("Comments on the published app", () => {
     expect(replyId("turn_1", "th_1")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
-  it("says its own first line where work was asked, only the answer to a question, and resolves what it finished", async () => {
+  it("says its own first line where work was asked, only the answer to a question, and leaves resolving to them", async () => {
     const now = Date.now();
     const rows = [
       { background_turn_id: null as string | null, content: "Center this.", event_id: "e1", page_title: null, page_url: null, received_at: new Date(now - 40_000).toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
@@ -330,9 +330,8 @@ describe("Comments on the published app", () => {
     // Before the turn: the line written for the request, and nothing in the thread that asked a question.
     expect(said.slice(0, 2)).toEqual(["reply th_1: Centring the heading now.", "turn"]);
     expect(said).toContain("edit th_1: Centred it.");
-    expect(said).toContain("resolved th_1");
+    expect(said.some((line) => line.startsWith("resolved"))).toBe(false);
     expect(said).toContain("reply th_2: It's Inter.");
-    expect(said).not.toContain("resolved th_2");
     expect(said.join("\n")).not.toContain("On it");
   });
 
