@@ -551,7 +551,10 @@ export async function sayHowItWent(
       if (outcome.state === "done" && result.status !== "completed") outcome = fallback;
       // Nothing more to say: Tensor said it all in the thread as it went ("-", or no line at all).
       const saidItAll =
-        result.status === "completed" && outcome !== fallback ? /^-?$/.test(outcome.reply.trim()) : result.status === "completed" && spokeSince(at, since);
+        result.status === "completed" &&
+        (outcome !== fallback
+          ? repeatsWhatWasSaid(outcome.reply, saidSince(at, since).map((one) => one.text))
+          : spokeSince(at, since));
       // Its own reply, after the first line (if one was said), never in place of it.
       if (!saidItAll) await voice.reply(at, replyId(turnId, threadId, "answer"), outcome.reply).catch(quietly("Answering in a thread"));
       // Finished work leaves the thread as it is: they may keep talking, and they resolve it.
@@ -680,9 +683,26 @@ function onNudge(taskId: string, wake: () => void): () => void {
   };
 }
 
-/** When Tensor last said something in a thread itself (`quality.mjs say`), by project and thread. */
-const spoken = new Map<string, number>();
-const spokeSince = (at: ThreadAt, since: number) => (spoken.get(`${at.taskId}:${at.threadId}`) ?? -1) >= since;
+/** What Tensor said in a thread itself (`quality.mjs say`), and when, by project and thread. */
+const spoken = new Map<string, Array<{ at: number; text: string }>>();
+const saidSince = (at: ThreadAt, since: number) => (spoken.get(`${at.taskId}:${at.threadId}`) ?? []).filter((one) => one.at >= since);
+const spokeSince = (at: ThreadAt, since: number) => saidSince(at, since).length > 0;
+
+/** Words alone, for telling whether two messages say the same thing. */
+const gist = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Whether a closing reply only repeats what Tensor already said in the thread during the turn: it
+ * was told to write "-" then, and once wrote the same words again (seen 2026-12-02).
+ */
+export function repeatsWhatWasSaid(reply: string, said: string[]): boolean {
+  const words = gist(reply);
+  if (!words) return true;
+  return said.some((one) => {
+    const before = gist(one);
+    return before === words || (words.length >= 12 && before.includes(words));
+  });
+}
 
 /** The turn on a project's comments that is queued or running, with a server still following it. */
 async function activeQualityTurn(admin: Admin, taskId: string): Promise<{ id: string; status: string } | null> {
@@ -1039,7 +1059,8 @@ export async function sayInThread(
     const text = input.text.trim().slice(0, 4000);
     if (!text) return { error: "Say something.", ok: false, status: 400 };
     await voice.reply(at, randomUUID(), text);
-    spoken.set(`${at.taskId}:${at.threadId}`, Date.now());
+    const key = `${at.taskId}:${at.threadId}`;
+    spoken.set(key, [...(spoken.get(key) ?? []).filter((one) => one.at > Date.now() - 60 * 60_000), { at: Date.now(), text }]);
     return { ok: true };
   }
   const emoji = typeof input.emoji === "string" ? asReaction(input.emoji) : null;

@@ -49,6 +49,7 @@ import {
   type WaitingComment,
   lastAddressed,
   qualityTool,
+  repeatsWhatWasSaid,
   sayHowItWent,
   sayInThread,
   steerText,
@@ -582,6 +583,21 @@ describe("A live conversation in the threads", () => {
         expect.objectContaining({ answer: "Thanks Ada!", conversationId: "th_2", learn: false }),
       ]),
     );
+  });
+
+  it("does not post its closing line when it only repeats what it said as it went (seen 2026-12-02)", async () => {
+    const rows = [comment("e1", "@Tensor you there?", "th_1")];
+    const { said, voice } = recording();
+    const at = { taskId: TASK, threadId: "th_1", userId: OWNER };
+    const since = Date.now();
+    await sayInThread(inbox(rows), voice, at, { text: "Yeah, here — what do you need?" });
+    await sayHowItWent(voice, "turn_9", rows as never, { error: null, reply: "THREAD th_1 | answered | Yeah, here - what do you need?", status: "completed", threadId: "t", turnId: "u" }, since);
+    expect(said).toEqual(["th_1: Yeah, here — what do you need?"]);
+    // Something new after it is still said.
+    await sayHowItWent(voice, "turn_10", rows as never, { error: null, reply: "THREAD th_1 | done | Published it: the link is live.", status: "completed", threadId: "t", turnId: "u" }, since);
+    expect(said.at(-1)).toBe("th_1: Published it: the link is live.");
+    expect(repeatsWhatWasSaid("-", [])).toBe(true);
+    expect(repeatsWhatWasSaid("Done.", ["Adding it now."])).toBe(false);
   });
 
   it("writes a thread command that runs", async () => {
