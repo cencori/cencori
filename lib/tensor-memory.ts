@@ -641,6 +641,7 @@ export async function readChat(
  */
 export const ELSEWHERE = {
   quality: "the comments on the live site (Quality)",
+  dayroom: "a Dayroom room",
 } as const;
 export type Surface = keyof typeof ELSEWHERE;
 
