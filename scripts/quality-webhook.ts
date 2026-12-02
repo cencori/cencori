@@ -12,7 +12,7 @@
  *   npx tsx scripts/quality-webhook.ts show      (where events go now)
  *   npx tsx scripts/quality-webhook.ts test      (Quality sends a ping)
  *   npx tsx scripts/quality-webhook.ts profile   (Tensor's name and picture in threads; once)
- *   npx tsx scripts/quality-webhook.ts profile --name Tensor --avatar https://…/logo.png --shape square
+ *   npx tsx scripts/quality-webhook.ts profile --name Tensor --avatar https://…/logo.png --shape circle
  */
 
 import fs from 'node:fs';
@@ -21,8 +21,8 @@ import path from 'node:path';
 
 const URL_DEFAULT = 'https://cencori.com/api/tensor/quality/webhook';
 const AVATAR_DEFAULT = 'https://www.tensorade.app/logo512.png';
-/** Quality draws a logo as a rounded square; a person's picture is a circle. */
-const AVATAR_SHAPE_DEFAULT = 'square';
+/** Quality draws Tensor in a circle, like a person; `--shape square` gives a rounded square. */
+const AVATAR_SHAPE_DEFAULT = 'circle';
 
 for (const file of ['.env.local', '.env']) {
   if (!fs.existsSync(file)) continue;
