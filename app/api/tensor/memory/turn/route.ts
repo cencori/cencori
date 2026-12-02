@@ -24,6 +24,18 @@ export async function POST(request: NextRequest) {
   const answer = text(body.answer, 60_000);
   if (!place || place.kind !== "project" || !turnId || !prompt || !answer) return memoryJson({ kept: false });
 
+  // A turn on the site's comments is Tensor's own working conversation: what was said in each
+  // thread is kept as that thread's conversation instead (lib/tensor-quality-inbox.ts), not the
+  // instructions it was given.
+  const { data: onComments } = await caller.admin
+    .from("tensor_cloud_background_turns")
+    .select("id")
+    .eq("task_id", place.taskId)
+    .eq("thread_id", place.threadId)
+    .eq("source", "quality")
+    .limit(1);
+  if ((onComments ?? []).length > 0) return memoryJson({ kept: false });
+
   // Who the chat is with: a teammate's chat in a team's project is theirs (memorySpeaker).
   const speaker = await memorySpeaker(caller, body.threadId);
   const kept = await recordTurn(caller.admin, {

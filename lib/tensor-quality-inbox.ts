@@ -11,9 +11,11 @@ import {
   type BackgroundTurnRow,
 } from "@/lib/tensor-background-turn";
 import type { TensorCloudConfig } from "@/lib/tensor-cloud";
+import { memoryForElsewhere, rememberElsewhere } from "@/lib/tensor-memory";
 import { serverHelperCall } from "@/lib/tensor-helper-call";
 import {
   editQualityReply,
+  qualityName,
   reactToQualityComment,
   readQualityConfig,
   readQualityThread,
@@ -68,6 +70,10 @@ import {
  *   said everything there.
  * Tensor never resolves a thread: a thread is a conversation, and the person closes it when they
  * are done with it.
+ *
+ * Tensor's memory is the same here as in its chats (lib/tensor-memory.ts, "conversations
+ * elsewhere"): each turn starts with what it remembers about the owner and the project, and what
+ * was said in each thread is kept as a conversation of its own, which a chat can find and read.
  *
  * Docs: https://docs.usequality.app/docs/connect/script/cencori (Step 9, webhooks; Step 11, threads).
  */
@@ -311,6 +317,8 @@ export function commentsPrompt(
   recentReactions: string[] = [],
   /** Each thread so far, before these comments, so Tensor answers as part of the conversation. */
   history: Map<string, ThreadLine[]> = new Map(),
+  /** What Tensor remembers (memoryForElsewhere), and the owner's name as the threads show it. */
+  about: { memory?: string; owner?: string | null } = {},
 ): string {
   const site = comments.map((comment) => comment.page_url).find(Boolean);
   let origin: string | null = null;
@@ -345,6 +353,16 @@ export function commentsPrompt(
     `${who} just left ${one ? "a comment" : `${comments.length} comments`} on the published app${origin ? ` at ${origin}` : ""}, in the comment threads on the site. Treat ${one ? "it" : "them"} as ${authors.length > 1 ? "the team" : "them"} talking to you directly, as a teammate. It is a live conversation: they are on the site reading your replies as you post them, and may keep writing while you work.`,
     "",
     ...listed,
+    "",
+    ...(about.memory
+      ? [
+          about.memory,
+          "",
+          `Those notes are about ${about.owner ? `${about.owner}, the project's owner` : "the project's owner"}, and this project. When the owner comments, talk to them the way the notes say they like, by the name they go by, not only the account name the threads show. A comment from anyone else on the team is from someone else.`,
+          "",
+        ]
+      : []),
+    "What is said in these threads is remembered like your chats: they may bring it up with you in a chat later, as you can look up what was said in a chat (search_chats).",
     "",
     "Talk in the threads as you go, the way a teammate does in a chat:",
     `- \`${QUALITY_TOOL_COMMAND} say THREAD_ID "message"\` posts a message in a thread at once. Answer a quick question straight away rather than after the work; when there are several things to do, say when each is done as you finish it; ask as soon as you are stuck. Do not narrate every step: post when it is worth their attention.`,
@@ -769,7 +787,12 @@ function conversation(admin: Admin, row: BackgroundTurnRow, voice: ThreadVoice, 
       const comments = await claimedBy(admin, row.id);
       if (comments.length === 0) return;
       for (const comment of comments) delivered.add(comment.event_id);
-      const prompt = commentsPrompt(comments, await recentReactions(admin, row.task_id), await threadsSoFar(voice, comments));
+      const [recent, history, about] = await Promise.all([
+        recentReactions(admin, row.task_id),
+        threadsSoFar(voice, comments),
+        remembered(admin, row, comments),
+      ]);
+      const prompt = commentsPrompt(comments, recent, history, about);
       await admin.from(BACKGROUND).update({ prompt }).eq("id", row.id);
       return prompt;
     },
@@ -851,7 +874,10 @@ export async function takeUpComments(
   const had = await claimedBy(admin, row.id);
   const seen = had.filter((comment) => talk.delivered.has(comment.event_id));
   await unclaim(admin, row.id, had.filter((comment) => !talk.delivered.has(comment.event_id)).map((comment) => comment.event_id));
-  if (seen.length > 0) await sayHowItWent(voice, row.id, seen, result, since);
+  if (seen.length > 0) {
+    await sayHowItWent(voice, row.id, seen, result, since);
+    await rememberThreads(admin, voice, row, seen).catch(quietly("Remembering the threads"));
+  }
   if ((await waitingComments(admin, taskId)).length > 0) {
     await takeUpComments(admin, cloud, taskId, { ...options, quietMs: 0, voice });
   }
@@ -882,6 +908,58 @@ async function joinConversation(
   await unclaim(admin, going.id, given.map((comment) => comment.event_id));
   await takeUpComments(admin, cloud, taskId, { ...options, quietMs: 0, voice });
   return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Memory, the same as in Tensor's chats
+
+/** What Tensor remembers for a turn on comments, and the owner's name as the threads show it. */
+async function remembered(admin: Admin, row: BackgroundTurnRow, comments: WaitingComment[]): Promise<{ memory: string; owner: string | null }> {
+  const [memory, owner] = await Promise.all([
+    memoryForElsewhere(admin, {
+      conversationId: comments[0].thread_id,
+      said: comments.map((comment) => comment.content).join("\n"),
+      surface: "quality",
+      taskId: row.task_id,
+      userId: row.user_id,
+    }).catch(() => ""),
+    qualityName(admin, row.user_id).catch(() => null),
+  ]);
+  return { memory, owner };
+}
+
+/**
+ * Keeps what was said in each thread in this turn as that thread's conversation in Tensor's
+ * memory: the comments, and everything Tensor said after them there (its first line, what it said
+ * as it went, its answer). Facts are learned from it only when the comments are the owner's.
+ */
+async function rememberThreads(admin: Admin, voice: ThreadVoice, row: BackgroundTurnRow, comments: WaitingComment[]): Promise<void> {
+  const threads = new Map<string, WaitingComment[]>();
+  for (const comment of comments) threads.set(comment.thread_id, [...(threads.get(comment.thread_id) ?? []), comment]);
+  const owner = await qualityName(admin, row.user_id).catch(() => null);
+  await Promise.all(
+    [...threads].map(async ([threadId, said]) => {
+      const lines = threadLines(await voice.read({ taskId: row.task_id, threadId, userId: row.user_id }).catch(() => null), plainText, 40);
+      const first = said[0].content.replace(/\s+/g, " ").slice(0, 400);
+      const from = lines.findIndex((line) => line.said === first && line.who !== "Tensor (you)");
+      const answer = (from >= 0 ? lines.slice(from) : [])
+        .filter((line) => line.who === "Tensor (you)")
+        .map((line) => line.said)
+        .join("\n");
+      if (!answer) return;
+      const page = said[0].page_title || said[0].page_url || "the live site";
+      await rememberElsewhere(admin, {
+        answer,
+        conversationId: threadId,
+        learn: said.every((comment) => !comment.author_name || (owner !== null && comment.author_name.trim() === owner)),
+        said: `In a comment thread on ${page}:\n${said.map((comment) => `${comment.author_name ?? "Someone"}: ${comment.content}`).join("\n")}`,
+        surface: "quality",
+        taskId: row.task_id,
+        turnKey: `${row.id}:${threadId}`,
+        userId: row.user_id,
+      });
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -992,7 +1070,10 @@ export async function runAdoptedTurn(
     .eq("background_turn_id", row.id);
   if (error) throw error;
   const comments = (data ?? []) as WaitingComment[];
-  if (comments.length > 0) await sayHowItWent(voice, row.id, comments, result, Date.parse(row.started_at ?? row.created_at) || Date.now());
+  if (comments.length > 0) {
+    await sayHowItWent(voice, row.id, comments, result, Date.parse(row.started_at ?? row.created_at) || Date.now());
+    await rememberThreads(admin, voice, row, comments).catch(quietly("Remembering the threads"));
+  }
   return result;
 }
 

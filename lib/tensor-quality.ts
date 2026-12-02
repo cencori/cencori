@@ -124,6 +124,14 @@ async function person(admin: Admin, userId: string) {
   };
 }
 
+/** A person's name as Quality shows it in threads, or null when they have none. */
+export async function qualityName(admin: Admin, userId: string): Promise<string | null> {
+  const [{ data }, row] = await Promise.all([adminUsers.getUserById(userId), readProfileRow(admin, userId)]);
+  if (!data.user) return null;
+  const profile = profileJson(row, data.user);
+  return [profile.firstName, profile.lastName].filter(Boolean).join(" ").trim() || null;
+}
+
 /**
  * An owner's team at Quality: the owner, and the people they share a project with Quality on
  * (lib/tensor-teams.ts), so each of them lands on that app signed in, and their comments reach

@@ -545,6 +545,17 @@ async function describeChats(admin: Admin, userId: string, rows: TurnRow[], quer
         snippet: snippetOf(text, query),
       };
     }
+    const surface = elsewhereOf(row.thread_id);
+    if (surface) {
+      return {
+        chatId: row.thread_id,
+        kind: "project" as const,
+        title: `Conversation in ${ELSEWHERE[surface]}`,
+        project: (row.task_id && projectNames.get(row.task_id)) || null,
+        lastAt: row.created_at,
+        snippet: snippetOf(text, query),
+      };
+    }
     const chat = projectChats.get(`${row.task_id}:${row.thread_id}`);
     return {
       chatId: chat?.id ?? null,
@@ -562,11 +573,29 @@ export async function readChat(
   admin: Admin,
   input: { userId: string; chatId: string; turns?: number },
 ): Promise<{ title: string | null; project: string | null; turns: { at: string; prompt: string; answer: string }[] } | null> {
-  if (!/^[0-9a-f-]{36}$/i.test(input.chatId)) return null;
   const limit = Math.min(Math.max(input.turns ?? 12, 1), 30);
   const trim = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
   const shape = (rows: TurnRow[]) =>
     rows.reverse().map((row) => ({ at: row.created_at, prompt: trim(row.prompt, 2000), answer: trim(row.answer, 3000) }));
+
+  // A conversation elsewhere (a Quality thread): its id is where it was.
+  const surface = elsewhereOf(input.chatId);
+  if (surface) {
+    const { data } = await admin
+      .from("tensor_memory_turns")
+      .select("id, plain_chat_id, task_id, thread_id, prompt, answer, created_at")
+      .eq("user_id", input.userId)
+      .eq("thread_id", input.chatId)
+      .order("created_at", { ascending: false })
+      .limit(limit);
+    const rows = (data ?? []) as TurnRow[];
+    if (!rows.length) return null;
+    const { data: task } = rows[0].task_id
+      ? await admin.from("tensor_cloud_tasks").select("project_name").eq("id", rows[0].task_id).maybeSingle()
+      : { data: null };
+    return { title: `Conversation in ${ELSEWHERE[surface]}`, project: (task as { project_name?: string } | null)?.project_name ?? null, turns: shape(rows) };
+  }
+  if (!/^[0-9a-f-]{36}$/i.test(input.chatId)) return null;
 
   const { data: plain } = await admin.from("tensor_chats").select("id, title").eq("user_id", input.userId).eq("id", input.chatId).maybeSingle();
   if (plain) {
@@ -598,6 +627,73 @@ export async function readChat(
       .limit(limit),
   ]);
   return { title: chat.title ?? null, project: task?.project_name ?? null, turns: shape((data ?? []) as TurnRow[]) };
+}
+
+// ─── Conversations elsewhere ────────────────────────────────────────────
+
+/**
+ * Where else Tensor talks with people than its own chats, each conversation remembered like a chat
+ * (Bola, 2026-12-01: "the same memory should apply" wherever the conversation happens). Each
+ * surface gives Tensor what it remembers before it answers there (memoryForElsewhere), and keeps
+ * what was said there after (rememberElsewhere), so a chat can find it and facts are learned from
+ * it. A conversation's thread is `<surface>:<its id there>`, which is also its chat id.
+ */
+export const ELSEWHERE = {
+  quality: "the comments on the live site (Quality)",
+} as const;
+export type Surface = keyof typeof ELSEWHERE;
+
+export function elsewhereThread(surface: Surface, conversationId: string): string {
+  return `${surface}:${conversationId}`.slice(0, 64);
+}
+
+function elsewhereOf(threadId: string | null | undefined): Surface | null {
+  const at = threadId?.indexOf(":") ?? -1;
+  if (!threadId || at <= 0) return null;
+  const surface = threadId.slice(0, at);
+  return Object.hasOwn(ELSEWHERE, surface) ? (surface as Surface) : null;
+}
+
+/**
+ * What Tensor remembers for a conversation elsewhere, every time (not only on a chat's first
+ * message, as the sandbox's hook does): the most important about the person and the project, what
+ * bears on what was just said, and earlier chats about it. Empty when there is nothing, or memory
+ * is off.
+ */
+export async function memoryForElsewhere(
+  admin: Admin,
+  input: { userId: string; taskId: string; surface: Surface; conversationId: string; said: string },
+): Promise<string> {
+  const { context } = await promptContext(admin, {
+    first: true,
+    known: [],
+    place: { kind: "project", taskId: input.taskId, threadId: elsewhereThread(input.surface, input.conversationId) },
+    prompt: input.said.slice(0, 4000),
+    taskId: input.taskId,
+    userId: input.userId,
+  });
+  return context;
+}
+
+/**
+ * Keeps one exchange of a conversation elsewhere, like a chat's turn: found by search_chats,
+ * read with read_chat, and read for facts, unless `learn` is false (someone else spoke there,
+ * whose facts are not the person's). Never throws.
+ */
+export async function rememberElsewhere(
+  admin: Admin,
+  input: { userId: string; taskId: string; surface: Surface; conversationId: string; turnKey: string; said: string; answer: string; learn: boolean },
+): Promise<void> {
+  const kept = await recordTurn(admin, {
+    answer: input.answer,
+    place: { kind: "project", taskId: input.taskId, threadId: elsewhereThread(input.surface, input.conversationId) },
+    prompt: input.said,
+    turnKey: `${input.surface}:${input.turnKey}`,
+    userId: input.userId,
+  });
+  if (kept && input.learn) {
+    await learnFromTurn(admin, { answer: input.answer, prompt: input.said, source: input.surface, taskId: input.taskId, userId: input.userId });
+  }
 }
 
 // ─── What the person sees and controls ──────────────────────────────────

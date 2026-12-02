@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyOf, parseNoteReply, projectScopeKey, snippetOf, sortFacts } from "@/lib/tensor-memory";
+import { anyOf, elsewhereThread, parseNoteReply, projectScopeKey, readChat, snippetOf, sortFacts } from "@/lib/tensor-memory";
 
 describe("Tensor memory", () => {
   it("sorts tagged facts into the person's and the project's", () => {
@@ -38,6 +38,35 @@ describe("Tensor memory", () => {
     expect(snippet).toContain("terracotta");
     expect(snippet.startsWith("…")).toBe(true);
     expect(snippet.length).toBeLessThanOrEqual(224);
+  });
+
+  it("reads a conversation held elsewhere (a Quality thread) by its own id, like a chat", async () => {
+    const id = elsewhereThread("quality", "9f21f136-7a9c-4326-bf15-98bcfcdbbb63");
+    expect(id).toBe("quality:9f21f136-7a9c-4326-bf15-98bcfcdbbb63");
+    const turns = [
+      { answer: "Done, Roy: it's live.", created_at: "2026-12-01T10:01:00Z", prompt: "In a comment thread on Home:\nBola: add my LinkedIn", task_id: "task_1", thread_id: id },
+    ];
+    const asked: Array<[string, unknown]> = [];
+    const chain = (rows: unknown[]) => {
+      const self: Record<string, unknown> = {
+        eq: (column: string, value: unknown) => (asked.push([column, value]), self),
+        limit: async () => ({ data: rows }),
+        maybeSingle: async () => ({ data: { project_name: "Porfolio" } }),
+        order: () => self,
+        select: () => self,
+      };
+      return self;
+    };
+    const admin = { from: (table: string) => chain(table === "tensor_memory_turns" ? turns : []) } as never;
+    const chat = await readChat(admin, { chatId: id, userId: "user_1" });
+    expect(chat).toEqual({
+      project: "Porfolio",
+      title: "Conversation in the comments on the live site (Quality)",
+      turns: [{ answer: "Done, Roy: it's live.", at: "2026-12-01T10:01:00Z", prompt: "In a comment thread on Home:\nBola: add my LinkedIn" }],
+    });
+    expect(asked).toEqual(expect.arrayContaining([["user_id", "user_1"], ["thread_id", id]]));
+    // Anything else that is not a chat id is still nothing.
+    expect(await readChat(admin, { chatId: "elsewhere:1", userId: "user_1" })).toBeNull();
   });
 
   it("keys a project's facts by its task", () => {

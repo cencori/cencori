@@ -20,6 +20,7 @@ vi.mock("@/lib/tensor-quality", () => ({
     }
   },
   editQualityReply: vi.fn(),
+  qualityName: vi.fn(async () => "Bola Banjo"),
   reactToQualityComment: vi.fn(),
   readQualityConfig: () => null,
   readQualityThread: vi.fn(),
@@ -27,6 +28,10 @@ vi.mock("@/lib/tensor-quality", () => ({
   setQualityThreadStatus: vi.fn(),
 }));
 vi.mock("@/lib/tensor-helper-call", () => ({ serverHelperCall: vi.fn(async () => null) }));
+vi.mock("@/lib/tensor-memory", () => ({
+  memoryForElsewhere: vi.fn(async () => "# What Tensor remembers\n\n## About them\n- Bola goes by Roy."),
+  rememberElsewhere: vi.fn(async () => undefined),
+}));
 let turns = 0;
 
 import { QualityError } from "@/lib/tensor-quality";
@@ -49,6 +54,7 @@ import {
   steerText,
 } from "@/lib/tensor-quality-inbox";
 import { runBackgroundTurn } from "@/lib/tensor-background-turn";
+import { memoryForElsewhere, rememberElsewhere } from "@/lib/tensor-memory";
 
 const SECRET = "whsec_test";
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -546,6 +552,36 @@ describe("A live conversation in the threads", () => {
     // No THREAD line, but it answered as it went: nothing is added.
     await sayHowItWent(voice, "turn_1", rows as never, { error: null, reply: "All answered.", status: "completed", threadId: "t", turnId: "u" }, since);
     expect(said).toEqual(["th_1: It's Inter."]);
+  });
+
+  it("starts each turn with what Tensor remembers, and keeps each thread as a conversation of its own", async () => {
+    const rows = [comment("e1", "Hey, add my LinkedIn", "th_1", 2_000), { ...comment("e2", "Love it", "th_2", 1_000), author_name: "Ada" }];
+    rows[0] = { ...rows[0], author_name: "Bola Banjo" } as never;
+    const thread = (who: string, said: string) => ({ author: { name: who, type: "member" }, content: `<p>${said}</p>` });
+    const tensor = (said: string) => ({ author: { type: "partner" }, content: `<p>${said}</p>` });
+    const threads: Record<string, unknown> = {
+      th_1: { comments: [thread("Bola Banjo", "Earlier"), tensor("Earlier answer"), thread("Bola Banjo", "Hey, add my LinkedIn"), tensor("Adding it now."), tensor("Done, Roy: it's live.")] },
+      th_2: { comments: [thread("Ada", "Love it"), tensor("Thanks Ada!")] },
+    };
+    const { voice } = recording();
+    voice.read = vi.fn(async (at) => threads[at.threadId]);
+    vi.mocked(runBackgroundTurn).mockImplementationOnce(async (_admin, _cloud, row, deps) => {
+      const prompt = await deps?.prepare?.({ request: vi.fn(async () => ({})) } as never);
+      expect(prompt).toContain("## About them\n- Bola goes by Roy.");
+      expect(prompt).toContain("Those notes are about Bola Banjo, the project's owner");
+      expect(prompt).toContain("by the name they go by");
+      return { error: null, reply: "THREAD th_1 | done | -\nTHREAD th_2 | answered | -", status: "completed", threadId: "t", turnId: row.id };
+    });
+    await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 0, triage: work("Adding it."), voice });
+    expect(vi.mocked(memoryForElsewhere)).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ said: "Hey, add my LinkedIn\nLove it", surface: "quality", taskId: TASK, userId: OWNER }));
+    const kept = vi.mocked(rememberElsewhere).mock.calls.map((call) => call[1]);
+    expect(kept).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ answer: "Adding it now.\nDone, Roy: it's live.", conversationId: "th_1", learn: true, said: "In a comment thread on the live site:\nBola Banjo: Hey, add my LinkedIn" }),
+        // A teammate's words are kept to be found, but nothing is learned from them as the owner's.
+        expect.objectContaining({ answer: "Thanks Ada!", conversationId: "th_2", learn: false }),
+      ]),
+    );
   });
 
   it("writes a thread command that runs", async () => {
