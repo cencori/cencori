@@ -1,11 +1,32 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveTensorPlanModel } from '@/lib/gateway/providers-setup';
 
 describe('Tensor plan model policy', () => {
+  // How each plan is served with Maximo answering for itself; the stand-in has its own test.
+  beforeEach(() => {
+    process.env.TENSOR_MAXIMO_STANDIN = 'off';
+  });
+
   afterEach(() => {
     delete process.env.TENSOR_AUTO_MODEL;
     delete process.env.TENSOR_BUILDER_AUTO_MODEL;
     delete process.env.TENSOR_ONLY_MODEL;
+    delete process.env.TENSOR_MAXIMO_STANDIN;
+  });
+
+  /** Maximo's credit is spent (2026-12-02): DeepSeek answers Tensor's Maximo requests, every plan. */
+  it('answers Tensor requests for Maximo with DeepSeek, on every plan, until it is turned off', () => {
+    delete process.env.TENSOR_MAXIMO_STANDIN;
+    for (const policy of ['auto', 'open_weight', 'frontier', 'custom'] as const) {
+      expect(resolveTensorPlanModel('maximo-atlas-1.5', policy)).toBe('deepseek-v4-flash');
+    }
+    // Other customers' Maximo, and Tensor's other models, are left as they are.
+    expect(resolveTensorPlanModel('maximo-atlas-1.5', null)).toBe('maximo-atlas-1.5');
+    expect(resolveTensorPlanModel('claude-opus-5', 'frontier')).toBe('claude-opus-5');
+    process.env.TENSOR_MAXIMO_STANDIN = 'off';
+    expect(resolveTensorPlanModel('maximo-atlas-1.5', 'frontier')).toBe('maximo-atlas-1.5');
+    process.env.TENSOR_MAXIMO_STANDIN = 'glm-5.3-flash';
+    expect(resolveTensorPlanModel('maximo-atlas-1.5', 'auto')).toBe('glm-5.3-flash');
   });
 
   /** While the open-weight upstream is down, one model that works answers every plan below Pro. */

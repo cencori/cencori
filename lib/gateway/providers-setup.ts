@@ -233,10 +233,26 @@ const TENSOR_OPEN_WEIGHT_MODEL_MARKERS = [
  */
 const TENSOR_STARTER_MODEL_MARKERS = ['deepseek-v4-flash', 'deepseek-v4.1-flash', 'maximo-atlas'];
 
+/**
+ * The model that answers Tensor's requests for Maximo while Maximo cannot (its credit is spent,
+ * Bola 2026-12-02: "make deepseek the default model"). Every plan, every surface: the desktop
+ * apps already installed, the cloud sandbox and Cencori's own turns all name Maximo, and this is
+ * the one place they all pass. TENSOR_MAXIMO_STANDIN names another model, or `off` gives Maximo
+ * back once it is topped up. DeepSeek reads no images, so pictures go unread meanwhile.
+ */
+export function maximoStandIn(): string | null {
+    const set = process.env.TENSOR_MAXIMO_STANDIN?.trim();
+    if (set === 'off') return null;
+    return set || 'deepseek-v4-flash';
+}
+
 export function resolveTensorPlanModel(
     requestedModel: string,
     policy: 'auto' | 'open_weight' | 'frontier' | 'custom' | null | undefined,
 ): string {
+    // Tensor's requests only (they carry a plan's policy): other customers' Maximo is their own.
+    const standIn = policy ? maximoStandIn() : null;
+    if (standIn && /^maximo-atlas/i.test(requestedModel.trim())) return standIn;
     if (!policy || policy === 'frontier' || policy === 'custom') return requestedModel;
 
     // One model for every Trial, Starter and Builder request, whatever was asked for. Set while
