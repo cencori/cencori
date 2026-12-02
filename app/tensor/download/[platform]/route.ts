@@ -2,8 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolvePublicOrigin } from "@/lib/public-origin";
 
 /**
- * Stable download links for Tensor: /tensor/download/apple-silicon, /tensor/download/intel, and
- * /tensor/download/windows.
+ * Stable download links for Tensor: /tensor/download/apple-silicon, /tensor/download/intel,
+ * /tensor/download/windows, and for Linux /tensor/download/linux (AppImage), /linux-deb and
+ * /linux-arm64 (AppImage), /linux-arm64-deb.
  *
  * They point at the newest release in the public tensor-releases repository, whose installers keep
  * the same file names from release to release. So these links never change, and where the files
@@ -15,6 +16,10 @@ const INSTALLERS: Record<string, string> = {
   "apple-silicon": "Tensor-arm64.dmg",
   intel: "Tensor-x64.dmg",
   windows: "Tensor-x64-setup.exe",
+  linux: "Tensor-x64.AppImage",
+  "linux-deb": "Tensor-x64.deb",
+  "linux-arm64": "Tensor-arm64.AppImage",
+  "linux-arm64-deb": "Tensor-arm64.deb",
 };
 
 export async function GET(

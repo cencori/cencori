@@ -125,7 +125,7 @@ export function TensorDownload() {
           Download Tensor
         </h1>
         <p className="font-inter mt-4 max-w-xl text-[0.98rem] leading-relaxed text-white/60">
-          Early access for macOS and Windows. Thanks for testing it with us.
+          Early access for macOS, Windows and Linux. Thanks for testing it with us.
         </p>
 
         <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -171,8 +171,28 @@ export function TensorDownload() {
         </div>
         {operatingSystem === "other" ? (
           <p className="font-inter mt-4 text-sm text-white/45">
-            Tensor currently supports macOS and Windows. Choose the build for the computer where
-            you’ll run it.
+            On Linux: {/* Full navigations, so the route hands the browser a binary download. */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            <a href="/tensor/download/linux" className="text-white/70 underline underline-offset-4 hover:text-white">
+              AppImage
+            </a>{" "}
+            or{" "}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            <a href="/tensor/download/linux-deb" className="text-white/70 underline underline-offset-4 hover:text-white">
+              .deb
+            </a>{" "}
+            for x64, and{" "}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            <a href="/tensor/download/linux-arm64" className="text-white/70 underline underline-offset-4 hover:text-white">
+              AppImage
+            </a>{" "}
+            or{" "}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            <a href="/tensor/download/linux-arm64-deb" className="text-white/70 underline underline-offset-4 hover:text-white">
+              .deb
+            </a>{" "}
+            for arm64. Make an AppImage executable (chmod +x), then open it. Otherwise, choose the
+            build for the computer where you’ll run it.
           </p>
         ) : null}
 
