@@ -530,6 +530,19 @@ function fallbackReply(result: BackgroundTurnResult, threads: number): ThreadOut
   return { reply: "Done. Open the project in Tensor for the details.", state: "answered" };
 }
 
+/** What Tensor has said in a thread since the first of these comments, as Quality has the thread. */
+async function tensorSaidAfter(voice: ThreadVoice, at: ThreadAt, comments: WaitingComment[]): Promise<string[]> {
+  if (comments.length === 0) return [];
+  const thread = await Promise.resolve()
+    .then(() => voice.read(at))
+    .catch(() => null);
+  const lines = threadLines(thread, plainText, 60);
+  const first = comments[0].content.replace(/\s+/g, " ").slice(0, 400);
+  const from = lines.findIndex((line) => line.said === first && line.who !== "Tensor (you)");
+  if (from < 0) return [];
+  return lines.slice(from + 1).filter((line) => line.who === "Tensor (you)").map((line) => line.said);
+}
+
 /** Says in each thread what Tensor did, after its first line; a thread it could not finish is left open for them. */
 export async function sayHowItWent(
   voice: ThreadVoice,
@@ -550,11 +563,15 @@ export async function sayHowItWent(
       // Only a turn that ended well can say it did the work.
       if (outcome.state === "done" && result.status !== "completed") outcome = fallback;
       // Nothing more to say: Tensor said it all in the thread as it went ("-", or no line at all).
+      // What it said is read back from the thread itself, as well as from this server's own note
+      // of it: the route Tensor posts through may be served by another of Cencori's servers.
+      const already =
+        result.status === "completed"
+          ? [...saidSince(at, since).map((one) => one.text), ...(await tensorSaidAfter(voice, at, comments.filter((c) => c.thread_id === threadId)))]
+          : [];
       const saidItAll =
         result.status === "completed" &&
-        (outcome !== fallback
-          ? repeatsWhatWasSaid(outcome.reply, saidSince(at, since).map((one) => one.text))
-          : spokeSince(at, since));
+        (outcome !== fallback ? repeatsWhatWasSaid(outcome.reply, already) : already.length > 0 || spokeSince(at, since));
       // Its own reply, after the first line (if one was said), never in place of it.
       if (!saidItAll) await voice.reply(at, replyId(turnId, threadId, "answer"), outcome.reply).catch(quietly("Answering in a thread"));
       // Finished work leaves the thread as it is: they may keep talking, and they resolve it.

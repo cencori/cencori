@@ -600,6 +600,19 @@ describe("A live conversation in the threads", () => {
     expect(repeatsWhatWasSaid("Done.", ["Adding it now."])).toBe(false);
   });
 
+  it("reads the thread back, so a repeat is caught when another server took Tensor's say (seen 2026-12-02)", async () => {
+    const rows = [comment("e1", "@Tensor hi", "th_1")];
+    const { said, voice } = recording();
+    voice.read = vi.fn(async () => ({
+      comments: [
+        { author: { name: "Bola Banjo", type: "member" }, content: "<p>@Tensor hi</p>" },
+        { author: { type: "partner" }, content: "<p>Hi Roy — what's up?</p>" },
+      ],
+    }));
+    await sayHowItWent(voice, "turn_11", rows as never, { error: null, reply: "THREAD th_1 | answered | Hi Roy — what's up?", status: "completed", threadId: "t", turnId: "u" }, Date.now());
+    expect(said).toEqual([]);
+  });
+
   it("writes a thread command that runs", async () => {
     const { mkdtempSync, writeFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
