@@ -134,6 +134,15 @@ export function toGeminiToolConfig(choice: UnifiedChatRequest['toolChoice'], has
     return { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [choice.function.name] } };
 }
 
+/**
+ * What a function call in history carries when its own signature is missing: a call another
+ * model made before a switch to Gemini, history the client rewrote, or a signature too long to
+ * carry in the id. Gemini 3 refuses such a turn outright ("Function call is missing a
+ * thought_signature"); this is the value Google documents for history it did not write, so the
+ * turn goes through. https://ai.google.dev/gemini-api/docs/thought-signatures
+ */
+export const SKIP_THOUGHT_SIGNATURE = 'skip_thought_signature_validator';
+
 /** A call id that carries the call's thought signature, when it has one. */
 export function geminiCallId(signature?: string): string {
     const id = `gem_${randomBytes(6).toString('hex')}`;

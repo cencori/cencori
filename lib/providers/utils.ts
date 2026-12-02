@@ -6,7 +6,7 @@
 
 import { UnifiedMessage, ToolCall } from './base';
 import { InvalidRequestError } from './errors';
-import { geminiCallSignature } from './gemini-tools';
+import { geminiCallSignature, SKIP_THOUGHT_SIGNATURE } from './gemini-tools';
 
 /**
  * Image formats and per-image byte caps per provider. This mirrors
@@ -373,7 +373,9 @@ export function toGeminiMessages(messages: UnifiedMessage[]): {
                 } catch {
                     // Malformed arguments go back empty rather than failing the turn.
                 }
-                const signature = geminiCallSignature(call.id);
+                // Gemini checks the first call of each step; parallel calls after it carry none.
+                const first = !parts.some((part) => 'functionCall' in part);
+                const signature = geminiCallSignature(call.id) ?? (first ? SKIP_THOUGHT_SIGNATURE : undefined);
                 parts.push({ functionCall: { name: call.function.name, args }, ...(signature ? { thoughtSignature: signature } : {}) });
             }
             contents.push({ role: 'model', parts });

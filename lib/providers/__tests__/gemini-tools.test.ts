@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { geminiCallId, geminiCallSignature, geminiToolCalls, toGeminiSchema, toGeminiToolConfig, toGeminiTools } from '../gemini-tools';
+import { geminiCallId, geminiCallSignature, geminiToolCalls, SKIP_THOUGHT_SIGNATURE, toGeminiSchema, toGeminiToolConfig, toGeminiTools } from '../gemini-tools';
 import { toGeminiMessages } from '../utils';
 
 describe('Gemini function calling', () => {
@@ -76,6 +76,24 @@ describe('Gemini function calling', () => {
         expect(prompt).toEqual([
             { functionResponse: { name: 'search', response: { content: '2 issues' } } },
             { functionResponse: { name: 'count', response: { content: '7' } } },
+        ]);
+    });
+
+    it('gives a step whose first call has no signature the placeholder Gemini accepts', () => {
+        // A call another model made before the switch to Gemini, or one whose id lost its signature.
+        const { history } = toGeminiMessages([
+            { role: 'user', content: 'Summarise this repo' },
+            { role: 'assistant', content: '', tool_calls: [
+                { id: 'call_openai_1', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"ls"}' } },
+                { id: 'call_openai_2', type: 'function', function: { name: 'exec_command', arguments: '{"cmd":"pwd"}' } },
+            ] },
+            { role: 'tool', content: 'README.md', toolCallId: 'call_openai_1' },
+            { role: 'tool', content: '/repo', toolCallId: 'call_openai_2' },
+            { role: 'user', content: 'Go on' },
+        ]);
+        expect(history[1].parts).toEqual([
+            { functionCall: { name: 'exec_command', args: { cmd: 'ls' } }, thoughtSignature: SKIP_THOUGHT_SIGNATURE },
+            { functionCall: { name: 'exec_command', args: { cmd: 'pwd' } } },
         ]);
     });
 
