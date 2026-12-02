@@ -242,12 +242,20 @@ export async function qualityThread(
 // Tensor in the thread (Step 11 of the guide)
 
 /** Tensor's name and picture in threads, set once (scripts/quality-webhook.ts profile). */
-export function setQualityProfile(config: QualityConfig, profile: { name: string; avatarUrl?: string }, fetcher: typeof fetch = fetch) {
-  return partner<{ name?: string; avatar_url?: string }>(
+export function setQualityProfile(
+  config: QualityConfig,
+  profile: { name: string; avatarUrl?: string; avatarShape?: "circle" | "square" },
+  fetcher: typeof fetch = fetch,
+) {
+  return partner<{ name?: string; avatar_url?: string; avatar_shape?: string }>(
     config,
     "PUT",
     "/profile",
-    { name: profile.name, ...(profile.avatarUrl === undefined ? {} : { avatar_url: profile.avatarUrl }) },
+    {
+      name: profile.name,
+      ...(profile.avatarUrl === undefined ? {} : { avatar_url: profile.avatarUrl }),
+      ...(profile.avatarShape === undefined ? {} : { avatar_shape: profile.avatarShape }),
+    },
     fetcher,
   );
 }

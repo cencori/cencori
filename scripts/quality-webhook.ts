@@ -12,7 +12,7 @@
  *   npx tsx scripts/quality-webhook.ts show      (where events go now)
  *   npx tsx scripts/quality-webhook.ts test      (Quality sends a ping)
  *   npx tsx scripts/quality-webhook.ts profile   (Tensor's name and picture in threads; once)
- *   npx tsx scripts/quality-webhook.ts profile --name Tensor --avatar https://…/logo.png
+ *   npx tsx scripts/quality-webhook.ts profile --name Tensor --avatar https://…/logo.png --shape square
  */
 
 import fs from 'node:fs';
@@ -21,6 +21,8 @@ import path from 'node:path';
 
 const URL_DEFAULT = 'https://cencori.com/api/tensor/quality/webhook';
 const AVATAR_DEFAULT = 'https://www.tensorade.app/logo512.png';
+/** Quality draws a logo as a rounded square; a person's picture is a circle. */
+const AVATAR_SHAPE_DEFAULT = 'square';
 
 for (const file of ['.env.local', '.env']) {
   if (!fs.existsSync(file)) continue;
@@ -90,10 +92,14 @@ async function main() {
     await call('POST', '/test');
     console.log('Quality sent a test event.');
   } else if (command === 'profile') {
-    const said = await call('PUT', '', { avatar_url: option('avatar') ?? AVATAR_DEFAULT, name: option('name') ?? 'Tensor' }, '/profile');
-    console.log(`Tensor shows in threads as ${String(said.name)} (${String(said.avatar_url || 'no picture')}).`);
+    const said = await call('PUT', '', {
+      avatar_shape: option('shape') ?? AVATAR_SHAPE_DEFAULT,
+      avatar_url: option('avatar') ?? AVATAR_DEFAULT,
+      name: option('name') ?? 'Tensor',
+    }, '/profile');
+    console.log(`Tensor shows in threads as ${String(said.name)} (${String(said.avatar_url || 'no picture')}, ${String(said.avatar_shape ?? 'circle')}).`);
   } else {
-    console.error('Usage: quality-webhook.ts register --out <file> [--rotate] [--url <url>] | show | test | profile [--name <name>] [--avatar <https url>]');
+    console.error('Usage: quality-webhook.ts register --out <file> [--rotate] [--url <url>] | show | test | profile [--name <name>] [--avatar <https url>] [--shape circle|square]');
     process.exit(2);
   }
 }
