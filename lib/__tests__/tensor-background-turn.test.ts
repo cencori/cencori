@@ -160,6 +160,54 @@ describe("Tensor turns with no page open", () => {
     expect(spies.finish).toHaveBeenCalledOnce();
   });
 
+  it("starts with the prompt made at the start, and steers in what comes while it runs, waking at a nudge", async () => {
+    let wake: (() => void) | null = null;
+    const runtime = new FakeRuntime({
+      "thread/start": () => THREAD,
+      "turn/start": () => ({ turn: { id: "turn_1", status: "inProgress" } }),
+      "turn/steer": (params, rt) => {
+        expect(params).toMatchObject({ expectedTurnId: "turn_1", input: [{ text: "New: make it blue", type: "text" }], threadId: "thr_1" });
+        setTimeout(() => rt.emit("turn/completed", { threadId: "thr_1", turn: { id: "turn_1", status: "completed" } }), 5);
+        return { turnId: "turn_1" };
+      },
+    });
+    let pending: string | null = null;
+    const steered: boolean[] = [];
+    const { all } = deps([runtime], {
+      nudges: (fn) => {
+        wake = fn;
+        return () => void (wake = null);
+      },
+      prepare: async () => "Made at the start",
+      tend: async (steer) => {
+        if (!pending) return;
+        steered.push(await steer(pending));
+        pending = null;
+      },
+      // Far apart, so only the nudge can bring the steer in time.
+      tendEveryMs: 60_000,
+    });
+    const running = driveBackgroundTurn({ prompt: "Made when queued", taskId: "t", userId: "u" }, all);
+    await vi.waitFor(() => expect(runtime.calls.some((call) => call.method === "turn/start")).toBe(true));
+    pending = "New: make it blue";
+    (wake as (() => void) | null)?.();
+    const result = await running;
+    expect(result.status).toBe("completed");
+    expect(steered).toEqual([true]);
+    expect(runtime.calls.find((call) => call.method === "turn/start")?.params).toMatchObject({ input: [{ text: "Made at the start" }] });
+    // Done with: nothing listens for nudges any more.
+    expect(wake).toBeNull();
+  });
+
+  it("says a steer did not land once the turn has ended", async () => {
+    const runtime = new FakeRuntime({ "thread/start": () => THREAD, "turn/start": finishingTurn });
+    let late: ((text: string) => Promise<boolean>) | null = null;
+    const { all } = deps([runtime], { tend: async (steer) => void (late = steer) });
+    await driveBackgroundTurn({ prompt: "x", taskId: "t", userId: "u" }, all);
+    expect(await (late as unknown as (text: string) => Promise<boolean>)("too late")).toBe(false);
+    expect(runtime.calls.some((call) => call.method === "turn/steer")).toBe(false);
+  });
+
   it("interrupts a turn that runs too long, and still closes the reservation", async () => {
     const runtime = new FakeRuntime({
       "thread/start": () => THREAD,

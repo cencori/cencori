@@ -43,7 +43,12 @@ import {
   type QualityEvent,
   type WaitingComment,
   lastAddressed,
+  qualityTool,
+  sayHowItWent,
+  sayInThread,
+  steerText,
 } from "@/lib/tensor-quality-inbox";
+import { runBackgroundTurn } from "@/lib/tensor-background-turn";
 
 const SECRET = "whsec_test";
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -374,7 +379,7 @@ describe("Comments on the published app", () => {
   it("gives Tensor the thread so far, and tells it to just talk back when someone is just talking", () => {
     const comment: WaitingComment = { content: "How's it going with you?", event_id: "e1", page_title: "Home", page_url: "https://porfolio.cencori.app/", received_at: new Date().toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER };
     const prompt = commentsPrompt([comment], [], new Map([["th_1", [{ said: "@Tensor Hi", who: "Bola" }, { said: "Hi Bola, what's up?", who: "Tensor (you)" }]]]));
-    expect(prompt).toContain("Earlier in this thread:\n    Bola: @Tensor Hi\n    Tensor (you): Hi Bola, what's up?\n  New:");
+    expect(prompt).toContain("The thread so far:\n    Bola: @Tensor Hi\n    Tensor (you): Hi Bola, what's up?\n  New, for you:");
     expect(prompt).toContain("Do not tell them the site is live");
   });
 
@@ -392,7 +397,10 @@ describe("Comments on the published app", () => {
     expect(prompt).toContain("tensor.mjs feedback THREAD_ID");
     expect(prompt).toContain("tensor.mjs publish");
     expect(prompt).toMatch(/Commit each change on its own/);
-    expect(prompt).toContain("THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread>");
+    expect(prompt).toContain("THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread, or - when you already said everything there>");
+    // A live conversation: Tensor talks in the threads as it works, and reads what comes in meanwhile.
+    expect(prompt).toContain('quality.mjs say THREAD_ID "message"');
+    expect(prompt).toContain("New in the threads");
   });
 
   it("waits for the owner to stop, then gives every waiting comment to one turn", async () => {
@@ -424,28 +432,163 @@ describe("Comments on the published app", () => {
   });
 });
 
+describe("A live conversation in the threads", () => {
+  const comment = (event: string, content: string, thread = "th_1", ago = 1_000) => ({
+    background_turn_id: null as string | null,
+    comment_id: `c_${event}`,
+    content,
+    event_id: event,
+    page_title: null,
+    page_url: null,
+    received_at: new Date(Date.now() - ago).toISOString(),
+    task_id: TASK,
+    thread_id: thread,
+    user_id: OWNER,
+  });
+  const recording = () => {
+    const said: string[] = [];
+    const voice: ThreadVoice = {
+      edit: vi.fn(),
+      react: vi.fn(async (_at, commentId, emoji) => void said.push(`react ${commentId} ${emoji}`)),
+      read: vi.fn(async () => null),
+      reply: vi.fn(async (at, _id, content) => void said.push(`${at.threadId}: ${content}`)),
+      status: vi.fn(async () => undefined),
+    };
+    return { said, voice };
+  };
+  const work = (ack: string) => async () => ({ ack, kind: "work" }) as const;
+
+  it("gives what comes in to the turn already going in the project, at once", async () => {
+    const rows = [comment("e1", "Also add my LinkedIn")];
+    const turns = [{ created_at: new Date().toISOString(), heartbeat_at: new Date().toISOString(), id: "turn_live", source: "quality", status: "running", task_id: TASK }];
+    const { said, voice } = recording();
+    const run = vi.fn();
+    expect(await takeUpComments(inbox(rows, turns), {} as never, TASK, { quietMs: 30_000, run, triage: work("Adding your LinkedIn too."), voice })).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    expect(rows[0].background_turn_id).toBe("turn_live");
+    expect(said).toEqual(["th_1: Adding your LinkedIn too."]);
+  });
+
+  it("leaves a turn whose server went quiet, and starts one of its own", async () => {
+    const rows = [comment("e1", "Add my LinkedIn", "th_1", 40_000)];
+    const old = new Date(Date.now() - 10 * 60_000).toISOString();
+    const turns = [{ created_at: old, heartbeat_at: old, id: "turn_gone", source: "quality", status: "running", task_id: TASK }];
+    const run = vi.fn(async () => undefined);
+    const row = await takeUpComments(inbox(rows, turns), {} as never, TASK, { quietMs: 30_000, run, triage: work("Adding it."), voice: recording().voice, wait: false });
+    expect(run).toHaveBeenCalledOnce();
+    expect(rows[0].background_turn_id).toBe(row?.id);
+  });
+
+  it("says one line for several requests in a thread at once", async () => {
+    const rows = [comment("e1", "Add my LinkedIn", "th_1", 3_000), comment("e2", "Make the links blue", "th_1", 2_000), comment("e3", "And bigger", "th_2", 1_000)];
+    const { said, voice } = recording();
+    const acks: Record<string, string> = { e1: "Adding your LinkedIn.", e2: "Turning the links blue.", e3: "Making it bigger." };
+    const run = vi.fn(async () => undefined);
+    await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 0, run, triage: async (c) => ({ ack: acks[c.event_id], kind: "work" }), voice });
+    expect([...said].sort()).toEqual(["th_1: Adding your LinkedIn. Turning the links blue.", "th_2: Making it bigger."]);
+  });
+
+  it("steers what comes in while the turn runs into it, and hands on what came too late", async () => {
+    const rows = [comment("e1", "Add my LinkedIn", "th_1", 3_000)];
+    const { said, voice } = recording();
+    const steered: string[] = [];
+    const client = { request: vi.fn(async () => ({})) };
+    vi.mocked(runBackgroundTurn)
+      .mockImplementationOnce(async (_admin, _cloud, row, deps) => {
+        // It starts with what it has by then: a question that came while it waited for the account.
+        rows.push(comment("e2", "What font is the heading?", "th_1", 2_000));
+        const prompt = await deps?.prepare?.(client as never);
+        expect(prompt).toContain('"Add my LinkedIn"');
+        expect(prompt).toContain('"What font is the heading?"');
+        // While it runs: a new request, given to it there and then.
+        rows.push(comment("e3", "Make it blue too", "th_1", 1_000));
+        await deps?.tend?.(async (text) => void steered.push(text) || true);
+        // Too late: the turn ended before it could be told.
+        rows.push(comment("e4", "One more: add GitHub", "th_1", 500));
+        return { error: null, reply: "THREAD th_1 | done | -", status: "completed", threadId: "t", turnId: row.id };
+      })
+      .mockImplementationOnce(async (_admin, _cloud, row, deps) => {
+        const prompt = await deps?.prepare?.(client as never);
+        expect(prompt).toContain('"One more: add GitHub"');
+        return { error: null, reply: "THREAD th_1 | done | Added GitHub too.", status: "completed", threadId: "t", turnId: row.id };
+      });
+    const triage = async (c: WaitingComment) =>
+      c.content.startsWith("What") ? ({ kind: "talk" } as const) : ({ ack: `Ack: ${c.content}`, kind: "work" } as const);
+    await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 0, triage, voice });
+
+    expect(steered).toHaveLength(1);
+    expect(steered[0]).toMatch(/^New in the threads, while you work:/);
+    expect(steered[0]).toContain('[comment c_e3] "Make it blue too"');
+    expect(steered[0]).not.toContain("Add my LinkedIn");
+    // The first turn said everything as it went ("-"); the late request got a turn of its own.
+    expect(said).toEqual([
+      "th_1: Ack: Add my LinkedIn",
+      "th_1: Ack: Make it blue too",
+      "th_1: Ack: One more: add GitHub",
+      "th_1: Added GitHub too.",
+    ]);
+    const [first, second] = vi.mocked(runBackgroundTurn).mock.calls.map((call) => call[2].id);
+    expect(rows.filter((r) => r.background_turn_id === first).map((r) => r.event_id)).toEqual(["e1", "e2", "e3"]);
+    expect(rows.find((r) => r.event_id === "e4")?.background_turn_id).toBe(second);
+    // The command Tensor talks with is on its machine before each turn.
+    expect(client.request).toHaveBeenCalledWith("fs/writeFile", expect.objectContaining({ path: "/data/home/tools/quality.mjs" }), 15_000);
+  });
+
+  it("lets Tensor talk in a thread it is in, and then says nothing more there than it did", async () => {
+    const rows = [comment("e1", "What font is that?", "th_1")];
+    const { said, voice } = recording();
+    const at = { taskId: TASK, threadId: "th_1", userId: OWNER };
+    const since = Date.now();
+    expect(await sayInThread(inbox(rows), voice, { ...at, threadId: "th_9" }, { text: "Hi" })).toMatchObject({ ok: false, status: 404 });
+    expect(await sayInThread(inbox(rows), voice, at, { comment: "c_e1", emoji: "🦄" })).toMatchObject({ ok: false, status: 400 });
+    expect(await sayInThread(inbox(rows), voice, at, { text: "  It's Inter.  " })).toEqual({ ok: true });
+    expect(said).toEqual(["th_1: It's Inter."]);
+    // No THREAD line, but it answered as it went: nothing is added.
+    await sayHowItWent(voice, "turn_1", rows as never, { error: null, reply: "All answered.", status: "completed", threadId: "t", turnId: "u" }, since);
+    expect(said).toEqual(["th_1: It's Inter."]);
+  });
+
+  it("writes a thread command that runs", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { spawnSync } = await import("node:child_process");
+    const file = join(mkdtempSync(join(tmpdir(), "quality-tool-")), "quality.mjs");
+    writeFileSync(file, qualityTool(TASK));
+    const ran = spawnSync(process.execPath, [file], { encoding: "utf8" });
+    expect(ran.status).toBe(1);
+    expect(ran.stderr).toContain('say THREAD_ID "message"');
+    expect(qualityTool(TASK)).toContain(`/api/tensor/cloud/tasks/${TASK}/quality/say`);
+  });
+
+  it("tells a running turn what is new, with the thread as it is now", () => {
+    const text = steerText([comment("e3", "Make it blue too") as WaitingComment], new Map([["th_1", [{ said: "Add my LinkedIn", who: "Bola" }, { said: "Adding it.", who: "Tensor (you)" }]]]));
+    expect(text).toContain("The thread so far:\n    Bola: Add my LinkedIn\n    Tensor (you): Adding it.\n  New, for you:\n  [comment c_e3] \"Make it blue too\"");
+  });
+});
+
 type Row = { background_turn_id: string | null; event_id: string; received_at: string; task_id: string } & Record<string, unknown>;
 
 /** The comments table, in memory, for the queries takeUpComments makes. */
-function inbox(rows: Row[]) {
-  const query = (filter: (row: Row) => boolean = () => true) => {
+function inbox(rows: Row[], turns: Array<Record<string, unknown>> = []) {
+  const query = (filter: (row: Row) => boolean = () => true, from: Row[] = rows) => {
     const chain = {
-      eq: (column: string, value: unknown) => query((row) => filter(row) && row[column] === value),
-      in: (column: string, values: unknown[]) => query((row) => filter(row) && values.includes(row[column])),
-      is: (column: string, value: unknown) => query((row) => filter(row) && (row[column] ?? null) === value),
-      neq: (column: string, value: unknown) => query((row) => filter(row) && row[column] !== value),
-      not: (column: string, _op: string, value: unknown) => query((row) => filter(row) && (row[column] ?? null) !== value),
+      eq: (column: string, value: unknown) => query((row) => filter(row) && row[column] === value, from),
+      in: (column: string, values: unknown[]) => query((row) => filter(row) && values.includes(row[column]), from),
+      is: (column: string, value: unknown) => query((row) => filter(row) && (row[column] ?? null) === value, from),
+      neq: (column: string, value: unknown) => query((row) => filter(row) && row[column] !== value, from),
+      not: (column: string, _op: string, value: unknown) => query((row) => filter(row) && (row[column] ?? null) !== value, from),
       limit: () => chain,
       order: () => chain,
       then: (resolve: (value: { data: Row[]; error: null }) => void) =>
-        resolve({ data: rows.filter(filter).sort((a, b) => a.received_at.localeCompare(b.received_at)), error: null }),
+        resolve({ data: from.filter(filter).sort((a, b) => String(a.received_at ?? "").localeCompare(String(b.received_at ?? ""))), error: null }),
     };
     return chain;
   };
   return {
     from: (table: string) => ({
       delete: () => ({ eq: async () => ({ error: null }) }),
-      select: () => query(),
+      select: () => (table === "tensor_cloud_background_turns" ? query(() => true, turns as Row[]) : query()),
       update: (patch: Partial<Row>) => {
         if (table !== "tensor_cloud_quality_comments") return { eq: async () => ({ error: null }) };
         const updating = (filter: (row: Row) => boolean): Record<string, unknown> => ({

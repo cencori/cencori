@@ -1,11 +1,12 @@
 import "server-only";
 
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import {
   queueBackgroundTurn,
   runBackgroundTurn,
+  type BackgroundTurnDeps,
   type BackgroundTurnResult,
   type BackgroundTurnRow,
 } from "@/lib/tensor-background-turn";
@@ -20,9 +21,12 @@ import {
   setQualityThreadStatus,
 } from "@/lib/tensor-quality";
 import {
+  ackMergeMessages,
+  asReaction,
   CHATTER_MAX_CHARS,
   onlyThanks,
   REACTIONS,
+  readMergedAck,
   readTriage,
   threadLines,
   triageMessages,
@@ -49,12 +53,21 @@ import {
  *
  * A new thread that does not name Tensor waits until 30 seconds pass with no other comment, so a
  * burst of them is one turn, and one publish. A comment that @-mentions Tensor, or answers it in its
- * own thread, is taken up at once: someone is waiting on Tensor (Bola, 2026-12-01). When a comment
- * asks for work, Tensor first says a line of its own about that request (written by the helper
- * that sorts comments, never a stock "On it"); what it did follows as a reply of its own, so the
- * thread keeps both, as a teammate's chat would (Bola, 2026-12-01).
- * A greeting or a question gets only the answer. Tensor never resolves a thread: a thread is a
- * conversation, and the person closes it when they are done with it (Bola, 2026-12-01).
+ * own thread, is taken up at once: someone is waiting on Tensor (Bola, 2026-12-01).
+ *
+ * It is a live conversation, however many messages come and whenever (Bola, 2026-12-01):
+ * - One turn at a time in a project. What comes in while a turn waits to start is in its prompt,
+ *   made when it starts; what comes in while it runs is given to it there and then (turn/steer),
+ *   and Tensor reads it at its next step. What comes too late for it starts the next turn at once.
+ * - Each comment is sorted as it comes: a thanks gets a reaction; a request gets a line of
+ *   Tensor's own right away (the helper writes it, never a stock "On it"; several requests in a
+ *   thread at once get one line for them all); a greeting or a question waits for Tensor's answer.
+ * - Tensor talks in the threads while it works (`quality.mjs say`, written to its machine for each
+ *   turn): it answers a quick question before the work, says when each thing is done, asks when it
+ *   is stuck. It ends with a line per thread, which is posted as its own reply unless it already
+ *   said everything there.
+ * Tensor never resolves a thread: a thread is a conversation, and the person closes it when they
+ * are done with it.
  *
  * Docs: https://docs.usequality.app/docs/connect/script/cencori (Step 9, webhooks; Step 11, threads).
  */
@@ -322,16 +335,21 @@ export function commentsPrompt(
     const page = said[0].page_title || said[0].page_url || "the site";
     const where = said[0].page_url && said[0].page_title ? `${said[0].page_title} (${said[0].page_url})` : page;
     const before = history.get(thread) ?? [];
-    const earlier = before.length > 0 ? `  Earlier in this thread:\n${before.map((line) => `    ${line.who}: ${line.said}`).join("\n")}\n  New:\n` : "";
+    const earlier = before.length > 0 ? `  The thread so far:\n${before.map((line) => `    ${line.who}: ${line.said}`).join("\n")}\n  New, for you:\n` : "";
     return `- On ${where}, thread ${thread}:\n${earlier}${said
       .map((comment) => `  ${comment.comment_id ? `[comment ${comment.comment_id}] ` : ""}"${comment.content.replace(/\n+/g, " ")}"`)
       .join("\n")}`;
   });
 
   return [
-    `${who} just left ${one ? "a comment" : `${comments.length} comments`} on the published app${origin ? ` at ${origin}` : ""}, in the comment threads on the site. Treat ${one ? "it" : "them"} as ${authors.length > 1 ? "the team" : "them"} talking to you directly, as a teammate.`,
+    `${who} just left ${one ? "a comment" : `${comments.length} comments`} on the published app${origin ? ` at ${origin}` : ""}, in the comment threads on the site. Treat ${one ? "it" : "them"} as ${authors.length > 1 ? "the team" : "them"} talking to you directly, as a teammate. It is a live conversation: they are on the site reading your replies as you post them, and may keep writing while you work.`,
     "",
     ...listed,
+    "",
+    "Talk in the threads as you go, the way a teammate does in a chat:",
+    `- \`${QUALITY_TOOL_COMMAND} say THREAD_ID "message"\` posts a message in a thread at once. Answer a quick question straight away rather than after the work; when there are several things to do, say when each is done as you finish it; ask as soon as you are stuck. Do not narrate every step: post when it is worth their attention.`,
+    "- A request may already have a short line from you in the thread, posted the moment it came in. Do not acknowledge it again; get on with it.",
+    "- More messages can reach you while you work, in a message that starts \"New in the threads\". Read them at once and fold them in: answer what is quick with say, take up new requests with the rest, and when a later message changes or cancels an earlier one, follow the later one.",
     "",
     "Some comments are just conversation: a greeting, small talk, a question. Answer those the way a teammate would in a chat: short and natural, replying to what they actually said, in the light of the thread so far. Do not tell them the site is live, sum up the project, or offer to make changes unless they asked about that, and do not repeat what you already said in the thread.",
     "",
@@ -342,11 +360,11 @@ export function commentsPrompt(
     "- A comment that asks a question and asks for no change: answer it and change nothing. A question about what changed is answered from `git log` and what you remember of the project.",
     "",
     "Your answer goes into each thread as your reply there, where the team reads it. Finish with exactly one line per thread, and nothing after them:",
-    "THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread>",
+    "THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread, or - when you already said everything there>",
     "- done: the change is made and published.",
     "- answered: you answered a question and changed nothing.",
     "- needs-you: you could not do it, or need something from them; the reply says what, or asks the question.",
-    "The reply is one or two plain sentences, as you would tell a teammate; Markdown is fine. Do not quote the comment back. Say what you did only when you did something.",
+    "The reply is one or two plain sentences, as you would tell a teammate; Markdown is fine. Do not quote the comment back, and do not repeat what you already said there. Say what you did only when you did something.",
     "",
     "You may also react to a comment, as a teammate would in a chat (a 🎉 for good news, a 😂 for a joke), with a line after the THREAD lines:",
     "REACT <comment id> | <emoji>",
@@ -356,7 +374,7 @@ export function commentsPrompt(
   ].join("\n");
 }
 
-/** Each thread as Quality has it, without the comments about to be answered: what came before them. */
+/** Each thread as Quality has it now, its last lines: the comments to answer are in it, and what Tensor already said. */
 async function threadsSoFar(voice: ThreadVoice, comments: WaitingComment[]): Promise<Map<string, ThreadLine[]>> {
   const history = new Map<string, ThreadLine[]>();
   const threads = new Map<string, WaitingComment[]>();
@@ -364,10 +382,7 @@ async function threadsSoFar(voice: ThreadVoice, comments: WaitingComment[]): Pro
   await Promise.all(
     [...threads].map(async ([threadId, said]) => {
       const at = { taskId: said[0].task_id, threadId, userId: said[0].user_id };
-      const lines = threadLines(await voice.read(at).catch(() => null), plainText, 12);
-      const fresh = new Set(said.map((comment) => comment.content.replace(/\s+/g, " ").slice(0, 400)));
-      // The thread as Quality has it ends with the new comments; what is before them is history.
-      while (lines.length > 0 && fresh.has(lines.at(-1)?.said ?? "")) lines.pop();
+      const lines = threadLines(await voice.read(at).catch(() => null), plainText, 14);
       if (lines.length > 0) history.set(threadId, lines);
     }),
   );
@@ -421,8 +436,8 @@ export function withoutThreadLines(words: string): string {
  * the turn ends. Quality takes ids Tensor chooses, and the same id again is the same reply, so it
  * is made from the turn, the thread and which reply it is: each is posted once whatever is retried.
  */
-export function replyId(turnId: string, threadId: string, which: "first" | "answer" = "first"): string {
-  const key = `tensor-quality-reply:${turnId}:${threadId}${which === "answer" ? ":answer" : ""}`;
+export function replyId(turnId: string, threadId: string, which = "first"): string {
+  const key = `tensor-quality-reply:${turnId}:${threadId}${which === "first" ? "" : `:${which}`}`;
   const hex = createHash("sha256").update(key).digest("hex");
   const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -454,22 +469,32 @@ export function qualityVoice(): ThreadVoice | null {
 const quietly = (what: string) => (failure: unknown) => console.error(`[Tensor Quality] ${what} failed`, failure);
 
 /**
- * In each thread where work was asked for, the line Tensor wrote for it (the newest comment's),
- * so they know it has the request before the turn ends. Nothing is said in a thread that only
- * talked: the answer is the reply. The line stays; what Tensor did is said after it.
+ * In each thread where work was asked for, a line of Tensor's own about it, so they know it has the
+ * request at once. Several requests in a thread at once get one line for them all. Nothing is said
+ * in a thread that only talked: the answer is the reply. The line stays; what Tensor did follows.
  */
 async function sayAck(voice: ThreadVoice, turnId: string, comments: WaitingComment[], acks: Map<string, string>): Promise<void> {
-  const byThread = new Map<string, string>();
+  const byThread = new Map<string, { lines: string[]; first: string }>();
   for (const comment of comments) {
     const ack = acks.get(comment.event_id);
-    if (ack) byThread.set(comment.thread_id, ack);
+    if (!ack) continue;
+    const thread = byThread.get(comment.thread_id) ?? { first: comment.event_id, lines: [] };
+    thread.lines.push(ack);
+    byThread.set(comment.thread_id, thread);
   }
   await Promise.all(
-    [...byThread].map(([threadId, ack]) =>
-      voice
-        .reply({ taskId: comments[0].task_id, threadId, userId: comments[0].user_id }, replyId(turnId, threadId), ack)
-        .catch(quietly("Acknowledging")),
-    ),
+    [...byThread].map(async ([threadId, { lines, first }]) => {
+      const ack =
+        lines.length === 1
+          ? lines[0]
+          : readMergedAck(
+              await serverHelperCall(comments[0].user_id, ackMergeMessages(lines), { route: "quality-reaction", taskId: comments[0].task_id }).catch(() => null),
+              lines,
+            );
+      // One line per burst: its id is the turn's, the thread's and the burst's first comment's.
+      const id = replyId(turnId, threadId, `ack:${first}`);
+      await voice.reply({ taskId: comments[0].task_id, threadId, userId: comments[0].user_id }, id, ack).catch(quietly("Acknowledging"));
+    }),
   );
 }
 
@@ -493,6 +518,8 @@ export async function sayHowItWent(
   turnId: string,
   comments: WaitingComment[],
   result: BackgroundTurnResult,
+  /** When the turn began: what Tensor said in a thread itself since then counts as its answer there. */
+  since = Date.now(),
 ): Promise<void> {
   const threads = [...new Set(comments.map((comment) => comment.thread_id))];
   const outcomes = result.status === "busy" ? new Map<string, ThreadOutcome>() : threadOutcomes(result.reply);
@@ -500,11 +527,15 @@ export async function sayHowItWent(
     threads.map(async (threadId) => {
       const at = { taskId: comments[0].task_id, threadId, userId: comments[0].user_id };
       const fallback = fallbackReply(result, threads.length);
-      let outcome = outcomes.get(threadId) ?? fallback;
+      const line = outcomes.get(threadId);
+      let outcome = line ?? fallback;
       // Only a turn that ended well can say it did the work.
       if (outcome.state === "done" && result.status !== "completed") outcome = fallback;
+      // Nothing more to say: Tensor said it all in the thread as it went ("-", or no line at all).
+      const saidItAll =
+        result.status === "completed" && outcome !== fallback ? /^-?$/.test(outcome.reply.trim()) : result.status === "completed" && spokeSince(at, since);
       // Its own reply, after the first line (if one was said), never in place of it.
-      await voice.reply(at, replyId(turnId, threadId, "answer"), outcome.reply).catch(quietly("Answering in a thread"));
+      if (!saidItAll) await voice.reply(at, replyId(turnId, threadId, "answer"), outcome.reply).catch(quietly("Answering in a thread"));
       // Finished work leaves the thread as it is: they may keep talking, and they resolve it.
       // A reply in a thread resolved earlier that Tensor could not finish: it is open for them.
       if (outcome.state === "needs-you") await voice.status(at, "open").catch(quietly("Reopening a thread"));
@@ -574,8 +605,10 @@ async function sortComments(
   const acks = new Map<string, string>();
   const recent = await recentReactions(admin, waiting[0].task_id);
   const handled = new Set<string>();
-  for (const comment of waiting) {
-    const decided = await triage(comment, recent).catch((): Triage => ({ ack: null, kind: "work" }));
+  // Asked about all at once: ten comments in a row are sorted in the time of one.
+  const decisions = await Promise.all(waiting.map((comment) => triage(comment, recent).catch((): Triage => ({ ack: null, kind: "work" }))));
+  for (const [at, comment] of waiting.entries()) {
+    const decided = decisions[at];
     if (decided.kind === "work") {
       if (decided.ack) acks.set(comment.event_id, decided.ack);
       continue;
@@ -605,10 +638,157 @@ async function sortComments(
   return { acks, left: waiting.filter((comment) => !handled.has(comment.event_id)) };
 }
 
+// ---------------------------------------------------------------------------------------------
+// One conversation at a time
+
+/** How recently a queued or running turn's server must have said it still has it. */
+const ACTIVE_WITHIN_MS = 5 * 60_000;
+
+/** What wakes a project's running turn, in this server, to read what just came in. */
+const nudgers = new Map<string, Set<() => void>>();
+
+/** Wakes the turn running on a project's comments, if this server is following it. */
+export function nudgeQualityTurn(taskId: string): void {
+  for (const wake of nudgers.get(taskId) ?? []) wake();
+}
+
+function onNudge(taskId: string, wake: () => void): () => void {
+  const listening = nudgers.get(taskId) ?? new Set<() => void>();
+  listening.add(wake);
+  nudgers.set(taskId, listening);
+  return () => {
+    listening.delete(wake);
+    if (listening.size === 0) nudgers.delete(taskId);
+  };
+}
+
+/** When Tensor last said something in a thread itself (`quality.mjs say`), by project and thread. */
+const spoken = new Map<string, number>();
+const spokeSince = (at: ThreadAt, since: number) => (spoken.get(`${at.taskId}:${at.threadId}`) ?? -1) >= since;
+
+/** The turn on a project's comments that is queued or running, with a server still following it. */
+async function activeQualityTurn(admin: Admin, taskId: string): Promise<{ id: string; status: string } | null> {
+  const { data, error } = await admin
+    .from(BACKGROUND)
+    .select("id, status, heartbeat_at, created_at")
+    .eq("task_id", taskId)
+    .eq("source", "quality")
+    .in("status", ["queued", "running"])
+    .order("created_at", { ascending: false })
+    .limit(5);
+  if (error) throw error;
+  const fresh = Date.now() - ACTIVE_WITHIN_MS;
+  const rows = (data ?? []) as Array<{ id: string; status: string; heartbeat_at?: string | null; created_at: string }>;
+  return rows.find((row) => Date.parse(row.heartbeat_at ?? row.created_at) >= fresh) ?? null;
+}
+
+/** Gives comments to a turn, those still waiting only; returns what it got, oldest first. */
+async function claim(admin: Admin, turnId: string, comments: WaitingComment[]): Promise<WaitingComment[]> {
+  if (comments.length === 0) return [];
+  const { data, error } = await admin
+    .from(COMMENTS)
+    .update({ background_turn_id: turnId })
+    .in("event_id", comments.map((comment) => comment.event_id))
+    .is("background_turn_id", null)
+    .select(WAITING_COLUMNS);
+  if (error) throw error;
+  return ((data ?? []) as WaitingComment[]).sort((a, b) => a.received_at.localeCompare(b.received_at));
+}
+
+/** Gives comments a turn never saw back to the inbox. */
+async function unclaim(admin: Admin, turnId: string, eventIds: string[]): Promise<void> {
+  if (eventIds.length === 0) return;
+  const { error } = await admin
+    .from(COMMENTS)
+    .update({ background_turn_id: null })
+    .eq("background_turn_id", turnId)
+    .in("event_id", eventIds)
+    .select("event_id");
+  if (error) throw error;
+}
+
+/** The comments a turn has, oldest first. */
+async function claimedBy(admin: Admin, turnId: string): Promise<WaitingComment[]> {
+  const { data, error } = await admin.from(COMMENTS).select(WAITING_COLUMNS).eq("background_turn_id", turnId);
+  if (error) throw error;
+  return ((data ?? []) as WaitingComment[]).sort((a, b) => a.received_at.localeCompare(b.received_at));
+}
+
+type TriageFn = (comment: WaitingComment, recent: string[]) => Promise<Triage>;
+
 /**
- * Called after each kept comment: waits for the owner to stop commenting, then hands everything
- * waiting in the project to one background turn. When a later comment arrives in the meantime,
- * this one leaves it to that comment's own call, which waits again.
+ * Sorts what waits in a project and gives what needs Tensor to a turn: a thanks reacted to, a
+ * request acknowledged at once, and the rest claimed for the turn. Returns what the turn got.
+ */
+async function pickUp(admin: Admin, voice: ThreadVoice, turnId: string, taskId: string, triage: TriageFn): Promise<WaitingComment[]> {
+  const waiting = await waitingComments(admin, taskId);
+  if (waiting.length === 0) return [];
+  const sorted = await sortComments(admin, voice, waiting, triage);
+  const mine = await claim(admin, turnId, sorted.left);
+  if (mine.length > 0) await sayAck(voice, turnId, mine, sorted.acks);
+  return mine;
+}
+
+/** What a running turn is told when more comes in: each thread as it is now, and what is new. */
+export function steerText(comments: WaitingComment[], history: Map<string, ThreadLine[]> = new Map()): string {
+  const threads = new Map<string, WaitingComment[]>();
+  for (const comment of comments) threads.set(comment.thread_id, [...(threads.get(comment.thread_id) ?? []), comment]);
+  const listed = [...threads].map(([thread, said]) => {
+    const page = said[0].page_title || said[0].page_url;
+    const before = (history.get(thread) ?? []).slice(-8);
+    const so = before.length > 0 ? `  The thread so far:\n${before.map((line) => `    ${line.who}: ${line.said}`).join("\n")}\n  New, for you:\n` : "";
+    return `- Thread ${thread}${page ? ` (${page})` : ""}${said[0].author_name ? `, from ${said[0].author_name}` : ""}:\n${so}${said
+      .map((comment) => `  ${comment.comment_id ? `[comment ${comment.comment_id}] ` : ""}"${comment.content.replace(/\n+/g, " ")}"`)
+      .join("\n")}`;
+  });
+  return [
+    "New in the threads, while you work:",
+    ...listed,
+    "",
+    `Read these now. Answer what is quick at once with \`${QUALITY_TOOL_COMMAND} say\`; take up what they ask along with what you are doing, or instead of it if they changed their mind. Then carry on, and give these threads their THREAD lines at the end too.`,
+  ].join("\n");
+}
+
+/**
+ * How a turn on comments is run as a conversation: its prompt made when it starts, from everything
+ * it has by then; what comes in while it runs given to it there and then. `delivered` is what the
+ * turn has seen: anything else it was given is handed on when it ends.
+ */
+function conversation(admin: Admin, row: BackgroundTurnRow, voice: ThreadVoice, triage: TriageFn, seen: WaitingComment[]) {
+  const delivered = new Set(seen.map((comment) => comment.event_id));
+  const deps: Partial<BackgroundTurnDeps> = {
+    nudges: (wake) => onNudge(row.task_id, wake),
+    prepare: async (client) => {
+      await client.request("fs/createDirectory", { path: QUALITY_TOOL_DIR, recursive: true }, 15_000).catch(() => undefined);
+      await client
+        .request("fs/writeFile", { dataBase64: Buffer.from(qualityTool(row.task_id)).toString("base64"), path: QUALITY_TOOL }, 15_000)
+        .catch(quietly("Writing the thread command"));
+      // The turn may have waited for the account: what came in meanwhile is in it, and each
+      // thread as it is now.
+      await pickUp(admin, voice, row.id, row.task_id, triage);
+      const comments = await claimedBy(admin, row.id);
+      if (comments.length === 0) return;
+      for (const comment of comments) delivered.add(comment.event_id);
+      const prompt = commentsPrompt(comments, await recentReactions(admin, row.task_id), await threadsSoFar(voice, comments));
+      await admin.from(BACKGROUND).update({ prompt }).eq("id", row.id);
+      return prompt;
+    },
+    tend: async (steer) => {
+      await pickUp(admin, voice, row.id, row.task_id, triage);
+      const fresh = (await claimedBy(admin, row.id)).filter((comment) => !delivered.has(comment.event_id));
+      if (fresh.length === 0) return;
+      if (await steer(steerText(fresh, await threadsSoFar(voice, fresh)))) for (const comment of fresh) delivered.add(comment.event_id);
+    },
+  };
+  return { delivered, deps };
+}
+
+/**
+ * Called after each kept comment. While a turn on the project's comments is queued or running,
+ * what came in joins it at once. Otherwise it waits for the owner to stop commenting (not at all
+ * when someone is waiting on Tensor), then hands everything waiting to one turn; a later comment
+ * that comes in the meantime leaves it to that comment's own call, which waits again. When the
+ * turn ends, what came too late for it starts the next one.
  */
 export async function takeUpComments(
   admin: Admin,
@@ -619,22 +799,25 @@ export async function takeUpComments(
     run?: (row: BackgroundTurnRow) => Promise<BackgroundTurnResult | void>;
     wait?: boolean;
     voice?: ThreadVoice | null;
-    triage?: (comment: WaitingComment, recent: string[]) => Promise<Triage>;
+    triage?: TriageFn;
   } = {},
 ): Promise<BackgroundTurnRow | null> {
   const quietMs = options.quietMs ?? QUIET_MS;
+  const voice = options.voice === undefined ? qualityVoice() : options.voice;
+  const triage: TriageFn = options.triage ?? ((comment, recent) => triageComment(voice as ThreadVoice, comment, recent));
+
+  if (voice && (await joinConversation(admin, cloud, taskId, voice, triage, options))) return null;
   if (quietMs > 0 && options.wait !== false) await sleep(quietMs);
 
   const everything = await waitingComments(admin, taskId);
   if (everything.length === 0) return null;
   const newest = Date.parse(everything.at(-1)?.received_at ?? "");
   if (Number.isFinite(newest) && Date.now() - newest < quietMs - 1_000) return null;
+  // A turn may have begun while this waited.
+  if (voice && quietMs > 0 && (await joinConversation(admin, cloud, taskId, voice, triage, options))) return null;
 
-  const voice = options.voice === undefined ? qualityVoice() : options.voice;
   // A thanks or a joke gets a reaction; only what is left needs a turn.
-  const sorted = voice
-    ? await sortComments(admin, voice, everything, options.triage ?? ((comment, recent) => triageComment(voice, comment, recent)))
-    : { acks: new Map<string, string>(), left: everything };
+  const sorted = voice ? await sortComments(admin, voice, everything, triage) : { acks: new Map<string, string>(), left: everything };
   const waiting = sorted.left;
   if (waiting.length === 0) return null;
   const recent = voice ? await recentReactions(admin, taskId) : [];
@@ -648,14 +831,7 @@ export async function takeUpComments(
     taskId,
     userId: waiting[0].user_id,
   });
-  const { data: claimed, error } = await admin
-    .from(COMMENTS)
-    .update({ background_turn_id: row.id })
-    .in("event_id", waiting.map((comment) => comment.event_id))
-    .is("background_turn_id", null)
-    .select(WAITING_COLUMNS);
-  if (error) throw error;
-  const mine = ((claimed ?? []) as WaitingComment[]).sort((a, b) => a.received_at.localeCompare(b.received_at));
+  const mine = await claim(admin, row.id, waiting);
   if (mine.length === 0) {
     await admin.from(BACKGROUND).delete().eq("id", row.id);
     return null;
@@ -665,10 +841,135 @@ export async function takeUpComments(
     await admin.from(BACKGROUND).update({ prompt: row.prompt }).eq("id", row.id);
   }
 
+  const since = Date.now();
   if (voice) await sayAck(voice, row.id, mine, sorted.acks);
-  const result = await (options.run ?? ((queued) => runBackgroundTurn(admin, cloud, queued)))(row);
-  if (voice && result) await sayHowItWent(voice, row.id, mine, result);
+  const talk = voice ? conversation(admin, row, voice, triage, mine) : null;
+  const result = await (options.run ?? ((queued) => runBackgroundTurn(admin, cloud, queued, talk?.deps ?? {})))(row);
+  if (!voice || !result || !talk) return row;
+
+  // Answered: what the turn saw. Handed on: what it was given too late to see.
+  const had = await claimedBy(admin, row.id);
+  const seen = had.filter((comment) => talk.delivered.has(comment.event_id));
+  await unclaim(admin, row.id, had.filter((comment) => !talk.delivered.has(comment.event_id)).map((comment) => comment.event_id));
+  if (seen.length > 0) await sayHowItWent(voice, row.id, seen, result, since);
+  if ((await waitingComments(admin, taskId)).length > 0) {
+    await takeUpComments(admin, cloud, taskId, { ...options, quietMs: 0, voice });
+  }
   return row;
+}
+
+/**
+ * Gives what came in to the turn already going on the project's comments, if there is one: sorted
+ * and acknowledged now, and the turn woken to read it. Says whether there was one. When the turn
+ * ended in the meantime, what was given to it comes back, for a turn of its own.
+ */
+async function joinConversation(
+  admin: Admin,
+  cloud: TensorCloudConfig,
+  taskId: string,
+  voice: ThreadVoice,
+  triage: TriageFn,
+  options: Parameters<typeof takeUpComments>[3],
+): Promise<boolean> {
+  const going = await activeQualityTurn(admin, taskId);
+  if (!going) return false;
+  const given = await pickUp(admin, voice, going.id, taskId, triage);
+  nudgeQualityTurn(taskId);
+  if (given.length === 0) return true;
+  const still = await activeQualityTurn(admin, taskId);
+  if (still?.id === going.id) return true;
+  // It ended before it could see these: they start the next one.
+  await unclaim(admin, going.id, given.map((comment) => comment.event_id));
+  await takeUpComments(admin, cloud, taskId, { ...options, quietMs: 0, voice });
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tensor's own words in the threads, as it works
+
+const QUALITY_TOOL_DIR = "/data/home/tools";
+const QUALITY_TOOL = `${QUALITY_TOOL_DIR}/quality.mjs`;
+export const QUALITY_TOOL_COMMAND = `node ${QUALITY_TOOL}`;
+
+/** The command Tensor talks in the threads with, written to its machine before each turn on comments. */
+export function qualityTool(taskId: string): string {
+  const origin = (process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://cencori.com").replace(/\/+$/, "");
+  const url = `${origin}/api/tensor/cloud/tasks/${taskId}/quality/say`;
+  return `#!/usr/bin/env node
+// Written by Cencori before each turn on the site's comments: do not edit.
+import { readFileSync } from 'node:fs'
+const URL_ = ${JSON.stringify(url)}
+const USAGE = [
+  'Usage: node ' + process.argv[1] + ' <command>',
+  '  say THREAD_ID "message"          Post a message in a comment thread now (or - to read it from stdin)',
+  '  react THREAD_ID COMMENT_ID EMOJI  React to a comment',
+].join('\\n')
+const [command, thread, ...rest] = process.argv.slice(2)
+let body
+if (command === 'say' && thread && rest.length > 0) {
+  const text = rest.length === 1 && rest[0] === '-' ? readFileSync(0, 'utf8') : rest.join(' ')
+  body = { text, thread }
+} else if (command === 'react' && thread && rest.length === 2) {
+  body = { comment: rest[0], emoji: rest[1], thread }
+} else {
+  console.error(USAGE)
+  process.exit(1)
+}
+let token
+try {
+  token = readFileSync('/run/tensor/cencori-token', 'utf8').trim()
+} catch {
+  console.error('This machine has no credential for Tensor.')
+  process.exit(1)
+}
+let response
+try {
+  response = await fetch(URL_, {
+    body: JSON.stringify(body),
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    method: 'POST',
+    signal: AbortSignal.timeout(30000),
+  })
+} catch {
+  console.error('Tensor could not be reached. Try again shortly.')
+  process.exit(1)
+}
+const said = await response.json().catch(() => ({}))
+if (!response.ok) {
+  console.error(typeof said.error === 'string' ? said.error : 'Tensor answered ' + response.status + '.')
+  process.exit(1)
+}
+console.log(command === 'say' ? 'Posted in thread ' + thread + '.' : 'Reacted.')
+`;
+}
+
+/**
+ * Says something in a thread for Tensor, as it works, or reacts to a comment there: only in a
+ * thread Tensor is in on this project (one with a comment kept for it).
+ */
+export async function sayInThread(
+  admin: Admin,
+  voice: ThreadVoice,
+  at: ThreadAt,
+  input: { text?: unknown; comment?: unknown; emoji?: unknown },
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (!/^[\w-]{1,100}$/.test(at.threadId)) return { error: "That is not a thread id.", ok: false, status: 400 };
+  const { data, error } = await admin.from(COMMENTS).select("event_id").eq("task_id", at.taskId).eq("thread_id", at.threadId).limit(1);
+  if (error) throw error;
+  if ((data ?? []).length === 0) return { error: "Tensor is not in that thread.", ok: false, status: 404 };
+  if (typeof input.text === "string") {
+    const text = input.text.trim().slice(0, 4000);
+    if (!text) return { error: "Say something.", ok: false, status: 400 };
+    await voice.reply(at, randomUUID(), text);
+    spoken.set(`${at.taskId}:${at.threadId}`, Date.now());
+    return { ok: true };
+  }
+  const emoji = typeof input.emoji === "string" ? asReaction(input.emoji) : null;
+  if (typeof input.comment !== "string" || !input.comment || !emoji) {
+    return { error: `React to a comment with one of: ${REACTIONS.join(" ")}`, ok: false, status: 400 };
+  }
+  await voice.react(at, input.comment, emoji);
+  return { ok: true };
 }
 
 /**
@@ -691,7 +992,7 @@ export async function runAdoptedTurn(
     .eq("background_turn_id", row.id);
   if (error) throw error;
   const comments = (data ?? []) as WaitingComment[];
-  if (comments.length > 0) await sayHowItWent(voice, row.id, comments, result);
+  if (comments.length > 0) await sayHowItWent(voice, row.id, comments, result, Date.parse(row.started_at ?? row.created_at) || Date.now());
   return result;
 }
 

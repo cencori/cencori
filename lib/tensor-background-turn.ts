@@ -87,8 +87,20 @@ export type BackgroundTurnDeps = {
   reconnectDelayMs?: number;
   /** Told everything the runtime says about the turn's conversation, as it says it. */
   notified?: (notification: RuntimeNotification) => void;
-  /** Run on the machine before a new turn starts: files the turn should find, say. */
-  prepare?: (client: RuntimeClient) => Promise<void>;
+  /**
+   * Run on the machine before a new turn starts: files the turn should find, say. What it returns,
+   * if anything, is the turn's prompt, made now rather than when the turn was queued.
+   */
+  prepare?: (client: RuntimeClient) => Promise<string | void>;
+  /**
+   * Called while the turn runs, every few seconds and whenever `nudges` says to: it may give the
+   * turn more to work on with `steer` (the runtime's turn/steer, which the agent reads at its next
+   * step). `steer` says false when the turn has already ended or the runtime refused.
+   */
+  tend?: (steer: (text: string) => Promise<boolean>) => Promise<void>;
+  /** Lets something outside wake `tend` at once; returns how to stop listening. */
+  nudges?: (wake: () => void) => () => void;
+  tendEveryMs?: number;
   /** Run on the machine once the turn has ended, before the connection closes: what it made. */
   collect?: (client: RuntimeClient) => Promise<void>;
   /** Aborted to stop the turn (the person pressed Stop): it is interrupted and followed to its end. */
@@ -110,6 +122,9 @@ function lastWords(items: Array<{ type: string; text?: string }> | undefined): s
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** How often a running turn is tended when nothing wakes it sooner. */
+const TEND_EVERY_MS = 4_000;
 
 /**
  * Runs one turn in a project, from reserving its usage to closing that reservation.
@@ -147,6 +162,38 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
   let threadId: string | null = input.resume?.threadId ?? null;
   let turnId: string | null = input.resume?.turnId ?? null;
   const heartbeat = deps.alive ? setInterval(() => void deps.alive?.().catch(() => undefined), 30_000) : null;
+
+  // Tending the turn while it runs: more to work on, given as it comes (deps.tend).
+  let tendingOn = true;
+  const wakeTend: { now: (() => void) | null } = { now: null };
+  let tending: Promise<void> | null = null;
+  const stopListening = deps.nudges?.(() => wakeTend.now?.()) ?? null;
+  const tend = async (thread: string, turn: string) => {
+    if (!deps.tend) return;
+    const steer = async (text: string) => {
+      if (!tendingOn || ended.has(turn)) return false;
+      try {
+        await client.request(
+          "turn/steer",
+          { expectedTurnId: turn, input: [{ text, text_elements: [], type: "text" }], threadId: thread },
+          15_000,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    while (tendingOn && !ended.has(turn)) {
+      await deps.tend(steer).catch((error) => console.error("[Tensor Background] Tending a turn failed", error));
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, deps.tendEveryMs ?? TEND_EVERY_MS);
+        wakeTend.now = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+  };
 
   // What the runtime says about the turn: when it ends, and Tensor's last words in it. Heard from
   // before the turn is started, since a short turn can end before turn/start answers.
@@ -208,10 +255,10 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
         sandbox: "workspace-write",
       });
       threadId = thread.thread.id;
-      await deps.prepare?.(client);
+      const prompt = (await deps.prepare?.(client)) || input.prompt;
 
       const started = await client.request<{ turn: Turn }>("turn/start", {
-        input: [{ text: input.prompt, text_elements: [], type: "text" }],
+        input: [{ text: prompt, text_elements: [], type: "text" }],
         // The project's machine is the sandbox, as on the web: it may commit, and reach the network.
         sandboxPolicy: { networkAccess: "enabled", type: "externalSandbox" },
         threadId,
@@ -220,6 +267,7 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
       if (turnKey) await deps.started?.({ threadId, turnId, turnKey });
     }
     if (!turnId) return failed("The turn did not start.", threadId);
+    tending = tend(threadId as string, turnId);
 
     const deadline = (input.resume?.startedAt ?? Date.now()) + (deps.turnTimeoutMs ?? TURN_TIMEOUT_MS);
     let reconnects = 0;
@@ -295,6 +343,10 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
   } catch (error) {
     return failed(error instanceof Error ? error.message : "Tensor could not run the turn.", threadId, turnId);
   } finally {
+    tendingOn = false;
+    wakeTend.now?.();
+    stopListening?.();
+    await tending?.catch(() => undefined);
     if (heartbeat) clearInterval(heartbeat);
     client.close();
     if (turnKey) {

@@ -158,3 +158,28 @@ export function turnReactions(words: string | null): Array<{ commentId: string; 
   }
   return found;
 }
+
+/**
+ * The helper's question when one thread got several requests at once: the first lines written for
+ * each, to be said as one, so the thread gets one acknowledgement for the burst and not one each.
+ */
+export function ackMergeMessages(acks: string[]) {
+  return [
+    {
+      content: [
+        "You are Tensor, an AI teammate that builds and fixes this team's web app. Someone just sent several requests in one comment thread on the live site, and you are about to start on them.",
+        "Below are the short lines you would say for each one. Say them as one short message, the way a teammate would in a chat: name each thing, briefly, in one or two sentences. No greeting, no promise of when, no emoji, never a stock phrase like \"On it\". Keep their language.",
+        "Answer with the message only.",
+      ].join("\n"),
+      role: "system" as const,
+    },
+    { content: acks.map((ack) => `- ${ack}`).join("\n"), role: "user" as const },
+  ];
+}
+
+/** The helper's merged acknowledgement, or the lines joined when it gave none. */
+export function readMergedAck(answer: string | null, acks: string[]): string {
+  const said = (answer ?? "").replace(/\s+/g, " ").trim().replace(/^["']|["']$/g, "");
+  if (said && said.length <= ACK_MAX_CHARS * 2) return said;
+  return acks.join(" ");
+}
