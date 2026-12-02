@@ -96,7 +96,7 @@ const ACKNOWLEDGEMENTS = [
 ].join("|");
 const TAGS = ["so much", "a lot", "again", "very much", "tensor", "man", "mate", "bro", "boss", "chief", "fam", "g", "then", "now"].join("|");
 
-export type ThreadLine = { who: string; said: string };
+export type ThreadLine = { who: string; said: string; /** Quality's id for the comment; Tensor's own replies carry the id Tensor chose. */ id?: string };
 
 /** The helper's question: the thread so far, the new comment, and what Tensor reacted with lately. */
 export function triageMessages(input: { comment: string; author: string | null; thread: ThreadLine[]; recent: string[] }) {
@@ -143,7 +143,8 @@ export function threadLines(thread: unknown, plain: (html: string) => string, li
     if (!content) continue;
     const author = comment.author && typeof comment.author === "object" ? (comment.author as Record<string, unknown>) : {};
     const who = author.type === "partner" ? "Tensor (you)" : typeof author.name === "string" && author.name ? author.name : "Someone";
-    lines.push({ said: content.replace(/\s+/g, " ").slice(0, 400), who });
+    const id = typeof comment.id === "string" ? comment.id : undefined;
+    lines.push({ said: content.replace(/\s+/g, " ").slice(0, 400), who, ...(id ? { id } : {}) });
   }
   return lines.slice(-limit);
 }

@@ -404,7 +404,7 @@ describe("Comments on the published app", () => {
     expect(prompt).toContain("tensor.mjs feedback THREAD_ID");
     expect(prompt).toContain("tensor.mjs publish");
     expect(prompt).toMatch(/Commit each change on its own/);
-    expect(prompt).toContain("THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread, or - when you already said everything there>");
+    expect(prompt).toContain("THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread, or - only when you already told them there how it went (the line Tensor posted when it took the request on does not count)>");
     // A live conversation: Tensor talks in the threads as it works, and reads what comes in meanwhile.
     expect(prompt).toContain('quality.mjs say THREAD_ID "message"');
     expect(prompt).toContain("New in the threads");
@@ -527,10 +527,12 @@ describe("A live conversation in the threads", () => {
     expect(steered[0]).toMatch(/^New in the threads, while you work:/);
     expect(steered[0]).toContain('[comment c_e3] "Make it blue too"');
     expect(steered[0]).not.toContain("Add my LinkedIn");
-    // The first turn said everything as it went ("-"); the late request got a turn of its own.
+    // The first turn ended with "-" but said nothing past its acks, so the thread still hears from
+    // it; the late request got a turn of its own.
     expect(said).toEqual([
       "th_1: Ack: Add my LinkedIn",
       "th_1: Ack: Make it blue too",
+      "th_1: Done. Open the project in Tensor for the details.",
       "th_1: Ack: One more: add GitHub",
       "th_1: Added GitHub too.",
     ]);
@@ -611,6 +613,31 @@ describe("A live conversation in the threads", () => {
     }));
     await sayHowItWent(voice, "turn_11", rows as never, { error: null, reply: "THREAD th_1 | answered | Hi Roy — what's up?", status: "completed", threadId: "t", turnId: "u" }, Date.now());
     expect(said).toEqual([]);
+  });
+
+  it("still says how it went when all Tensor said was its acknowledgement (seen 2026-12-02)", async () => {
+    const rows = [comment("e1", "@Tensor Remove this", "th_1")];
+    const thread = {
+      comments: [
+        { author: { name: "Bola Banjo", type: "member" }, content: "<p>@Tensor Remove this</p>" },
+        { author: { type: "partner" }, content: "<p>Finding which element you mean and removing it.</p>", id: replyId("turn_12", "th_1", "ack:e1") },
+      ],
+    };
+    // It ended with "-", thinking it had said it all.
+    let { said, voice } = recording();
+    voice.read = vi.fn(async () => thread);
+    await sayHowItWent(voice, "turn_12", rows as never, { error: null, reply: "Removed the model label.\nTHREAD th_1 | done | -", status: "completed", threadId: "t", turnId: "u" }, Date.now());
+    expect(said).toEqual(["th_1: Removed the model label."]);
+    // No THREAD line at all.
+    ({ said, voice } = recording());
+    voice.read = vi.fn(async () => thread);
+    await sayHowItWent(voice, "turn_12", rows as never, { error: null, reply: "Removed it.", status: "completed", threadId: "t", turnId: "u" }, Date.now());
+    expect(said).toEqual(["th_1: Removed it."]);
+    // Never a bare "-".
+    ({ said, voice } = recording());
+    voice.read = vi.fn(async () => thread);
+    await sayHowItWent(voice, "turn_12", rows as never, { error: null, reply: "THREAD th_1 | done | -", status: "completed", threadId: "t", turnId: "u" }, Date.now());
+    expect(said).toEqual(["th_1: Done. Open the project in Tensor for the details."]);
   });
 
   it("writes a thread command that runs", async () => {

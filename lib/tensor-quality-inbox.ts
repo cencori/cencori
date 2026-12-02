@@ -378,7 +378,7 @@ export function commentsPrompt(
     "- A comment that asks a question and asks for no change: answer it and change nothing. A question about what changed is answered from `git log` and what you remember of the project.",
     "",
     "Your answer goes into each thread as your reply there, where the team reads it. Finish with exactly one line per thread, and nothing after them:",
-    "THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread, or - when you already said everything there>",
+    "THREAD <thread id> | <done, answered or needs-you> | <your reply in that thread, or - only when you already told them there how it went (the line Tensor posted when it took the request on does not count)>",
     "- done: the change is made and published.",
     "- answered: you answered a question and changed nothing.",
     "- needs-you: you could not do it, or need something from them; the reply says what, or asks the question.",
@@ -446,7 +446,7 @@ export function withoutThreadLines(words: string): string {
     .filter((line) => !/^(?:THREAD|REACT)\s+\S+\s*\|/i.test(line.trim()))
     .join("\n")
     .trim();
-  return note || outcomes.map((outcome) => outcome.reply).join("\n");
+  return note || outcomes.map((outcome) => outcome.reply).filter((reply) => reply !== "-").join("\n");
 }
 
 /**
@@ -530,9 +530,19 @@ function fallbackReply(result: BackgroundTurnResult, threads: number): ThreadOut
   return { reply: "Done. Open the project in Tensor for the details.", state: "answered" };
 }
 
+/** A thread's closing line when the turn left only "-" for it but never said anything there. */
+function closingLine(outcome: ThreadOutcome, fallback: ThreadOutcome): string {
+  if (outcome.state === "needs-you") return "I need you for this one. Open the project in Tensor to see where it got to.";
+  // Its closing note when there is one, or a plain "Done".
+  return fallback.reply;
+}
+
 /** What Tensor has said in a thread since the first of these comments, as Quality has the thread. */
-async function tensorSaidAfter(voice: ThreadVoice, at: ThreadAt, comments: WaitingComment[]): Promise<string[]> {
+async function tensorSaidAfter(voice: ThreadVoice, at: ThreadAt, comments: WaitingComment[], turnId: string): Promise<string[]> {
   if (comments.length === 0) return [];
+  // Its acknowledgement ("Finding which element you mean…") is not an answer: Tensor still has to
+  // say how it went. Acks carry ids Tensor chose, from the turn, the thread and a comment.
+  const acks = new Set(comments.map((comment) => replyId(turnId, at.threadId, `ack:${comment.event_id}`)));
   const thread = await Promise.resolve()
     .then(() => voice.read(at))
     .catch(() => null);
@@ -540,7 +550,10 @@ async function tensorSaidAfter(voice: ThreadVoice, at: ThreadAt, comments: Waiti
   const first = comments[0].content.replace(/\s+/g, " ").slice(0, 400);
   const from = lines.findIndex((line) => line.said === first && line.who !== "Tensor (you)");
   if (from < 0) return [];
-  return lines.slice(from + 1).filter((line) => line.who === "Tensor (you)").map((line) => line.said);
+  return lines
+    .slice(from + 1)
+    .filter((line) => line.who === "Tensor (you)" && !(line.id && acks.has(line.id)))
+    .map((line) => line.said);
 }
 
 /** Says in each thread what Tensor did, after its first line; a thread it could not finish is left open for them. */
@@ -567,13 +580,16 @@ export async function sayHowItWent(
       // of it: the route Tensor posts through may be served by another of Cencori's servers.
       const already =
         result.status === "completed"
-          ? [...saidSince(at, since).map((one) => one.text), ...(await tensorSaidAfter(voice, at, comments.filter((c) => c.thread_id === threadId)))]
+          ? [...saidSince(at, since).map((one) => one.text), ...(await tensorSaidAfter(voice, at, comments.filter((c) => c.thread_id === threadId), turnId))]
           : [];
       const saidItAll =
         result.status === "completed" &&
-        (outcome !== fallback ? repeatsWhatWasSaid(outcome.reply, already) : already.length > 0 || spokeSince(at, since));
+        (outcome !== fallback ? already.length > 0 && repeatsWhatWasSaid(outcome.reply, already) : already.length > 0 || spokeSince(at, since));
       // Its own reply, after the first line (if one was said), never in place of it.
-      if (!saidItAll) await voice.reply(at, replyId(turnId, threadId, "answer"), outcome.reply).catch(quietly("Answering in a thread"));
+      // "-" means it said it all as it went; when it did not (its say failed, or it only acknowledged),
+      // the thread still hears how it went.
+      const reply = outcome.reply.trim() === "-" ? closingLine(outcome, fallback) : outcome.reply;
+      if (!saidItAll) await voice.reply(at, replyId(turnId, threadId, "answer"), reply).catch(quietly("Answering in a thread"));
       // Finished work leaves the thread as it is: they may keep talking, and they resolve it.
       // A reply in a thread resolved earlier that Tensor could not finish: it is open for them.
       if (outcome.state === "needs-you") await voice.status(at, "open").catch(quietly("Reopening a thread"));
