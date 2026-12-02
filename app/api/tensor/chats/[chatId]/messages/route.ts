@@ -9,6 +9,7 @@ import {
   withActionNotes,
   stripActionNote,
   addPlainMessage,
+  afterWords,
   contextMessages,
   plainChatInstructions,
   plainMessageJson,
@@ -547,7 +548,7 @@ export async function POST(request: NextRequest, context: Context) {
             }
             parts.push(step);
             send({ type: "action_done", ...stepEvent(step) });
-            conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+            conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(afterWords(result, said)) });
           }
           // Words said before an action run on into the answer that follows it.
           if (said && !said.endsWith("\n")) write("\n\n");

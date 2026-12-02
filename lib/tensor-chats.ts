@@ -260,6 +260,7 @@ export function plainChatInstructions(
     "You have memory across chats. Tensor remembers on its own what matters from each conversation; what it remembers about this person comes below, when there is any. When they say \"remember…\", or you learn something lasting about them that should not be lost (their name, work, preferences, decisions), save it with remember. Saving happens in the background: never tell them you saved, updated or corrected your memory, and never say what it now holds; just answer, using what you learned. When they refer to an earlier conversation (\"like we discussed\", \"the other chat\", \"what did we decide about…\"), in a plain chat or in one of their projects, look with search_chats and then read_chat before asking them to repeat it.",
     "",
     "Everything you do with a tool is shown to the person as it happens, so there is no need to announce it at length; a short line before is enough.",
+    "Whatever you write before a tool call is already on their screen, and what you write after it follows on in the same answer. So never answer again after a tool: go on from where you were, with only what the tool added. When it added nothing for them (remember, say), write nothing more.",
     "",
     researchInstructions(research),
     "",
@@ -414,4 +415,16 @@ export async function saveTrace(
     .from("tensor_chat_traces")
     .insert({ message_id: input.messageId, chat_id: input.chatId, parts: input.parts });
   if (error) throw error;
+}
+
+/**
+ * A tool's result, and when the model had already written to the person before calling it, a
+ * reminder that those words are on screen: without it, a model that answered and then saved a
+ * fact (remember) answers the same question again, and both show as one answer (seen 2026-12-01).
+ */
+export function afterWords(result: unknown, said: string): unknown {
+  if (!said.trim()) return result;
+  const shown =
+    "Your words before this call are already on their screen, and anything you write now follows them in the same answer. Do not answer again or restate them: add only what this result changes for them, or nothing.";
+  return result && typeof result === "object" && !Array.isArray(result) ? { ...result, shown } : { result, shown };
 }
