@@ -13,7 +13,6 @@ import type { TensorCloudConfig } from "@/lib/tensor-cloud";
 import { serverHelperCall } from "@/lib/tensor-helper-call";
 import {
   editQualityReply,
-  QualityError,
   reactToQualityComment,
   readQualityConfig,
   readQualityThread,
@@ -52,7 +51,8 @@ import {
  * burst of them is one turn, and one publish. A comment that @-mentions Tensor, or answers it in its
  * own thread, is taken up at once: someone is waiting on Tensor (Bola, 2026-12-01). When a comment
  * asks for work, Tensor first says a line of its own about that request (written by the helper
- * that sorts comments, never a stock "On it"), and edits it into what it did when the turn ends.
+ * that sorts comments, never a stock "On it"); what it did follows as a reply of its own, so the
+ * thread keeps both, as a teammate's chat would (Bola, 2026-12-01).
  * A greeting or a question gets only the answer. Tensor never resolves a thread: a thread is a
  * conversation, and the person closes it when they are done with it (Bola, 2026-12-01).
  *
@@ -417,12 +417,13 @@ export function withoutThreadLines(words: string): string {
 }
 
 /**
- * The id of Tensor's reply in one thread for one turn. Quality takes ids Tensor chooses, and the
- * same id again is the same reply, so it is made from the turn and the thread: Tensor's first line
- * is posted once whatever is retried, and edited later by the same id.
+ * The id of one of Tensor's replies in one thread for one turn: its first line, or its answer when
+ * the turn ends. Quality takes ids Tensor chooses, and the same id again is the same reply, so it
+ * is made from the turn, the thread and which reply it is: each is posted once whatever is retried.
  */
-export function replyId(turnId: string, threadId: string): string {
-  const hex = createHash("sha256").update(`tensor-quality-reply:${turnId}:${threadId}`).digest("hex");
+export function replyId(turnId: string, threadId: string, which: "first" | "answer" = "first"): string {
+  const key = `tensor-quality-reply:${turnId}:${threadId}${which === "answer" ? ":answer" : ""}`;
+  const hex = createHash("sha256").update(key).digest("hex");
   const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
@@ -455,24 +456,21 @@ const quietly = (what: string) => (failure: unknown) => console.error(`[Tensor Q
 /**
  * In each thread where work was asked for, the line Tensor wrote for it (the newest comment's),
  * so they know it has the request before the turn ends. Nothing is said in a thread that only
- * talked: the answer is the reply. The line is later edited into what Tensor did.
+ * talked: the answer is the reply. The line stays; what Tensor did is said after it.
  */
-async function sayAck(voice: ThreadVoice, turnId: string, comments: WaitingComment[], acks: Map<string, string>): Promise<Set<string>> {
+async function sayAck(voice: ThreadVoice, turnId: string, comments: WaitingComment[], acks: Map<string, string>): Promise<void> {
   const byThread = new Map<string, string>();
   for (const comment of comments) {
     const ack = acks.get(comment.event_id);
     if (ack) byThread.set(comment.thread_id, ack);
   }
-  const said = new Set<string>();
   await Promise.all(
     [...byThread].map(([threadId, ack]) =>
       voice
         .reply({ taskId: comments[0].task_id, threadId, userId: comments[0].user_id }, replyId(turnId, threadId), ack)
-        .then(() => void said.add(threadId))
         .catch(quietly("Acknowledging")),
     ),
   );
-  return said;
 }
 
 /** What a thread is told when the turn gave no line for it. */
@@ -489,14 +487,12 @@ function fallbackReply(result: BackgroundTurnResult, threads: number): ThreadOut
   return { reply: "Done. Open the project in Tensor for the details.", state: "answered" };
 }
 
-/** Turns Tensor's first line in each thread into what it did; a thread it could not finish is left open for them. */
+/** Says in each thread what Tensor did, after its first line; a thread it could not finish is left open for them. */
 export async function sayHowItWent(
   voice: ThreadVoice,
   turnId: string,
   comments: WaitingComment[],
   result: BackgroundTurnResult,
-  /** The threads Tensor said a first line in; unknown (a turn taken over after a restart) means try each. */
-  said?: Set<string>,
 ): Promise<void> {
   const threads = [...new Set(comments.map((comment) => comment.thread_id))];
   const outcomes = result.status === "busy" ? new Map<string, ThreadOutcome>() : threadOutcomes(result.reply);
@@ -505,17 +501,10 @@ export async function sayHowItWent(
       const at = { taskId: comments[0].task_id, threadId, userId: comments[0].user_id };
       const fallback = fallbackReply(result, threads.length);
       let outcome = outcomes.get(threadId) ?? fallback;
-      // Only a turn that ended well resolves anything.
+      // Only a turn that ended well can say it did the work.
       if (outcome.state === "done" && result.status !== "completed") outcome = fallback;
-      const id = replyId(turnId, threadId);
-      // Nothing was said first (a greeting, a question): the answer is the reply.
-      const answered = said && !said.has(threadId) ? voice.reply(at, id, outcome.reply) : voice.edit(at, id, outcome.reply);
-      await answered.catch(async (failure: unknown) => {
-        // The first line never made it (Quality was down then, or a turn taken over after a restart
-        // that said none): the reply is posted now.
-        if (failure instanceof QualityError && failure.status === 404) return voice.reply(at, id, outcome.reply);
-        throw failure;
-      }).catch(quietly("Answering in a thread"));
+      // Its own reply, after the first line (if one was said), never in place of it.
+      await voice.reply(at, replyId(turnId, threadId, "answer"), outcome.reply).catch(quietly("Answering in a thread"));
       // Finished work leaves the thread as it is: they may keep talking, and they resolve it.
       // A reply in a thread resolved earlier that Tensor could not finish: it is open for them.
       if (outcome.state === "needs-you") await voice.status(at, "open").catch(quietly("Reopening a thread"));
@@ -676,9 +665,9 @@ export async function takeUpComments(
     await admin.from(BACKGROUND).update({ prompt: row.prompt }).eq("id", row.id);
   }
 
-  const said = voice ? await sayAck(voice, row.id, mine, sorted.acks) : new Set<string>();
+  if (voice) await sayAck(voice, row.id, mine, sorted.acks);
   const result = await (options.run ?? ((queued) => runBackgroundTurn(admin, cloud, queued)))(row);
-  if (voice && result) await sayHowItWent(voice, row.id, mine, result, said);
+  if (voice && result) await sayHowItWent(voice, row.id, mine, result);
   return row;
 }
 

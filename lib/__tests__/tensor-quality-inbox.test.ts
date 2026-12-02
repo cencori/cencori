@@ -296,6 +296,7 @@ describe("Comments on the published app", () => {
     expect(outcomes.get("th_2")?.state).toBe("needs-you");
     expect(replyId("turn_1", "th_1")).toBe(replyId("turn_1", "th_1"));
     expect(replyId("turn_1", "th_1")).not.toBe(replyId("turn_1", "th_2"));
+    expect(replyId("turn_1", "th_1", "answer")).not.toBe(replyId("turn_1", "th_1"));
     expect(replyId("turn_1", "th_1")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
@@ -329,7 +330,9 @@ describe("Comments on the published app", () => {
     await takeUpComments(inbox(rows), {} as never, TASK, { quietMs: 30_000, run, triage, voice, wait: false });
     // Before the turn: the line written for the request, and nothing in the thread that asked a question.
     expect(said.slice(0, 2)).toEqual(["reply th_1: Centring the heading now.", "turn"]);
-    expect(said).toContain("edit th_1: Centred it.");
+    // The first line stays; what it did is a reply of its own after it.
+    expect(said).toContain("reply th_1: Centred it.");
+    expect(said.some((line) => line.startsWith("edit"))).toBe(false);
     expect(said.some((line) => line.startsWith("resolved"))).toBe(false);
     expect(said).toContain("reply th_2: It's Inter.");
     expect(said.join("\n")).not.toContain("On it");
@@ -361,11 +364,11 @@ describe("Comments on the published app", () => {
     const rows = [
       { background_turn_id: "turn_x", content: "Center this.", event_id: "e1", page_title: null, page_url: null, received_at: new Date().toISOString(), task_id: TASK, thread_id: "th_1", user_id: OWNER },
     ];
-    const edits: string[] = [];
-    const voice: ThreadVoice = { edit: vi.fn(async (_a, _i, c) => void edits.push(c)), react: vi.fn(), read: vi.fn(), reply: vi.fn(), status: vi.fn(async () => undefined) };
+    const replies: string[] = [];
+    const voice: ThreadVoice = { edit: vi.fn(), react: vi.fn(), read: vi.fn(), reply: vi.fn(async (_a, _i, c) => void replies.push(c)), status: vi.fn(async () => undefined) };
     const run = vi.fn(async () => ({ error: null, reply: "THREAD th_1 | done | Centred it.", status: "completed" as const, threadId: "t", turnId: "u" }));
     await runAdoptedTurn(inbox(rows), {} as never, { id: "turn_x", source: "quality" } as never, { run, voice });
-    expect(edits).toEqual(["Centred it."]);
+    expect(replies).toEqual(["Centred it."]);
   });
 
   it("gives Tensor the thread so far, and tells it to just talk back when someone is just talking", () => {
