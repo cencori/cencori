@@ -37,6 +37,7 @@ import { WEB_PRICES_USD } from "@/lib/web/pricing";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { readCloudAccess } from "@/lib/tensor-cloud-tasks";
 import { createResearchRun, openResearchRun, runResearch } from "@/lib/tensor-research";
+import { readResearchAllowance } from "@/lib/tensor-research-allowance";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -744,6 +745,10 @@ async function researchState(admin: Admin, userId: string, chatId: string): Prom
     const [running, access] = await Promise.all([openResearchRun(admin, chatId), readCloudAccess(admin, userId)]);
     if (running) return { kind: "running", question: running.question };
     if (!readTensorCloudConfig() || !access.tasks) return { kind: "plan_required" };
+    const allowance = await readResearchAllowance(admin, userId);
+    if (allowance.included === 0) return { kind: "not_included" };
+    if (allowance.used >= allowance.included) return { kind: "used_up", included: allowance.included, resetsAt: allowance.resetsAt };
+    return { kind: "available", left: allowance.included - allowance.used, included: allowance.included };
   } catch (error) {
     console.error("[Tensor Chats] Reading research state failed", error);
   }
@@ -761,10 +766,18 @@ async function beginResearch(
   if (!cloud) return { ok: false, error: "Deep research is not available right now." };
   try {
     if (!(await readCloudAccess(admin, userId)).tasks) {
-      return { ok: false, error: "Deep research runs in Tensor's cloud, which is part of the paid plans." };
+      return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
     }
     if (await openResearchRun(admin, chatId)) {
       return { ok: false, error: "Research is already running in this chat. Wait for its report." };
+    }
+    const allowance = await readResearchAllowance(admin, userId);
+    if (allowance.included === 0) {
+      return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
+    }
+    if (allowance.used >= allowance.included) {
+      const when = allowance.resetsAt ? ` More come on ${allowance.resetsAt.slice(0, 10)}.` : "";
+      return { ok: false, error: `This month's ${allowance.included} deep research runs are used.${when}` };
     }
     const run = await createResearchRun(admin, { brief: input.brief, chatId, question: input.question, userId });
     after(() =>

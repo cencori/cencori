@@ -195,7 +195,12 @@ export function describeProject(project: ProjectSummary): string {
  */
 /** Whether deep research can run for this person now (lib/tensor-research.ts). */
 export type ResearchState =
-  | { kind: "available" }
+  /** Runs left this month, when known. */
+  | { kind: "available"; left?: number; included?: number }
+  /** Their plan has cloud but no research runs (below Pro). */
+  | { kind: "not_included" }
+  /** This month's runs are used. */
+  | { kind: "used_up"; included: number; resetsAt: string | null }
   /** Their plan does not include Tensor's cloud, where research runs. */
   | { kind: "plan_required" }
   /** A run is already under way in this chat. */
@@ -218,7 +223,22 @@ export function researchInstructions(research: ResearchState): string {
   ];
   if (research.kind === "plan_required") {
     when.push(
-      "Deep research runs in Tensor's cloud, which their plan does not include: do not offer it or call deep_research. If they ask for it, say it comes with Tensor's paid plans, and answer as well as you can with web search meanwhile.",
+      "Deep research runs in Tensor's cloud, which their plan does not include: do not offer it or call deep_research. If they ask for it, say it comes with the Pro, Max and Ultra plans (2, 3 and 4 runs a month), and answer as well as you can with web search meanwhile.",
+    );
+  }
+  if (research.kind === "not_included") {
+    when.push(
+      "Deep research runs come with the Pro, Max and Ultra plans (2, 3 and 4 a month), and their plan has none: do not offer it or call deep_research. If they ask for it, say which plans include it, and answer as well as you can with web search meanwhile.",
+    );
+  }
+  if (research.kind === "used_up") {
+    when.push(
+      `They have used all ${research.included} of this month's deep research runs${research.resetsAt ? `; more come on ${research.resetsAt.slice(0, 10)}` : ""}. Do not offer it or call deep_research. If they ask for it, say so plainly (a bigger plan includes more runs), and answer as well as you can with web search meanwhile.`,
+    );
+  }
+  if (research.kind === "available" && research.left !== undefined && research.included !== undefined) {
+    when.push(
+      `Their plan includes ${research.included} deep research runs a month and ${research.left} ${research.left === 1 ? "is" : "are"} left. A run is worth offering when the question deserves it; mention how many are left in the offer only when it is the last one.`,
     );
   }
   if (research.kind === "running") {
