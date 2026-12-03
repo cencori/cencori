@@ -25,6 +25,7 @@ import {
   type DayroomMessage,
 } from "@/lib/tensor-dayroom";
 import { serverHelperCall } from "@/lib/tensor-helper-call";
+import { profileJson, readProfileRow } from "@/lib/tensor-profile";
 import { memoryForElsewhere, rememberElsewhere } from "@/lib/tensor-memory";
 import { threadOutcomes, withoutThreadLines, type ThreadOutcome } from "@/lib/tensor-quality-inbox";
 import { readTriage, type ThreadLine, type Triage } from "@/lib/tensor-quality-reactions";
@@ -327,7 +328,12 @@ export async function receiveDayroomEvent(
       await linkRoom(admin, { installationId: installation.installation_id, roomId: message.roomId, taskId });
     } else {
       // No project here yet: still a teammate. Talk is answered; only work waits for a project.
-      const reply = await replyWithoutProject(installation.user_id, { author: message.author.name, message: content, projects, thread });
+      const [where, memory, owner] = await Promise.all([
+        placeOf(admin, installation.installation_id, message.roomId).catch(() => "a room"),
+        memoryForElsewhere(admin, { conversationId: `${message.roomId}:${rootId}`, said: content, surface: "dayroom", taskId: null, userId: installation.user_id }).catch(() => ""),
+        ownerName(admin, installation.user_id).catch(() => null),
+      ]);
+      const reply = await replyWithoutProject(installation.user_id, { author: message.author.name, memory, message: content, owner, projects, thread, where });
       const named = reply.kind === "use" ? matchProject(projects, reply.name) : null;
       if (named) {
         await keep(named.id, "linked");
@@ -353,6 +359,32 @@ export async function receiveDayroomEvent(
   return { kept: true, taskId };
 }
 
+/** Where in Dayroom: "#studio in the Cencori workspace", as people there call it. */
+async function placeOf(admin: Admin, installationId: string, roomId: string): Promise<string> {
+  const [{ data: room }, { data: workspace }] = await Promise.all([
+    admin.from(ROOMS).select("room_name").eq("installation_id", installationId).eq("room_id", roomId).maybeSingle(),
+    admin.from("tensor_dayroom_installations").select("workspace_name").eq("installation_id", installationId).maybeSingle(),
+  ]);
+  const roomName = (room as { room_name?: string | null } | null)?.room_name?.trim();
+  const workspaceName = (workspace as { workspace_name?: string | null } | null)?.workspace_name?.trim();
+  return `${roomName ? `#${roomName.replace(/^#/, "")}` : "a room"}${workspaceName ? ` in the ${workspaceName} workspace` : ""}`;
+}
+
+/** The name of the account that brought Tensor into Dayroom, so it knows them when they talk. */
+async function ownerName(admin: Admin, userId: string): Promise<string | null> {
+  const [row, { data }] = await Promise.all([readProfileRow(admin, userId), admin.auth.admin.getUserById(userId)]);
+  if (!data?.user) return null;
+  const profile = profileJson(row, data.user);
+  return [profile.firstName, profile.lastName].filter(Boolean).join(" ") || null;
+}
+
+/** Who the notes are about, as said to Tensor next to them. */
+export function notesAbout(owner: string | null): string {
+  return owner
+    ? `Those notes are about ${owner}, who brought you into Dayroom and owns the projects. When ${owner} is the one talking, that is them; others in the room are other people on the team.`
+    : "Those notes are about the person who brought you into Dayroom and owns the projects; others in the room are other people on the team.";
+}
+
 /** A thread as the room has it, without the message just received. */
 async function threadSoFar(voice: DayroomVoice, at: ThreadAt, messageId: string): Promise<ThreadLine[]> {
   const [room, agentId] = await Promise.all([voice.read(at), voice.agentId(at.installationId)]);
@@ -364,7 +396,7 @@ type NoProjectReply = { kind: "nothing" } | { kind: "talk"; text: string } | { k
 /** What to say in a room with no project: talk as a teammate; ask which project only for work. */
 export async function replyWithoutProject(
   userId: string,
-  input: { author: string | null; message: string; projects: Project[]; thread: ThreadLine[] },
+  input: { author: string | null; message: string; projects: Project[]; thread: ThreadLine[]; where?: string; memory?: string; owner?: string | null },
 ): Promise<NoProjectReply> {
   const ask: NoProjectReply = {
     kind: "ask",
@@ -384,18 +416,19 @@ export async function replyWithoutProject(
   return text ? { kind: "talk", text: text.slice(0, 1500) } : { kind: "nothing" };
 }
 
-export function noProjectMessages(input: { author: string | null; message: string; projects: Project[]; thread: ThreadLine[] }) {
+export function noProjectMessages(input: { author: string | null; message: string; projects: Project[]; thread: ThreadLine[]; where?: string; memory?: string; owner?: string | null }) {
   return [
     {
       content: [
-        "You are Tensor, an AI teammate in the team's chat (Dayroom). You build and fix the team's projects, and you are good company in the room.",
+        `You are Tensor, an AI teammate. You are being talked to in Dayroom, the team's chat, in ${input.where ?? "a room"}. You build and fix the team's projects, and you are good company in the room.`,
+        ...(input.memory ? [input.memory, notesAbout(input.owner ?? null)] : input.owner ? [`${input.owner} brought you into Dayroom and owns the projects.`] : []),
         "This room is not set to a project yet, so you cannot change any code here, but you can talk.",
         input.projects.length > 0 ? `The team's projects: ${input.projects.map((project) => project.name).join(", ")}.` : "The team has no projects in Tensor yet.",
         "Answer with exactly one line:",
         "NONE - it needs no answer: a thanks, an \"ok\", a sign-off.",
         "USE <project name> - they say which project to work on, in any words (\"the paystack one\", \"let's do Nigeria\"). <project name> is one of the team's projects, written as listed.",
         "WORK - they ask you to build, change or fix something.",
-        "TALK <reply> - anything else: a greeting, a question, chat. <reply> is your answer, as a friendly teammate: short (one to three sentences), plain, no emoji, in the message's language. Do not ask which project unless they want work done.",
+        "TALK <reply> - anything else: a greeting, a question, chat. <reply> is your answer, as a friendly teammate: plain, no emoji, in the message's language, on one line. As long as the question needs: usually one to three sentences, more when they ask for detail. Do not ask which project unless they want work done.",
       ].join("\n"),
       role: "system" as const,
     },
@@ -483,7 +516,7 @@ export const DAYROOM_TOOL_COMMAND = `node ${DAYROOM_TOOL}`;
 export function roomPrompt(
   messages: WaitingMessage[],
   history: Map<string, ThreadLine[]> = new Map(),
-  about: { memory?: string; project?: string | null } = {},
+  about: { memory?: string; project?: string | null; where?: string; owner?: string | null } = {},
 ): string {
   const authors = [...new Set(messages.map((message) => message.author_name?.trim()).filter((name): name is string => Boolean(name)))];
   const who = authors.length === 0 ? "Someone" : authors.length === 1 ? authors[0] : `${authors.slice(0, -1).join(", ")} and ${authors.at(-1)}`;
@@ -493,11 +526,11 @@ export function roomPrompt(
     return `- Thread ${key}:\n${earlier}${said.map((message) => `  ${message.author_name ?? "Someone"}: "${message.content.replace(/\n+/g, " ")}"`).join("\n")}`;
   });
   return [
-    `${who} ${messages.length === 1 ? "is" : "are"} talking to you in Dayroom, the team's chat, where you are a member called Tensor. This room works on ${about.project ? `the project ${about.project}` : "this project"}. Treat it as the team talking to you directly, as a teammate. It is a live conversation: they read your replies as you post them, and may keep writing while you work.`,
+    `${who} ${messages.length === 1 ? "is" : "are"} talking to you in Dayroom, the team's chat${about.where ? `, in ${about.where}` : ""}, where you are a member called Tensor. This room works on ${about.project ? `the project ${about.project}` : "this project"}. Treat it as the team talking to you directly, as a teammate. It is a live conversation: they read your replies as you post them, and may keep writing while you work.`,
     "",
     ...listed,
     "",
-    ...(about.memory ? [about.memory, "", "Those notes are about the project's owner and this project. Others in the room are other people on the team.", ""] : []),
+    ...(about.memory ? [about.memory, "", notesAbout(about.owner ?? null), ""] : about.owner ? [`${about.owner} brought you into Dayroom and owns this project.`, ""] : []),
     "What is said in these rooms is remembered like your chats: they may bring it up with you in a chat later, as you can look up what was said in a chat (search_chats).",
     "",
     "Talk in the thread as you go, the way a teammate does in a chat:",
@@ -753,8 +786,12 @@ async function projectName(admin: Admin, taskId: string): Promise<string | null>
   return row?.project_name || row?.title || null;
 }
 
-async function remembered(admin: Admin, row: BackgroundTurnRow, messages: WaitingMessage[]): Promise<{ memory: string; project: string | null }> {
-  const [memory, project] = await Promise.all([
+async function remembered(
+  admin: Admin,
+  row: BackgroundTurnRow,
+  messages: WaitingMessage[],
+): Promise<{ memory: string; project: string | null; where: string; owner: string | null }> {
+  const [memory, project, where, owner] = await Promise.all([
     memoryForElsewhere(admin, {
       conversationId: threadKey(messages[0]),
       said: messages.map((message) => message.content).join("\n"),
@@ -763,8 +800,10 @@ async function remembered(admin: Admin, row: BackgroundTurnRow, messages: Waitin
       userId: row.user_id,
     }).catch(() => ""),
     projectName(admin, row.task_id).catch(() => null),
+    placeOf(admin, messages[0].installation_id, messages[0].room_id).catch(() => "a room"),
+    ownerName(admin, row.user_id).catch(() => null),
   ]);
-  return { memory, project };
+  return { memory, project, where, owner };
 }
 
 /** Keeps each thread's exchange in this turn as a conversation in Tensor's memory. */
@@ -782,12 +821,13 @@ async function rememberThreads(admin: Admin, voice: DayroomVoice, row: Backgroun
         .map((message) => message.text);
       const answer = after.join("\n") || (outcomes.get(key)?.reply ?? "");
       if (!answer || answer === "-") return;
+      const where = await placeOf(admin, said[0].installation_id, said[0].room_id).catch(() => "a room");
       await rememberElsewhere(admin, {
         answer,
         conversationId: key,
         // Facts are learned only from the owner's own words; in a room, anyone may be talking.
         learn: false,
-        said: `In a Dayroom room:\n${said.map((message) => `${message.author_name ?? "Someone"}: ${message.content}`).join("\n")}`,
+        said: `In Dayroom, ${where}:\n${said.map((message) => `${message.author_name ?? "Someone"}: ${message.content}`).join("\n")}`,
         surface: "dayroom",
         taskId: row.task_id,
         turnKey: `${row.id}:${key}`,

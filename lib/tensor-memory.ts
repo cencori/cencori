@@ -664,12 +664,13 @@ function elsewhereOf(threadId: string | null | undefined): Surface | null {
  */
 export async function memoryForElsewhere(
   admin: Admin,
-  input: { userId: string; taskId: string; surface: Surface; conversationId: string; said: string },
+  /** taskId null: somewhere with no project yet, so only what is known about the person. */
+  input: { userId: string; taskId: string | null; surface: Surface; conversationId: string; said: string },
 ): Promise<string> {
   const { context } = await promptContext(admin, {
     first: true,
     known: [],
-    place: { kind: "project", taskId: input.taskId, threadId: elsewhereThread(input.surface, input.conversationId) },
+    place: input.taskId ? { kind: "project", taskId: input.taskId, threadId: elsewhereThread(input.surface, input.conversationId) } : null,
     prompt: input.said.slice(0, 4000),
     taskId: input.taskId,
     userId: input.userId,
