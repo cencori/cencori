@@ -11,7 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { AgentCatalog, catalogQueryKey, startCatalog, useCatalog } from "@/components/agents/AgentCatalog";
-import { applyStudioResult, postStudioAction } from "@/components/agents/studio";
+import { applyStudioResult, postStudioAction, StatusBadge } from "@/components/agents/studio";
 import { readJson } from "@/components/agents/widget-preview";
 import { cn } from "@/lib/utils";
 import { AppTilesSkeleton } from "@/components/agents/AgentSkeletons";
@@ -107,15 +107,12 @@ function openConnectWindow(appName: string): Window | null {
     return popup;
 }
 
-/** A tile's status: grey to connect, green once connected, amber when it needs signing in again. */
-function Badge({ tone, children }: { tone: "gray" | "green" | "amber"; children: React.ReactNode }) {
+/** A tile's status, top right, as the dashboard's badges: grey to connect, green once connected, amber when it needs signing in again. */
+function Badge({ tone, children }: { tone: "gray" | "green" | "amber"; children: string }) {
     return (
-        <span className={cn(
-            "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
-            tone === "green" && "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-            tone === "amber" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
-            tone === "gray" && "bg-muted text-muted-foreground",
-        )}>{children}</span>
+        <span className="ml-auto self-start">
+            <StatusBadge status={tone === "green" ? "active" : tone === "amber" ? "stale" : "none"} label={children} />
+        </span>
     );
 }
 
@@ -453,7 +450,6 @@ export function AgentIntegrations() {
         ...composioApps.filter((app) => !PAYMENT_APP_IDS.has(app.id)).map((app): Entry => ({ key: `c:${app.id}`, source: "composio", id: app.id, name: app.name, logo: app.logo, description: app.description, categories: app.categories, tools: app.tools, app })),
         ...catalog.filter((app) => !covered.has(normalize(app.name)) && !covered.has(normalize(app.provider))).map((app): Entry => ({ key: `n:${app.id}`, source: "nango", id: app.id, name: app.name, logo: app.logo, description: "", categories: app.categories ?? [], tools: 0, app })),
     ].sort((a, b) => b.tools - a.tools);
-    const totalTools = composioApps.reduce((sum, app) => sum + app.tools, 0);
     const rank = (entry: Entry) => {
         const name = entry.name.toLowerCase();
         return name.startsWith(term) ? 0 : name.includes(term) ? 1 : entry.categories.some((c) => c.toLowerCase().includes(term)) ? 2 : entry.description.toLowerCase().includes(term) ? 3 : 4;
@@ -640,9 +636,6 @@ export function AgentIntegrations() {
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                     <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" aria-label="Search apps" className={cn(inputClass, "pl-8")} />
                 </label>
-                {composioApps.length > 0 && (
-                    <p className="text-xs text-muted-foreground">{entries.length.toLocaleString()} apps · {totalTools.toLocaleString()} tools. Each connection is {agent.name}&apos;s alone.</p>
-                )}
             </div>
 
             {connectedItems.length > 0 && !term && (
