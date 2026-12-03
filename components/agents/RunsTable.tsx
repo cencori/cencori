@@ -3,14 +3,13 @@
 import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { StatusBadge, type Run, type Tenant } from "@/components/agents/studio";
 import { SettingsModal } from "@/components/agents/settings-layout";
 import { cn } from "@/lib/utils";
 
 type RunRow = Run & { started_at?: string | null; completed_at?: string | null };
 
-/** "02 Jan 26 17:41:47", the Logs table's timestamp, for the exact time on hover. */
+/** "02 Jan 26 17:41:47", the Logs table's timestamp. */
 function exactTime(iso: string): string {
     const date = new Date(iso);
     const day = date.getDate().toString().padStart(2, "0");
@@ -20,16 +19,6 @@ function exactTime(iso: string): string {
     return `${day} ${month} ${year} ${time}`;
 }
 
-/** "just now", "5m ago", "3h ago", "2d ago", then the date. */
-function ago(iso: string): string {
-    const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-    if (seconds < 60) return "just now";
-    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-    if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
-    if (seconds < 7 * 86_400) return `${Math.floor(seconds / 86_400)}d ago`;
-    return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
 function duration(run: RunRow): string | null {
     if (!run.started_at || !run.completed_at) return null;
     const ms = new Date(run.completed_at).getTime() - new Date(run.started_at).getTime();
@@ -37,17 +26,10 @@ function duration(run: RunRow): string | null {
     return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
 }
 
-const DOT: Record<string, string> = {
-    completed: "bg-emerald-500",
-    failed: "bg-red-500",
-    expired: "bg-red-500",
-    running: "bg-sky-500 animate-pulse",
-    queued: "bg-muted-foreground/60",
-    requires_action: "bg-amber-500",
-    cancelled: "bg-muted-foreground/60",
-};
+/** Time, customer, status, prompt: the Logs table's columns. */
+const COLUMNS = "grid grid-cols-[150px_200px_110px_minmax(0,1fr)] items-center gap-4";
 
-/** An agent's runs as a list; a run opens in a modal as the conversation it was. */
+/** An agent's runs under the Logs table's labels; a run opens in a modal as the conversation it was. */
 export function RunsTable({ runs, tenants }: { runs: RunRow[]; tenants: Tenant[] }) {
     const [openIndex, setOpenIndex] = useState<number | null>(null);
     const tenantName = (id: string | null) => tenants.find((tenant) => tenant.id === id)?.name ?? "Test run";
@@ -61,27 +43,32 @@ export function RunsTable({ runs, tenants }: { runs: RunRow[]; tenants: Tenant[]
 
     return (
         <>
-            <ul className="divide-y divide-background/60 overflow-hidden rounded-lg bg-border/30">
-                {runs.map((run, index) => {
-                    // A failed run with no prompt on record still says why it failed.
-                    const summary = run.prompt ?? run.error ?? "No prompt was kept";
-                    return (
-                        <li key={run.id}>
-                            <button type="button" onClick={() => setOpenIndex(index)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-border/30">
-                                <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT[run.status] ?? "bg-muted-foreground/60")} aria-label={run.status.replaceAll("_", " ")} />
-                                <span className={cn("min-w-0 flex-1 truncate text-sm", run.prompt ? "text-foreground" : "text-muted-foreground")}>{summary}</span>
-                                <span className="hidden max-w-[200px] shrink-0 truncate text-xs text-muted-foreground sm:block">{tenantName(run.tenant_id)}</span>
-                                <Tooltip>
-                                    <TooltipTrigger asChild>
-                                        <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{ago(run.created_at)}</span>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="left" className="font-mono text-[11px]">{exactTime(run.created_at)}</TooltipContent>
-                                </Tooltip>
-                            </button>
-                        </li>
-                    );
-                })}
-            </ul>
+            <div className="overflow-x-auto rounded-lg bg-border/30">
+                <div className="min-w-[640px]">
+                    <div className={cn(COLUMNS, "border-b border-background/60 px-4 py-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground")}>
+                        <span>Time</span>
+                        <span>Customer</span>
+                        <span>Status</span>
+                        <span>Prompt</span>
+                    </div>
+                    <ul className="divide-y divide-background/60">
+                        {runs.map((run, index) => {
+                            // A failed run with no prompt on record still says why it failed.
+                            const summary = run.prompt ?? run.error ?? "No prompt was kept";
+                            return (
+                                <li key={run.id}>
+                                    <button type="button" onClick={() => setOpenIndex(index)} className={cn(COLUMNS, "w-full px-4 py-2.5 text-left transition-colors hover:bg-border/30")}>
+                                        <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">{exactTime(run.created_at)}</span>
+                                        <span className="truncate text-xs">{tenantName(run.tenant_id)}</span>
+                                        <span><StatusBadge status={run.status} /></span>
+                                        <span className={cn("truncate text-xs", run.prompt ? "text-foreground" : "text-muted-foreground")}>{summary}</span>
+                                    </button>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </div>
+            </div>
 
             {open && (
                 <SettingsModal
