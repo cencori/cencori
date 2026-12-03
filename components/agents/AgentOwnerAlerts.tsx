@@ -10,9 +10,19 @@ import { toast } from "@/components/ui/toast";
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { readJson } from "@/components/agents/widget-preview";
 import { Bell } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Chip, FieldLabel, Hint, SettingsModal, Tile, fieldClass } from "@/components/agents/settings-layout";
-import { cn } from "@/lib/utils";
 const TIME_ZONES = ["Africa/Lagos", "Africa/Accra", "Africa/Nairobi", "Africa/Johannesburg", "Africa/Cairo", "Europe/London", "America/New_York", "UTC"];
+
+/** A zone's offset from UTC right now, e.g. "+01:00". */
+function offsetOf(zone: string): string {
+    try {
+        const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(new Date()).find((part) => part.type === "timeZoneName")?.value ?? "";
+        return /GMT([+-]\d{2}:\d{2})/.exec(name)?.[1] ?? "+00:00";
+    } catch {
+        return "+00:00";
+    }
+}
 
 type Entry = { type: "booking" | "callback" | "payment" | "order"; at: string; title: string; when?: string | null; contact?: string | null; source?: string | null };
 type Alerts = { emails: string[]; bookings: boolean; callbacks: boolean; daily_summary: boolean; time_zone: string; recent: Entry[] };
@@ -169,9 +179,19 @@ export function AgentOwnerAlerts() {
                     ))}
                 </div>
                 <FieldLabel label="Time zone" hint="For the morning summary and the times in alerts.">
-                    <select value={form.time_zone} onChange={(event) => setForm((current) => ({ ...current, time_zone: event.target.value }))} disabled={disabled} className={cn(fieldClass, "w-56")} aria-label="Time zone">
-                        {TIME_ZONES.map((zone) => <option key={zone} value={zone}>{zone.replace("_", " ")}</option>)}
-                    </select>
+                    <Select value={form.time_zone} onValueChange={(time_zone) => setForm((current) => ({ ...current, time_zone }))} disabled={disabled}>
+                        <SelectTrigger aria-label="Time zone" className="h-9 w-64 border-0 bg-border/30 text-sm shadow-none hover:bg-border/40 focus:ring-0 data-[state=open]:bg-border/50">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-72">
+                            {[...new Set([form.time_zone, ...TIME_ZONES])].map((zone) => (
+                                <SelectItem key={zone} value={zone} className="text-sm">
+                                    <span>{zone.replaceAll("_", " ")}</span>
+                                    <span className="ml-2 text-xs text-muted-foreground">UTC{offsetOf(zone)}</span>
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 </FieldLabel>
                 {payload.alerts.recent.length > 0 && (
                     <div>
