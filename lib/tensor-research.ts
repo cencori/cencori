@@ -362,7 +362,13 @@ export async function runResearch(
 
     // A follow-up starts with what the run before it found.
     const earlier = !resume && run.follows_run_id ? await readEarlierRun(admin, run.follows_run_id) : null;
-    const prompt = buildResearchPrompt({ brief: run.brief, earlier: Boolean(earlier), format: run.format, question: run.question });
+    const prompt = buildResearchPrompt({
+      brief: run.brief,
+      earlier: Boolean(earlier),
+      earlierStats: earlier?.stats ?? null,
+      format: run.format,
+      question: run.question,
+    });
 
     const deps: BackgroundTurnDeps = {
       alive,
@@ -501,9 +507,26 @@ export async function runResearch(
   return { ...run, error, report: outputs.report, report_message_id: reportMessageId, status };
 }
 
-async function readEarlierRun(admin: Admin, runId: string): Promise<Pick<ResearchRunRow, "report" | "sources" | "bibliography"> | null> {
-  const { data } = await admin.from(TABLE).select("report, sources, bibliography").eq("id", runId).maybeSingle();
-  return (data as Pick<ResearchRunRow, "report" | "sources" | "bibliography"> | null) ?? null;
+async function readEarlierRun(admin: Admin, runId: string): Promise<Pick<ResearchRunRow, "report" | "sources" | "bibliography" | "stats"> | null> {
+  const { data } = await admin.from(TABLE).select("report, sources, bibliography, stats").eq("id", runId).maybeSingle();
+  return (data as Pick<ResearchRunRow, "report" | "sources" | "bibliography" | "stats"> | null) ?? null;
+}
+
+/**
+ * Whether the chat has research done that an academic version can be written from. Writing it is
+ * not counted as a run: it is the research already paid for, in another form.
+ */
+export async function hasFinishedResearch(admin: Admin, chatId: string): Promise<boolean> {
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("id")
+    .eq("chat_id", chatId)
+    .eq("status", "completed")
+    .not("sources", "is", null)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

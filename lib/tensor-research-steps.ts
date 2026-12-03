@@ -118,12 +118,23 @@ const ACADEMIC_REPORT = [
   "  - Method: written from what this run actually did, never invented: the databases searched (from the sources search_papers queried), the main search terms, the years covered, how studies were chosen (inclusion and exclusion, with the evidence ranking you used), how many records were found, how many were opened, how many read in full and how many cited, and that every reference was checked against Crossref or DataCite. Keep research/search-log.md as you go (each search: where, the query, the years, what it returned) so this section is exact. Say plainly where a claim rests on an abstract only.",
   "  - Citations: author-date in the text, as (Carter et al., 2016), and an alphabetical reference list, in APA 7 unless the brief names another style (Harvard, MLA, Chicago, Vancouver, IEEE: then use that style's in-text form and order). Build the list with format_citations in that style.",
   "  - Language: formal academic English in the third person; no rhetorical questions, no dashes for asides, no colloquialisms, no 'you'. Match the level the brief gives (undergraduate, master's, doctoral; undergraduate unless it says). Respect a word count when one is given.",
-  "  - First, before the title, this note as an italic line: *Prepared with Tensor as a research foundation. Read the key sources yourself, write your own submission, and follow your institution's policy on the use of AI.*",
+  "  - First, before the title, a short note in italics, in your own words (one or two sentences, never a stock phrase): that this was prepared with Tensor as a foundation for their own work, that they should read the key sources themselves and write their own submission, and that they should check their institution's rules on using AI.",
   "  Never mention files, folders, the workspace or this run in it.",
 ].join("\n");
 
-export function buildResearchPrompt(input: { question: string; brief: string; earlier: boolean; format?: ResearchFormat }): string {
+export function buildResearchPrompt(input: {
+  question: string;
+  brief: string;
+  earlier: boolean;
+  format?: ResearchFormat;
+  /** What the earlier run did, for an academic rewrite's Method. */
+  earlierStats?: ResearchStats | null;
+}): string {
   const academic = input.format === "academic";
+  const did = input.earlierStats;
+  const earlierCounts = did
+    ? ` The earlier run made ${did.searches} searches, opened ${did.papers} papers, read ${did.reads} in full and checked ${did.checked} citations: use these figures in the Method.`
+    : "";
   return [
     "Full research run. The person asked for this in a plain chat with Tensor and already said yes to going deep, so do not offer, ask or wait for anything: nobody can answer during this run. Where something is unclear, choose the most useful reading, say so in the report, and go.",
     "",
@@ -137,7 +148,7 @@ export function buildResearchPrompt(input: { question: string; brief: string; ea
       : "- research/report.md: the full report. It is posted in their chat as your answer, so write it for reading there: Markdown, a short title, the bottom line first, a section per sub-question with inline [n] citations, limitations, and the references formatted with format_citations (APA unless the brief says otherwise). Never mention files, folders, the workspace or this run in it.",
     "- research/references.bib: BibTeX for every reference (format_citations with style bibtex).",
     input.earlier
-      ? `\nThis follows earlier research in the same chat: research/sources.md, research/references.bib and research/previous-report.md hold what was found before. Build on them (keep the sources that still matter, add what the new question needs) rather than starting over, and write the new report so it answers what was asked now.${academic ? " When it is the academic version of research already done, rewrite that research in the academic form, searching again only where the earlier work is thin; its Method reports the searches the earlier run made as well (from previous-report.md and sources.md), and any new ones." : ""}`
+      ? `\nThis follows earlier research in the same chat: research/sources.md, research/references.bib and research/previous-report.md hold what was found before. Build on them (keep the sources that still matter, add what the new question needs) rather than starting over, and write the new report so it answers what was asked now.${academic ? ` This is the academic version of that research. Write it from the earlier work, the way a student turns a research brief into their paper: do not search for new sources. Work from previous-report.md, sources.md and references.bib; open a source already in sources.md only to check a detail, and keep every claim to what those sources support. Its Method describes the search the earlier run made (the databases and terms you can tell from sources.md and the earlier report).${earlierCounts} Skip research/search-log.md.` : ""}`
       : "",
     "",
     "Your final message can be a single line: the report is what they see.",

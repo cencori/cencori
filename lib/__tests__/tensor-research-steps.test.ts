@@ -69,12 +69,22 @@ describe("buildResearchPrompt formats", () => {
     expect(prompt).toContain("2. Method");
     expect(prompt).toContain("research/search-log.md");
     expect(prompt).toContain("APA 7 unless the brief names another style");
-    expect(prompt).toContain("Prepared with Tensor as a research foundation");
+    expect(prompt).toContain("a short note in italics, in your own words");
+    expect(prompt).not.toContain("Prepared with Tensor as a research foundation");
     expect(prompt).not.toContain("the bottom line first");
   });
 
-  it("rewrites earlier research in academic form when it follows a run", () => {
-    expect(buildResearchPrompt({ ...base, earlier: true, format: "academic" })).toContain("rewrite that research in the academic form");
-    expect(buildResearchPrompt({ ...base, earlier: true })).not.toContain("academic form");
+  it("writes the academic version of earlier research from it, without searching, with its figures", () => {
+    const prompt = buildResearchPrompt({
+      ...base,
+      earlier: true,
+      format: "academic",
+      earlierStats: { searches: 27, papers: 18, reads: 35, checked: 29 },
+    });
+    expect(prompt).toContain("This is the academic version of that research");
+    expect(prompt).toContain("do not search for new sources");
+    expect(prompt).toContain("made 27 searches, opened 18 papers, read 35 in full and checked 29 citations");
+    expect(prompt).toContain("Skip research/search-log.md");
+    expect(buildResearchPrompt({ ...base, earlier: true })).not.toContain("academic version");
   });
 });

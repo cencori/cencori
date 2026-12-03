@@ -36,7 +36,7 @@ import { liveWebSearch, takeWebSearchSlot } from "@/lib/web/live-search";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { readCloudAccess } from "@/lib/tensor-cloud-tasks";
-import { createResearchRun, openResearchRun, runResearch } from "@/lib/tensor-research";
+import { createResearchRun, hasFinishedResearch, openResearchRun, runResearch } from "@/lib/tensor-research";
 import { readResearchAllowance } from "@/lib/tensor-research-allowance";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 
@@ -777,13 +777,17 @@ async function beginResearch(
     if (await openResearchRun(admin, chatId)) {
       return { ok: false, error: "Research is already running in this chat. Wait for its report." };
     }
-    const allowance = await readResearchAllowance(admin, userId);
-    if (allowance.included === 0) {
-      return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
-    }
-    if (allowance.used >= allowance.included) {
-      const when = allowance.resetsAt ? ` More come on ${allowance.resetsAt.slice(0, 10)}.` : "";
-      return { ok: false, error: `This month's ${allowance.included} deep research runs are used.${when}` };
+    // An academic version of research already done here is that research rewritten: not counted.
+    const rewrite = input.format === "academic" && (await hasFinishedResearch(admin, chatId));
+    if (!rewrite) {
+      const allowance = await readResearchAllowance(admin, userId);
+      if (allowance.included === 0) {
+        return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
+      }
+      if (allowance.used >= allowance.included) {
+        const when = allowance.resetsAt ? ` More come on ${allowance.resetsAt.slice(0, 10)}.` : "";
+        return { ok: false, error: `This month's ${allowance.included} deep research runs are used.${when}` };
+      }
     }
     const run = await createResearchRun(admin, {
       brief: input.brief,

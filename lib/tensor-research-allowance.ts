@@ -18,8 +18,9 @@ export type ResearchAllowance = {
 /**
  * How many deep research runs the person has this month (decided 2026-12-02: Pro 2, Max 3,
  * Ultra 4, none below Pro). A month is counted from the day their pass started, as the plan is
- * billed. Every run started counts, whether it finished or was stopped, except one that failed:
- * a run that broke on Tensor's side is not the person's to pay for.
+ * billed. Every run started counts, whether it finished or was stopped, except one that failed (a
+ * run that broke on Tensor's side is not the person's to pay for) and an academic version of
+ * research already done in the chat (it is that research, rewritten).
  */
 export async function readResearchAllowance(admin: Admin, userId: string, now = new Date()): Promise<ResearchAllowance> {
   const account = await getOrCreateTensorBillingAccount(admin, userId);
@@ -32,6 +33,7 @@ export async function readResearchAllowance(admin: Admin, userId: string, now = 
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
     .neq("status", "failed")
+    .or("format.neq.academic,follows_run_id.is.null")
     .gte("created_at", window.startsAt);
   if (error) throw error;
   return { included, used: count ?? 0, resetsAt: window.endsAt };
