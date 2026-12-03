@@ -11,19 +11,21 @@ import { toast } from "@/components/ui/toast";
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { readJson } from "@/components/agents/widget-preview";
 import { SettingsCard, SettingsFooter, SettingsRow, SettingsSection, settingsInputClass } from "@/components/agents/settings-layout";
+import { cn } from "@/lib/utils";
 import { SettingsCardSkeleton } from "@/components/agents/AgentSkeletons";
+const TIME_ZONES = ["Africa/Lagos", "Africa/Accra", "Africa/Nairobi", "Africa/Johannesburg", "Africa/Cairo", "Europe/London", "America/New_York", "UTC"];
 
 type Entry = { type: "booking" | "callback" | "payment" | "order"; at: string; title: string; when?: string | null; contact?: string | null; source?: string | null };
 type Alerts = { emails: string[]; bookings: boolean; callbacks: boolean; daily_summary: boolean; time_zone: string; recent: Entry[] };
 type Payload = { alerts: Alerts; configured: boolean; can_manage: boolean };
-/** The time zone is set on the Agent page; saving alerts leaves it as it is. */
-type Form = Omit<Alerts, "recent" | "time_zone">;
+type Form = Omit<Alerts, "recent">;
 
 const formFrom = (alerts: Alerts | undefined): Form => ({
     emails: alerts?.emails ?? [],
     bookings: alerts?.bookings ?? true,
     callbacks: alerts?.callbacks ?? true,
     daily_summary: alerts?.daily_summary ?? true,
+    time_zone: alerts?.time_zone ?? "Africa/Lagos",
 });
 
 /**
@@ -130,8 +132,13 @@ export function AgentOwnerAlerts() {
                 <SettingsRow label="Callback requests" description="When someone needs a person, like a large party or a complaint. Needs Request a callback on, under Tools.">
                     <Switch checked={form.callbacks} disabled={disabled} onCheckedChange={(callbacks) => setForm((current) => ({ ...current, callbacks }))} aria-label="Callback requests" />
                 </SettingsRow>
-                <SettingsRow label="Morning summary" description={`Around 8am ${payload.alerts.time_zone.replaceAll("_", " ")} time, the day before's bookings and callbacks. Skipped on quiet days. The time zone is set on the Agent page.`}>
+                <SettingsRow label="Morning summary" description="Around 8am, the day before's bookings and callbacks. Skipped on quiet days.">
                     <Switch checked={form.daily_summary} disabled={disabled} onCheckedChange={(daily_summary) => setForm((current) => ({ ...current, daily_summary }))} aria-label="Morning summary" />
+                </SettingsRow>
+                <SettingsRow label="Time zone" description="For the morning summary and the times in alerts.">
+                    <select value={form.time_zone} onChange={(event) => setForm((current) => ({ ...current, time_zone: event.target.value }))} disabled={disabled} className={cn(settingsInputClass, "md:w-48")} aria-label="Time zone">
+                        {TIME_ZONES.map((zone) => <option key={zone} value={zone}>{zone.replace("_", " ")}</option>)}
+                    </select>
                 </SettingsRow>
                 <SettingsFooter>
                     {error && <p role="alert" className="mr-auto text-xs text-destructive">{error}</p>}

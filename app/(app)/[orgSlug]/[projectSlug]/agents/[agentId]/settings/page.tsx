@@ -14,21 +14,10 @@ import { AgentWidget } from "@/components/agents/AgentWidget";
 import { AgentWhatsApp } from "@/components/agents/AgentWhatsApp";
 import { AgentOwnerAlerts } from "@/components/agents/AgentOwnerAlerts";
 import { SettingsCard, SettingsPageLabel, SettingsRow, SettingsSection } from "@/components/agents/settings-layout";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-/** Who can use the live version, and what each choice means. */
-const VISIBILITY = [
-    { value: "private", label: "Private", note: "Only your project. Nobody else can find or install it." },
-    { value: "tenant", label: "Customers", note: "Only the customers you've installed it for." },
-    { value: "unlisted", label: "Unlisted", note: "Anyone with its link can install it. Not listed in the marketplace." },
-    { value: "public", label: "Public", note: "Listed in the marketplace for anyone to install." },
-];
-
-/** Agent settings: who can use it, the website widget, WhatsApp, owner alerts, and deleting the agent. */
+/** Agent settings: the website widget, WhatsApp, owner alerts, and deleting the agent. */
 export default function AgentSettingsPage() {
-    const { projectId, agent, versions, data, canManage, version, publishedVersion, setVisibility, busy } = useAgentWorkspace();
-    // What customers and the marketplace see comes from the live version.
-    const visibility = (publishedVersion ?? version)?.visibility ?? "private";
+    const { projectId, agent, versions, data, canManage } = useAgentWorkspace();
     const router = useRouter();
     const basePath = useAgentsBasePath();
     const queryClient = useQueryClient();
@@ -64,25 +53,6 @@ export default function AgentSettingsPage() {
     return (
         <div>
             <SettingsPageLabel title="Settings" description={`Where ${agent.name} is available, who hears about what it does, and deleting it.`} />
-
-            {version && (
-                <SettingsSection id="visibility" title="Visibility" description={`Who can find and install ${agent.name}.`}>
-                    <SettingsCard>
-                        <SettingsRow label="Who can use it" description={VISIBILITY.find((item) => item.value === visibility)?.note}>
-                            <Select value={visibility} onValueChange={(value) => void setVisibility(value)} disabled={!canManage || !!busy}>
-                                <SelectTrigger className="h-10 text-sm shadow-none md:h-8 md:w-48" aria-label="Visibility">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {VISIBILITY.map((item) => (
-                                        <SelectItem key={item.value} value={item.value} className="text-sm">{item.label}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </SettingsRow>
-                    </SettingsCard>
-                </SettingsSection>
-            )}
 
             <AgentWidget />
 

@@ -67,19 +67,6 @@ function toAlerts(row: Record<string, unknown> | null): OwnerAlerts | null {
     return { id: row.id as string, projectId: row.project_id as string, settings: { ...settings, log: Array.isArray(settings.log) ? settings.log : [] } };
 }
 
-/** An agent's time zone until one is chosen. */
-export const DEFAULT_TIME_ZONE = 'Africa/Lagos';
-
-/**
- * The agent's own time zone (set on its Agent page; alerts and the morning
- * summary use it too). Never shared with the project's other agents.
- */
-export async function agentTimeZone(db: Admin, projectId: string, agentId: string): Promise<string> {
-    const alerts = await getOwnerAlerts(db, projectId, agentId).catch(() => null);
-    const zone = alerts?.settings.time_zone;
-    return zone && validTimeZone(zone) ? zone : DEFAULT_TIME_ZONE;
-}
-
 export async function getOwnerAlerts(db: Admin, projectId: string, agentId: string): Promise<OwnerAlerts | null> {
     const { data } = await db.from('tool_connections').select(COLUMNS)
         .eq('project_id', projectId).eq('connector_slug', OWNER_ALERTS_SLUG).eq('metadata->>agent_id', agentId)
@@ -95,7 +82,7 @@ export function publicAlerts(alerts: OwnerAlerts | null) {
         bookings: s?.bookings ?? true,
         callbacks: s?.callbacks ?? true,
         daily_summary: s?.daily_summary ?? true,
-        time_zone: s?.time_zone ?? DEFAULT_TIME_ZONE,
+        time_zone: s?.time_zone ?? 'Africa/Lagos',
         recent: (s?.log ?? []).slice(-10).reverse(),
     };
 }
@@ -113,14 +100,13 @@ export async function saveOwnerAlerts(
     db: Admin,
     opts: { projectId: string; agentId: string; existing: OwnerAlerts | null; emails: unknown; bookings?: unknown; callbacks?: unknown; dailySummary?: unknown; timeZone?: unknown; timeZoneSource?: 'owner' | 'device' },
 ): Promise<{ ok: true; alerts: OwnerAlerts } | { ok: false; message: string }> {
-    // Left out (the Agent page saving just its time zone): the addresses stay as they are.
-    const list = opts.emails === undefined ? opts.existing?.settings.emails ?? [] : Array.isArray(opts.emails) ? opts.emails : [];
+    const list = Array.isArray(opts.emails) ? opts.emails : [];
     const emails = [...new Set(list.filter((e): e is string => typeof e === 'string').map((e) => e.trim().toLowerCase()).filter(Boolean))];
     if (emails.length > MAX_EMAILS) return { ok: false, message: `Up to ${MAX_EMAILS} email addresses.` };
     const bad = emails.find((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
     if (bad) return { ok: false, message: `${bad} isn't an email address.` };
     const given = typeof opts.timeZone === 'string' && validTimeZone(opts.timeZone) ? opts.timeZone : null;
-    const timeZone = given ?? opts.existing?.settings.time_zone ?? DEFAULT_TIME_ZONE;
+    const timeZone = given ?? opts.existing?.settings.time_zone ?? 'Africa/Lagos';
     // A zone counts as chosen when it's new: saving alerts with the zone the form showed unchanged
     // (Lagos, by default) isn't a choice, and leaves the owner's own zone to be adopted.
     const chose = !!given && (!opts.existing || given !== opts.existing.settings.time_zone);
@@ -145,6 +131,8 @@ export async function saveOwnerAlerts(
     const { data, error } = await write;
     const alerts = toAlerts(data as Record<string, unknown> | null);
     if (error || !alerts) return { ok: false, message: 'Couldn\'t save the alerts. Try again.' };
+    // One zone for the business: a chosen one goes on every agent's row.
+    if (chose) await setProjectTimeZone(db, opts.projectId, timeZone, timeZoneSource!, alerts.id).catch(() => undefined);
     return { ok: true, alerts };
 }
 

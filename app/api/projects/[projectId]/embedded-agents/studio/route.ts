@@ -642,8 +642,6 @@ export async function POST(request: Request, ctx: Context) {
             const { getOrganizationPlan } = await import('@/lib/business/plans');
             const businessPlan = await getOrganizationPlan(db as never, organizationId);
             const planCovered = businessPlan.accountType === 'business' && businessPlan.active;
-            // The agent's own time zone, for its clock.
-            const zonePromise = import('@/lib/embedded/owner-alerts').then(({ agentTimeZone }) => agentTimeZone(db, projectId, agentId)).catch(() => 'UTC');
             // The agent's own knowledge is live, so the test uses it too. It only
             // needs the input, so the lookup runs while the checks below do.
             const knowledgePromise = import('@/lib/embedded/turn-knowledge')
@@ -669,7 +667,7 @@ export async function POST(request: Request, ctx: Context) {
                 agentName ? `Your name is "${agentName}". Always introduce yourself as ${agentName} when asked who you are.` : null,
                 testInstructions || null,
                 testKnowledge.block,
-                agentClock(new Date(), await zonePromise),
+                agentClock(),
             ].filter(Boolean) as string[];
             // The Preview chat sends its earlier turns so the test is a conversation.
             // A reply notes the tools it used, so the agent knows it really looked them up.
