@@ -1,10 +1,15 @@
 import styles from "./AgentsIntegrations.module.css";
 import { Cross, OUTER_CROSSES } from "./iso";
 
-/* The apps agents connect to: channels, payments, commerce, work and customer tools.
-   Some are live today (WhatsApp, the website, Paystack, Flutterwave, Stripe, the
-   Nango catalog); the rest are on the way. Logos are each brand's
-   own favicon, loaded the same way the console's app tiles load them. */
+/* The apps agents connect to: channels, payments, commerce, work and customer tools,
+   from the integrations catalog (Composio, plus Nango for the few it lacks). Logos are
+   each brand's own favicon, loaded the same way the console's app tiles load them. */
+
+/** The catalog's size, rounded down so it stays true as apps come and go (1,995 apps, 97,441 tools on 2026-12-02). */
+const STATS = [
+  { value: "1,900+", label: "Apps & MCPs" },
+  { value: "90,000+", label: "Tools" },
+];
 
 /** Google's own product icons: their favicons all come back as the plain Google "G". */
 const GOOGLE_PRODUCT = (product: string) =>
@@ -83,6 +88,15 @@ export function AgentsIntegrations() {
             Connects to the tools you already use.
           </h2>
         </div>
+
+        <dl className="grid grid-cols-2 border-b border-black/10">
+          {STATS.map((stat, index) => (
+            <div key={stat.label} className={`flex flex-col items-center px-6 py-8 sm:py-10 ${index > 0 ? "border-l border-black/10" : ""}`}>
+              <dd className="text-4xl leading-none font-medium tracking-[-0.03em] tabular-nums sm:text-5xl">{stat.value}</dd>
+              <dt className="mt-3 text-xs tracking-[0.08em] text-black/55 uppercase">{stat.label}</dt>
+            </div>
+          ))}
+        </dl>
 
         {/* Two bordered strips of logo cells, drifting in opposite directions. */}
         <div className="border-b border-black/10">

@@ -10,9 +10,10 @@ import { invalidateAgentConfig } from '@/lib/config-cache';
 import { buildWebhookTools, publicWebhookTools, readWebhookTools, WEBHOOK_TOOL_MAX_ITERATIONS } from '@/lib/embedded/webhook-tools';
 import { agentClock, agentToolset, buildSystemTools, readSystemTools } from '@/lib/embedded/agent-tools';
 import { isBusinessTemplate, TEMPLATE_RECOMMENDED_TOOLS } from '@/lib/embedded/templates';
-import { AGENT_MCP_SERVERS_MAX, buildAgentMcpServers, connectAgentMcpServer, normalizeMcpServerUrl, publicAgentMcpServers, readAgentIntegrations, readAgentMcpServers, type AgentMcpServer } from '@/lib/embedded/agent-mcp';
+import { AGENT_APPS_MAX, AGENT_MCP_SERVERS_MAX, buildAgentMcpServers, connectAgentMcpServer, normalizeMcpServerUrl, publicAgentMcpServers, readAgentIntegrations, readAgentMcpServers, type AgentMcpServer } from '@/lib/embedded/agent-mcp';
 import { createConnectLink, deleteConnection, discoverIntegrationTools, listNangoIntegrations, listProjectConnections, nangoConfigured, NangoError, type NangoConnection } from '@/lib/integrations/nango';
 import { listMcpApps, mcpAppUrl } from '@/lib/integrations/mcp-apps';
+import { ComposioError, composioConfigured, createAgentAppLink, deleteAgentAppConnections, deleteComposioConnection, findComposioApp, listAgentAppConnections, listComposioApps, listComposioTools } from '@/lib/integrations/composio';
 import { iconFrom } from '@/lib/embedded/mcp-icon';
 import { discoverMcpAuth, mcpAuthorizeUrl, mcpRedirectFor, pkcePair, registerMcpClient, revokeMcpConnections, sealMcpOAuthState } from '@/lib/embedded/mcp-oauth';
 import type { UnifiedMessage } from '@/lib/providers/base';
@@ -212,15 +213,47 @@ export async function POST(request: Request, ctx: Context) {
         if (body.action === 'integrations_list') {
             // Apps signed in to through their own MCP server, available or coming soon.
             const mcpApps = listMcpApps().map(({ id, name, domain, category, url }) => ({ id, name, domain, category, url, available: !!url }));
-            if (!nangoConfigured()) return NextResponse.json({ configured: false, catalog: [], connections: [], mcp_apps: mcpApps });
             const agentId = cleanText(body.agent_id, 100);
             if (!agentId || !await scopedAgent(db, projectId, agentId)) return fail('Agent not found in this project.', 404);
+            // The agent's own app connections (Composio): ACTIVE ones are signed in.
+            const appConnections = composioConfigured()
+                ? (await listAgentAppConnections(agentId).catch(() => [])).map(({ connectionId, toolkit, status }) => ({ connectionId, toolkit, status }))
+                : [];
+            if (!nangoConfigured()) return NextResponse.json({ configured: composioConfigured(), catalog: [], connections: [], app_connections: appConnections, mcp_apps: mcpApps });
             try {
                 const [catalog, all, legacy] = await Promise.all([listNangoIntegrations(), listProjectConnections(projectId), legacyIntegrations(db, projectId, agentId)]);
                 const connections = agentConnections(all, agentId, legacy).map(({ connectionId, integration, provider, createdAt, broken }) => ({ connectionId, integration, provider, createdAt, broken }));
-                return NextResponse.json({ configured: true, catalog, connections, mcp_apps: mcpApps });
+                return NextResponse.json({ configured: true, catalog, connections, app_connections: appConnections, mcp_apps: mcpApps });
             } catch (error) {
                 return fail(error instanceof NangoError ? error.message : 'Could not load integrations.', 502);
+            }
+        }
+
+        // The apps catalog (Composio): every app an agent can connect, the same for every agent.
+        if (body.action === 'apps_catalog') {
+            if (!composioConfigured()) return NextResponse.json({ apps: [] });
+            try {
+                return NextResponse.json({ apps: await listComposioApps() }, { headers: { 'Cache-Control': 'private, max-age=600' } });
+            } catch (error) {
+                return fail(error instanceof ComposioError ? error.message : 'Could not load the apps.', 502);
+            }
+        }
+
+        // A connect link for one catalog app; the connection belongs to this agent alone.
+        if (body.action === 'app_connect') {
+            const agentId = cleanText(body.agent_id, 100);
+            if (!agentId || !await scopedAgent(db, projectId, agentId)) return fail('Agent not found in this project.', 404);
+            if (!composioConfigured()) return fail('Apps aren\'t set up on this server.', 503);
+            try {
+                const app = await findComposioApp(cleanText(body.app, 100));
+                if (!app) return fail('That app isn\'t available.', 404);
+                // Composio only sends people back to https; local development comes back to the live console's page.
+                const origin = new URL(request.url).origin;
+                const back = `${origin.startsWith('https://') ? origin : 'https://console.cencori.com'}/api/integrations/connected`;
+                const link = await createAgentAppLink(agentId, app, back);
+                return NextResponse.json({ url: link.url });
+            } catch (error) {
+                return fail(error instanceof ComposioError ? error.message : 'Could not start connecting that app.', 502);
             }
         }
 
@@ -326,7 +359,8 @@ export async function POST(request: Request, ctx: Context) {
             // business-wide records (bookings, orders).
             const { OWNER_ALERTS_SLUG } = await import('@/lib/embedded/owner-alerts');
             await db.from('tool_connections').delete().eq('project_id', projectId).eq('metadata->>agent_id', agentId).neq('connector_slug', OWNER_ALERTS_SLUG).then(() => undefined, () => undefined);
-            // Its connected apps (Nango) were its alone.
+            // Its connected apps (Composio and Nango) were its alone.
+            if (composioConfigured()) await deleteAgentAppConnections(agentId).catch(() => undefined);
             if (nangoConfigured()) {
                 await listProjectConnections(projectId)
                     .then((connections) => Promise.all(connections.filter((c) => c.owner === agentId).map((c) => deleteConnection(c.integration, c.connectionId).catch(() => undefined))))
@@ -384,7 +418,7 @@ export async function POST(request: Request, ctx: Context) {
 
         const versionId = cleanText(body.version_id, 100);
         const version = versionId ? await scopedVersion(db, projectId, agentId, versionId) : null;
-        if (['save_draft', 'save_tools', 'mcp_connect', 'mcp_oauth_start', 'integration_attach', 'test_version', 'publish_version', 'set_visibility'].includes(body.action) && !version) return fail('Version not found in this project.', 404);
+        if (['save_draft', 'save_tools', 'mcp_connect', 'mcp_oauth_start', 'integration_attach', 'app_attach', 'test_version', 'publish_version', 'set_visibility'].includes(body.action) && !version) return fail('Version not found in this project.', 404);
 
         // Marketplace publishing: flip a version's visibility. Public
         // versions appear in anonymous discovery; anything else stays hidden.
@@ -506,7 +540,7 @@ export async function POST(request: Request, ctx: Context) {
             const mcp = body.mcp_servers === undefined ? { ok: true as const, servers: storedMcp } : buildAgentMcpServers(body.mcp_servers, storedMcp, []);
             if (!mcp.ok) return fail(mcp.message);
             const storedApps = readAgentIntegrations(existing);
-            const apps = body.integrations === undefined ? { ok: true as const, servers: storedApps } : buildAgentMcpServers(body.integrations, storedApps, []);
+            const apps = body.integrations === undefined ? { ok: true as const, servers: storedApps } : buildAgentMcpServers(body.integrations, storedApps, [], { max: AGENT_APPS_MAX, noun: 'apps' });
             if (!apps.ok) return fail(apps.message);
             const config: AgentVersionConfig = { ...existing, webhook_tools: built.tools, system_tools: system.tools, mcp_servers: mcp.servers, integrations: apps.servers };
             if (apps.servers.length === 0) delete config.integrations;
@@ -603,12 +637,61 @@ export async function POST(request: Request, ctx: Context) {
                     nango: { integration, connection_id: mine[0].connectionId },
                 };
                 const next = previous ? stored.map((item) => (item.id === previous.id ? server : item)) : [...stored, server];
-                const checked = buildAgentMcpServers(next.map(({ id, name, enabled: on }) => ({ id, name, enabled: on })), stored, [server]);
+                const checked = buildAgentMcpServers(next.map(({ id, name, enabled: on }) => ({ id, name, enabled: on })), stored, [server], { max: AGENT_APPS_MAX, noun: 'apps' });
                 if (!checked.ok) return fail(checked.message);
                 if (!(await saveDraftConfig({ ...existing, integrations: checked.servers }))) return fail('Draft changed while you were editing. Refresh and try again.', 409);
                 return NextResponse.json({ integration: consoleServers([server])[0], version: savedVersion ? forConsole(savedVersion) : null });
             } catch (error) {
                 return fail(error instanceof NangoError ? error.message : 'Could not add that app.', 502);
+            }
+        }
+
+        // Give the agent a catalog app: its own connection (none for apps without sign-in), its tools, a first
+        // set switched on. Again on an app it has refreshes the tools and keeps the choices.
+        if (body.action === 'app_attach' && version) {
+            if (lockedVersion) return fail('Published versions cannot be edited. Create a new draft.', 409);
+            if (!composioConfigured()) return fail('Apps aren\'t set up on this server.', 503);
+            const existing = (version.config_json ?? {}) as AgentVersionConfig;
+            const stored = readAgentIntegrations(existing);
+            try {
+                const app = await findComposioApp(cleanText(body.app, 100));
+                if (!app) return fail('That app isn\'t available.', 404);
+                let connectionId: string | undefined;
+                if (app.auth !== 'none') {
+                    const mine = (await listAgentAppConnections(agentId)).filter((connection) => connection.toolkit === app.id);
+                    const active = mine.find((connection) => connection.status === 'ACTIVE');
+                    if (!active) return fail(`Connect ${app.name} first.`, 409);
+                    connectionId = active.connectionId;
+                    // One account per app per agent: older ones (and abandoned sign-ins) go.
+                    await Promise.all(mine.filter((connection) => connection.connectionId !== connectionId).map((connection) => deleteComposioConnection(connection.connectionId).catch(() => undefined)));
+                }
+                const { tools, version: toolkitVersion } = await listComposioTools(app.id);
+                if (tools.length === 0) return fail(`${app.name} has no tools the agent can use yet.`, 422);
+                const previous = stored.find((server) => server.composio?.toolkit === app.id);
+                const icon = previous?.icon ?? (app.logo ? await iconFrom(app.logo).catch(() => null) : null);
+                const safe = tools.filter((tool) => !tool.destructive);
+                const enabled = previous
+                    ? tools.filter((tool) => previous.enabled.includes(tool.name) || (!previous.tools.some((t) => t.name === tool.name) && !tool.destructive && tool.important)).map((tool) => tool.name)
+                    // A first add starts with the app's main safe tools on (Composio marks them), up to a manageable number.
+                    : [...safe.filter((tool) => tool.important), ...safe.filter((tool) => !tool.important)].slice(0, 12).map((tool) => tool.name);
+                const server: AgentMcpServer = {
+                    id: previous?.id ?? `app_${app.id}`,
+                    name: app.name,
+                    url: `composio:${app.id}`,
+                    headers: [],
+                    tools: tools.map(({ name, description, inputSchema, readOnly, destructive }) => ({ name, description, inputSchema, readOnly, destructive })),
+                    enabled,
+                    discovered_at: new Date().toISOString(),
+                    ...(icon ? { icon } : {}),
+                    composio: { toolkit: app.id, ...(connectionId ? { connection_id: connectionId } : {}), ...(toolkitVersion ? { version: toolkitVersion } : {}) },
+                };
+                const next = previous ? stored.map((item) => (item.id === previous.id ? server : item)) : [...stored, server];
+                const checked = buildAgentMcpServers(next.map(({ id, name, enabled: on }) => ({ id, name, enabled: on })), stored, [server], { max: AGENT_APPS_MAX, noun: 'apps' });
+                if (!checked.ok) return fail(checked.message);
+                if (!(await saveDraftConfig({ ...existing, integrations: checked.servers }))) return fail('Draft changed while you were editing. Refresh and try again.', 409);
+                return NextResponse.json({ integration: consoleServers([server])[0], version: savedVersion ? forConsole(savedVersion) : null });
+            } catch (error) {
+                return fail(error instanceof ComposioError ? error.message : 'Could not add that app.', 502);
             }
         }
 

@@ -1,15 +1,16 @@
 /**
- * Composio: sign-in to apps Nango doesn't cover well (Square, Wix, and Shopify
- * once there's a Shopify app), and calls to their own APIs through Composio's
- * proxy with the business's credentials attached.
+ * Composio: the integrations catalog agents connect apps from (2,000+ apps
+ * and their tools), plus store sync's sign-in to Square and calls to its API.
  *
  * Kept behind this one module, as nango.ts is: the rest of Cencori talks of
- * "connections" and "a store's API", so changing provider touches only this.
+ * "apps", "connections" and "tools", so changing provider touches only this.
  *
- * - A connection belongs to a project: its Composio user id is
- *   `project:<projectId>`. One per app per project.
- * - Each app needs an auth config in our Composio account; ones Composio
- *   signs in for itself (managed auth: Square) are made on first use.
+ * - An agent's connections belong to that agent alone: its Composio user id
+ *   is `agent:<agentId>`, and every tool call checks the connection is that
+ *   user's. Store sync's are the project's (`project:<projectId>`).
+ * - Each app needs an auth config in our Composio account, made on first
+ *   use: Composio's own sign-in where it has one (managed auth), otherwise
+ *   the business pastes its key or token into Composio's connect page.
  */
 
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
@@ -52,24 +53,33 @@ async function composio<T>(method: string, path: string, body?: unknown): Promis
 
 const userOf = (projectId: string) => `project:${projectId}`;
 
-/** Each app's auth config id, found or (for apps Composio signs in for itself) made once per server. */
+/** Each app's auth config id, found or made once per server. */
 const authConfigs = new Map<string, string>();
 
-async function authConfigFor(toolkit: string): Promise<string> {
-    const cached = authConfigs.get(toolkit);
+/**
+ * The app's auth config: Composio's own sign-in when `scheme` is omitted
+ * (managed auth), or one where the business enters its own credentials of
+ * that kind (API_KEY, BEARER_TOKEN…) on Composio's connect page.
+ */
+async function authConfigFor(toolkit: string, scheme?: string): Promise<string> {
+    const cacheKey = `${toolkit}|${scheme ?? 'managed'}`;
+    const cached = authConfigs.get(cacheKey);
     if (cached) return cached;
-    const { items } = await composio<{ items?: Array<{ id: string; toolkit?: { slug?: string }; status?: string }> }>('GET', '/auth_configs?limit=200');
-    const found = (items ?? []).find((item) => item.toolkit?.slug === toolkit && item.status !== 'DISABLED');
+    const { items } = await composio<{ items?: Array<{ id: string; toolkit?: { slug?: string }; status?: string; auth_scheme?: string; is_composio_managed?: boolean }> }>('GET', `/auth_configs?toolkit_slug=${encodeURIComponent(toolkit)}&limit=100`);
+    const found = (items ?? []).find((item) => item.toolkit?.slug === toolkit && item.status !== 'DISABLED'
+        && (scheme ? !item.is_composio_managed && item.auth_scheme === scheme : item.is_composio_managed !== false));
     let id = found?.id;
     if (!id) {
         const created = await composio<{ auth_config?: { id?: string } }>('POST', '/auth_configs', {
             toolkit: { slug: toolkit },
-            auth_config: { type: 'use_composio_managed_auth', name: `Cencori Studio · ${toolkit}` },
+            auth_config: scheme
+                ? { type: 'use_custom_auth', authScheme: scheme, name: `Cencori · ${toolkit}`, credentials: {} }
+                : { type: 'use_composio_managed_auth', name: `Cencori · ${toolkit}` },
         });
         id = created.auth_config?.id;
     }
     if (!id) throw new ComposioError(`Couldn't set up ${toolkit} sign-in.`, 502);
-    authConfigs.set(toolkit, id);
+    authConfigs.set(cacheKey, id);
     return id;
 }
 
@@ -127,4 +137,205 @@ export async function composioProxy<T>(projectId: string, connectionId: string, 
     });
     if (result.status && result.status >= 400) throw new ComposioError(result.error || `The store didn't answer (${result.status})`, result.status);
     return result.data as T;
+}
+
+
+// ── Agents' apps ──────────────────────────────────────────────────────────
+
+/** How a business connects an app: Composio's sign-in, its own key or token, or nothing at all. */
+export type ComposioAuth = 'managed' | 'key' | 'none';
+
+export interface ComposioApp {
+    /** Composio's toolkit slug, e.g. `googlecalendar`. */
+    id: string;
+    name: string;
+    logo: string | null;
+    description: string;
+    categories: string[];
+    tools: number;
+    auth: ComposioAuth;
+    /**
+     * The auth config to make, when it isn't Composio's own sign-in: the kind
+     * of credential a `key` app asks for, or DCR_OAUTH for a `managed` app
+     * whose server registers us itself (most MCP-based apps).
+     */
+    scheme?: string;
+}
+
+/** Credentials a business can paste, most common first. */
+const KEY_SCHEMES = ['API_KEY', 'BEARER_TOKEN', 'BASIC', 'BASIC_WITH_JWT', 'GOOGLE_SERVICE_ACCOUNT', 'NO_AUTH'];
+const OAUTH_SCHEMES = new Set(['OAUTH2', 'OAUTH1', 'S2S_OAUTH2', 'DCR_OAUTH']);
+
+type RawToolkit = {
+    slug: string; name: string; no_auth?: boolean; is_local_toolkit?: boolean;
+    auth_schemes?: string[]; composio_managed_auth_schemes?: string[];
+    meta?: { tools_count?: number; logo?: string; description?: string; categories?: Array<{ name?: string } | string> };
+};
+
+/** How an app is connected, or null when it needs an OAuth app of our own first. */
+export function appAuth(toolkit: Pick<RawToolkit, 'no_auth' | 'auth_schemes' | 'composio_managed_auth_schemes'>): { auth: ComposioAuth; scheme?: string } | null {
+    if (toolkit.no_auth) return { auth: 'none' };
+    if ((toolkit.composio_managed_auth_schemes ?? []).length > 0) return { auth: 'managed' };
+    // Dynamic client registration: the app's server registers our sign-in itself, no OAuth app of ours needed.
+    if ((toolkit.auth_schemes ?? []).includes('DCR_OAUTH')) return { auth: 'managed', scheme: 'DCR_OAUTH' };
+    const schemes = (toolkit.auth_schemes ?? []).filter((scheme) => !OAUTH_SCHEMES.has(scheme));
+    if (schemes.length === 0) return null;
+    const scheme = KEY_SCHEMES.find((known) => schemes.includes(known)) ?? schemes[0];
+    return scheme === 'NO_AUTH' ? { auth: 'none' } : { auth: 'key', scheme };
+}
+
+const APPS_CACHE_KEY = 'composio:apps:v2';
+const APPS_TTL_SECONDS = 6 * 3600;
+let appsMemory: { value: ComposioApp[]; expiresAt: number } | null = null;
+
+/**
+ * Every app an agent can connect today: Composio's catalog, less apps whose
+ * sign-in needs an OAuth app of our own (not set up yet) and apps without
+ * tools. Cached for hours: it changes when Composio adds apps.
+ */
+export async function listComposioApps(): Promise<ComposioApp[]> {
+    if (appsMemory && appsMemory.expiresAt > Date.now()) return appsMemory.value;
+    const { cacheGet, cacheSet } = await import('@/lib/integrations/shared-cache');
+    const shared = await cacheGet<ComposioApp[]>(APPS_CACHE_KEY);
+    if (shared && shared.length > 0) {
+        appsMemory = { value: shared, expiresAt: Date.now() + 10 * 60_000 };
+        return shared;
+    }
+    const raw: RawToolkit[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 10; page++) {
+        const result: { items?: RawToolkit[]; next_cursor?: string | null } = await composio('GET', `/toolkits?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+        raw.push(...(result.items ?? []));
+        cursor = result.next_cursor ?? null;
+        if (!cursor) break;
+    }
+    const apps = raw.flatMap((toolkit): ComposioApp[] => {
+        const tools = toolkit.meta?.tools_count ?? 0;
+        const how = appAuth(toolkit);
+        if (toolkit.is_local_toolkit || tools === 0 || !how) return [];
+        return [{
+            id: toolkit.slug,
+            name: toolkit.name,
+            logo: toolkit.meta?.logo ?? null,
+            description: (toolkit.meta?.description ?? '').slice(0, 120),
+            categories: (toolkit.meta?.categories ?? []).map((category) => (typeof category === 'string' ? category : category.name ?? '')).filter(Boolean).slice(0, 4),
+            tools,
+            ...how,
+        }];
+    });
+    appsMemory = { value: apps, expiresAt: Date.now() + 10 * 60_000 };
+    await cacheSet(APPS_CACHE_KEY, apps, APPS_TTL_SECONDS);
+    return apps;
+}
+
+export async function findComposioApp(id: string): Promise<ComposioApp | null> {
+    return (await listComposioApps()).find((app) => app.id === id) ?? null;
+}
+
+const agentUser = (agentId: string) => `agent:${agentId}`;
+
+/** A connect link for one app, for this agent alone. Comes back to `callbackUrl` when done. */
+export async function createAgentAppLink(agentId: string, app: ComposioApp, callbackUrl: string): Promise<{ url: string; connectionId: string }> {
+    if (app.auth === 'none') throw new ComposioError(`${app.name} doesn't need connecting.`, 400);
+    const link = await composio<{ redirect_url?: string; connected_account_id?: string }>('POST', '/connected_accounts/link', {
+        auth_config_id: await authConfigFor(app.id, app.scheme),
+        user_id: agentUser(agentId),
+        callback_url: callbackUrl,
+    });
+    if (!link.redirect_url || !link.connected_account_id) throw new ComposioError('Couldn\'t start connecting.', 502);
+    return { url: link.redirect_url, connectionId: link.connected_account_id };
+}
+
+/** The agent's app connections, newest first. Only ever this agent's. */
+export async function listAgentAppConnections(agentId: string, ids?: string[]): Promise<ComposioConnection[]> {
+    const user = agentUser(agentId);
+    const params = new URLSearchParams({ limit: '200' });
+    params.append('user_ids', user);
+    for (const id of ids ?? []) params.append('connected_account_ids', id);
+    const { items } = await composio<{ items?: Array<{ id: string; status?: string; user_id?: string; created_at?: string; toolkit?: { slug?: string } }> }>('GET', `/connected_accounts?${params}`);
+    return (items ?? [])
+        // Composio filters by user; a user id it does return must still be this agent's.
+        .filter((item) => !item.user_id || item.user_id === user)
+        .map((item) => ({ connectionId: item.id, toolkit: item.toolkit?.slug ?? '', status: item.status ?? '', createdAt: item.created_at ?? '' }))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Every connection the agent made, removed (the agent was deleted). */
+export async function deleteAgentAppConnections(agentId: string): Promise<void> {
+    const connections = await listAgentAppConnections(agentId);
+    await Promise.all(connections.map((connection) => deleteComposioConnection(connection.connectionId).catch(() => undefined)));
+}
+
+export interface ComposioTool {
+    name: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    readOnly: boolean;
+    destructive: boolean;
+    /** Composio marks an app's most-used tools; a first add switches these on. */
+    important: boolean;
+}
+
+/** An app's tools with their input schemas, and the toolkit version they're from (calls pin it). */
+export async function listComposioTools(toolkit: string): Promise<{ tools: ComposioTool[]; version: string | null }> {
+    const tools: ComposioTool[] = [];
+    let version: string | null = null;
+    let cursor: string | null = null;
+    for (let page = 0; page < 10; page++) {
+        const result: { items?: Array<{ slug: string; description?: string; input_parameters?: Record<string, unknown>; tags?: string[]; version?: string; is_deprecated?: boolean }>; next_cursor?: string | null } = await composio(
+            'GET', `/tools?toolkit_slug=${encodeURIComponent(toolkit)}&toolkit_versions=latest&limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        );
+        for (const tool of result.items ?? []) {
+            if (tool.is_deprecated) continue;
+            const tags = tool.tags ?? [];
+            version ??= tool.version ?? null;
+            tools.push({
+                name: tool.slug,
+                description: (tool.description ?? '').slice(0, 1000),
+                inputSchema: tool.input_parameters && typeof tool.input_parameters === 'object' ? tool.input_parameters : { type: 'object', properties: {} },
+                readOnly: tags.includes('readOnlyHint'),
+                destructive: tags.includes('destructiveHint') || /_(DELETE|REMOVE|CANCEL|ARCHIVE|CLEAR|PURGE)(_|$)/.test(tool.slug),
+                important: tags.includes('important'),
+            });
+        }
+        cursor = result.next_cursor ?? null;
+        if (!cursor) break;
+    }
+    return { tools, version };
+}
+
+/** Connections already checked as the agent's, for a few minutes (a turn makes several calls). */
+const ownership = new Map<string, number>();
+const OWNERSHIP_TTL_MS = 5 * 60_000;
+
+/**
+ * Run one of an app's tools as the agent. The connection must be this
+ * agent's own and for this app; anything else is refused before Composio
+ * runs the tool. Apps that need no sign-in run with no connection.
+ */
+export async function executeAgentAppTool(opts: {
+    agentId: string;
+    toolkit: string;
+    connectionId?: string | null;
+    tool: string;
+    version?: string | null;
+    args: Record<string, unknown>;
+}): Promise<{ ok: boolean; data: unknown; error: string | null }> {
+    if (opts.connectionId) {
+        const key = `${opts.agentId}|${opts.toolkit}|${opts.connectionId}`;
+        if (!((ownership.get(key) ?? 0) > Date.now())) {
+            const [own] = await listAgentAppConnections(opts.agentId, [opts.connectionId]);
+            if (!own || own.connectionId !== opts.connectionId || own.toolkit !== opts.toolkit) throw new ComposioError('signed_out', 403);
+            if (own.status !== 'ACTIVE') throw new ComposioError('signed_out', 401);
+            ownership.set(key, Date.now() + OWNERSHIP_TTL_MS);
+            if (ownership.size > 5_000) ownership.delete(ownership.keys().next().value!);
+        }
+    }
+    const result = await composio<{ data?: unknown; error?: string | null; successful?: boolean }>('POST', `/tools/execute/${encodeURIComponent(opts.tool)}`, {
+        user_id: agentUser(opts.agentId),
+        ...(opts.connectionId ? { connected_account_id: opts.connectionId } : {}),
+        arguments: opts.args,
+        version: opts.version || 'latest',
+    });
+    return { ok: result.successful !== false && !result.error, data: result.data ?? null, error: result.error ?? null };
 }

@@ -60,7 +60,19 @@ export interface AgentMcpServer {
      * no `connection_id` and use the project's connection, as they did then.
      */
     nango?: { integration: string; connection_id?: string };
+    /**
+     * An app from the Composio catalog: its tools run through Composio as
+     * this agent (its own connection, checked on every call), pinned to the
+     * toolkit version they were listed from. No connection for apps that
+     * need no sign-in.
+     */
+    composio?: { toolkit: string; connection_id?: string; version?: string };
 }
+
+/** Apps (connected integrations) an agent can have at once. Pasted MCP servers keep their own limit. */
+export const AGENT_APPS_MAX = 10;
+/** What Composio charges per tool call (the published overage rate); customers pay it plus the usual markup. */
+export const APP_TOOL_CALL_COST_USD = 0.005;
 
 /** A header from the console: a new value, or `keep` to reuse the stored one. */
 type HeaderInput = { name?: unknown; value?: unknown; keep?: unknown };
@@ -83,12 +95,12 @@ function sanitizeTool(raw: unknown): AgentMcpTool | null {
 
 /** The stored list, defensively read. */
 export function readAgentMcpServers(config: Record<string, unknown> | null | undefined): AgentMcpServer[] {
-    return readServerList(config?.mcp_servers).filter((server) => !server.nango);
+    return readServerList(config?.mcp_servers).filter((server) => !server.nango && !server.composio);
 }
 
 /** The agent's connected apps (stored as `integrations`), read the same way. */
 export function readAgentIntegrations(config: Record<string, unknown> | null | undefined): AgentMcpServer[] {
-    return readServerList(config?.integrations).filter((server) => !!server.nango);
+    return readServerList(config?.integrations).filter((server) => !!server.nango || !!server.composio);
 }
 
 function readServerList(raw: unknown): AgentMcpServer[] {
@@ -111,15 +123,23 @@ function readServerList(raw: unknown): AgentMcpServer[] {
             ...(s.nango && typeof s.nango.integration === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(s.nango.integration)
                 ? { nango: { integration: s.nango.integration, ...(typeof s.nango.connection_id === 'string' && s.nango.connection_id ? { connection_id: s.nango.connection_id.slice(0, 200) } : {}) } }
                 : {}),
+            ...(s.composio && typeof s.composio.toolkit === 'string' && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(s.composio.toolkit)
+                ? { composio: {
+                    toolkit: s.composio.toolkit,
+                    ...(typeof s.composio.connection_id === 'string' && s.composio.connection_id ? { connection_id: s.composio.connection_id.slice(0, 200) } : {}),
+                    ...(typeof s.composio.version === 'string' && s.composio.version ? { version: s.composio.version.slice(0, 40) } : {}),
+                } }
+                : {}),
         }];
     });
 }
 
 /** What the console may see: everything but header values and the connection behind a sign-in. */
 export function publicAgentMcpServers(servers: AgentMcpServer[]) {
-    return servers.map(({ headers, oauth, nango, ...rest }) => ({
+    return servers.map(({ headers, oauth, nango, composio, ...rest }) => ({
         ...rest,
         ...(nango ? { nango: { integration: nango.integration } } : {}),
+        ...(composio ? { composio: { toolkit: composio.toolkit } } : {}),
         headers: headers.map((h) => ({ name: h.name })),
         ...(oauth ? { signed_in: { issuer: oauth.issuer } } : {}),
     }));
@@ -285,9 +305,11 @@ export function buildAgentMcpServers(
     input: unknown,
     existing: AgentMcpServer[],
     connected: AgentMcpServer[],
+    opts: { max?: number; noun?: string } = {},
 ): { ok: true; servers: AgentMcpServer[] } | { ok: false; message: string } {
+    const max = opts.max ?? AGENT_MCP_SERVERS_MAX;
     if (!Array.isArray(input)) return { ok: false, message: 'Send MCP servers as a list.' };
-    if (input.length > AGENT_MCP_SERVERS_MAX) return { ok: false, message: `Add up to ${AGENT_MCP_SERVERS_MAX} MCP servers.` };
+    if (input.length > max) return { ok: false, message: `Add up to ${max} ${opts.noun ?? 'MCP servers'}.` };
     const servers: AgentMcpServer[] = [];
     for (const raw of input as Array<{ id?: unknown; name?: unknown; enabled?: unknown }>) {
         const id = text(raw?.id, 64);
@@ -298,7 +320,7 @@ export function buildAgentMcpServers(
         servers.push({ ...base, name: text(raw.name, 40) || base.name, enabled });
     }
     const total = servers.reduce((sum, s) => sum + s.enabled.length, 0);
-    if (total > AGENT_MCP_ENABLED_MAX) return { ok: false, message: `Switch on up to ${AGENT_MCP_ENABLED_MAX} MCP tools in total; the agent chooses worse with more.` };
+    if (total > AGENT_MCP_ENABLED_MAX) return { ok: false, message: `Switch on up to ${AGENT_MCP_ENABLED_MAX} ${opts.noun === 'apps' ? 'app' : 'MCP'} tools in total; the agent chooses worse with more.` };
     return { ok: true, servers };
 }
 
@@ -320,7 +342,7 @@ export function agentMcpBindings(servers: AgentMcpServer[], taken: Set<string>):
     for (const server of servers) {
         for (const tool of server.tools.filter((t) => server.enabled.includes(t.name))) {
             // An app's tools already carry their app in the name (google-calendar__create-event).
-            const base = server.nango ? tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) : agentMcpToolName(server, tool.name);
+            const base = server.nango || server.composio ? tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) : agentMcpToolName(server, tool.name);
             let name = base;
             for (let n = 2; taken.has(name); n++) name = `${base.slice(0, 60)}_${n}`;
             taken.add(name);
@@ -357,6 +379,7 @@ export async function runAgentMcpTool(
         return { ok: false, output: `The arguments for ${binding.tool} weren't valid JSON.` };
     }
     const unavailable = { ok: false, output: `${binding.server.name} isn't connected right now (its sign-in or key needs renewing). Tell the user it's unavailable.` };
+    if (binding.server.composio) return runAppTool(binding, args, organizationId, projectId, agentId);
     const call = async (force: boolean) => {
         if (binding.server.nango) {
             // A connected app: a session on this agent's connection, limited to its switched-on tools.
@@ -383,6 +406,40 @@ export async function runAgentMcpTool(
         const status = (error as { httpStatus?: number }).httpStatus;
         if (status === 401 || status === 403 || (error instanceof Error && error.message === 'signed_out')) return unavailable;
         if (error instanceof Error && /decrypt/i.test(error.message)) return unavailable;
+        return { ok: false, output: `${binding.tool} failed: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 300)}` };
+    }
+}
+
+/**
+ * One of a Composio app's tools, run as the agent. Charged from credits when
+ * it succeeds (Composio's per-call cost plus the usual markup); refused with
+ * an empty balance, like any other paid call.
+ */
+async function runAppTool(binding: AgentMcpBinding, args: Record<string, unknown>, organizationId: string, projectId?: string, agentId?: string): Promise<{ ok: boolean; output: string }> {
+    const app = binding.server.composio!;
+    const unavailable = { ok: false, output: `${binding.server.name} isn't connected right now (its sign-in or key needs renewing). Tell the user it's unavailable.` };
+    if (!projectId || !agentId) return unavailable;
+    const db = createAdminClient();
+    const { data: org } = await db.from('organizations').select('subscription_tier').eq('id', organizationId).maybeSingle();
+    const tier = (org as { subscription_tier?: string | null } | null)?.subscription_tier ?? 'free';
+    const { shouldEnforceProjectCredits, chargeProjectUsageCredits } = await import('@/lib/project-credit-billing');
+    if (shouldEnforceProjectCredits(tier)) {
+        const { getCreditsBalanceForGate, isCreditBalanceExhausted } = await import('@/lib/credits');
+        if (isCreditBalanceExhausted(await getCreditsBalanceForGate(organizationId))) {
+            return { ok: false, output: `${binding.server.name} can't be used right now: the account is out of credits. Tell the user.` };
+        }
+    }
+    try {
+        const { executeAgentAppTool } = await import('@/lib/integrations/composio');
+        const result = await executeAgentAppTool({ agentId, toolkit: app.toolkit, connectionId: app.connection_id, tool: binding.tool, version: app.version, args });
+        if (!result.ok) return { ok: false, output: `${binding.tool} failed: ${(result.error ?? 'unknown error').slice(0, 500)}` };
+        const { withUsageMarkup } = await import('@/lib/billing/usage-markup');
+        await chargeProjectUsageCredits(organizationId, tier, withUsageMarkup(APP_TOOL_CALL_COST_USD), `apps/${app.toolkit}`, `app:${agentId}:${crypto.randomUUID()}`)
+            .catch((error) => console.error('[apps] charging a tool call failed', error instanceof Error ? error.message : error));
+        return { ok: true, output: capResult(typeof result.data === 'string' ? compactJson(result.data) : JSON.stringify(result.data ?? null)) };
+    } catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status === 401 || status === 403) return unavailable;
         return { ok: false, output: `${binding.tool} failed: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 300)}` };
     }
 }
