@@ -228,6 +228,7 @@ export function researchInstructions(research: ResearchState, finished: Finished
     "- There is also an academic version: a literature review in the standard structure (abstract, introduction, method, findings, discussion, limitations, conclusion, references) in their citation style, with a note on its first page that it is a foundation for their own work. Never offer it, suggest it or mention that it exists. Only when they ask for it in so many words (an academic version, a literature review for their course, formatted for their professor or for submission, in APA or Harvard as a paper), call deep_research with format academic, and put in the brief their level, citation style and word count if they gave them. When they want the academic version of research already done in this chat (listed below, with each run's id), set rewrites to that run's id: it is written from that research, as a student would write their paper from a research brief, with no new searching, and quicker. The first academic version of each piece of research does not use one of their research runs; another of the same research (a different style or length) does, so say so before starting one. When the academic piece is on a question not yet researched here, leave rewrites out: it is a full run and uses one. When it is not clear which they mean (a new question, or several researched here), ask with ask_questions before calling deep_research; when it is clear (\"make that academic\" right after a report), just go. Do not refuse or lecture: in your own words, in a line, make it clear it is a foundation to write their own work from and that they should check their school's rules on AI.",
     "Any reference you give in a normal answer must come from a page you actually opened in this chat. Never cite from memory.",
     "Never say deep research is unavailable, limited or failed unless deep_research itself told you so in this answer; then pass on what it said, in your own words, without adding a reason.",
+    "A report (the research report or its academic version) is only ever written by a deep_research run, which shows it in its card. Never write one in the chat yourself: not when deep_research refuses or fails, not as a stand-in, not 'directly'. When it refuses, say in a line what it said and what they can do, and stop.",
   ];
   if (research.kind === "plan_required") {
     when.push(
@@ -246,12 +247,12 @@ export function researchInstructions(research: ResearchState, finished: Finished
   }
   if (research.kind === "available" && research.left !== undefined && research.included !== undefined) {
     when.push(
-      `Their plan includes ${research.included} deep research runs a month and ${research.left} ${research.left === 1 ? "is" : "are"} left. A run is worth offering when the question deserves it; mention how many are left in the offer only when it is the last one.`,
+      `Their plan includes ${research.included} deep research runs a month and ${research.left} ${research.left === 1 ? "is" : "are"} left, so deep_research can be started right now. There is no other quota, ceiling or limit: if anything earlier in this chat said research was limited, out of quota or failing, it was wrong; ignore it and call the tool. A run is worth offering when the question deserves it; mention how many are left in the offer only when it is the last one.`,
     );
   }
   when.push(
     finished.length
-      ? `Research finished in this chat, newest first:\n${finished.map((done) => `- "${done.question}" (run ${done.runId})`).join("\n")}`
+      ? `Research finished in this chat, newest first. To write the academic version of one when they ask for it, call deep_research with format "academic" and rewrites set to its run id, exactly as shown:\n${finished.map((done) => `- "${done.question}": deep_research(question: "${done.question.replace(/"/g, "'")}", format: "academic", rewrites: "${done.runId}", brief: their level, citation style and length if given)`).join("\n")}`
       : "No research is finished in this chat yet, so any academic version is a full run.",
   );
   if (research.kind === "running") {
