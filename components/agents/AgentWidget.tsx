@@ -21,6 +21,7 @@ import {
     type WidgetPayload,
 } from "@/components/agents/widget-preview";
 import { Globe } from "lucide-react";
+import { ColorPicker } from "@/components/agents/ColorPicker";
 import { Chip, FieldLabel, Hint, Segmented, SettingsModal, Tile, fieldClass } from "@/components/agents/settings-layout";
 import { cn } from "@/lib/utils";
 import { WIDGET_MAX_PAGE_PATHS, normalizePagePath } from "@/lib/embedded/widget-pages";
@@ -206,10 +207,7 @@ export function AgentWidget() {
                                 <Segmented value={look.theme} disabled={disabled} onChange={(theme) => update({ theme })} options={[{ value: "auto", label: "Auto" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
                             </FieldLabel>
                             <FieldLabel label="Colour" hint="The launcher, your messages and buttons.">
-                                <span className="flex items-center gap-1.5">
-                                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(look.accent) ? look.accent : "#111111"} onChange={(event) => update({ accent: event.target.value })} disabled={disabled} className="h-7 w-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0" aria-label="Accent colour" />
-                                    <input value={look.accent} onChange={(event) => update({ accent: event.target.value })} maxLength={7} disabled={disabled} className={cn(fieldClass, "h-7 w-24 font-mono text-xs")} />
-                                </span>
+                                <ColorPicker value={look.accent} onChange={(accent) => update({ accent })} disabled={disabled} label="Accent colour" />
                             </FieldLabel>
                             {lookDirty && (
                                 <span className="ml-auto flex items-center gap-2">
