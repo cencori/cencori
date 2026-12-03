@@ -469,8 +469,8 @@ export function AgentIntegrations() {
     const specialGroup = term ? "results" : "commerce";
     const notConfigured = appsQuery.data && !appsQuery.data.configured && !composioApps.length;
 
-    // Filled with the border colour, so the tiles stand off the page.
-    const tile = "relative flex items-center gap-2.5 rounded-lg border border-border/60 bg-border/30 p-3 text-left transition-colors hover:bg-border/50 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-border/30";
+    // Filled with the border colour instead of outlined, so the tiles stand off the page.
+    const tile = "relative flex items-center gap-2.5 rounded-lg bg-border/30 p-3 text-left transition-colors hover:bg-border/50 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-border/30";
 
     // What the agent has: its apps, payment account, products and signed-in MCP apps. They sit first, and open in place.
     const connectedItems: Array<{ key: string; name: string; logo?: string | null; icon?: React.ReactNode; sub: string; broken?: boolean }> = [
@@ -635,7 +635,7 @@ export function AgentIntegrations() {
             <div className="space-y-2">
                 <label className="relative block">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" aria-label="Search apps" className={cn(inputClass, "pl-8")} />
+                    <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" aria-label="Search apps" className="w-full rounded-md bg-border/30 py-2 pl-8 pr-3 text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:bg-border/50" />
                 </label>
             </div>
 
@@ -644,7 +644,7 @@ export function AgentIntegrations() {
                     {sectionTitle("Connected")}
                     <div className={grid}>
                         {connectedItems.map((item) => (
-                            <button key={item.key} type="button" onClick={() => select(item.key)} aria-expanded={selected?.key === item.key} className={cn(tile, selected?.key === item.key && "border-foreground/40 bg-border/50")}>
+                            <button key={item.key} type="button" onClick={() => select(item.key)} aria-expanded={selected?.key === item.key} className={cn(tile, selected?.key === item.key && "bg-border/60")}>
                                 <Logo src={item.logo} icon={item.icon} busy={working === item.key.replace(/^app:/, "")} />
                                 <span className="min-w-0 flex-1">
                                     <span className="block truncate text-sm">{item.name}</span>
