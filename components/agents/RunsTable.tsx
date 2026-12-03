@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge, type Run, type Tenant } from "@/components/agents/studio";
 import { SettingsModal } from "@/components/agents/settings-layout";
+import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { cn } from "@/lib/utils";
 
 type RunRow = Run & { started_at?: string | null; completed_at?: string | null };
@@ -31,6 +32,7 @@ const COLUMNS = "grid grid-cols-[150px_200px_110px_minmax(0,1fr)] items-center g
 
 /** An agent's runs under the Logs table's labels; a run opens in a modal as the conversation it was. */
 export function RunsTable({ runs, tenants }: { runs: RunRow[]; tenants: Tenant[] }) {
+    const { agent } = useAgentWorkspace();
     const [openIndex, setOpenIndex] = useState<number | null>(null);
     const tenantName = (id: string | null) => tenants.find((tenant) => tenant.id === id)?.name ?? "Test run";
 
@@ -98,7 +100,7 @@ export function RunsTable({ runs, tenants }: { runs: RunRow[]; tenants: Tenant[]
                 >
                     <div className="max-h-[55vh] space-y-3 overflow-y-auto">
                         <Bubble who="Customer" text={open.prompt} empty="No prompt was kept for this run." side="right" />
-                        <Bubble who="Agent" text={open.reply} empty={open.status === "completed" ? "No reply was kept for this run." : "This run didn't produce a reply."} side="left" />
+                        <Bubble who={agent.name} text={open.reply} empty={open.status === "completed" ? "No reply was kept for this run." : "This run didn't produce a reply."} side="left" />
                         {open.error && (
                             <p className="whitespace-pre-wrap break-words rounded-md bg-red-500/10 px-3 py-2 text-xs leading-5 text-red-600 dark:text-red-400">{open.error}</p>
                         )}
@@ -109,13 +111,13 @@ export function RunsTable({ runs, tenants }: { runs: RunRow[]; tenants: Tenant[]
     );
 }
 
-/** One side of the run: the customer's message on the right, the agent's reply on the left. */
+/** One side of the run: the customer's message in a bubble on the right, the agent's reply as plain text on the left. */
 function Bubble({ who, text, empty, side }: { who: string; text?: string | null; empty: string; side: "left" | "right" }) {
     return (
         <div className={cn("flex flex-col gap-1", side === "right" ? "items-end" : "items-start")}>
             <span className="px-1 text-[10px] uppercase tracking-wide text-muted-foreground">{who}</span>
             {text ? (
-                <p className={cn("max-w-[85%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm leading-6", side === "right" ? "bg-foreground text-background" : "bg-border/40 text-foreground")}>{text}</p>
+                <p className={cn("max-w-[85%] whitespace-pre-wrap break-words text-sm", side === "right" ? "rounded-xl bg-foreground px-3 py-1 leading-6 text-background" : "px-1 leading-6 text-foreground")}>{text}</p>
             ) : (
                 <p className="px-1 text-xs text-muted-foreground">{empty}</p>
             )}
