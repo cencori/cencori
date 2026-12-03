@@ -80,11 +80,19 @@ describe("buildResearchPrompt formats", () => {
       earlier: true,
       format: "academic",
       earlierStats: { searches: 27, papers: 18, reads: 35, checked: 29 },
+      rewrite: true,
     });
     expect(prompt).toContain("This is the academic version of that research");
     expect(prompt).toContain("do not search for new sources");
     expect(prompt).toContain("made 27 searches, opened 18 papers, read 35 in full and checked 29 citations");
     expect(prompt).toContain("Skip research/search-log.md");
     expect(buildResearchPrompt({ ...base, earlier: true })).not.toContain("academic version");
+  });
+
+  it("researches an academic piece on a new question properly, even after earlier research", () => {
+    const prompt = buildResearchPrompt({ ...base, earlier: true, format: "academic" });
+    expect(prompt).toContain("Abstract (150 to 250 words)");
+    expect(prompt).not.toContain("do not search for new sources");
+    expect(prompt).toContain("research/search-log.md");
   });
 });

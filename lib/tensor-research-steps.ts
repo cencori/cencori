@@ -129,6 +129,8 @@ export function buildResearchPrompt(input: {
   format?: ResearchFormat;
   /** What the earlier run did, for an academic rewrite's Method. */
   earlierStats?: ResearchStats | null;
+  /** The academic version of the earlier research itself: written from it, without searching. */
+  rewrite?: boolean;
 }): string {
   const academic = input.format === "academic";
   const did = input.earlierStats;
@@ -148,7 +150,7 @@ export function buildResearchPrompt(input: {
       : "- research/report.md: the full report. It is posted in their chat as your answer, so write it for reading there: Markdown, a short title, the bottom line first, a section per sub-question with inline [n] citations, limitations, and the references formatted with format_citations (APA unless the brief says otherwise). Never mention files, folders, the workspace or this run in it.",
     "- research/references.bib: BibTeX for every reference (format_citations with style bibtex).",
     input.earlier
-      ? `\nThis follows earlier research in the same chat: research/sources.md, research/references.bib and research/previous-report.md hold what was found before. Build on them (keep the sources that still matter, add what the new question needs) rather than starting over, and write the new report so it answers what was asked now.${academic ? ` This is the academic version of that research. Write it from the earlier work, the way a student turns a research brief into their paper: do not search for new sources. Work from previous-report.md, sources.md and references.bib; open a source already in sources.md only to check a detail, and keep every claim to what those sources support. Its Method describes the search the earlier run made (the databases and terms you can tell from sources.md and the earlier report).${earlierCounts} Skip research/search-log.md.` : ""}`
+      ? `\nThis follows earlier research in the same chat: research/sources.md, research/references.bib and research/previous-report.md hold what was found before. Build on them (keep the sources that still matter, add what the new question needs) rather than starting over, and write the new report so it answers what was asked now.${academic && input.rewrite ? ` This is the academic version of that research. Write it from the earlier work, the way a student turns a research brief into their paper: do not search for new sources. Work from previous-report.md, sources.md and references.bib; open a source already in sources.md only to check a detail, and keep every claim to what those sources support. Its Method describes the search the earlier run made (the databases and terms you can tell from sources.md and the earlier report).${earlierCounts} Skip research/search-log.md.` : ""}`
       : "",
     "",
     "Your final message can be a single line: the report is what they see.",

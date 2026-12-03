@@ -36,7 +36,7 @@ import { liveWebSearch, takeWebSearchSlot } from "@/lib/web/live-search";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { readCloudAccess } from "@/lib/tensor-cloud-tasks";
-import { createResearchRun, hasFinishedResearch, openResearchRun, runResearch } from "@/lib/tensor-research";
+import { createResearchRun, latestFinishedResearch, openResearchRun, runResearch } from "@/lib/tensor-research";
 import { readResearchAllowance } from "@/lib/tensor-research-allowance";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 
@@ -204,6 +204,11 @@ const TOOLS = [
             enum: ["brief", "academic"],
             description:
               "brief (always, unless told otherwise): Tensor's research report. academic: a literature review in the standard academic structure and their citation style, only when the person has asked for an academic version in so many words (an academic version, a literature review for their course, formatted for their professor, in APA for submission). Never choose it on your own.",
+          },
+          rewrite: {
+            type: "boolean",
+            description:
+              "With format academic only. true when they want the academic version of the research already done in this chat (the same question): it is written from that research, without new searching, and is not counted. false when the academic piece is on a question not yet researched here: a full run that counts.",
           },
           brief: {
             type: "string",
@@ -777,9 +782,10 @@ async function beginResearch(
     if (await openResearchRun(admin, chatId)) {
       return { ok: false, error: "Research is already running in this chat. Wait for its report." };
     }
-    // An academic version of research already done here is that research rewritten: not counted.
-    const rewrite = input.format === "academic" && (await hasFinishedResearch(admin, chatId));
-    if (!rewrite) {
+    // The academic version of research already done here is that research rewritten: not counted.
+    // Tensor says when it is (rewrite); an academic piece on a new question is a full run.
+    const rewritesRunId = input.format === "academic" && input.rewrite === "yes" ? await latestFinishedResearch(admin, chatId) : null;
+    if (!rewritesRunId) {
       const allowance = await readResearchAllowance(admin, userId);
       if (allowance.included === 0) {
         return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
@@ -794,6 +800,7 @@ async function beginResearch(
       chatId,
       format: input.format === "academic" ? "academic" : "brief",
       question: input.question,
+      rewritesRunId,
       userId,
     });
     after(() =>
@@ -836,7 +843,9 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const question = text("question", 500) || text("query", 500) || text("topic", 500);
     const brief = text("brief", 4000);
     const format = text("format", 20) === "academic" ? "academic" : "brief";
-    return question ? { name: "deep_research", input: { question, brief: brief || question, format } } : null;
+    const input: Record<string, string> = { question, brief: brief || question, format };
+    if (format === "academic" && args.rewrite === true) input.rewrite = "yes";
+    return question ? { name: "deep_research", input } : null;
   }
   if (call.function.name === "remember") {
     const fact = text("fact", 600);

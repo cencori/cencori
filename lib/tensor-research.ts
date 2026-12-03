@@ -73,6 +73,8 @@ export type ResearchRunRow = {
   /** The research brief, or the academic version (asked for by name). */
   format: ResearchFormat;
   follows_run_id: string | null;
+  /** The run this one writes the academic version of: free, and no new searching. */
+  rewrites_run_id: string | null;
   status: ResearchStatus;
   steps: ResearchStep[];
   stats: ResearchStats;
@@ -154,7 +156,7 @@ export async function openResearchRun(admin: Admin, chatId: string): Promise<Res
  */
 export async function createResearchRun(
   admin: Admin,
-  input: { userId: string; chatId: string; question: string; brief: string; format?: ResearchFormat },
+  input: { userId: string; chatId: string; question: string; brief: string; format?: ResearchFormat; rewritesRunId?: string | null },
 ): Promise<ResearchRunRow> {
   const { data: earlier } = await admin
     .from(TABLE)
@@ -171,7 +173,8 @@ export async function createResearchRun(
       brief: input.brief,
       chat_id: input.chatId,
       format: input.format ?? "brief",
-      follows_run_id: (earlier as { id: string } | null)?.id ?? null,
+      follows_run_id: input.rewritesRunId ?? (earlier as { id: string } | null)?.id ?? null,
+      rewrites_run_id: input.rewritesRunId ?? null,
       question: input.question,
       stats: emptyStats(),
       user_id: input.userId,
@@ -368,6 +371,7 @@ export async function runResearch(
       earlierStats: earlier?.stats ?? null,
       format: run.format,
       question: run.question,
+      rewrite: Boolean(run.rewrites_run_id),
     });
 
     const deps: BackgroundTurnDeps = {
@@ -513,20 +517,21 @@ async function readEarlierRun(admin: Admin, runId: string): Promise<Pick<Researc
 }
 
 /**
- * Whether the chat has research done that an academic version can be written from. Writing it is
- * not counted as a run: it is the research already paid for, in another form.
+ * The latest research done in the chat, which an academic version can be written from. Writing it
+ * is not counted as a run: it is the research already paid for, in another form.
  */
-export async function hasFinishedResearch(admin: Admin, chatId: string): Promise<boolean> {
+export async function latestFinishedResearch(admin: Admin, chatId: string): Promise<string | null> {
   const { data, error } = await admin
     .from(TABLE)
     .select("id")
     .eq("chat_id", chatId)
     .eq("status", "completed")
     .not("sources", "is", null)
+    .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw error;
-  return Boolean(data);
+  return (data as { id: string } | null)?.id ?? null;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

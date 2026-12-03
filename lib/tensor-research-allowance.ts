@@ -33,7 +33,7 @@ export async function readResearchAllowance(admin: Admin, userId: string, now = 
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId)
     .neq("status", "failed")
-    .or("format.neq.academic,follows_run_id.is.null")
+    .is("rewrites_run_id", null)
     .gte("created_at", window.startsAt);
   if (error) throw error;
   return { included, used: count ?? 0, resetsAt: window.endsAt };
