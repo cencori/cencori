@@ -71,11 +71,6 @@ export default function AgentConfigurePage() {
                 )}
             </header>
 
-            {!editable && (
-                <p className="mb-6 rounded-md bg-border/30 px-4 py-3 text-xs text-muted-foreground">
-                    Version {version?.version} is published and locked. Create a new draft to change it.
-                </p>
-            )}
             {editable && !simpleVersion && (
                 <p className="mb-6 rounded-md bg-amber-500/10 px-4 py-3 text-xs leading-5 text-amber-600 dark:text-amber-400">
                     This version includes advanced tools or skills. Edit and publish it through the API.

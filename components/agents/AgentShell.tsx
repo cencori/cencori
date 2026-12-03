@@ -47,13 +47,15 @@ function useHeaderSlot(): HTMLElement | null {
 }
 
 function HeaderContent({ testOpen, onToggleTest }: { testOpen: boolean; onToggleTest: () => void }) {
-    const { agent, canManage, editable, visualEditable, busy, newVersion, publish } = useAgentWorkspace();
+    const { agent, version, canManage, visualEditable, busy, dirty, publish } = useAgentWorkspace();
     const basePath = useAgentsBasePath();
     const share = useCopyShareLink();
     const slot = useHeaderSlot();
     if (!slot) return null;
 
-    const canPublish = canManage && visualEditable;
+    // Nothing new to ship when the live version is what's showing and nothing's been changed.
+    const upToDate = !!version && version.id === agent.stable_version_id && !dirty;
+    const canPublish = canManage && visualEditable && !upToDate;
 
     return (
         <>
@@ -75,21 +77,16 @@ function HeaderContent({ testOpen, onToggleTest }: { testOpen: boolean; onToggle
                     </Button>
                     {canManage && (
                         <div className="flex h-6 items-stretch overflow-hidden rounded-md bg-primary shadow-sm">
-                            {editable ? (
-                                <Button
-                                    size="sm"
-                                    className={SPLIT_PART}
-                                    onClick={() => void publish()}
-                                    disabled={!canPublish || !!busy}
-                                >
-                                    {busy === "publish_version" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
-                                    Publish
-                                </Button>
-                            ) : (
-                                <Button size="sm" className={SPLIT_PART} onClick={() => void newVersion()} disabled={!!busy}>
-                                    New draft
-                                </Button>
-                            )}
+                            <Button
+                                size="sm"
+                                className={SPLIT_PART}
+                                onClick={() => void publish()}
+                                disabled={!canPublish || !!busy}
+                                title={upToDate ? "The live version is up to date. Make a change to publish again." : undefined}
+                            >
+                                {busy === "publish_version" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
+                                {upToDate ? "Published" : "Publish"}
+                            </Button>
                             <span aria-hidden className="w-px bg-primary-foreground/20" />
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>

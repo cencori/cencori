@@ -78,7 +78,10 @@ export function applyStudioResult(
     if (version?.id || agentPatch) {
         queryClient.setQueryData<Workspace>(studioQueryKey(projectId), (workspace) => workspace && {
             ...workspace,
-            versions: version?.id ? workspace.versions.map((item) => (item.id === version.id ? { ...item, ...version } : item)) : workspace.versions,
+            // A draft just made from the published version (by editing it) is new to the list: it goes first.
+            versions: !version?.id ? workspace.versions
+                : workspace.versions.some((item) => item.id === version.id) ? workspace.versions.map((item) => (item.id === version.id ? { ...item, ...version } : item))
+                    : [version, ...workspace.versions],
             agents: agentPatch ? workspace.agents.map((item) => (item.id === agentPatch.id ? { ...item, ...agentPatch } : item)) : workspace.agents,
         });
     }

@@ -353,12 +353,17 @@ export async function POST(request: Request, ctx: Context) {
         const agent = agentId ? await scopedAgent(db, projectId, agentId) : null;
         if (!agent) return fail('Agent not found in this project.', 404);
 
-        if (body.action === 'new_version') {
-            const { data: existingDraft, error: draftError } = await db.from('agent_versions').select('id').eq('project_id', projectId).eq('agent_id', agentId).in('status', ['draft', 'validating', 'ready_for_review']).order('created_at', { ascending: false }).limit(1).maybeSingle();
-            if (draftError) return fail('Could not check agent drafts.', 502);
-            if (existingDraft) return NextResponse.json({ version_id: existingDraft.id });
+        /**
+         * The agent's draft: the open one if there is one, otherwise a new one
+         * made from `source` (the version being edited; the newest if none),
+         * numbered after the highest version so far.
+         */
+        const draftFor = async (source?: Record<string, unknown> | null): Promise<{ ok: true; row: Record<string, unknown>; created: boolean } | { ok: false; message: string; status: number }> => {
+            const { data: existingDraft, error: draftError } = await db.from('agent_versions').select('*').eq('project_id', projectId).eq('agent_id', agentId).in('status', ['draft', 'ready_for_review']).order('created_at', { ascending: false }).limit(1).maybeSingle();
+            if (draftError) return { ok: false, message: 'Could not check agent drafts.', status: 502 };
+            if (existingDraft) return { ok: true, row: existingDraft as Record<string, unknown>, created: false };
             const { data: rows, error: rowsError } = await db.from('agent_versions').select('version,config_json,requirements_json,visibility').eq('project_id', projectId).eq('agent_id', agentId).order('created_at', { ascending: false }).limit(100);
-            if (rowsError) return fail('Could not load agent versions.', 502);
+            if (rowsError) return { ok: false, message: 'Could not load agent versions.', status: 502 };
             const taken = new Set((rows ?? []).map((row) => row.version as string));
             let highest = [1, 0, -1];
             for (const row of rows ?? []) {
@@ -370,20 +375,34 @@ export async function POST(request: Request, ctx: Context) {
             }
             let number = highest[2] + 1;
             while (taken.has(`${highest[0]}.${highest[1]}.${number}`)) number++;
-            const source = (rows ?? [])[0];
-            const config = (source?.config_json ?? {}) as AgentVersionConfig;
+            const from = (source ?? (rows ?? [])[0]) as { config_json?: unknown; requirements_json?: unknown; visibility?: unknown } | undefined;
+            const config = (from?.config_json ?? {}) as AgentVersionConfig;
             const { data, error } = await db.from('agent_versions').insert({
                 agent_id: agentId, project_id: projectId, version: `${highest[0]}.${highest[1]}.${number}`, status: 'draft',
-                config_json: config, requirements_json: source?.requirements_json ?? {},
-                checksum: checksumConfig(config), visibility: (source?.visibility as string | undefined) ?? 'private', created_by: access.userId,
-            }).select('id').single();
-            if (error || !data) return fail(error?.code === '23505' ? 'Another draft was just created. Refresh and try again.' : 'Could not create a new draft.', error?.code === '23505' ? 409 : 502);
-            return NextResponse.json({ version_id: data.id }, { status: 201 });
+                config_json: config, requirements_json: from?.requirements_json ?? {},
+                checksum: checksumConfig(config), visibility: (from?.visibility as string | undefined) ?? 'private', created_by: access.userId,
+            }).select('*').single();
+            if (error || !data) return error?.code === '23505' ? { ok: false, message: 'Another draft was just created. Refresh and try again.', status: 409 } : { ok: false, message: 'Could not create a new draft.', status: 502 };
+            return { ok: true, row: data as Record<string, unknown>, created: true };
+        };
+
+        if (body.action === 'new_version') {
+            const draft = await draftFor();
+            if (!draft.ok) return fail(draft.message, draft.status);
+            return NextResponse.json({ version_id: draft.row.id }, { status: draft.created ? 201 : 200 });
         }
 
-        const versionId = cleanText(body.version_id, 100);
-        const version = versionId ? await scopedVersion(db, projectId, agentId, versionId) : null;
+        let versionId = cleanText(body.version_id, 100);
+        let version = versionId ? await scopedVersion(db, projectId, agentId, versionId) : null;
         if (['save_draft', 'save_tools', 'mcp_connect', 'mcp_oauth_start', 'app_attach', 'test_version', 'publish_version', 'set_visibility'].includes(body.action) && !version) return fail('Version not found in this project.', 404);
+        // Editing a published version edits the agent's draft instead (made from it when there isn't one),
+        // so changes go straight on and the next Publish ships them; the live version never changes underneath.
+        if (version && ['save_draft', 'save_tools', 'mcp_connect', 'mcp_oauth_start', 'app_attach'].includes(body.action) && ['published', 'deprecated', 'retired'].includes(version.status as string)) {
+            const draft = await draftFor(version);
+            if (!draft.ok) return fail(draft.message, draft.status);
+            version = draft.row as typeof version;
+            versionId = draft.row.id as string;
+        }
 
         // Marketplace publishing: flip a version's visibility. Public
         // versions appear in anonymous discovery; anything else stays hidden.

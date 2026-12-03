@@ -5,8 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
 import { useUnsavedChanges } from "@/lib/console/unsaved-changes";
 import {
-    emptyAgentForm,
     isLockedVersion,
+    emptyAgentForm,
     isSimpleVersion,
     applyStudioResult,
     postStudioAction,
@@ -45,7 +45,8 @@ interface AgentWorkspaceValue {
     error: string | null;
     setError: (error: string | null) => void;
     act: (action: string, payload?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
-    saveDraft: () => Promise<boolean>;
+    /** Saves the form; resolves to the saved version's id (a new draft when the published version was being edited), or false. */
+    saveDraft: () => Promise<string | false>;
     /** Publishes the working version; `releaseNotes` is the Review changes note. */
     publish: (releaseNotes?: string) => Promise<boolean>;
     /** Throws away unsaved edits and reloads the saved draft. */
@@ -125,11 +126,17 @@ export function AgentWorkspaceProvider({
 
     // Load the form from the version being edited; only when that changes, so
     // a background refetch never overwrites what the user is typing.
+    const hydratedVersionRef = useRef<Version | null>(null);
     useEffect(() => {
         if (!agent) return;
         const key = `${agent.id}:${version?.id ?? "none"}`;
         if (hydratedRef.current === key) return;
+        const previous = hydratedVersionRef.current;
         hydratedRef.current = key;
+        hydratedVersionRef.current = version ?? null;
+        // From the live version to the draft an edit just made from it: the same agent, so keep
+        // what's being typed and the Preview chat.
+        if (previous && version && previous.agent_id === agent.id && isLockedVersion(previous) && !isLockedVersion(version)) return;
         setForm(savedForm());
         setDirty(false);
         setMessages([]);
@@ -151,12 +158,23 @@ export function AgentWorkspaceProvider({
         setError(null);
     }, []);
 
+    /**
+     * An edit to the published version lands on a draft made from it (the server
+     * does that): switch to the draft, keeping what's in the form and the test chat.
+     */
+    const followDraft = useCallback((payload: Record<string, unknown>, result: Record<string, unknown> | null | undefined) => {
+        const next = typeof result?.version_id === "string" ? result.version_id : null;
+        if (!next || !agent || typeof payload.version_id !== "string" || payload.version_id === next) return;
+        setSelectedVersionId(next);
+    }, [agent]);
+
     const act = useCallback(async (action: string, payload: Record<string, unknown> = {}) => {
         setBusy(action);
         setError(null);
         try {
             const result = await postStudioAction(projectId, action, payload);
             const agentId = typeof payload.agent_id === "string" ? payload.agent_id : null;
+            followDraft(payload, result);
             // A saved draft renames the agent too: show both without waiting for a reload.
             applyStudioResult(queryClient, projectId, result, action === "save_draft" && agentId
                 ? { id: agentId, name: String(payload.name ?? ""), description: (payload.description as string) || null }
@@ -168,15 +186,15 @@ export function AgentWorkspaceProvider({
         } finally {
             setBusy(null);
         }
-    }, [projectId, queryClient]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [projectId, queryClient, followDraft]);
 
-    const saveDraft = useCallback(async () => {
+    const saveDraft = useCallback(async (): Promise<string | false> => {
         if (!agent || !version) return false;
         const result = await act("save_draft", { agent_id: agent.id, version_id: version.id, ...form });
         if (result) {
             setDirty(false);
             toast.success("Changes saved");
-            return true;
+            return typeof result.version_id === "string" ? result.version_id : version.id;
         }
         return false;
     }, [act, agent, form, version]);
@@ -185,11 +203,13 @@ export function AgentWorkspaceProvider({
         if (!agent || !version) return;
         const text = (message ?? input).trim();
         if (!text || busy) return;
+        let testedId = version.id;
         // Tests run against the saved draft, so save edits first: what the user
         // sees is what gets tested.
         if (dirty) {
             const saved = await saveDraft();
             if (!saved) return;
+            testedId = saved;
         }
         // Earlier turns go with the message, so the test is a conversation.
         // Only what came after the agent last ended the conversation.
@@ -206,7 +226,7 @@ export function AgentWorkspaceProvider({
             const response = await fetch(`/api/projects/${projectId}/embedded-agents/studio`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "test_version", agent_id: agent.id, version_id: version.id, input: text, history, stream: true }),
+                body: JSON.stringify({ action: "test_version", agent_id: agent.id, version_id: testedId, input: text, history, stream: true }),
             });
             if (!response.ok || !response.body) {
                 const body = await response.json().catch(() => ({})) as { error?: unknown };
@@ -290,19 +310,25 @@ export function AgentWorkspaceProvider({
         setBusy("publish_version");
         setError(null);
         try {
+            // The version to publish: the draft, or the one the edits just made from the published version.
+            let target = { id: version.id, number: version.version, tested: !!version.last_test_passed };
             if (dirty) {
-                await postStudioAction(projectId, "save_draft", { agent_id: agent.id, version_id: version.id, ...form });
+                const payload = { agent_id: agent.id, version_id: version.id, ...form };
+                const saved = await postStudioAction(projectId, "save_draft", payload);
+                followDraft(payload, saved);
+                const savedVersion = saved?.version as { id?: string; version?: string } | undefined;
+                target = { id: typeof saved?.version_id === "string" ? saved.version_id : version.id, number: savedVersion?.version ?? version.version, tested: false };
                 setDirty(false);
             }
-            if (dirty || !version.last_test_passed) {
+            if (!target.tested) {
                 try {
-                    await postStudioAction(projectId, "test_version", { agent_id: agent.id, version_id: version.id, input: "Introduce yourself in one sentence." });
+                    await postStudioAction(projectId, "test_version", { agent_id: agent.id, version_id: target.id, input: "Introduce yourself in one sentence." });
                 } catch (cause) {
                     throw new Error(`The pre-publish test failed: ${cause instanceof Error ? cause.message : "try again"}`);
                 }
             }
-            await postStudioAction(projectId, "publish_version", { agent_id: agent.id, version_id: version.id, release_notes: releaseNotes?.trim() || undefined });
-            toast.success(`Version ${version.version} published`);
+            await postStudioAction(projectId, "publish_version", { agent_id: agent.id, version_id: target.id, release_notes: releaseNotes?.trim() || undefined });
+            toast.success(`Version ${target.number} published`);
             return true;
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : "That didn't work. Try again.");
@@ -311,7 +337,7 @@ export function AgentWorkspaceProvider({
             setBusy(null);
             void queryClient.invalidateQueries({ queryKey });
         }
-    }, [agent, busy, dirty, form, projectId, queryClient, version]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [agent, busy, dirty, form, projectId, queryClient, version, followDraft]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const discardChanges = useCallback(() => {
         setForm(savedForm());
@@ -358,7 +384,8 @@ export function AgentWorkspaceProvider({
     }
     if (!agent) return <>{fallback({ status: "missing" })}</>;
 
-    const editable = !!version && !isLockedVersion(version);
+    // Always editable: editing the published version edits a draft made from it (see followDraft).
+    const editable = !!version;
     const simpleVersion = isSimpleVersion(version);
 
     const value: AgentWorkspaceValue = {

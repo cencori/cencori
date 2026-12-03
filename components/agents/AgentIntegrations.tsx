@@ -366,7 +366,7 @@ export function AgentIntegrations() {
                 refetchAgent(await postStudioAction(projectId, "save_tools", { agent_id: agent.id, version_id: version.id, system_tools: { ...current, take_payments: {} } }));
                 note = "Take payments is on in this draft. Publish to make it live.";
             } else if (!takePaymentsOn) {
-                note = "Turn on Take payments under Tools in a new draft.";
+                note = "Turn on Take payments under Tools.";
             }
             toast.success(`${provider.name} connected`, { description: note });
             setPaymentForm(null);

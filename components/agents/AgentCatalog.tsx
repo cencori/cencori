@@ -63,7 +63,7 @@ export async function startCatalog(projectId: string, agentId: string, version: 
         : await readJson<CatalogPayload>(await fetch(catalogEndpoint(projectId, agentId), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ products: [] }) }));
     const current = (version?.config_json.system_tools ?? {}) as Record<string, unknown>;
     if (current.sell_products) return { payload, note: "" };
-    if (!version || !editable) return { payload, note: "Turn on Sell products under Tools in a new draft." };
+    if (!version || !editable) return { payload, note: "Turn on Sell products under Tools." };
     await postStudioAction(projectId, "save_tools", { agent_id: agentId, version_id: version.id, system_tools: { ...current, sell_products: {} } });
     return { payload, note: "Sell products is on in this draft. Publish to make it live." };
 }
