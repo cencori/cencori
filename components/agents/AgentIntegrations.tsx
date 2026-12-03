@@ -137,7 +137,15 @@ export function AgentIntegrations() {
     const { projectId, agent, version, editable, canManage, busy } = useAgentWorkspace();
     const queryClient = useQueryClient();
     const apps = ((version?.config_json.integrations ?? []) as AgentApp[]).filter((app) => app && typeof app.id === "string" && (app.nango || app.composio));
-    const [showAll, setShowAll] = useState<Set<string>>(new Set());
+    /** A category opened from its "Show all": every app in it, with a way back to the main page. */
+    const [category, setCategory] = useState<string | null>(null);
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const openCategory = (id: string | null) => {
+        setCategory(id);
+        setQuery("");
+        setExpanded(new Set());
+        rootRef.current?.scrollIntoView({ block: "start" });
+    };
     const [expanded, setExpanded] = useState<Set<string>>(new Set());
     const [working, setWorking] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -197,6 +205,7 @@ export function AgentIntegrations() {
     /** Back to the whole catalog once something is connected: it now shows under Connected. */
     const done = () => {
         setQuery("");
+        setCategory(null);
         setPaymentForm(null);
         setPaymentKey("");
     };
@@ -458,15 +467,21 @@ export function AgentIntegrations() {
     const visibleProviders = paymentProviders.filter((provider) => !term || provider.name.toLowerCase().includes(term) || "payments".includes(term));
     const showCatalogTile = !term || "products catalog shop store sell orders".includes(term);
     const visibleMcpApps = mcpApps.filter((app) => !term || app.name.toLowerCase().includes(term));
-    const groups = term
-        ? [{ id: "results", label: results.length >= RESULTS_MAX ? `Top ${RESULTS_MAX} matches` : "Apps", match: [], apps: results, total: results.length }].filter((group) => group.apps.length > 0 || showCatalogTile || visibleMcpApps.length > 0)
-        : [...APP_GROUPS, { id: "other", label: "Other apps", match: [] }]
-            .map((group) => {
-                const all = entries.filter((entry) => groupOf(entry) === group.id);
-                return { ...group, apps: showAll.has(group.id) ? all : all.slice(0, GROUP_PREVIEW), total: all.length };
-            })
-            .filter((group) => group.apps.length > 0 || (group.id === "commerce" && showCatalogTile) || visibleMcpApps.some((app) => app.category === group.id));
-    const specialGroup = term ? "results" : "commerce";
+    const allGroups = [...APP_GROUPS, { id: "other", label: "Other apps", match: [] }];
+    const openGroup = category ? allGroups.find((group) => group.id === category) ?? null : null;
+    const groups = openGroup
+        // One category, all of it; a search narrows it.
+        ? [{ ...openGroup, apps: entries.filter((entry) => groupOf(entry) === openGroup.id && (!term || rank(entry) < 4)), total: 0 }]
+        : term
+            ? [{ id: "results", label: results.length >= RESULTS_MAX ? `Top ${RESULTS_MAX} matches` : "Apps", match: [], apps: results, total: results.length }].filter((group) => group.apps.length > 0 || showCatalogTile || visibleMcpApps.length > 0)
+            : allGroups
+                .map((group) => {
+                    const all = entries.filter((entry) => groupOf(entry) === group.id);
+                    return { ...group, apps: all.slice(0, GROUP_PREVIEW), total: all.length };
+                })
+                .filter((group) => group.apps.length > 0 || (group.id === "commerce" && showCatalogTile) || visibleMcpApps.some((app) => app.category === group.id));
+    const specialGroup = openGroup ? openGroup.id : term ? "results" : "commerce";
+    const categoryTotal = openGroup ? entries.filter((entry) => groupOf(entry) === openGroup.id).length : 0;
     const notConfigured = appsQuery.data && !appsQuery.data.configured && !composioApps.length;
 
     // Filled with the border colour instead of outlined, so the tiles stand off the page.
@@ -631,15 +646,23 @@ export function AgentIntegrations() {
     }
 
     return (
-        <div className="space-y-6">
+        <div ref={rootRef} className="scroll-mt-6 space-y-6">
+            {openGroup && (
+                <div className="space-y-1">
+                    <button type="button" onClick={() => openCategory(null)} className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+                        <ArrowLeft className="h-3.5 w-3.5" /> All integrations
+                    </button>
+                    <h2 className="text-sm font-medium">{openGroup.label} <span className="font-normal text-muted-foreground">· {categoryTotal.toLocaleString()} apps</span></h2>
+                </div>
+            )}
             <div className="space-y-2">
                 <label className="relative block">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" aria-label="Search apps" className="w-full rounded-md bg-border/30 py-2 pl-8 pr-3 text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:bg-border/50" />
+                    <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={openGroup ? `Search ${openGroup.label.toLowerCase()}` : "Search apps"} aria-label="Search apps" className="w-full rounded-md bg-border/30 py-2 pl-8 pr-3 text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:bg-border/50" />
                 </label>
             </div>
 
-            {connectedItems.length > 0 && !term && (
+            {connectedItems.length > 0 && !term && !openGroup && (
                 <section>
                     {sectionTitle("Connected")}
                     <div className={grid}>
@@ -664,7 +687,7 @@ export function AgentIntegrations() {
                 <AppTilesSkeleton />
             ) : (
                 <>
-                    {visibleProviders.filter((provider) => payments?.provider !== provider.id).length > 0 && (
+                    {!openGroup && visibleProviders.filter((provider) => payments?.provider !== provider.id).length > 0 && (
                         <section>
                             {sectionTitle("Payments")}
                             <div className={grid}>
@@ -681,18 +704,18 @@ export function AgentIntegrations() {
                             </div>
                         </section>
                     )}
-                    {groups.length === 0 && visibleProviders.length === 0 ? (
+                    {groups.length === 0 && visibleProviders.length === 0 || (openGroup && groups[0].apps.length === 0) ? (
                         <p className="py-8 text-center text-xs text-muted-foreground">{entries.length === 0 ? "No apps are available yet." : "No apps match."}</p>
                     ) : groups.map((group) => {
                         const list = group.apps.filter((entry) => !(entry.source === "composio" ? onAgentComposio : onAgentNango).has(entry.id));
-                        const mcpTiles = visibleMcpApps.filter((app) => !serverFor(app) && (app.category === group.id || (term && group.id === specialGroup)));
+                        const mcpTiles = visibleMcpApps.filter((app) => !serverFor(app) && (app.category === group.id || (term && !openGroup && group.id === specialGroup)));
                         const productsTile = group.id === specialGroup && showCatalogTile && !hasCatalog;
                         if (list.length === 0 && mcpTiles.length === 0 && !productsTile) return null;
                         return (
                             <section key={group.id}>
-                                {sectionTitle(group.label, !term && group.total > GROUP_PREVIEW && (
-                                    <button type="button" className="normal-case tracking-normal transition-colors hover:text-foreground" onClick={() => setShowAll((current) => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })}>
-                                        {showAll.has(group.id) ? "Show fewer" : `Show all ${group.total.toLocaleString()}`}
+                                {!openGroup && sectionTitle(group.label, !term && group.total > GROUP_PREVIEW && (
+                                    <button type="button" className="normal-case tracking-normal transition-colors hover:text-foreground" onClick={() => openCategory(group.id)}>
+                                        Show all {group.total.toLocaleString()}
                                     </button>
                                 ))}
                                 <div className={grid}>
