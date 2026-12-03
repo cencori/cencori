@@ -120,6 +120,12 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
     const takePaymentsOn = !!(version?.config_json.system_tools as { take_payments?: unknown } | undefined)?.take_payments;
     // Adding a payment provider: its key form takes over the panel.
     const [paymentForm, setPaymentForm] = useState<PaymentProviderInfo | null>(null);
+    // Errors show as a toast; only the payment key form keeps its own, next to the key.
+    useEffect(() => {
+        if (!error || paymentForm) return;
+        toast.error(error);
+        setError(null);
+    }, [error, paymentForm]);
     const [paymentKey, setPaymentKey] = useState("");
 
     const catalogQuery = useCatalog(projectId, agent.id);
@@ -505,7 +511,6 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
                     })}
                 </div>
             )}
-            {error && !adding && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
             <DockedPanel open={adding} onOpenChange={(next) => { if (!next && !working) onAddingChange(false); }}>
                 <SheetHeader className="border-b border-border/60 px-5 py-4">
@@ -654,7 +659,6 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
                                     </section>
                                 ))
                             )}
-                            {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
                         </>
                     )}
                 </div>
