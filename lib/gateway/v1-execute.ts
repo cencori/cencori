@@ -889,6 +889,22 @@ export async function runV1ProviderExecution(
                     }
 
                     const toolCallValues = Object.values(collectedToolCalls);
+                    // Diagnosis (Dec 2026): Tensor's plain chat saw no tool calls from a model
+                    // that makes them; this says what the provider's stream actually carried.
+                    if ((params.tools?.length ?? 0) > 0) {
+                        console.info('[Gateway] Stream with tools finished', {
+                            model: meta.actualModel,
+                            provider: meta.actualProvider,
+                            fallback: meta.usedFallback,
+                            finishReason: meta.finishReason,
+                            toolsOffered: params.tools?.length ?? 0,
+                            toolChoice: typeof params.toolChoice === 'string' ? params.toolChoice : params.toolChoice ? 'forced' : 'none',
+                            structuredCalls: toolCallValues.length - recovered.calls.length,
+                            recoveredCalls: recovered.calls.length,
+                            textChars: fullText.length,
+                            wire: isCencoriWire ? 'cencori' : 'openai',
+                        });
+                    }
                     const outputTextForGuard = [
                         detokenize(fullText),
                         ...toolCallValues.map((toolCall) => toolCall.function.arguments),

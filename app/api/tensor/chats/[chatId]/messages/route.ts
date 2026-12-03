@@ -25,7 +25,7 @@ import {
   isUuid,
   readQuestions,
 } from "@/lib/tensor-chats";
-import { readStream, searchQuery, type ChatMessage, type ToolCall } from "@/lib/tensor-chats-stream";
+import { readStream, searchQuery, type ChatMessage, type StreamSeen, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
 import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
 import { describeImage, IMAGE_DATA_URL, imageNotes } from "@/lib/tensor-vision";
@@ -536,8 +536,9 @@ export async function POST(request: NextRequest, context: Context) {
           let said = "";
           let cut = false;
           head = "";
+          const seen: StreamSeen = { chunks: 0, toolPieces: 0, finish: null, model: null };
           try {
-            for await (const event of readStream(upstream.body, upstreamAbort.signal)) {
+            for await (const event of readStream(upstream.body, upstreamAbort.signal, seen)) {
               if (event.kind === "text") {
                 said += event.text;
                 write(event.text);
@@ -549,6 +550,20 @@ export async function POST(request: NextRequest, context: Context) {
             }
           } finally {
             flushHead();
+            // Diagnosis (Dec 2026): pairs with the gateway's "Stream with tools finished" line.
+            console.info("[Tensor Chats] Round read", {
+              chat: chat.id,
+              round,
+              requested: model,
+              answered: seen.model,
+              tools: round < MAX_ROUNDS - 1,
+              forced: round === 0 && academicAsk ? "deep_research" : null,
+              finish: seen.finish,
+              chunks: seen.chunks,
+              toolPieces: seen.toolPieces,
+              calls: calls.map((call) => call.function.name),
+              saidChars: said.length,
+            });
           }
           // Stopped at the length limit mid-answer: it carries on from where it stopped, in the
           // same answer, so nobody sees a sentence end halfway.

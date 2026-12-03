@@ -14,9 +14,13 @@ export type ChatMessage =
   | { role: "tool"; tool_call_id: string; content: string };
 
 /** The streamed answer, piece by piece: its words as they come, then any searches it asks for. */
+/** What a stream carried, for diagnosing calls that never arrive. */
+export type StreamSeen = { chunks: number; toolPieces: number; finish: string | null; model: string | null };
+
 export async function* readStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  seen?: StreamSeen,
 ): AsyncGenerator<{ kind: "text"; text: string } | { kind: "call"; call: ToolCall } | { kind: "cut" }> {
   const reader = body.getReader();
   // Stopping cancels the stream itself, so the model stops generating, not only the reading.
@@ -50,6 +54,7 @@ export async function* readStream(
               tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
             };
           }[];
+          model?: string;
           error?: { message?: unknown };
         };
         try {
@@ -58,6 +63,13 @@ export async function* readStream(
           continue;
         }
         if (parsed.error) throw new Error(String(parsed.error.message ?? "upstream_error"));
+        if (seen) {
+          seen.chunks += 1;
+          if (parsed.model) seen.model = parsed.model;
+          const finish = parsed.choices?.[0]?.finish_reason;
+          if (finish) seen.finish = finish;
+          seen.toolPieces += parsed.choices?.[0]?.delta?.tool_calls?.length ?? 0;
+        }
         if (parsed.choices?.[0]?.finish_reason === "length") cut = true;
         const delta = parsed.choices?.[0]?.delta;
         if (typeof delta?.content === "string" && delta.content) yield { kind: "text", text: delta.content };
