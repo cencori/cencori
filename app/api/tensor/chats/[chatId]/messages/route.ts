@@ -199,6 +199,12 @@ const TOOLS = [
         type: "object",
         properties: {
           question: { type: "string", description: "The research question, as one clear sentence." },
+          format: {
+            type: "string",
+            enum: ["brief", "academic"],
+            description:
+              "brief (always, unless told otherwise): Tensor's research report. academic: a literature review in the standard academic structure and their citation style, only when the person has asked for an academic version in so many words (an academic version, a literature review for their course, formatted for their professor, in APA for submission). Never choose it on your own.",
+          },
           brief: {
             type: "string",
             description:
@@ -779,7 +785,13 @@ async function beginResearch(
       const when = allowance.resetsAt ? ` More come on ${allowance.resetsAt.slice(0, 10)}.` : "";
       return { ok: false, error: `This month's ${allowance.included} deep research runs are used.${when}` };
     }
-    const run = await createResearchRun(admin, { brief: input.brief, chatId, question: input.question, userId });
+    const run = await createResearchRun(admin, {
+      brief: input.brief,
+      chatId,
+      format: input.format === "academic" ? "academic" : "brief",
+      question: input.question,
+      userId,
+    });
     after(() =>
       runResearch(admin, cloud, run).catch((error) => console.error(`[Tensor Research] Run ${run.id} broke`, error)),
     );
@@ -819,7 +831,8 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "deep_research") {
     const question = text("question", 500) || text("query", 500) || text("topic", 500);
     const brief = text("brief", 4000);
-    return question ? { name: "deep_research", input: { question, brief: brief || question } } : null;
+    const format = text("format", 20) === "academic" ? "academic" : "brief";
+    return question ? { name: "deep_research", input: { question, brief: brief || question, format } } : null;
   }
   if (call.function.name === "remember") {
     const fact = text("fact", 600);

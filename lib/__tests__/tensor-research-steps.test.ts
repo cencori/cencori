@@ -53,3 +53,28 @@ describe("buildResearchPrompt", () => {
     expect(buildResearchPrompt({ brief: "b", earlier: true, question: "q" })).toContain("research/previous-report.md");
   });
 });
+
+describe("buildResearchPrompt formats", () => {
+  const base = { question: "Social media and teen sleep?", brief: "For a psychology essay", earlier: false };
+
+  it("writes the brief by default, with no academic structure", () => {
+    const prompt = buildResearchPrompt(base);
+    expect(prompt).toContain("the bottom line first");
+    expect(prompt).not.toContain("Abstract");
+  });
+
+  it("writes the academic version only when asked, with a method from the run and the note", () => {
+    const prompt = buildResearchPrompt({ ...base, format: "academic" });
+    expect(prompt).toContain("Abstract (150 to 250 words)");
+    expect(prompt).toContain("2. Method");
+    expect(prompt).toContain("research/search-log.md");
+    expect(prompt).toContain("APA 7 unless the brief names another style");
+    expect(prompt).toContain("Prepared with Tensor as a research foundation");
+    expect(prompt).not.toContain("the bottom line first");
+  });
+
+  it("rewrites earlier research in academic form when it follows a run", () => {
+    expect(buildResearchPrompt({ ...base, earlier: true, format: "academic" })).toContain("rewrite that research in the academic form");
+    expect(buildResearchPrompt({ ...base, earlier: true })).not.toContain("academic form");
+  });
+});

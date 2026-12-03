@@ -23,6 +23,7 @@ import {
   buildResearchPrompt,
   emptyStats,
   stepFromNotification,
+  type ResearchFormat,
   type ResearchStats,
   type ResearchStep,
 } from "@/lib/tensor-research-steps";
@@ -69,6 +70,8 @@ export type ResearchRunRow = {
   user_id: string;
   question: string;
   brief: string;
+  /** The research brief, or the academic version (asked for by name). */
+  format: ResearchFormat;
   follows_run_id: string | null;
   status: ResearchStatus;
   steps: ResearchStep[];
@@ -95,6 +98,7 @@ export function researchRunJson(row: ResearchRunRow) {
     id: row.id,
     chatId: row.chat_id,
     question: row.question,
+    format: row.format ?? "brief",
     status: row.status,
     steps: (row.steps ?? []).slice(-MAX_STEPS),
     stats: { ...emptyStats(), ...(row.stats ?? {}) },
@@ -150,7 +154,7 @@ export async function openResearchRun(admin: Admin, chatId: string): Promise<Res
  */
 export async function createResearchRun(
   admin: Admin,
-  input: { userId: string; chatId: string; question: string; brief: string },
+  input: { userId: string; chatId: string; question: string; brief: string; format?: ResearchFormat },
 ): Promise<ResearchRunRow> {
   const { data: earlier } = await admin
     .from(TABLE)
@@ -166,6 +170,7 @@ export async function createResearchRun(
     .insert({
       brief: input.brief,
       chat_id: input.chatId,
+      format: input.format ?? "brief",
       follows_run_id: (earlier as { id: string } | null)?.id ?? null,
       question: input.question,
       stats: emptyStats(),
@@ -357,7 +362,7 @@ export async function runResearch(
 
     // A follow-up starts with what the run before it found.
     const earlier = !resume && run.follows_run_id ? await readEarlierRun(admin, run.follows_run_id) : null;
-    const prompt = buildResearchPrompt({ brief: run.brief, earlier: Boolean(earlier), question: run.question });
+    const prompt = buildResearchPrompt({ brief: run.brief, earlier: Boolean(earlier), format: run.format, question: run.question });
 
     const deps: BackgroundTurnDeps = {
       alive,

@@ -10,14 +10,15 @@ const MAX_SUMMARY_CHARS = 1_500;
 export function reportSummary(report: string): string {
   const lines = report.replace(/\r\n/g, "\n").split("\n");
   const heading = (line: string) => /^#{1,6}\s/.test(line);
-  const bottomLine = (line: string) => /^(#{1,6}\s+|\*\*)\s*bottom line\b/i.test(line.trim());
+  // The brief's bottom line, or the academic version's abstract.
+  const bottomLine = (line: string) => /^(#{1,6}\s+|\*\*)\s*(bottom line|abstract)\b/i.test(line.trim());
 
   let body: string[];
   const start = lines.findIndex(bottomLine);
   if (start !== -1) {
     const first = lines[start].trim();
     // "**Bottom line:** the answer…" keeps its words; a heading is dropped for the card's own.
-    const inline = first.startsWith("**") ? first.replace(/^\*\*\s*bottom line\s*:?\s*\*\*\s*:?\s*/i, "") : "";
+    const inline = first.startsWith("**") ? first.replace(/^\*\*\s*(bottom line|abstract)\s*:?\s*\*\*\s*:?\s*/i, "") : "";
     const rest = lines.slice(start + 1);
     const end = rest.findIndex(heading);
     body = [inline, ...(end === -1 ? rest : rest.slice(0, end))];

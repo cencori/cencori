@@ -34,6 +34,11 @@ describe("reportSummary", () => {
     expect(summary).toBe(long);
   });
 
+  it("is the abstract of the academic version", () => {
+    const report = "*Prepared with Tensor as a research foundation.*\n\n# A review\n\n## Abstract\n\nThis review finds a small effect.\n\n## 1. Introduction\n\nNot this.";
+    expect(reportSummary(report)).toBe("This review finds a small effect.");
+  });
+
   it("says something when there is nothing to summarise", () => {
     expect(reportSummary("")).toMatch(/full report/);
   });
