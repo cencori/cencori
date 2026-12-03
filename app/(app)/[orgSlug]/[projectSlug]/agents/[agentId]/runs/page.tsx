@@ -28,7 +28,7 @@ export default function AgentRunsPage() {
             </header>
             <div className="mb-4 flex">
                 <Select value={status} onValueChange={(value) => { setStatus(value); setOffset(0); }}>
-                    <SelectTrigger className="h-7 w-[170px] text-xs shadow-none dark:shadow-xs"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="h-8 w-[170px] border-0 bg-border/30 text-xs shadow-none hover:bg-border/40 focus:ring-0 data-[state=open]:bg-border/50"><SelectValue /></SelectTrigger>
                     <SelectContent>
                         <SelectItem value="all" className="text-xs">All statuses</SelectItem>
                         {STATUSES.map((item) => <SelectItem key={item} value={item} className="text-xs capitalize">{item.replaceAll("_", " ")}</SelectItem>)}
@@ -36,19 +36,19 @@ export default function AgentRunsPage() {
                 </Select>
             </div>
             {isLoading ? (
-                <Skeleton className="h-[240px] w-full rounded-lg" />
+                <div className="space-y-px overflow-hidden rounded-lg">{Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-10 w-full rounded-none" />)}</div>
             ) : error ? (
-                <p className="rounded-lg border border-border/40 bg-muted/30 px-5 py-12 text-center text-xs text-muted-foreground">{error instanceof Error ? error.message : "Could not load runs."}</p>
+                <p className="rounded-lg bg-border/30 px-5 py-12 text-center text-xs text-muted-foreground">{error instanceof Error ? error.message : "Could not load runs."}</p>
             ) : (
                 <RunsTable runs={runs} tenants={data.tenants} />
             )}
             {(offset > 0 || runs.length === PAGE_SIZE) && (
                 <div className="mt-3 flex items-center justify-end gap-2 text-[11px] text-muted-foreground">
                     <span className="tabular-nums">{offset + 1}–{offset + runs.length}</span>
-                    <Button variant="outline" size="icon" className="h-7 w-7" aria-label="Previous page" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Previous page" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
                         <ChevronLeft className="h-3.5 w-3.5" />
                     </Button>
-                    <Button variant="outline" size="icon" className="h-7 w-7" aria-label="Next page" disabled={runs.length < PAGE_SIZE} onClick={() => setOffset(offset + PAGE_SIZE)}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Next page" disabled={runs.length < PAGE_SIZE} onClick={() => setOffset(offset + PAGE_SIZE)}>
                         <ChevronRight className="h-3.5 w-3.5" />
                     </Button>
                 </div>
