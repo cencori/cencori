@@ -469,7 +469,8 @@ export function AgentIntegrations() {
     const specialGroup = term ? "results" : "commerce";
     const notConfigured = appsQuery.data && !appsQuery.data.configured && !composioApps.length;
 
-    const tile = "relative flex items-center gap-2.5 rounded-lg border border-border/60 p-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent";
+    // Filled with the border colour, so the tiles stand off the page.
+    const tile = "relative flex items-center gap-2.5 rounded-lg border border-border/60 bg-border/30 p-3 text-left transition-colors hover:bg-border/50 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-border/30";
 
     // What the agent has: its apps, payment account, products and signed-in MCP apps. They sit first, and open in place.
     const connectedItems: Array<{ key: string; name: string; logo?: string | null; icon?: React.ReactNode; sub: string; broken?: boolean }> = [
@@ -643,7 +644,7 @@ export function AgentIntegrations() {
                     {sectionTitle("Connected")}
                     <div className={grid}>
                         {connectedItems.map((item) => (
-                            <button key={item.key} type="button" onClick={() => select(item.key)} aria-expanded={selected?.key === item.key} className={cn(tile, selected?.key === item.key && "border-foreground/40 bg-muted/40")}>
+                            <button key={item.key} type="button" onClick={() => select(item.key)} aria-expanded={selected?.key === item.key} className={cn(tile, selected?.key === item.key && "border-foreground/40 bg-border/50")}>
                                 <Logo src={item.logo} icon={item.icon} busy={working === item.key.replace(/^app:/, "")} />
                                 <span className="min-w-0 flex-1">
                                     <span className="block truncate text-sm">{item.name}</span>
