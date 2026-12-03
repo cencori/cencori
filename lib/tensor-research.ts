@@ -16,6 +16,7 @@ import {
 } from "@/lib/tensor-cloud-tasks";
 import { driveBackgroundTurn, type BackgroundTurnDeps, type BackgroundTurnResult } from "@/lib/tensor-background-turn";
 import { addPlainMessage, saveTrace, updatePlainChat } from "@/lib/tensor-chats";
+import { reportSummary } from "@/lib/tensor-research-summary";
 import { RuntimeClient } from "@/lib/tensor-runtime-client";
 import { finishTensorTurn, reserveTensorTurn } from "@/lib/tensor-turn-reservation";
 import {
@@ -448,9 +449,11 @@ export async function runResearch(
   const report = outputs.report;
   if (report && !reportMessageId) {
     try {
+      // The chat gets the bottom line and a card; the whole report opens beside the chat.
+      const summary = reportSummary(report);
       const message = await addPlainMessage(admin, {
         chatId: run.chat_id,
-        content: report,
+        content: summary,
         model: "maximo-atlas-1.5",
         role: "assistant",
         status: status === "completed" ? "complete" : "stopped",
@@ -461,8 +464,8 @@ export async function runResearch(
         chatId: run.chat_id,
         messageId: message.id,
         parts: [
+          { text: summary, type: "text" },
           { input: { question: run.question, runId: run.id }, name: "research_report", status: "done", type: "action" },
-          { text: report, type: "text" },
         ],
       });
       await updatePlainChat(admin, run.chat_id, { touch: true });
