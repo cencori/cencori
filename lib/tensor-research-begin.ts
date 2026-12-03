@@ -40,8 +40,20 @@ export async function researchState(admin: Admin, userId: string, chatId: Resear
   return { kind: "available" };
 }
 
-/** Records a research run and starts it after this answer; the run outlives the request. */
+/** Starts research, saying in the log why when it does not, so a refusal can be traced. */
 export async function beginResearch(
+  admin: Admin,
+  userId: string,
+  chatId: ResearchChat | string,
+  input: Record<string, string>,
+): Promise<{ ok: true; runId: string } | { ok: false; error: string }> {
+  const begun = await startResearch(admin, userId, chatId, input);
+  if (!begun.ok) console.warn(`[Tensor Research] Not started for ${userId}: ${begun.error}`);
+  return begun;
+}
+
+/** Records a research run and starts it after this answer; the run outlives the request. */
+async function startResearch(
   admin: Admin,
   userId: string,
   chatId: ResearchChat | string,

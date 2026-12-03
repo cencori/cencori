@@ -55,6 +55,10 @@ const MAX_SEARCHES = 3;
 const MAX_IMAGES = 4;
 const MAX_IMAGE_CHARS = 7_000_000;
 
+/** A message that asks outright for the academic version (or a literature review, or a citation style). */
+const ACADEMIC_ASK =
+  /\b(academic (version|paper|piece|write-?up|review|format)|literature review|lit review|(in|as|with) (apa|harvard|mla|chicago|ieee|vancouver)\b|apa (7|style|format))/i;
+
 /** Rounds of answering, then acting, that one message may take. */
 const MAX_ROUNDS = 5;
 
@@ -372,7 +376,7 @@ export async function POST(request: NextRequest, context: Context) {
   const upstreamAbort = new AbortController();
   const origin = new URL(request.url).origin;
   /** One model call: the conversation so far, with the search tool while searches remain. */
-  const callModel = (messages: ChatMessage[], withTools: boolean) =>
+  const callModel = (messages: ChatMessage[], withTools: boolean, force?: string) =>
     inference(
       new NextRequest(`${origin}/api/tensor/inference/v1/chat/completions`, {
         method: "POST",
@@ -382,7 +386,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: TOOLS, tool_choice: "auto" } : {}),
+          ...(withTools ? { tools: TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -410,6 +414,11 @@ export async function POST(request: NextRequest, context: Context) {
       return [];
     }),
   ]);
+  // Asked outright for the academic version of research done here, Tensor starts it: the first call
+  // must be deep_research. Left to itself, a model has answered such a request by narrating a
+  // run and a made-up quota without calling the tool.
+  const academicAsk =
+    ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
   const conversation: ChatMessage[] = [
     { role: "system", content: plainChatInstructions(projects, new Date(), memory.context, research, finished) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
@@ -488,7 +497,7 @@ export async function POST(request: NextRequest, context: Context) {
       let continued = 0;
       try {
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
-          const upstream = await callModel(conversation, round < MAX_ROUNDS - 1);
+          const upstream = await callModel(conversation, round < MAX_ROUNDS - 1, round === 0 && academicAsk ? "deep_research" : undefined);
           if (!upstream || !upstream.ok || !upstream.body) {
             status = "failed";
             failure = await upstreamFailure(upstream);
@@ -616,7 +625,12 @@ export async function POST(request: NextRequest, context: Context) {
                 };
               }
             } else if (action.name === "deep_research") {
-              const begun = await beginResearch(admin, user.id, chat.id, action.input);
+              // The academic version asked for: academic, of the latest research here, unless the
+              // call names other research.
+              const input = academicAsk
+                ? { ...action.input, format: "academic", rewrites: action.input.rewrites || finished[0]?.runId || "" }
+                : action.input;
+              const begun = await beginResearch(admin, user.id, chat.id, input);
               step = begun.ok
                 ? { type: "action", ...action, input: { question: action.input.question, runId: begun.runId }, status: "done" }
                 : { type: "action", ...action, input: { question: action.input.question }, status: "failed", error: begun.error };
