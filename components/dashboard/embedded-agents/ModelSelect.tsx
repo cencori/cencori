@@ -105,6 +105,7 @@ export function ModelSelect({
   disabled = false,
   placeholder = "Choose a model",
   labelClassName,
+  triggerClassName,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -112,6 +113,8 @@ export function ModelSelect({
   disabled?: boolean;
   placeholder?: string;
   labelClassName?: string;
+  /** Restyles the closed field (e.g. filled instead of outlined); the menu is unchanged. */
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -174,7 +177,8 @@ export function ModelSelect({
           "flex w-full items-center gap-2.5 rounded-md border border-border/70 bg-background px-3 py-2.5 text-left text-sm text-foreground outline-none transition-colors",
           "hover:border-border focus:border-ring focus:ring-2 focus:ring-ring/10",
           "disabled:cursor-not-allowed disabled:opacity-50",
-          open && "border-ring ring-2 ring-ring/10"
+          open && "border-ring ring-2 ring-ring/10",
+          triggerClassName
         )}
       >
         {selected ? (
