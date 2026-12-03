@@ -100,7 +100,9 @@ export async function reportPdf(markdown: string, fallbackTitle: string): Promis
   const html = await reportHtml(markdown, fallbackTitle);
   const browser = await puppeteer.launch({
     headless: true,
-    args: ["--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run"],
+    // The server runs as root, where Chrome will not start sandboxed (as the pitch export finds).
+    // The page has JavaScript off and every request refused, so it holds only the report's text.
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--no-first-run"],
   });
   try {
     const page = await browser.newPage();
@@ -172,7 +174,10 @@ function runs(nodes: PhrasingContent[], marks: Marks = {}): ParagraphChild[] {
 
 const HEADINGS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
 
-function blocks(nodes: RootContent[], depth = 0, quote = false): (Paragraph | Table)[] {
+/** Each numbered list counts from 1: Word numbers lists that share an instance as one. */
+type Lists = { next: number };
+
+function blocks(nodes: RootContent[], depth = 0, quote = false, lists: Lists = { next: 0 }): (Paragraph | Table)[] {
   const out: (Paragraph | Table)[] = [];
   for (const node of nodes) {
     switch (node.type) {
@@ -183,22 +188,24 @@ function blocks(nodes: RootContent[], depth = 0, quote = false): (Paragraph | Ta
         out.push(new Paragraph({ children: runs(node.children), ...(quote ? { indent: { left: 567 }, style: "Quote" } : {}) }));
         break;
       case "blockquote":
-        out.push(...blocks(node.children, depth, true));
+        out.push(...blocks(node.children, depth, true, lists));
         break;
-      case "list":
+      case "list": {
+        const instance = node.ordered ? (lists.next += 1) : 0;
         for (const item of node.children as ListItem[]) {
           const [first, ...rest] = item.children;
           const children = first?.type === "paragraph" ? runs(first.children) : [];
           out.push(
             new Paragraph({
               children,
-              ...(node.ordered ? { numbering: { reference: "numbered", level: Math.min(depth, 8) } } : { bullet: { level: Math.min(depth, 8) } }),
+              ...(node.ordered ? { numbering: { reference: "numbered", level: Math.min(depth, 8), instance } } : { bullet: { level: Math.min(depth, 8) } }),
             }),
           );
           const more = first?.type === "paragraph" ? rest : item.children;
-          out.push(...blocks(more as RootContent[], depth + 1, quote));
+          out.push(...blocks(more as RootContent[], depth + 1, quote, lists));
         }
         break;
+      }
       case "code":
         for (const line of node.value.split("\n")) out.push(new Paragraph({ children: [new TextRun({ text: line, font: "Consolas", size: 18 })] }));
         break;
@@ -225,7 +232,7 @@ function blocks(nodes: RootContent[], depth = 0, quote = false): (Paragraph | Ta
         );
         break;
       default:
-        if ("children" in node && Array.isArray(node.children)) out.push(...blocks(node.children as RootContent[], depth, quote));
+        if ("children" in node && Array.isArray(node.children)) out.push(...blocks(node.children as RootContent[], depth, quote, lists));
     }
   }
   return out;

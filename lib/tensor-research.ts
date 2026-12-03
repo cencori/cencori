@@ -544,6 +544,13 @@ export async function finishedResearch(admin: Admin, chatId: string, limit = 6):
   return ((data ?? []) as { id: string; question: string }[]).map((row) => ({ runId: row.id, question: row.question }));
 }
 
+/** The question of the research a rewrite is written from, for its card: the question alone. */
+export async function researchQuestion(admin: Admin, userId: string, runId: string | null): Promise<string | null> {
+  if (!runId) return null;
+  const { data } = await admin.from(TABLE).select("question").eq("id", runId).eq("user_id", userId).maybeSingle();
+  return (data as { question: string } | null)?.question ?? null;
+}
+
 /** A run of this chat's that an academic version can be written from, or null. */
 export async function finishedResearchIn(admin: Admin, chatId: string, runId: string): Promise<{ id: string; question: string } | null> {
   const { data, error } = await admin

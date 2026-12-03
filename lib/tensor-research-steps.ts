@@ -112,9 +112,11 @@ export const MISMATCH_MARK = "TENSOR_MISMATCH:";
  * did not cover. Null for a real report.
  */
 export function readMismatch(report: string | null): string | null {
-  const first = report?.trim().split("\n")[0]?.trim() ?? "";
+  // The line as asked for, or wrapped as a model may wrap it: in bold, italics, code or a quote.
+  const first = (report?.trim().split("\n")[0] ?? "").replace(/^[\s>*_`"]+/, "");
   if (!first.startsWith(MISMATCH_MARK)) return null;
-  return first.slice(MISMATCH_MARK.length).trim() || "it asks about something the earlier research did not cover";
+  const reason = first.slice(MISMATCH_MARK.length).replace(/[*_`"]+\s*$/, "").replace(/^[*_`"\s]+/, "").trim();
+  return reason || "it asks about something the earlier research did not cover";
 }
 
 /** What a run writes: the research brief, or the academic version, written only when asked for. */

@@ -108,5 +108,7 @@ describe("academic rewrites that do not fit", () => {
     expect(readMismatch("TENSOR_MISMATCH:")).toMatch(/did not cover/);
     expect(readMismatch("# A review\n\nTENSOR_MISMATCH: quoted later")).toBeNull();
     expect(readMismatch(null)).toBeNull();
+    expect(readMismatch("**TENSOR_MISMATCH:** The earlier research covered sleep, not grades.")).toBe("The earlier research covered sleep, not grades.");
+    expect(readMismatch("`TENSOR_MISMATCH: covered sleep, not grades`")).toBe("covered sleep, not grades");
   });
 });
