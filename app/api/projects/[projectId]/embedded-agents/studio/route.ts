@@ -239,6 +239,19 @@ export async function POST(request: Request, ctx: Context) {
             }
         }
 
+        // One catalog app's tools, for its page before it's connected.
+        if (body.action === 'app_tools') {
+            if (!composioConfigured()) return fail('Apps aren\'t set up on this server.', 503);
+            try {
+                const app = await findComposioApp(cleanText(body.app, 100));
+                if (!app) return fail('That app isn\'t available.', 404);
+                const { tools } = await listComposioTools(app.id);
+                return NextResponse.json({ tools: tools.map(({ name, description, readOnly, destructive }) => ({ name, description: description.slice(0, 300), readOnly, destructive })) }, { headers: { 'Cache-Control': 'private, max-age=600' } });
+            } catch (error) {
+                return fail(error instanceof ComposioError ? error.message : 'Could not load its tools.', 502);
+            }
+        }
+
         // A connect link for one catalog app; the connection belongs to this agent alone.
         if (body.action === 'app_connect') {
             const agentId = cleanText(body.agent_id, 100);

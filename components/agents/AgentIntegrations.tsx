@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import Loading03Icon from "@hugeicons/core-free-icons/Loading03Icon";
 import PlugSocketIcon from "@hugeicons/core-free-icons/PlugSocketIcon";
-import { ArrowLeft, RefreshCw, Search, ShoppingBag, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, Search, ShoppingBag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -45,6 +45,8 @@ const appsCatalogKey = (projectId: string) => ["apps-catalog", projectId];
 /** Apps shown per group before "Show all"; a search shows up to RESULTS_MAX. */
 const GROUP_PREVIEW = 6;
 const RESULTS_MAX = 60;
+/** An app's page lists its tools this many at a time. */
+const TOOLS_PER_PAGE = 10;
 /** Paid through the agent's own payment account (above), not as a catalog app. */
 const PAYMENT_APP_IDS = new Set(["paystack", "flutterwave", "stripe"]);
 const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -140,6 +142,15 @@ export function AgentIntegrations() {
     /** A category opened from its "Show all": every app in it, with a way back to the main page. */
     const [category, setCategory] = useState<string | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
+    /** An app's own page: what it is, Connect, and its tools a page at a time. */
+    const [openApp, setOpenApp] = useState<{ source: "composio" | "nango"; id: string } | null>(null);
+    const [toolPage, setToolPage] = useState(0);
+    const openAppPage = (app: { source: "composio" | "nango"; id: string } | null) => {
+        setOpenApp(app);
+        setToolPage(0);
+        setError(null);
+        rootRef.current?.scrollIntoView({ block: "start" });
+    };
     const openCategory = (id: string | null) => {
         setCategory(id);
         setQuery("");
@@ -192,6 +203,14 @@ export function AgentIntegrations() {
     const composioApps = appsCatalogQuery.data?.apps ?? [];
     const appConnections = appsQuery.data?.app_connections ?? [];
     const appSignedIn = (toolkit: string) => appConnections.some((c) => c.toolkit === toolkit && c.status === "ACTIVE");
+    const openOnAgent = openApp ? apps.find((app) => (openApp.source === "composio" ? app.composio?.toolkit : app.nango?.integration) === openApp.id) ?? null : null;
+    // An app's tools before it's connected (once it is, they're the ones stored on the agent).
+    const appToolsQuery = useQuery({
+        queryKey: ["app-tools", projectId, openApp?.id ?? ""],
+        queryFn: async () => postStudioAction(projectId, "app_tools", { app: openApp!.id }) as Promise<{ tools: AppTool[] }>,
+        staleTime: 10 * 60_000,
+        enabled: openApp?.source === "composio" && !openOnAgent,
+    });
     const catalog = appsQuery.data?.catalog ?? [];
     const connections = appsQuery.data?.connections ?? [];
     const connected = (integration: string) => connections.some((c) => c.integration === integration);
@@ -202,10 +221,8 @@ export function AgentIntegrations() {
     const serverFor = (app: McpApp) => (app.url ? servers.find((server) => server.url.replace(/\/$/, "") === app.url!.replace(/\/$/, "")) ?? null : null);
     const connectedMcpApps = mcpApps.map((app) => ({ app, server: serverFor(app) })).filter((entry): entry is { app: McpApp; server: AgentServer } => !!entry.server);
 
-    /** Back to the whole catalog once something is connected: it now shows under Connected. */
+    /** Once something is connected: an app stays on its page (now with its switches); a payment account shows under Connected. */
     const done = () => {
-        setQuery("");
-        setCategory(null);
         setPaymentForm(null);
         setPaymentKey("");
     };
@@ -488,7 +505,7 @@ export function AgentIntegrations() {
     const tile = "relative flex items-center gap-2.5 rounded-lg bg-border/30 p-3 text-left transition-colors hover:bg-border/50 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-border/30";
 
     // What the agent has: its apps, payment account, products and signed-in MCP apps. They sit first, and open in place.
-    const connectedItems: Array<{ key: string; name: string; logo?: string | null; icon?: React.ReactNode; sub: string; broken?: boolean }> = [
+    const connectedItems: Array<{ key: string; name: string; logo?: string | null; icon?: React.ReactNode; sub: string; broken?: boolean; open?: { source: "composio" | "nango"; id: string } }> = [
         ...(payments ? [{ key: "payments", name: payments.provider_name, logo: providerLogo(payments.provider), sub: `Payments in ${payments.currency}${payments.mode === "test" ? " · test" : ""}` }] : []),
         ...(hasCatalog ? [{ key: "products", name: "Your products", icon: <ShoppingBag className="h-4 w-4" />, sub: `${catalogQuery.data?.catalog?.products.length ?? 0} products` }] : []),
         ...connectedMcpApps.map(({ app, server }) => ({ key: `mcp:${server.id}`, name: app.name, logo: faviconFor(app.domain), sub: `${server.enabled.length} of ${server.tools.length} tools on` })),
@@ -498,7 +515,7 @@ export function AgentIntegrations() {
             const broken = app.composio
                 ? !!appsQuery.data && !!catalogApp && catalogApp.auth !== "none" && !appSignedIn(integration)
                 : brokenFor(integration) || (!!appsQuery.data && !connected(integration));
-            return { key: `app:${app.id}`, name: app.name, logo: app.icon ?? catalogApp?.logo ?? logoFor(integration), sub: `${app.enabled.length} of ${app.tools.length} tools on`, broken };
+            return { key: `app:${app.id}`, name: app.name, logo: app.icon ?? catalogApp?.logo ?? logoFor(integration), sub: `${app.enabled.length} of ${app.tools.length} tools on`, broken, open: { source: app.composio ? "composio" as const : "nango" as const, id: integration } };
         }),
     ];
     const selected = connectedItems.find((item) => expanded.has(item.key)) ?? null;
@@ -555,54 +572,7 @@ export function AgentIntegrations() {
                 </header>
             );
         }
-        const app = apps.find((item) => key === `app:${item.id}`);
-        if (!app) return null;
-        const integration = app.nango?.integration ?? app.composio!.toolkit;
-        const catalogApp = app.composio ? composioApps.find((c) => c.id === integration) : undefined;
-        const broken = connectedItems.find((item) => item.key === key)?.broken;
-        return (
-            <div>
-                <header className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
-                    <span className="text-xs text-muted-foreground">{app.enabled.length} of {app.tools.length} tools on{broken ? " · needs reconnecting" : ""}</span>
-                    {canEdit && (
-                        <div className="flex shrink-0 items-center gap-1">
-                            {broken && (
-                                <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={() => { if (catalogApp) { void pickApp(catalogApp); return; } const nangoApp = catalog.find((c) => c.id === integration); if (nangoApp) void pick(nangoApp); }} disabled={locked}>
-                                    Reconnect
-                                </Button>
-                            )}
-                            <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-foreground" onClick={() => void refresh(app)} disabled={locked}>
-                                {working === app.id ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                                Refresh tools
-                            </Button>
-                            <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={() => { setExpanded(new Set()); void saveApps(apps.filter((a) => a.id !== app.id), `${app.name} removed`); }} disabled={locked}>
-                                <Trash2 className="h-3.5 w-3.5" />
-                                Remove
-                            </Button>
-                        </div>
-                    )}
-                </header>
-                <ul className="max-h-[28rem] divide-y divide-border/60 overflow-y-auto">
-                    {[...app.tools].sort((a, b) => Number(app.enabled.includes(b.name)) - Number(app.enabled.includes(a.name))).map((tool) => (
-                        <li key={tool.name} className="flex items-start justify-between gap-4 px-4 py-2.5">
-                            <div className="min-w-0">
-                                <p className="flex items-center gap-2">
-                                    <span className="truncate font-mono text-[13px]">{toolLabel(app, tool.name)}</span>
-                                    {tool.destructive && <span className="shrink-0 rounded-[4px] border border-destructive/30 px-1.5 text-[10px] text-destructive">Can delete</span>}
-                                </p>
-                                {tool.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{tool.description}</p>}
-                            </div>
-                            <Switch
-                                checked={app.enabled.includes(tool.name)}
-                                disabled={locked}
-                                aria-label={tool.name}
-                                onCheckedChange={(checked) => void saveApps(apps.map((a) => (a.id === app.id ? { ...a, enabled: checked ? [...a.enabled, tool.name] : a.enabled.filter((n) => n !== tool.name) } : a)), "")}
-                            />
-                        </li>
-                    ))}
-                </ul>
-            </div>
-        );
+        return null;
     };
 
     const sectionTitle = (label: string, action?: React.ReactNode) => (
@@ -613,6 +583,116 @@ export function AgentIntegrations() {
     );
     const grid = "grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4";
     const loading = appsQuery.isLoading || appsCatalogQuery.isLoading;
+
+    if (openApp) {
+        const composioApp = openApp.source === "composio" ? composioApps.find((app) => app.id === openApp.id) ?? null : null;
+        const nangoApp = openApp.source === "nango" ? catalog.find((app) => app.id === openApp.id) ?? null : null;
+        const name = openOnAgent?.name ?? composioApp?.name ?? nangoApp?.name ?? openApp.id;
+        const logo = openOnAgent?.icon ?? composioApp?.logo ?? nangoApp?.logo ?? null;
+        const broken = openOnAgent ? connectedItems.find((item) => item.key === `app:${openOnAgent.id}`)?.broken : false;
+        const busy = working === (composioApp ? `app:${openApp.id}` : openApp.id);
+        const tools: AppTool[] = openOnAgent
+            ? [...openOnAgent.tools].sort((a, b) => Number(openOnAgent.enabled.includes(b.name)) - Number(openOnAgent.enabled.includes(a.name)))
+            : appToolsQuery.data?.tools ?? [];
+        const pages = Math.max(1, Math.ceil(tools.length / TOOLS_PER_PAGE));
+        const page = Math.min(toolPage, pages - 1);
+        const shown = tools.slice(page * TOOLS_PER_PAGE, (page + 1) * TOOLS_PER_PAGE);
+        const label = (tool: string) => (openOnAgent ? toolLabel(openOnAgent, tool) : composioApp ? toolLabel({ id: "", name, tools: [], enabled: [], composio: { toolkit: composioApp.id } }, tool) : tool);
+        const how = composioApp
+            ? composioApp.auth === "none" ? "No sign-in needed" : composioApp.auth === "key" ? "Connects with an API key" : "Connects by signing in"
+            : "Connects by signing in";
+        const connect = () => void (composioApp ? pickApp(composioApp) : nangoApp ? pick(nangoApp) : undefined);
+        return (
+            <div ref={rootRef} className="scroll-mt-6 space-y-6">
+                <button type="button" onClick={() => openAppPage(null)} className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+                    <ArrowLeft className="h-3.5 w-3.5" /> {openGroup ? openGroup.label : "All integrations"}
+                </button>
+                <header className="flex items-start gap-4">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-border/30">
+                        {/* eslint-disable-next-line @next/next/no-img-element -- the app's logo from the integrations catalog */}
+                        {logo ? <img src={logo} alt="" className="h-7 w-7 object-contain" /> : <HugeiconsIcon icon={PlugSocketIcon} className="h-5 w-5" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <h2 className="flex items-center gap-2 text-base font-medium">
+                            {name}
+                            {openOnAgent && <StatusBadge status={broken ? "stale" : "active"} label={broken ? "Reconnect" : "Connected"} />}
+                        </h2>
+                        {composioApp?.description && <p className="mt-1 max-w-[60ch] text-xs leading-5 text-muted-foreground">{composioApp.description}</p>}
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                            {(openOnAgent ? openOnAgent.tools.length : composioApp?.tools ?? 0).toLocaleString()} tools · {how}{openOnAgent ? ` · ${openOnAgent.enabled.length} on` : ""}
+                        </p>
+                    </div>
+                    {canEdit && (
+                        <div className="flex shrink-0 items-center gap-1">
+                            {openOnAgent ? (
+                                <>
+                                    {broken && <Button size="sm" className="h-8 gap-1.5 text-xs" onClick={connect} disabled={locked}>{busy && <Spinner className="h-3.5 w-3.5" />}Reconnect</Button>}
+                                    <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground" onClick={() => void refresh(openOnAgent)} disabled={locked}>
+                                        {working === openOnAgent.id ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                                        Refresh tools
+                                    </Button>
+                                    <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={() => void saveApps(apps.filter((a) => a.id !== openOnAgent.id), `${name} removed`)} disabled={locked}>
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        Remove
+                                    </Button>
+                                </>
+                            ) : (
+                                <Button size="sm" className="h-8 gap-1.5 px-4 text-xs" onClick={connect} disabled={locked || (!composioApp && !nangoApp)}>
+                                    {busy && <Spinner className="h-3.5 w-3.5" />}
+                                    {busy ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…") : "Connect"}
+                                </Button>
+                            )}
+                        </div>
+                    )}
+                </header>
+
+                <section>
+                    {sectionTitle("Tools", openOnAgent ? <span className="normal-case tracking-normal">Switch on what {agent.name} may use</span> : undefined)}
+                    {!openOnAgent && !composioApp ? (
+                        <p className="rounded-lg bg-border/30 px-4 py-6 text-center text-xs text-muted-foreground">Its tools show here once it&apos;s connected.</p>
+                    ) : !openOnAgent && appToolsQuery.isLoading ? (
+                        <p className="rounded-lg bg-border/30 px-4 py-6 text-center text-xs text-muted-foreground"><Spinner className="mr-2 inline h-3.5 w-3.5" />Loading its tools…</p>
+                    ) : tools.length === 0 ? (
+                        <p className="rounded-lg bg-border/30 px-4 py-6 text-center text-xs text-muted-foreground">{appToolsQuery.error instanceof Error ? appToolsQuery.error.message : "No tools yet."}</p>
+                    ) : (
+                        <>
+                            <ul className="divide-y divide-border/60 overflow-hidden rounded-lg bg-border/30">
+                                {shown.map((tool) => (
+                                    <li key={tool.name} className="flex items-start justify-between gap-4 px-4 py-3">
+                                        <div className="min-w-0">
+                                            <p className="flex items-center gap-2">
+                                                <span className="truncate font-mono text-[13px]">{label(tool.name)}</span>
+                                                {tool.destructive && <span className="shrink-0 rounded-[4px] border border-destructive/30 px-1.5 text-[10px] text-destructive">Can delete</span>}
+                                            </p>
+                                            {tool.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{tool.description}</p>}
+                                        </div>
+                                        {openOnAgent && (
+                                            <Switch
+                                                checked={openOnAgent.enabled.includes(tool.name)}
+                                                disabled={locked}
+                                                aria-label={tool.name}
+                                                onCheckedChange={(checked) => void saveApps(apps.map((a) => (a.id === openOnAgent.id ? { ...a, enabled: checked ? [...a.enabled, tool.name] : a.enabled.filter((n) => n !== tool.name) } : a)), "")}
+                                            />
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                            {tools.length > TOOLS_PER_PAGE && (
+                                <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                                    <span>{(page * TOOLS_PER_PAGE + 1).toLocaleString()}–{Math.min((page + 1) * TOOLS_PER_PAGE, tools.length).toLocaleString()} of {tools.length.toLocaleString()}</span>
+                                    <div className="flex items-center gap-1">
+                                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setToolPage(page - 1)} disabled={page === 0} aria-label="Previous tools"><ChevronLeft className="h-4 w-4" /></Button>
+                                        <span className="tabular-nums">{page + 1} / {pages}</span>
+                                        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setToolPage(page + 1)} disabled={page >= pages - 1} aria-label="Next tools"><ChevronRight className="h-4 w-4" /></Button>
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    )}
+                </section>
+            </div>
+        );
+    }
 
     if (paymentForm) {
         return (
@@ -667,7 +747,7 @@ export function AgentIntegrations() {
                     {sectionTitle("Connected")}
                     <div className={grid}>
                         {connectedItems.map((item) => (
-                            <button key={item.key} type="button" onClick={() => select(item.key)} aria-expanded={selected?.key === item.key} className={cn(tile, selected?.key === item.key && "bg-border/60")}>
+                            <button key={item.key} type="button" onClick={() => (item.open ? openAppPage(item.open) : select(item.key))} aria-expanded={selected?.key === item.key} className={cn(tile, selected?.key === item.key && "bg-border/60")}>
                                 <Logo src={item.logo} icon={item.icon} busy={working === item.key.replace(/^app:/, "")} />
                                 <span className="min-w-0 flex-1">
                                     <span className="block truncate text-sm">{item.name}</span>
@@ -746,7 +826,7 @@ export function AgentIntegrations() {
                                             ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…")
                                             : composioApp ? `${entry.tools.toLocaleString()} tools${composioApp.auth === "key" ? " · API key" : ""}` : "Sign in";
                                         return (
-                                            <button key={entry.key} type="button" onClick={() => void (composioApp ? pickApp(composioApp) : pick(entry.app as CatalogApp))} disabled={locked || !canEdit} title={entry.description || undefined} className={tile}>
+                                            <button key={entry.key} type="button" onClick={() => openAppPage({ source: entry.source, id: entry.id })} title={entry.description || undefined} className={tile}>
                                                 <Logo src={entry.logo} busy={busy} />
                                                 <span className="min-w-0 flex-1">
                                                     <span className="block truncate text-sm">{entry.name}</span>

@@ -276,8 +276,19 @@ export interface ComposioTool {
     important: boolean;
 }
 
-/** An app's tools with their input schemas, and the toolkit version they're from (calls pin it). */
+const toolsMemory = new Map<string, { value: { tools: ComposioTool[]; version: string | null }; expiresAt: number }>();
+
+/** An app's tools with their input schemas, and the toolkit version they're from (calls pin it). Cached ten minutes. */
 export async function listComposioTools(toolkit: string): Promise<{ tools: ComposioTool[]; version: string | null }> {
+    const cached = toolsMemory.get(toolkit);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    const value = await fetchComposioTools(toolkit);
+    toolsMemory.set(toolkit, { value, expiresAt: Date.now() + 10 * 60_000 });
+    if (toolsMemory.size > 500) toolsMemory.delete(toolsMemory.keys().next().value!);
+    return value;
+}
+
+async function fetchComposioTools(toolkit: string): Promise<{ tools: ComposioTool[]; version: string | null }> {
     const tools: ComposioTool[] = [];
     let version: string | null = null;
     let cursor: string | null = null;
