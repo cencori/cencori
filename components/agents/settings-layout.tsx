@@ -84,7 +84,8 @@ export function FieldLabel({ label, hint, children, className }: { label: string
 export function SettingsModal({ open, onOpenChange, title, description, children, footer, wide }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) {
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className={cn("gap-5", wide ? "sm:max-w-xl" : "sm:max-w-md")}>
+            {/* Nothing is focused on open: the first focusable thing is often an info icon, whose hint would pop up by itself. */}
+            <DialogContent className={cn("gap-5", wide ? "sm:max-w-xl" : "sm:max-w-md")} onOpenAutoFocus={(event) => event.preventDefault()}>
                 <DialogHeader>
                     <DialogTitle className="text-base font-medium">{title}</DialogTitle>
                     {description && <DialogDescription className="text-xs leading-5">{description}</DialogDescription>}
