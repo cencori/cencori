@@ -12,7 +12,7 @@ import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { readJson } from "@/components/agents/widget-preview";
 import { cn } from "@/lib/utils";
 import { useWhatsAppSignup, type SignupConfig } from "@/components/agents/whatsapp-signup";
-import { MessageCircle } from "lucide-react";
+import { WhatsAppMark } from "@/components/studio/ConversationAvatar";
 import { FieldLabel, Hint, SettingsModal, Tile, fieldClass } from "@/components/agents/settings-layout";
 
 interface Channel {
@@ -221,7 +221,7 @@ export function AgentWhatsApp() {
     if (query.isLoading || query.isError) {
         return (
             <Tile
-                icon={<MessageCircle className="h-4 w-4" />}
+                icon={<WhatsAppMark className="h-4 w-4 text-[#25D366]" />}
                 title="WhatsApp"
                 hint={hint}
                 status={query.isLoading ? "Loading…" : <span className="text-destructive">{query.error instanceof Error ? query.error.message : "Could not load WhatsApp."}</span>}
@@ -250,7 +250,7 @@ export function AgentWhatsApp() {
 
     return (
         <>
-            <Tile icon={<MessageCircle className="h-4 w-4" />} title="WhatsApp" hint={hint} status={status}>
+            <Tile icon={<WhatsAppMark className="h-4 w-4 text-[#25D366]" />} title="WhatsApp" hint={hint} status={status}>
                 {channel ? (
                     <>
                         <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setError(null); setManageOpen(true); }}>Manage</Button>
