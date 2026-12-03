@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 const PICTURES_PER_CALL = 6;
 
 /** Online stores' marks (Simple Icons, CC0, in each brand's colour); the WhatsApp catalog uses WhatsApp's glyph. */
-const STORE_LOGOS: Record<string, string> = { woocommerce: "/stores/woocommerce.svg", shopify: "/stores/shopify.svg", square: "/stores/square.svg" };
+const STORE_LOGOS: Record<string, string> = { square: "/stores/square.svg" };
 
 /** A small spaced-capitals label over a part of the sheet. */
 function SheetLabel({ children, action, first }: { children: ReactNode; action?: string; first?: boolean }) {
@@ -359,7 +359,7 @@ function ago(iso: string): string {
 }
 
 /**
- * Online stores (Shopify, WooCommerce): connect, bring the products in once
+ * Online stores (Square): connect, bring the products in once
  * through the review, then they stay in sync by themselves.
  */
 function StoreSection({ disabled, onProducts, onError }: { disabled: boolean; onProducts: (provider: string, label: string, products: Array<Omit<IncomingProduct, "source">>) => void; onError: (message: string | null) => void }) {
@@ -379,9 +379,9 @@ function StoreSection({ disabled, onProducts, onError }: { disabled: boolean; on
         return () => document.removeEventListener("visibilitychange", again);
     }, [load]);
 
-    // Shown straight away (WooCommerce and Square are always on); the real list, with each store's state, follows.
+    // Shown straight away (Square is always on); the real list, with each store's state, follows.
     const placeholder = (provider: string, label: string) => ({ provider, label, connected: false, broken: false, syncing: false, last_synced_at: null, last_error: null, products: 0, loading: true });
-    const shown: Array<StoreState & { loading?: boolean }> = stores ?? [placeholder("woocommerce", "WooCommerce"), placeholder("square", "Square")];
+    const shown: Array<StoreState & { loading?: boolean }> = stores ?? [placeholder("square", "Square")];
     if (!shown.length) return null;
 
     const act = async (store: StoreState, action: "connect" | "fetch" | "sync" | "disconnect") => {

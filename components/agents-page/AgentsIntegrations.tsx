@@ -2,7 +2,7 @@ import styles from "./AgentsIntegrations.module.css";
 import { Cross, OUTER_CROSSES } from "./iso";
 
 /* The apps agents connect to: channels, payments, commerce, work and customer tools,
-   from the integrations catalog (Composio, plus Nango for the few it lacks). Logos are
+   from the integrations catalog (Composio). Logos are
    each brand's own favicon, loaded the same way the console's app tiles load them. */
 
 /** The catalog's size, rounded down so it stays true as apps come and go (1,995 apps, 97,441 tools on 2026-12-02). */
@@ -27,13 +27,10 @@ const INTEGRATIONS: { name: string; domain: string; src?: string }[] = [
   { name: "Notion", domain: "notion.so" },
   { name: "Airtable", domain: "airtable.com" },
   { name: "Calendly", domain: "calendly.com" },
-  { name: "Zapier", domain: "zapier.com" },
   { name: "HubSpot", domain: "hubspot.com" },
   { name: "Salesforce", domain: "salesforce.com" },
   { name: "Zendesk", domain: "zendesk.com" },
   { name: "Intercom", domain: "intercom.com" },
-  { name: "Shopify", domain: "shopify.com" },
-  { name: "WooCommerce", domain: "woocommerce.com" },
   { name: "Square", domain: "squareup.com" },
   { name: "Paystack", domain: "paystack.com" },
   { name: "Flutterwave", domain: "flutterwave.com" },

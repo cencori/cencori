@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/lib/integrations/nango', () => ({ nangoProxy: vi.fn() }));
 vi.mock('@/lib/embedded/catalog', () => ({ getCatalog: vi.fn(), saveProducts: vi.fn() }));
 
 import { applyStoreSync, type StoreProduct } from '@/lib/embedded/store-sync';

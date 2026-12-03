@@ -11,7 +11,6 @@ import { buildWebhookTools, publicWebhookTools, readWebhookTools, WEBHOOK_TOOL_M
 import { agentClock, agentToolset, buildSystemTools, readSystemTools } from '@/lib/embedded/agent-tools';
 import { isBusinessTemplate, TEMPLATE_RECOMMENDED_TOOLS } from '@/lib/embedded/templates';
 import { AGENT_APPS_MAX, AGENT_MCP_SERVERS_MAX, buildAgentMcpServers, connectAgentMcpServer, normalizeMcpServerUrl, publicAgentMcpServers, readAgentIntegrations, readAgentMcpServers, type AgentMcpServer } from '@/lib/embedded/agent-mcp';
-import { createConnectLink, deleteConnection, discoverIntegrationTools, listNangoIntegrations, listProjectConnections, nangoConfigured, NangoError, type NangoConnection } from '@/lib/integrations/nango';
 import { listMcpApps, mcpAppUrl } from '@/lib/integrations/mcp-apps';
 import { ComposioError, composioConfigured, createAgentAppLink, deleteAgentAppConnections, deleteComposioConnection, findComposioApp, listAgentAppConnections, listComposioApps, listComposioTools } from '@/lib/integrations/composio';
 import { iconFrom } from '@/lib/embedded/mcp-icon';
@@ -51,26 +50,6 @@ async function scopedAgent(db: Admin, projectId: string, agentId: string) {
     const { data, error } = await db.from('agents').select('id,name,description,stable_version_id,is_active').eq('project_id', projectId).eq('id', agentId).maybeSingle();
     if (error) throw error;
     return data;
-}
-
-/**
- * The apps this agent added before connections had owners (stored without a
- * connection id): the project's ownerless connection for them is still theirs.
- */
-async function legacyIntegrations(db: Admin, projectId: string, agentId: string): Promise<Set<string>> {
-    const { data } = await db.from('agent_versions').select('config_json').eq('project_id', projectId).eq('agent_id', agentId).order('created_at', { ascending: false }).limit(20);
-    const found = new Set<string>();
-    for (const row of data ?? []) {
-        for (const server of readAgentIntegrations((row.config_json ?? {}) as Record<string, unknown>)) {
-            if (server.nango && !server.nango.connection_id) found.add(server.nango.integration);
-        }
-    }
-    return found;
-}
-
-/** An agent's connections: its own, plus ownerless ones for apps it already used before owners. */
-function agentConnections(connections: NangoConnection[], agentId: string, legacy: Set<string>): NangoConnection[] {
-    return connections.filter((c) => c.owner === agentId || (c.owner === null && legacy.has(c.integration)));
 }
 
 async function scopedVersion(db: Admin, projectId: string, agentId: string, versionId: string) {
@@ -219,14 +198,7 @@ export async function POST(request: Request, ctx: Context) {
             const appConnections = composioConfigured()
                 ? (await listAgentAppConnections(agentId).catch(() => [])).map(({ connectionId, toolkit, status }) => ({ connectionId, toolkit, status }))
                 : [];
-            if (!nangoConfigured()) return NextResponse.json({ configured: composioConfigured(), catalog: [], connections: [], app_connections: appConnections, mcp_apps: mcpApps });
-            try {
-                const [catalog, all, legacy] = await Promise.all([listNangoIntegrations(), listProjectConnections(projectId), legacyIntegrations(db, projectId, agentId)]);
-                const connections = agentConnections(all, agentId, legacy).map(({ connectionId, integration, provider, createdAt, broken }) => ({ connectionId, integration, provider, createdAt, broken }));
-                return NextResponse.json({ configured: true, catalog, connections, app_connections: appConnections, mcp_apps: mcpApps });
-            } catch (error) {
-                return fail(error instanceof NangoError ? error.message : 'Could not load integrations.', 502);
-            }
+            return NextResponse.json({ configured: composioConfigured(), app_connections: appConnections, mcp_apps: mcpApps });
         }
 
         // The apps catalog (Composio): every app an agent can connect, the same for every agent.
@@ -267,21 +239,6 @@ export async function POST(request: Request, ctx: Context) {
                 return NextResponse.json({ url: link.url });
             } catch (error) {
                 return fail(error instanceof ComposioError ? error.message : 'Could not start connecting that app.', 502);
-            }
-        }
-
-        // A sign-in link for one app; the connection it makes belongs to this agent alone.
-        if (body.action === 'integration_connect') {
-            const integration = cleanText(body.integration, 64);
-            const agentId = cleanText(body.agent_id, 100);
-            if (!agentId || !await scopedAgent(db, projectId, agentId)) return fail('Agent not found in this project.', 404);
-            try {
-                const catalog = await listNangoIntegrations();
-                if (!catalog.some((item) => item.id === integration)) return fail('That app isn\'t available.', 404);
-                const link = await createConnectLink(projectId, integration, agentId);
-                return NextResponse.json({ url: link.url, expires_at: link.expiresAt });
-            } catch (error) {
-                return fail(error instanceof NangoError ? error.message : 'Could not start connecting that app.', 502);
             }
         }
 
@@ -372,13 +329,8 @@ export async function POST(request: Request, ctx: Context) {
             // business-wide records (bookings, orders).
             const { OWNER_ALERTS_SLUG } = await import('@/lib/embedded/owner-alerts');
             await db.from('tool_connections').delete().eq('project_id', projectId).eq('metadata->>agent_id', agentId).neq('connector_slug', OWNER_ALERTS_SLUG).then(() => undefined, () => undefined);
-            // Its connected apps (Composio and Nango) were its alone.
+            // Its connected apps were its alone.
             if (composioConfigured()) await deleteAgentAppConnections(agentId).catch(() => undefined);
-            if (nangoConfigured()) {
-                await listProjectConnections(projectId)
-                    .then((connections) => Promise.all(connections.filter((c) => c.owner === agentId).map((c) => deleteConnection(c.integration, c.connectionId).catch(() => undefined))))
-                    .catch(() => undefined);
-            }
             await invalidateAgentConfig(agentId).catch(() => undefined);
             return NextResponse.json({ deleted: agentId });
         }
@@ -431,7 +383,7 @@ export async function POST(request: Request, ctx: Context) {
 
         const versionId = cleanText(body.version_id, 100);
         const version = versionId ? await scopedVersion(db, projectId, agentId, versionId) : null;
-        if (['save_draft', 'save_tools', 'mcp_connect', 'mcp_oauth_start', 'integration_attach', 'app_attach', 'test_version', 'publish_version', 'set_visibility'].includes(body.action) && !version) return fail('Version not found in this project.', 404);
+        if (['save_draft', 'save_tools', 'mcp_connect', 'mcp_oauth_start', 'app_attach', 'test_version', 'publish_version', 'set_visibility'].includes(body.action) && !version) return fail('Version not found in this project.', 404);
 
         // Marketplace publishing: flip a version's visibility. Public
         // versions appear in anonymous discovery; anything else stays hidden.
@@ -605,60 +557,6 @@ export async function POST(request: Request, ctx: Context) {
             return NextResponse.json({ ok: true, server: consoleServers([connected.server])[0], version: savedVersion ? forConsole(savedVersion) : null });
         }
 
-        // Sign in to an OAuth MCP server: register Cencori with it and return
-        // where to send the owner. The callback (/api/mcp/oauth/callback)
-        // finishes the sign-in and adds the server to the draft.
-        // Give the agent a connected app: find its tools and add it to the draft
-        // (refreshing its tool list, and keeping the choices, if it's already there).
-        if (body.action === 'integration_attach' && version) {
-            if (lockedVersion) return fail('Published versions cannot be edited. Create a new draft.', 409);
-            const integration = cleanText(body.integration, 64);
-            const existing = (version.config_json ?? {}) as AgentVersionConfig;
-            const stored = readAgentIntegrations(existing);
-            try {
-                const [catalog, connections, legacy] = await Promise.all([listNangoIntegrations(), listProjectConnections(projectId), legacyIntegrations(db, projectId, agentId)]);
-                const app = catalog.find((item) => item.id === integration);
-                if (!app) return fail('That app isn\'t available.', 404);
-                // This agent's own connections first (newest first); a connection from before owners only if it already used it.
-                const mine = agentConnections(connections, agentId, legacy)
-                    .filter((connection) => connection.integration === integration)
-                    .sort((a, b) => Number(b.owner === agentId) - Number(a.owner === agentId) || b.createdAt.localeCompare(a.createdAt));
-                if (mine.length === 0) return fail(`Connect ${app.name} first.`, 409);
-                // One account per app per agent: a reconnect replaces the earlier one. Ownerless ones may serve other agents, so they stay.
-                await Promise.all(mine.slice(1).filter((old) => old.owner === agentId).map((old) => deleteConnection(integration, old.connectionId).catch(() => undefined)));
-                const tools = await discoverIntegrationTools(projectId, integration, mine[0].connectionId);
-                if (tools.length === 0) return fail(`${app.name} is connected, but it has no tools the agent can use yet.`, 422);
-                const previous = stored.find((server) => server.nango?.integration === integration);
-                const icon = previous?.icon ?? (app.logo ? await iconFrom(app.logo).catch(() => null) : null);
-                // A template's agent starts with just the tools its job needs.
-                const recommended = isBusinessTemplate(existing.template) ? TEMPLATE_RECOMMENDED_TOOLS[existing.template][integration] : undefined;
-                const enabled = previous
-                    ? tools.filter((tool) => previous.enabled.includes(tool.name) || (!previous.tools.some((t) => t.name === tool.name) && !tool.destructive)).map((tool) => tool.name)
-                    : recommended
-                        ? tools.filter((tool) => recommended.includes(tool.name)).map((tool) => tool.name)
-                        // A first attach starts with the safe tools on, up to a manageable number.
-                        : tools.filter((tool) => !tool.destructive).slice(0, 20).map((tool) => tool.name);
-                const server: AgentMcpServer = {
-                    id: previous?.id ?? `int_${integration}`,
-                    name: app.name,
-                    url: `nango:${integration}`,
-                    headers: [],
-                    tools: tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema, readOnly: tool.readOnly, destructive: tool.destructive })),
-                    enabled,
-                    discovered_at: new Date().toISOString(),
-                    ...(icon ? { icon } : {}),
-                    nango: { integration, connection_id: mine[0].connectionId },
-                };
-                const next = previous ? stored.map((item) => (item.id === previous.id ? server : item)) : [...stored, server];
-                const checked = buildAgentMcpServers(next.map(({ id, name, enabled: on }) => ({ id, name, enabled: on })), stored, [server], { max: AGENT_APPS_MAX, noun: 'apps' });
-                if (!checked.ok) return fail(checked.message);
-                if (!(await saveDraftConfig({ ...existing, integrations: checked.servers }))) return fail('Draft changed while you were editing. Refresh and try again.', 409);
-                return NextResponse.json({ integration: consoleServers([server])[0], version: savedVersion ? forConsole(savedVersion) : null });
-            } catch (error) {
-                return fail(error instanceof NangoError ? error.message : 'Could not add that app.', 502);
-            }
-        }
-
         // Give the agent a catalog app: its own connection (none for apps without sign-in), its tools, a first
         // set switched on. Again on an app it has refreshes the tools and keeps the choices.
         if (body.action === 'app_attach' && version) {
@@ -683,10 +581,14 @@ export async function POST(request: Request, ctx: Context) {
                 const previous = stored.find((server) => server.composio?.toolkit === app.id);
                 const icon = previous?.icon ?? (app.logo ? await iconFrom(app.logo).catch(() => null) : null);
                 const safe = tools.filter((tool) => !tool.destructive);
+                // A template's agent starts with just the tools its job needs.
+                const recommended = isBusinessTemplate(existing.template) ? TEMPLATE_RECOMMENDED_TOOLS[existing.template][app.id] : undefined;
                 const enabled = previous
                     ? tools.filter((tool) => previous.enabled.includes(tool.name) || (!previous.tools.some((t) => t.name === tool.name) && !tool.destructive && tool.important)).map((tool) => tool.name)
-                    // A first add starts with the app's main safe tools on (Composio marks them), up to a manageable number.
-                    : [...safe.filter((tool) => tool.important), ...safe.filter((tool) => !tool.important)].slice(0, 12).map((tool) => tool.name);
+                    : recommended
+                        ? tools.filter((tool) => recommended.includes(tool.name)).map((tool) => tool.name)
+                        // A first add starts with the app's main safe tools on (Composio marks them), up to a manageable number.
+                        : [...safe.filter((tool) => tool.important), ...safe.filter((tool) => !tool.important)].slice(0, 12).map((tool) => tool.name);
                 const server: AgentMcpServer = {
                     id: previous?.id ?? `app_${app.id}`,
                     name: app.name,
@@ -708,6 +610,9 @@ export async function POST(request: Request, ctx: Context) {
             }
         }
 
+        // Sign in to an OAuth MCP server: register Cencori with it and return
+        // where to send the owner. The callback (/api/mcp/oauth/callback)
+        // finishes the sign-in and adds the server to the draft.
         if (body.action === 'mcp_oauth_start' && version) {
             if (lockedVersion) return fail('Published versions cannot be edited. Create a new draft.', 409);
             const stored = readAgentMcpServers((version.config_json ?? {}) as Record<string, unknown>);
@@ -846,7 +751,6 @@ export async function POST(request: Request, ctx: Context) {
                             // action) and the agent answers from the result, a few rounds at most.
                             const { takesTransfers } = await import('@/lib/embedded/transfers');
                             const toolset = agentToolset(config as Record<string, unknown>, { takesTransfers: await takesTransfers(db as never, projectId) });
-                            toolset.warm(projectId, agentId);
                             let conversationEnded = false;
                             let conversation: UnifiedMessage[] = messages;
                             let content = '';

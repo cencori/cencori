@@ -13,7 +13,7 @@ import { waitUntil } from '@vercel/functions';
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
 import { isBookingTool } from './owner-alerts';
 import { executeWebhookTool, readWebhookTools, webhookToolDefinitions, type WebhookTool } from './webhook-tools';
-import { agentMcpBindings, readAgentIntegrations, readAgentMcpServers, runAgentMcpTool, warmAgentMcpSessions } from './agent-mcp';
+import { agentMcpBindings, readAgentIntegrations, readAgentMcpServers, runAgentMcpTool } from './agent-mcp';
 import { APPOINTMENT_DEFINITIONS, APPOINTMENT_TOOL_NAMES, runAppointmentTool } from './appointment-tools';
 import {
     CHECK_PAYMENT_TOOL,
@@ -240,11 +240,6 @@ export interface AgentToolset {
     definitions: FunctionToolDefinition[];
     has(name: string): boolean;
     run(call: AgentToolCall, context: AgentToolContext): Promise<AgentToolOutcome>;
-    /**
-     * Start what a tool call will need (a connected app's session) while the
-     * model is still deciding, so the call doesn't wait for it. Never throws.
-     */
-    warm(projectId: string, agentId?: string): void;
 }
 
 /**
@@ -280,9 +275,6 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
     return {
         definitions,
         has: (name) => names.has(name),
-        warm(projectId, agentId) {
-            warmAgentMcpSessions(mcp, projectId, agentId);
-        },
         async run(call, context) {
             if (call.name === END_CONVERSATION_TOOL && system.end_conversation) {
                 return { ok: true, output: 'The conversation will close after your reply. Say a short goodbye.', endsConversation: true };

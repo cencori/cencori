@@ -1,7 +1,7 @@
 /**
- * Live product sync with a business's online store (Shopify, WooCommerce,
- * connected through Nango) or the catalog on its WhatsApp number (read with
- * the number's own connection). The first import goes through Studio's review
+ * Live product sync with a business's online store (Square, connected
+ * through Composio) or the catalog on its WhatsApp number (read with the
+ * number's own connection). The first import goes through Studio's review
  * like any other source, and records which catalog product each store
  * product became. After that, every sync (hourly, and on "Sync now") brings
  * in prices, stock and new products by itself, and hides products the store
@@ -11,7 +11,6 @@
  */
 
 import type { createAdminClient } from '@/lib/supabaseAdmin';
-import { nangoProxy } from '@/lib/integrations/nango';
 import { getCatalog, saveProducts } from '@/lib/embedded/catalog';
 import { PRODUCTS_MAX, newProductId, parsePrice, type CatalogProduct } from '@/lib/embedded/catalog-format';
 import { productKey } from '@/lib/embedded/catalog-merge';
@@ -19,10 +18,8 @@ import { productKey } from '@/lib/embedded/catalog-merge';
 type Admin = ReturnType<typeof createAdminClient>;
 
 export const STORE_SYNC_SLUG = 'store_sync';
-export type StoreProvider = 'shopify' | 'woocommerce' | 'square' | 'whatsapp';
+export type StoreProvider = 'square' | 'whatsapp';
 export const STORES: Record<StoreProvider, { label: string }> = {
-    shopify: { label: 'Shopify' },
-    woocommerce: { label: 'WooCommerce' },
     square: { label: 'Square' },
     whatsapp: { label: 'WhatsApp catalog' },
 };
@@ -41,7 +38,7 @@ export interface StoreProduct {
 
 export interface StoreLink {
     provider: StoreProvider;
-    /** The Nango integration id (unique key) and connection. */
+    /** How it's connected ('composio' for Square, 'meta' for WhatsApp) and the connection. */
     integration: string;
     connection_id: string;
     /** Store product id → catalog product id. */
@@ -57,72 +54,7 @@ const strip = (html: string | null | undefined) => (html ?? '').replace(/<[^>]+>
 
 // ── Reading a store ─────────────────────────────────────────────
 
-const SHOPIFY_API = '/admin/api/2025-07/graphql.json';
-const SHOPIFY_QUERY = `query Products($cursor: String) {
-  products(first: 100, after: $cursor, query: "status:active") {
-    pageInfo { hasNextPage endCursor }
-    nodes {
-      id title description tracksInventory totalInventory
-      variants(first: 50) { nodes { title price inventoryQuantity } }
-    }
-  }
-}`;
-
-type ShopifyPage = { data?: { products?: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Array<{ id: string; title: string; description: string; tracksInventory: boolean; totalInventory: number | null; variants: { nodes: Array<{ title: string; price: string; inventoryQuantity: number | null }> } }> } }; errors?: Array<{ message: string }> };
-
-async function shopifyProducts(integration: string, connectionId: string): Promise<StoreProduct[]> {
-    const products: StoreProduct[] = [];
-    let cursor: string | null = null;
-    do {
-        const page: ShopifyPage = await nangoProxy<ShopifyPage>(integration, connectionId, 'POST', SHOPIFY_API, { query: SHOPIFY_QUERY, variables: { cursor } });
-        if (page.errors?.length) throw new Error(page.errors[0].message);
-        const result = page.data?.products;
-        if (!result) break;
-        for (const node of result.nodes) {
-            const variants = node.variants.nodes.filter((variant) => parsePrice(variant.price) !== null);
-            if (!variants.length) continue;
-            const prices = variants.map((variant) => parsePrice(variant.price)!);
-            const low = Math.min(...prices);
-            const named = variants.filter((variant) => variant.title && variant.title !== 'Default Title');
-            const samePrice = prices.every((price) => price === low);
-            products.push({
-                externalId: node.id,
-                name: node.title.trim().slice(0, 120),
-                price: low,
-                description: strip(node.description),
-                options: named.map((variant) => (samePrice ? variant.title : `${variant.title} ₦${parsePrice(variant.price)!.toLocaleString('en-NG')}`)).join(', ').slice(0, 200),
-                stock: node.tracksInventory ? Math.max(0, node.totalInventory ?? 0) : null,
-            });
-        }
-        cursor = result.pageInfo.hasNextPage ? result.pageInfo.endCursor : null;
-    } while (cursor && products.length < PRODUCTS_MAX);
-    return products.slice(0, PRODUCTS_MAX);
-}
-
-type WooProduct = { id: number; name: string; price: string; regular_price: string; short_description: string; description: string; manage_stock: boolean; stock_quantity: number | null; stock_status: string; attributes?: Array<{ name: string; options?: string[] }> };
-
-async function wooProducts(integration: string, connectionId: string): Promise<StoreProduct[]> {
-    const products: StoreProduct[] = [];
-    for (let page = 1; page <= Math.ceil(PRODUCTS_MAX / 100); page++) {
-        const batch = await nangoProxy<WooProduct[]>(integration, connectionId, 'GET', `/wp-json/wc/v3/products?per_page=100&page=${page}&status=publish`);
-        for (const item of batch ?? []) {
-            const price = parsePrice(item.price) ?? parsePrice(item.regular_price);
-            if (price === null || !item.name) continue;
-            products.push({
-                externalId: String(item.id),
-                name: strip(item.name).slice(0, 120),
-                price,
-                description: strip(item.short_description || item.description),
-                options: (item.attributes ?? []).flatMap((attribute) => attribute.options ?? []).join(', ').slice(0, 200),
-                stock: item.manage_stock ? Math.max(0, item.stock_quantity ?? 0) : item.stock_status === 'outofstock' ? 0 : null,
-            });
-        }
-        if (!batch || batch.length < 100) break;
-    }
-    return products.slice(0, PRODUCTS_MAX);
-}
-
-/** The catalog on the business's WhatsApp number: read with the number's own token, not through Nango. */
+/** The catalog on the business's WhatsApp number: read with the number's own token. */
 async function whatsappProducts(db: Admin, channelId: string): Promise<StoreProduct[]> {
     const { getChannelById, channelAccessToken, readWhatsAppCatalog } = await import('@/lib/channels/whatsapp');
     const { decryptApiKey } = await import('@/lib/encryption');
@@ -199,13 +131,12 @@ async function squareProducts(projectId: string, connectionId: string): Promise<
 }
 
 /**
- * `integration`/`connectionId`: the Nango app and connection; for Square
- * 'composio' and the Composio connection; for WhatsApp 'meta' and the channel id.
+ * `connectionId`: for Square the Composio connection; for WhatsApp the channel id.
  */
-export async function readStore(db: Admin, provider: StoreProvider, integration: string, connectionId: string, projectId = ''): Promise<StoreProduct[]> {
+export async function readStore(db: Admin, provider: StoreProvider, connectionId: string, projectId = ''): Promise<StoreProduct[]> {
     if (provider === 'whatsapp') return whatsappProducts(db, connectionId);
     if (provider === 'square') return squareProducts(projectId, connectionId);
-    return provider === 'shopify' ? shopifyProducts(integration, connectionId) : wooProducts(integration, connectionId);
+    throw new Error('That store is no longer supported.');
 }
 
 // ── Applying a sync ─────────────────────────────────────────────
@@ -289,7 +220,7 @@ export async function removeStoreLink(db: Admin, projectId: string, provider: St
 /** Sync one store into the catalog now. */
 export async function syncStore(db: Admin, projectId: string, link: StoreLink): Promise<StoreLink> {
     try {
-        const [store, catalog] = await Promise.all([readStore(db, link.provider, link.integration, link.connection_id, projectId), getCatalog(db, projectId, null)]);
+        const [store, catalog] = await Promise.all([readStore(db, link.provider, link.connection_id, projectId), getCatalog(db, projectId, null)]);
         const result = applyStoreSync(catalog?.metadata.products ?? [], store, link.links);
         if (result.added || result.updated || result.hidden) {
             const saved = await saveProducts(db, projectId, null, { products: result.products, currency: catalog?.metadata.currency });
@@ -312,6 +243,8 @@ export async function syncAllStores(db: Admin, now = Date.now()): Promise<{ sync
     let failed = 0;
     for (const row of (data ?? []) as Array<{ project_id: string; metadata: SyncRow['metadata'] | null }>) {
         for (const link of row.metadata?.stores ?? []) {
+            // Shopify and WooCommerce (no longer offered) are left as they were.
+            if (!(link.provider in STORES)) continue;
             if (link.last_synced_at && now - Date.parse(link.last_synced_at) < SYNC_EVERY_MS) continue;
             const result = await syncStore(db, row.project_id, link);
             if (result.last_error) failed++;

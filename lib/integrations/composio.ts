@@ -2,7 +2,7 @@
  * Composio: the integrations catalog agents connect apps from (2,000+ apps
  * and their tools), plus store sync's sign-in to Square and calls to its API.
  *
- * Kept behind this one module, as nango.ts is: the rest of Cencori talks of
+ * Kept behind this one module: the rest of Cencori talks of
  * "apps", "connections" and "tools", so changing provider touches only this.
  *
  * - An agent's connections belong to that agent alone: its Composio user id

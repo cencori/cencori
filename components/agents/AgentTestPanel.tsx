@@ -36,18 +36,21 @@ export function AgentTestPanel({ onClose }: { onClose: () => void }) {
     // "Thinking" until the reply's first words arrive, then the reply itself.
     const last = test.messages[test.messages.length - 1];
     // MCP tools reach the model as "<server>__<tool>": show the tool with its server's logo.
-    // Connected apps' tools are named "<app id>__<action>" the same way.
     const mcpServers = [
         ...((version?.config_json.mcp_servers ?? []) as Array<{ name?: string; icon?: string }>)
             .filter((server) => typeof server?.name === "string")
             .map((server) => ({ prefix: `${server.name!.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 20)}__`, icon: server.icon })),
-        ...((version?.config_json.integrations ?? []) as Array<{ icon?: string; nango?: { integration?: string } }>)
-            .filter((app) => typeof app?.nango?.integration === "string")
-            .map((app) => ({ prefix: `${app.nango!.integration}__`, icon: app.icon })),
+        // Connected apps' tools are "<APP>_<ACTION>" (GOOGLECALENDAR_CREATE_EVENT): shown as create_event.
+        ...((version?.config_json.integrations ?? []) as Array<{ icon?: string; composio?: { toolkit?: string } }>)
+            .filter((app) => typeof app?.composio?.toolkit === "string")
+            .map((app) => ({ prefix: `${app.composio!.toolkit!.replace(/[^a-z0-9]/gi, "").toUpperCase()}_`, icon: app.icon, lower: true })),
     ];
     const mcpToolLabel = (name: string): { tool: string; icon?: string } | null => {
-        for (const server of mcpServers) {
-            if (name.startsWith(server.prefix)) return { tool: name.slice(server.prefix.length), icon: server.icon };
+        for (const server of mcpServers as Array<{ prefix: string; icon?: string; lower?: boolean }>) {
+            if (name.startsWith(server.prefix)) {
+                const tool = name.slice(server.prefix.length);
+                return { tool: server.lower ? tool.toLowerCase() : tool, icon: server.icon };
+            }
         }
         return null;
     };

@@ -16,7 +16,6 @@ import { assertSafeOutboundUrl } from '@/lib/security/outbound-url';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { callMcpTool, discoverMcpTools, type DiscoveredTool } from './mcp';
 import { mcpAccessToken } from './mcp-oauth';
-import { agentToolSession } from '@/lib/integrations/nango';
 import { fetchMcpServerIcon, readStoredIcon } from './mcp-icon';
 
 export const AGENT_MCP_SERVERS_MAX = 5;
@@ -54,13 +53,6 @@ export interface AgentMcpServer {
     /** Signed in with OAuth instead of a key: tokens live in this project connection. */
     oauth?: { connection_id: string; issuer: string };
     /**
-     * A connected app (integration) rather than a pasted server: its tools run
-     * through an integration session opened at call time, pinned to this
-     * agent's own connection. Apps added before connections had owners have
-     * no `connection_id` and use the project's connection, as they did then.
-     */
-    nango?: { integration: string; connection_id?: string };
-    /**
      * An app from the Composio catalog: its tools run through Composio as
      * this agent (its own connection, checked on every call), pinned to the
      * toolkit version they were listed from. No connection for apps that
@@ -95,12 +87,12 @@ function sanitizeTool(raw: unknown): AgentMcpTool | null {
 
 /** The stored list, defensively read. */
 export function readAgentMcpServers(config: Record<string, unknown> | null | undefined): AgentMcpServer[] {
-    return readServerList(config?.mcp_servers).filter((server) => !server.nango && !server.composio);
+    return readServerList(config?.mcp_servers).filter((server) => !server.composio);
 }
 
 /** The agent's connected apps (stored as `integrations`), read the same way. */
 export function readAgentIntegrations(config: Record<string, unknown> | null | undefined): AgentMcpServer[] {
-    return readServerList(config?.integrations).filter((server) => !!server.nango || !!server.composio);
+    return readServerList(config?.integrations).filter((server) => !!server.composio);
 }
 
 function readServerList(raw: unknown): AgentMcpServer[] {
@@ -120,9 +112,6 @@ function readServerList(raw: unknown): AgentMcpServer[] {
             discovered_at: typeof s.discovered_at === 'string' ? s.discovered_at : '',
             ...(readStoredIcon(s.icon) ? { icon: readStoredIcon(s.icon)! } : {}),
             ...(s.oauth && typeof s.oauth.connection_id === 'string' ? { oauth: { connection_id: s.oauth.connection_id, issuer: typeof s.oauth.issuer === 'string' ? s.oauth.issuer : '' } } : {}),
-            ...(s.nango && typeof s.nango.integration === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(s.nango.integration)
-                ? { nango: { integration: s.nango.integration, ...(typeof s.nango.connection_id === 'string' && s.nango.connection_id ? { connection_id: s.nango.connection_id.slice(0, 200) } : {}) } }
-                : {}),
             ...(s.composio && typeof s.composio.toolkit === 'string' && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(s.composio.toolkit)
                 ? { composio: {
                     toolkit: s.composio.toolkit,
@@ -136,9 +125,8 @@ function readServerList(raw: unknown): AgentMcpServer[] {
 
 /** What the console may see: everything but header values and the connection behind a sign-in. */
 export function publicAgentMcpServers(servers: AgentMcpServer[]) {
-    return servers.map(({ headers, oauth, nango, composio, ...rest }) => ({
+    return servers.map(({ headers, oauth, composio, ...rest }) => ({
         ...rest,
-        ...(nango ? { nango: { integration: nango.integration } } : {}),
         ...(composio ? { composio: { toolkit: composio.toolkit } } : {}),
         headers: headers.map((h) => ({ name: h.name })),
         ...(oauth ? { signed_in: { issuer: oauth.issuer } } : {}),
@@ -341,8 +329,8 @@ export function agentMcpBindings(servers: AgentMcpServer[], taken: Set<string>):
     const out: AgentMcpBinding[] = [];
     for (const server of servers) {
         for (const tool of server.tools.filter((t) => server.enabled.includes(t.name))) {
-            // An app's tools already carry their app in the name (google-calendar__create-event).
-            const base = server.nango || server.composio ? tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) : agentMcpToolName(server, tool.name);
+            // An app's tools already carry their app in the name (GOOGLECALENDAR_CREATE_EVENT).
+            const base = server.composio ? tool.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) : agentMcpToolName(server, tool.name);
             let name = base;
             for (let n = 2; taken.has(name); n++) name = `${base.slice(0, 60)}_${n}`;
             taken.add(name);
@@ -381,13 +369,6 @@ export async function runAgentMcpTool(
     const unavailable = { ok: false, output: `${binding.server.name} isn't connected right now (its sign-in or key needs renewing). Tell the user it's unavailable.` };
     if (binding.server.composio) return runAppTool(binding, args, organizationId, projectId, agentId);
     const call = async (force: boolean) => {
-        if (binding.server.nango) {
-            // A connected app: a session on this agent's connection, limited to its switched-on tools.
-            if (!projectId) throw new Error('signed_out');
-            const { integration, connection_id } = binding.server.nango;
-            const session = await agentToolSession(projectId, { integration, connectionId: connection_id, tools: binding.server.enabled, agentId }, { force });
-            return callMcpTool({ url: session.mcpUrl, headers: { Authorization: `Bearer ${session.token}` }, tool: binding.tool, args });
-        }
         const headers = await serverHeaders(binding.server, organizationId, { force, projectId });
         return callMcpTool({ url: binding.server.url, headers, tool: binding.tool, args });
     };
@@ -398,7 +379,7 @@ export async function runAgentMcpTool(
         } catch (error) {
             // A rejected token (or ended session) gets one refresh and retry before giving up.
             const status = (error as { httpStatus?: number }).httpStatus;
-            if ((!binding.server.oauth && !binding.server.nango) || (status !== 401 && status !== 403)) throw error;
+            if (!binding.server.oauth || (status !== 401 && status !== 403)) throw error;
             result = await call(true);
         }
         return { ok: true, output: mcpResultText(result) };
@@ -445,17 +426,6 @@ async function runAppTool(binding: AgentMcpBinding, args: Record<string, unknown
 }
 
 /** MCP results are content parts; the model gets their text. */
-/** Create the connected apps' sessions ahead of the first call (cached, so calls reuse them). */
-export function warmAgentMcpSessions(bindings: AgentMcpBinding[], projectId: string, agentId?: string): void {
-    const seen = new Set<string>();
-    for (const binding of bindings) {
-        const nango = binding.server.nango;
-        if (!nango || seen.has(nango.integration)) continue;
-        seen.add(nango.integration);
-        void agentToolSession(projectId, { integration: nango.integration, connectionId: nango.connection_id, tools: binding.server.enabled, agentId }).catch(() => undefined);
-    }
-}
-
 export function mcpResultText(result: unknown): string {
     const content = (result as { content?: unknown } | null)?.content;
     if (Array.isArray(content)) {

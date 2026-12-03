@@ -1,7 +1,7 @@
 /**
  * Apps whose own MCP server the business signs in to (MCP OAuth, see
  * lib/embedded/mcp-oauth), offered in the integrations catalog next to the
- * Nango apps: one click, the app's sign-in page, connected. Each server's
+ * catalog's apps: one click, the app's sign-in page, connected. Each server's
  * address comes from the environment, so an app shows as coming soon until
  * it's set (Bumpa's MCP is in early access).
  */

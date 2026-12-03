@@ -352,7 +352,6 @@ async function prepareRunExecution(args: {
         toolset: agentToolset((runtime.config ?? {}) as Record<string, unknown>),
         agentName: typeof (agentRow as { name?: unknown } | null)?.name === 'string' ? (agentRow as { name: string }).name.trim() : undefined,
     };
-    runAgentTools.toolset.warm(run.project_id, run.agent_id);
     const { resolveActionNetworkPolicy } = await import('@/lib/embedded/net-policy');
     const runNetPolicy = await resolveActionNetworkPolicy(supabase as never, { project_id: run.project_id, run_id: runId, approval_policy: {} });
     // The installation's per-tool rules: run without asking, ask first, never.

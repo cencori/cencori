@@ -5,7 +5,7 @@
  * checklist and the right tools get switched on when an app is connected.
  *
  * Shared by the console (the setup form) and the studio API (create_agent,
- * integration_attach), so nothing here touches the server.
+ * app_attach), so nothing here touches the server.
  */
 
 export type BusinessTemplateId = 'restaurant';
@@ -43,7 +43,7 @@ export const RESTAURANT_DEFAULTS: RestaurantDetails = {
 /** Connected-app tools a template switches on, by integration; everything else starts off. */
 export const TEMPLATE_RECOMMENDED_TOOLS: Record<BusinessTemplateId, Record<string, string[]>> = {
     restaurant: {
-        'google-calendar': ['google-calendar__list-events', 'google-calendar__find-free-slots', 'google-calendar__create-event', 'google-calendar__get-event'],
+        googlecalendar: ['GOOGLECALENDAR_EVENTS_LIST', 'GOOGLECALENDAR_FIND_FREE_SLOTS', 'GOOGLECALENDAR_CREATE_EVENT', 'GOOGLECALENDAR_EVENTS_GET'],
     },
 };
 

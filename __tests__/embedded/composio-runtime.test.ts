@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/embedded/mcp', () => ({ discoverMcpTools: vi.fn(), callMcpTool: vi.fn() }));
 vi.mock('@/lib/embedded/mcp-oauth', () => ({ mcpAccessToken: vi.fn() }));
-vi.mock('@/lib/integrations/nango', () => ({ agentToolSession: vi.fn() }));
 vi.mock('@/lib/supabaseAdmin', () => ({
     createAdminClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { subscription_tier: 'pro' } }) }) }) }) }),
 }));

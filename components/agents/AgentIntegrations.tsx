@@ -19,17 +19,13 @@ import { Spinner } from "@/components/ui/spinner";
 
 type AppTool = { name: string; description: string; readOnly: boolean; destructive: boolean };
 /** A connected app as stored on the agent. */
-type AgentApp = { id: string; name: string; tools: AppTool[]; enabled: string[]; icon?: string; nango?: { integration: string }; composio?: { toolkit: string } };
-type CatalogApp = { id: string; name: string; provider: string; logo: string | null; categories?: string[] };
-type Connection = { connectionId: string; integration: string; broken: boolean };
+type AgentApp = { id: string; name: string; tools: AppTool[]; enabled: string[]; icon?: string; composio: { toolkit: string } };
 /** An app from the main catalog (Composio): connected per agent, by sign-in, a pasted key, or nothing. */
 type ComposioApp = { id: string; name: string; logo: string | null; description: string; categories: string[]; tools: number; auth: "managed" | "key" | "none" };
 type AppConnection = { connectionId: string; toolkit: string; status: string };
-/** A tile in the Add integration panel: a catalog app, or a Nango app the catalog doesn't have. */
-type Entry = { key: string; source: "composio" | "nango"; id: string; name: string; logo: string | null; description: string; categories: string[]; tools: number; app: ComposioApp | CatalogApp };
 /** An app signed in to through its own MCP server (Bumpa…); not available until its address is set. */
 type McpApp = { id: string; name: string; domain: string; category: string; url: string | null; available: boolean };
-type AppsPayload = { configured: boolean; catalog: CatalogApp[]; connections: Connection[]; app_connections?: AppConnection[]; mcp_apps?: McpApp[] };
+type AppsPayload = { configured: boolean; app_connections?: AppConnection[]; mcp_apps?: McpApp[] };
 /** An MCP server on the agent, as stored. */
 type AgentServer = { id: string; name: string; url: string; tools: unknown[]; enabled: string[] };
 type SignInMessage = { type: "cencori:mcp-oauth"; ok: boolean; name?: string; on?: number; total?: number; error?: string };
@@ -49,7 +45,6 @@ const RESULTS_MAX = 60;
 const TOOLS_PER_PAGE = 10;
 /** Paid through the agent's own payment account (above), not as a catalog app. */
 const PAYMENT_APP_IDS = new Set(["paystack", "flutterwave", "stripe"]);
-const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 const paymentsQueryKey = (projectId: string, agentId: string) => ["agent-payments", projectId, agentId];
 
 type PaymentProviderInfo = { id: string; name: string; key_help: string; key_placeholder: string; available: boolean };
@@ -79,9 +74,7 @@ const APP_GROUPS: Array<{ id: string; label: string; match: string[] }> = [
 ];
 const groupOf = (entry: { categories?: string[] }) => APP_GROUPS.find((group) => entry.categories?.some((category) => group.match.includes(category.toLowerCase())))?.id ?? "other";
 /** A tool's name without its app's prefix: GOOGLECALENDAR_EVENTS_LIST → events_list. */
-const toolLabel = (app: AgentApp, name: string) => (app.nango
-    ? name.replace(`${app.nango.integration}__`, "")
-    : app.composio ? name.replace(new RegExp(`^${app.composio.toolkit.replace(/[^a-z0-9]/gi, "")}_`, "i"), "").toLowerCase() : name);
+const toolLabel = (toolkit: string, name: string) => name.replace(new RegExp(`^${toolkit.replace(/[^a-z0-9]/gi, "")}_`, "i"), "").toLowerCase();
 
 function formatMoney(amount: number, currency: string) {
     try {
@@ -130,22 +123,22 @@ function Logo({ src, icon, busy }: { src?: string | null; icon?: React.ReactNode
 }
 
 /**
- * The agent's connected apps: 2,000+ apps from the catalog (Composio, plus
- * the Nango apps it lacks), each connected for this agent alone, and the
+ * The agent's connected apps: 2,000 apps from the catalog (Composio), each
+ * connected for this agent alone, and the
  * tools of each it may use; plus its own payment provider account and its own products, which
  * belong to this agent alone. The page header owns the Add integration button once apps exist.
  */
 export function AgentIntegrations() {
     const { projectId, agent, version, editable, canManage, busy } = useAgentWorkspace();
     const queryClient = useQueryClient();
-    const apps = ((version?.config_json.integrations ?? []) as AgentApp[]).filter((app) => app && typeof app.id === "string" && (app.nango || app.composio));
+    const apps = ((version?.config_json.integrations ?? []) as AgentApp[]).filter((app) => app && typeof app.id === "string" && !!app.composio?.toolkit);
     /** A category opened from its "Show all": every app in it, with a way back to the main page. */
     const [category, setCategory] = useState<string | null>(null);
     const rootRef = useRef<HTMLDivElement | null>(null);
     /** An app's own page: what it is, Connect, and its tools a page at a time. */
-    const [openApp, setOpenApp] = useState<{ source: "composio" | "nango"; id: string } | null>(null);
+    const [openApp, setOpenApp] = useState<string | null>(null);
     const [toolPage, setToolPage] = useState(0);
-    const openAppPage = (app: { source: "composio" | "nango"; id: string } | null) => {
+    const openAppPage = (app: string | null) => {
         setOpenApp(app);
         setToolPage(0);
         setError(null);
@@ -203,19 +196,14 @@ export function AgentIntegrations() {
     const composioApps = appsCatalogQuery.data?.apps ?? [];
     const appConnections = appsQuery.data?.app_connections ?? [];
     const appSignedIn = (toolkit: string) => appConnections.some((c) => c.toolkit === toolkit && c.status === "ACTIVE");
-    const openOnAgent = openApp ? apps.find((app) => (openApp.source === "composio" ? app.composio?.toolkit : app.nango?.integration) === openApp.id) ?? null : null;
+    const openOnAgent = openApp ? apps.find((app) => app.composio.toolkit === openApp) ?? null : null;
     // An app's tools before it's connected (once it is, they're the ones stored on the agent).
     const appToolsQuery = useQuery({
-        queryKey: ["app-tools", projectId, openApp?.id ?? ""],
-        queryFn: async () => postStudioAction(projectId, "app_tools", { app: openApp!.id }) as Promise<{ tools: AppTool[] }>,
+        queryKey: ["app-tools", projectId, openApp ?? ""],
+        queryFn: async () => postStudioAction(projectId, "app_tools", { app: openApp! }) as Promise<{ tools: AppTool[] }>,
         staleTime: 10 * 60_000,
-        enabled: openApp?.source === "composio" && !openOnAgent,
+        enabled: !!openApp && !openOnAgent,
     });
-    const catalog = appsQuery.data?.catalog ?? [];
-    const connections = appsQuery.data?.connections ?? [];
-    const connected = (integration: string) => connections.some((c) => c.integration === integration);
-    const brokenFor = (integration: string) => connections.some((c) => c.integration === integration && c.broken);
-    const logoFor = (integration: string) => catalog.find((app) => app.id === integration)?.logo ?? null;
     const mcpApps = appsQuery.data?.mcp_apps ?? [];
     const servers = ((version?.config_json.mcp_servers ?? []) as AgentServer[]).filter((server) => server && typeof server.id === "string");
     const serverFor = (app: McpApp) => (app.url ? servers.find((server) => server.url.replace(/\/$/, "") === app.url!.replace(/\/$/, "")) ?? null : null);
@@ -230,15 +218,6 @@ export function AgentIntegrations() {
 
     // Show the saved draft from the response; the full reload runs in the background.
     const refetchAgent = (result?: Record<string, unknown> | null) => applyStudioResult(queryClient, projectId, result);
-
-    /** Add (or refresh) the app on this agent's draft, once the project has it connected. */
-    const attach = async (integration: string, name: string, refreshing = false) => {
-        if (!version) return;
-        const result = await postStudioAction(projectId, "integration_attach", { agent_id: agent.id, version_id: version.id, integration }) as { integration?: AgentApp };
-        refetchAgent(result as Record<string, unknown>);
-        const app = result.integration;
-        toast.success(refreshing ? `${name} refreshed` : `${name} added`, app ? { description: `${app.enabled.length} of ${app.tools.length} tools on.` } : undefined);
-    };
 
     /** Add (or refresh) a catalog app on this agent's draft, once it's connected (or needs no connecting). */
     const attachApp = async (app: { id: string; name: string }, refreshing = false) => {
@@ -275,44 +254,6 @@ export function AgentIntegrations() {
                 popupRef.current?.close();
             }
             await attachApp(app);
-            done();
-        } catch (cause) {
-            popup?.close();
-            setError(cause instanceof Error ? cause.message : `Couldn't add ${app.name}.`);
-        } finally {
-            setWorking(null);
-        }
-    };
-
-    /** Pick an app in the catalog: connect it if the project hasn't, then add it to the agent. */
-    const pick = async (app: CatalogApp) => {
-        setError(null);
-        setWorking(app.id);
-        // Opened during the click; closed straight away if no sign-in is needed.
-        const needsSignIn = !connected(app.id) || brokenFor(app.id);
-        const popup = needsSignIn ? openConnectWindow(app.name) : null;
-        try {
-            if (needsSignIn) {
-                if (!popup) throw new Error("Your browser blocked the sign-in window. Allow pop-ups for this site and try again.");
-                const { url } = await postStudioAction(projectId, "integration_connect", { agent_id: agent.id, integration: app.id }) as { url: string };
-                popup.location.href = url;
-                popupRef.current = popup;
-                const started = Date.now();
-                const before = new Set(connections.filter((c) => c.integration === app.id).map((c) => c.connectionId));
-                // The sign-in page closes or finishes on its own; watch for the new connection.
-                for (;;) {
-                    if (cancelled.current) return;
-                    await new Promise((resolve) => setTimeout(resolve, CONNECT_POLL_MS));
-                    const fresh = await queryClient.fetchQuery({ queryKey: appsQueryKey(projectId, agent.id), queryFn: async () => postStudioAction(projectId, "integrations_list", { agent_id: agent.id }) as Promise<AppsPayload>, staleTime: 0 });
-                    if (fresh.connections.some((c) => c.integration === app.id && !before.has(c.connectionId))) break;
-                    const closed = !popupRef.current || popupRef.current.closed;
-                    if ((closed && Date.now() - started > CONNECT_POLL_MS * 3) || Date.now() - started > CONNECT_WAIT_MS) {
-                        throw new Error(`${app.name} wasn't connected. Try again when you're ready.`);
-                    }
-                }
-                popupRef.current?.close();
-            }
-            await attach(app.id, app.name);
             done();
         } catch (cause) {
             popup?.close();
@@ -399,8 +340,7 @@ export function AgentIntegrations() {
         setWorking(app.id);
         setError(null);
         try {
-            if (app.composio) await attachApp({ id: app.composio.toolkit, name: app.name }, true);
-            else await attach(app.nango!.integration, app.name, true);
+            await attachApp({ id: app.composio.toolkit, name: app.name }, true);
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : `Couldn't refresh ${app.name}.`);
         } finally {
@@ -470,13 +410,9 @@ export function AgentIntegrations() {
     };
 
     const term = query.trim().toLowerCase();
-    // The catalog (Composio), then the Nango apps it doesn't have (WooCommerce…). Big apps first: more tools, more use.
-    const covered = new Set(composioApps.map((app) => normalize(app.name)));
-    const entries: Entry[] = [
-        ...composioApps.filter((app) => !PAYMENT_APP_IDS.has(app.id)).map((app): Entry => ({ key: `c:${app.id}`, source: "composio", id: app.id, name: app.name, logo: app.logo, description: app.description, categories: app.categories, tools: app.tools, app })),
-        ...catalog.filter((app) => !covered.has(normalize(app.name)) && !covered.has(normalize(app.provider))).map((app): Entry => ({ key: `n:${app.id}`, source: "nango", id: app.id, name: app.name, logo: app.logo, description: "", categories: app.categories ?? [], tools: 0, app })),
-    ].sort((a, b) => b.tools - a.tools);
-    const rank = (entry: Entry) => {
+    // The catalog, big apps first: more tools, more use.
+    const entries = composioApps.filter((app) => !PAYMENT_APP_IDS.has(app.id)).sort((a, b) => b.tools - a.tools);
+    const rank = (entry: ComposioApp) => {
         const name = entry.name.toLowerCase();
         return name.startsWith(term) ? 0 : name.includes(term) ? 1 : entry.categories.some((c) => c.toLowerCase().includes(term)) ? 2 : entry.description.toLowerCase().includes(term) ? 3 : 4;
     };
@@ -505,23 +441,20 @@ export function AgentIntegrations() {
     const tile = "relative flex items-center gap-2.5 rounded-lg bg-border/30 p-3 text-left transition-colors hover:bg-border/50 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-border/30";
 
     // What the agent has: its apps, payment account, products and signed-in MCP apps. They sit first, and open in place.
-    const connectedItems: Array<{ key: string; name: string; logo?: string | null; icon?: React.ReactNode; sub: string; broken?: boolean; open?: { source: "composio" | "nango"; id: string } }> = [
+    const connectedItems: Array<{ key: string; name: string; logo?: string | null; icon?: React.ReactNode; sub: string; broken?: boolean; open?: string }> = [
         ...(payments ? [{ key: "payments", name: payments.provider_name, logo: providerLogo(payments.provider), sub: `Payments in ${payments.currency}${payments.mode === "test" ? " · test" : ""}` }] : []),
         ...(hasCatalog ? [{ key: "products", name: "Your products", icon: <ShoppingBag className="h-4 w-4" />, sub: `${catalogQuery.data?.catalog?.products.length ?? 0} products` }] : []),
         ...connectedMcpApps.map(({ app, server }) => ({ key: `mcp:${server.id}`, name: app.name, logo: faviconFor(app.domain), sub: `${server.enabled.length} of ${server.tools.length} tools on` })),
         ...apps.map((app) => {
-            const integration = app.nango?.integration ?? app.composio!.toolkit;
-            const catalogApp = app.composio ? composioApps.find((c) => c.id === integration) : undefined;
-            const broken = app.composio
-                ? !!appsQuery.data && !!catalogApp && catalogApp.auth !== "none" && !appSignedIn(integration)
-                : brokenFor(integration) || (!!appsQuery.data && !connected(integration));
-            return { key: `app:${app.id}`, name: app.name, logo: app.icon ?? catalogApp?.logo ?? logoFor(integration), sub: `${app.enabled.length} of ${app.tools.length} tools on`, broken, open: { source: app.composio ? "composio" as const : "nango" as const, id: integration } };
+            const toolkit = app.composio.toolkit;
+            const catalogApp = composioApps.find((c) => c.id === toolkit);
+            const broken = !!appsQuery.data && !!catalogApp && catalogApp.auth !== "none" && !appSignedIn(toolkit);
+            return { key: `app:${app.id}`, name: app.name, logo: app.icon ?? catalogApp?.logo ?? null, sub: `${app.enabled.length} of ${app.tools.length} tools on`, broken, open: toolkit };
         }),
     ];
     const selected = connectedItems.find((item) => expanded.has(item.key)) ?? null;
     const select = (key: string) => setExpanded((current) => (current.has(key) ? new Set() : new Set([key])));
-    const onAgentComposio = new Set(apps.flatMap((app) => (app.composio ? [app.composio.toolkit] : [])));
-    const onAgentNango = new Set(apps.flatMap((app) => (app.nango ? [app.nango.integration] : [])));
+    const onAgent = new Set(apps.map((app) => app.composio.toolkit));
 
     /** What a connected item shows when opened: its tools, payments or products, and how to remove it. */
     const detail = (key: string) => {
@@ -585,23 +518,20 @@ export function AgentIntegrations() {
     const loading = appsQuery.isLoading || appsCatalogQuery.isLoading;
 
     if (openApp) {
-        const composioApp = openApp.source === "composio" ? composioApps.find((app) => app.id === openApp.id) ?? null : null;
-        const nangoApp = openApp.source === "nango" ? catalog.find((app) => app.id === openApp.id) ?? null : null;
-        const name = openOnAgent?.name ?? composioApp?.name ?? nangoApp?.name ?? openApp.id;
-        const logo = openOnAgent?.icon ?? composioApp?.logo ?? nangoApp?.logo ?? null;
+        const composioApp = composioApps.find((app) => app.id === openApp) ?? null;
+        const name = openOnAgent?.name ?? composioApp?.name ?? openApp;
+        const logo = openOnAgent?.icon ?? composioApp?.logo ?? null;
         const broken = openOnAgent ? connectedItems.find((item) => item.key === `app:${openOnAgent.id}`)?.broken : false;
-        const busy = working === (composioApp ? `app:${openApp.id}` : openApp.id);
+        const busy = working === `app:${openApp}`;
         const tools: AppTool[] = openOnAgent
             ? [...openOnAgent.tools].sort((a, b) => Number(openOnAgent.enabled.includes(b.name)) - Number(openOnAgent.enabled.includes(a.name)))
             : appToolsQuery.data?.tools ?? [];
         const pages = Math.max(1, Math.ceil(tools.length / TOOLS_PER_PAGE));
         const page = Math.min(toolPage, pages - 1);
         const shown = tools.slice(page * TOOLS_PER_PAGE, (page + 1) * TOOLS_PER_PAGE);
-        const label = (tool: string) => (openOnAgent ? toolLabel(openOnAgent, tool) : composioApp ? toolLabel({ id: "", name, tools: [], enabled: [], composio: { toolkit: composioApp.id } }, tool) : tool);
-        const how = composioApp
-            ? composioApp.auth === "none" ? "No sign-in needed" : composioApp.auth === "key" ? "Connects with an API key" : "Connects by signing in"
-            : "Connects by signing in";
-        const connect = () => void (composioApp ? pickApp(composioApp) : nangoApp ? pick(nangoApp) : undefined);
+        const label = (tool: string) => toolLabel(openApp, tool);
+        const how = composioApp?.auth === "none" ? "No sign-in needed" : composioApp?.auth === "key" ? "Connects with an API key" : "Connects by signing in";
+        const connect = () => void (composioApp ? pickApp(composioApp) : undefined);
         return (
             <div ref={rootRef} className="scroll-mt-6 space-y-6">
                 <button type="button" onClick={() => openAppPage(null)} className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
@@ -637,7 +567,7 @@ export function AgentIntegrations() {
                                     </Button>
                                 </>
                             ) : (
-                                <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={connect} disabled={locked || (!composioApp && !nangoApp)}>
+                                <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={connect} disabled={locked || !composioApp}>
                                     {busy && <Spinner className="h-3.5 w-3.5" />}
                                     {busy ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…") : "Connect"}
                                 </Button>
@@ -787,7 +717,7 @@ export function AgentIntegrations() {
                     {groups.length === 0 && visibleProviders.length === 0 || (openGroup && groups[0].apps.length === 0) ? (
                         <p className="py-8 text-center text-xs text-muted-foreground">{entries.length === 0 ? "No apps are available yet." : "No apps match."}</p>
                     ) : groups.map((group) => {
-                        const list = group.apps.filter((entry) => !(entry.source === "composio" ? onAgentComposio : onAgentNango).has(entry.id));
+                        const list = group.apps.filter((entry) => !onAgent.has(entry.id));
                         const mcpTiles = visibleMcpApps.filter((app) => !serverFor(app) && (app.category === group.id || (term && !openGroup && group.id === specialGroup)));
                         const productsTile = group.id === specialGroup && showCatalogTile && !hasCatalog;
                         if (list.length === 0 && mcpTiles.length === 0 && !productsTile) return null;
@@ -820,13 +750,12 @@ export function AgentIntegrations() {
                                         </button>
                                     ))}
                                     {list.map((entry) => {
-                                        const composioApp = entry.source === "composio" ? entry.app as ComposioApp : null;
-                                        const busy = working === (composioApp ? `app:${entry.id}` : entry.id);
+                                        const busy = working === `app:${entry.id}`;
                                         const sub = busy
-                                            ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…")
-                                            : composioApp ? `${entry.tools.toLocaleString()} tools${composioApp.auth === "key" ? " · API key" : ""}` : "Sign in";
+                                            ? (entry.auth === "none" ? "Adding…" : "Waiting for sign-in…")
+                                            : `${entry.tools.toLocaleString()} tools${entry.auth === "key" ? " · API key" : ""}`;
                                         return (
-                                            <button key={entry.key} type="button" onClick={() => openAppPage({ source: entry.source, id: entry.id })} title={entry.description || undefined} className={tile}>
+                                            <button key={entry.id} type="button" onClick={() => openAppPage(entry.id)} title={entry.description || undefined} className={tile}>
                                                 <Logo src={entry.logo} busy={busy} />
                                                 <span className="min-w-0 flex-1">
                                                     <span className="block truncate text-sm">{entry.name}</span>
