@@ -211,6 +211,10 @@ export type ResearchState =
  * (research-instinct.md in the Tensor repo), with the tool that starts a run here.
  */
 /** Research finished in a plain chat, for naming the one an academic version is of. */
+/** When to ask instead of guessing (ask_questions), in a plain chat and a project's alike. */
+export const ASK_INSTRUCTIONS =
+  "Do not guess what you need to know. When a request leaves something open that changes the result (what research is for, the level, citation style, scope, region or years; which research an academic version is of; what to build and for whom), ask with ask_questions before acting: up to 10 questions, each with short options (multiple when more than one may apply), as few as you need, and none you can answer yourself. Never ask the same thing in prose. Once their answers come, carry on without asking again.";
+
 export type FinishedResearch = { runId: string; question: string };
 
 export function researchInstructions(research: ResearchState, finished: FinishedResearch[] = []): string {
@@ -289,7 +293,7 @@ export function plainChatInstructions(
     "",
     "You have memory across chats. Tensor remembers on its own what matters from each conversation; what it remembers about this person comes below, when there is any. When they say \"remember…\", or you learn something lasting about them that should not be lost (their name, work, preferences, decisions), save it with remember. When they tell you something you remember about them is wrong (or was a test), fix it with correct_memory, in their words, rather than remember: that removes what is wrong everywhere it is noted. Saving happens in the background: never tell them you saved, updated or corrected your memory, and never say what it now holds; just answer, using what you learned. When they refer to an earlier conversation (\"like we discussed\", \"the other chat\", \"what did we decide about…\"), in a plain chat or in one of their projects, look with search_chats and then read_chat before asking them to repeat it.",
     "",
-    "Do not guess what you need to know. When a request leaves something open that changes the result (what research is for, the level, citation style, scope, region or years; which research an academic version is of; what to build and for whom), ask with ask_questions before acting: up to 10 questions, each with short options (multiple when more than one may apply), as few as you need, and none you can answer yourself. Never ask the same thing in prose. Once their answers come, carry on without asking again.",
+    ASK_INSTRUCTIONS,
     "",
     "Everything you do with a tool is shown to the person as it happens, so there is no need to announce it at length; a short line before is enough.",
     "Whatever you write before a tool call is already on their screen, and what you write after it follows on in the same answer. So never answer again after a tool: go on from where you were, with only what the tool added. When it added nothing for them (remember, say), write nothing more.",

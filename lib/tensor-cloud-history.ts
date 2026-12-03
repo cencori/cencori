@@ -10,7 +10,9 @@ export type HistoryItem =
   | { type: "agentMessage"; id: string; text: string }
   | { type: "reasoning"; id: string; text: string; seconds?: number }
   | { type: "commandExecution"; id: string; command: string; status: string; exitCode: number | null; aggregatedOutput: string | null }
-  | { type: "fileChange"; id: string; status: string; changes: Array<{ path: string; kind: { type: string } }> };
+  | { type: "fileChange"; id: string; status: string; changes: Array<{ path: string; kind: { type: string } }> }
+  /** A call to Tensor's own tools (server "tensor": deep research, questions), drawn as its card. */
+  | { type: "mcpToolCall"; id: string; server: "tensor"; tool: string; status: string; arguments: unknown; result: { structuredContent: unknown } | null };
 
 const MAX_ITEMS = 600;
 const MAX_TEXT = 40_000;
@@ -66,6 +68,23 @@ function cleanItem(raw: unknown): HistoryItem | null {
         })
         .filter((change) => change.path);
       return { type: "fileChange", id, status: text(item.status, 40) || "completed", changes };
+    }
+    case "mcpToolCall": {
+      // Only Tensor's own tools are drawn; what they need is small (a run's id, the questions).
+      if (item.server !== "tensor") return null;
+      const result = item.result && typeof item.result === "object" ? (item.result as Record<string, unknown>) : null;
+      const structured = result?.structuredContent ?? null;
+      const kept = JSON.stringify({ arguments: item.arguments ?? null, structured });
+      if (kept.length > 20_000) return null;
+      return {
+        type: "mcpToolCall",
+        id,
+        server: "tensor",
+        tool: text(item.tool, 64),
+        status: text(item.status, 40) || "completed",
+        arguments: item.arguments ?? null,
+        result: structured === null ? null : { structuredContent: structured },
+      };
     }
     default:
       return null;

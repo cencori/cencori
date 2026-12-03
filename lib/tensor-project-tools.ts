@@ -1,0 +1,154 @@
+import "server-only";
+
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+import { ASK_INSTRUCTIONS, readQuestions, researchInstructions } from "@/lib/tensor-chats";
+import { finishedResearch } from "@/lib/tensor-research";
+import { beginResearch, researchState } from "@/lib/tensor-research-begin";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/*
+ * Tools Cencori gives a project's chat, served to its sandbox by the image's tools server
+ * (cloud/sandbox/tools-mcp.cjs in the Tensor repo), which asks for this list and passes each call
+ * here with the chat's thread. Adding or changing one here needs no new image. They are the plain
+ * chat's own: deep research shown as a card with its report in the panel, and questions in a card
+ * above the message box.
+ */
+
+/** A tool as an MCP server lists it. */
+type McpTool = { name: string; description: string; inputSchema: Record<string, unknown> };
+
+export const PROJECT_TOOLS: McpTool[] = [
+  {
+    name: "deep_research",
+    description:
+      "Start a deep research run on a question: Tensor reads the real papers and sources, checks every citation, and writes a sourced report. It runs on its own (ten to fifteen minutes); a card in this chat shows its progress and opens the report when it is done, so do not write the report yourself. It cannot read this project's files: put what it needs from them (the project's aim, its approach, figures, what was already found) in the brief. One run at a time per chat.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "The research question, as one clear sentence." },
+        brief: {
+          type: "string",
+          description:
+            "What the research is for and its scope: purpose, level, field, region, years, citation style if named, what was agreed in this chat, and what it needs to know from this project's files. At most 400 words.",
+        },
+        format: {
+          type: "string",
+          enum: ["brief", "academic"],
+          description:
+            "brief (always, unless told otherwise): Tensor's research report. academic: a literature review in the standard academic structure and their citation style, only when they asked for an academic version in so many words. Never choose it on your own.",
+        },
+        rewrites: {
+          type: "string",
+          description:
+            "With format academic only: the id of research finished in this chat (listed in your instructions) they want the academic version of. Leave it out for a question not yet researched here.",
+        },
+      },
+      required: ["question", "brief"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ask_questions",
+    description:
+      "Ask the person what you need to know instead of guessing: up to 10 questions, each with options to pick from, shown in a card above their message box. They answer one at a time and submit; their answers come as their next message. After calling it, end your turn with at most one short line.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        questions: {
+          type: "array",
+          maxItems: 10,
+          items: {
+            type: "object",
+            properties: {
+              question: { type: "string", description: "One clear question." },
+              options: { type: "array", minItems: 2, maxItems: 8, items: { type: "string" }, description: "The likely answers, short." },
+              multiple: { type: "boolean", description: "true when more than one option may apply." },
+            },
+            required: ["question", "options"],
+          },
+        },
+      },
+      required: ["questions"],
+      additionalProperties: false,
+    },
+  },
+];
+
+/** Who is asking: the chat's person (a teammate's chat is theirs), its project and its chat. */
+export type ProjectCaller = { admin: Admin; userId: string; taskId: string; threadId: string | null };
+
+/** The project chat a sandbox thread is, or null when it is not a known chat. */
+async function projectChat(caller: ProjectCaller): Promise<string | null> {
+  if (!caller.threadId) return null;
+  const { data } = await caller.admin
+    .from("tensor_cloud_chats")
+    .select("id")
+    .eq("task_id", caller.taskId)
+    .eq("thread_id", caller.threadId)
+    .maybeSingle();
+  return (data as { id: string } | null)?.id ?? null;
+}
+
+/**
+ * What Tensor is told about research and questions in a project's chat. All of it on a chat's
+ * first message; after that, only what changes (a run under way, the month's runs, research done
+ * here), so it costs little on every message.
+ */
+export async function projectInstructions(caller: ProjectCaller, first: boolean): Promise<string> {
+  const chat = await projectChat(caller);
+  const ref = chat ? { kind: "project" as const, id: chat } : null;
+  const [state, finished] = await Promise.all([
+    ref ? researchState(caller.admin, caller.userId, ref) : Promise.resolve({ kind: "available" as const }),
+    ref ? finishedResearch(caller.admin, ref).catch(() => []) : Promise.resolve([]),
+  ]);
+  if (first) {
+    return [
+      "Research in this project works as in Tensor's plain chats: you start it with the deep_research tool (on the tensor server), and a card in this chat shows it and opens its report beside the chat. Do not run a full research run yourself with the scholarly tools: they are for a quick lookup or a single reference. When something you would otherwise guess changes the result, ask with ask_questions (also on the tensor server).",
+      "",
+      researchInstructions(state, finished),
+      "",
+      ASK_INSTRUCTIONS,
+    ].join("\n");
+  }
+  const notes: string[] = [];
+  if (state.kind === "running") notes.push(`Deep research on "${state.question}" is running in this chat; do not start another.`);
+  if (state.kind === "used_up") notes.push("This month's deep research runs are used; do not offer research or call deep_research (an academic version of research done here is still possible).");
+  if (finished.length) notes.push(`Research finished in this chat: ${finished.map((done) => `"${done.question}" (run ${done.runId})`).join("; ")}.`);
+  return notes.join("\n");
+}
+
+/** What a tool call returns to the agent: words for it, and for the page what it needs to show. */
+export type ProjectToolResult = { text: string; isError?: boolean; structured?: Record<string, unknown> };
+
+export async function callProjectTool(caller: ProjectCaller, tool: string, input: Record<string, unknown>): Promise<ProjectToolResult> {
+  const text = (key: string, max: number) => (typeof input[key] === "string" ? (input[key] as string).trim().slice(0, max) : "");
+  if (tool === "ask_questions") {
+    const questions = readQuestions(input.questions);
+    if (!questions.length) return { isError: true, text: "Each question needs a question and at least two options. Call it again with them." };
+    return {
+      text: "The person sees your questions in a card above their message box and answers them there; their answers come as their next message. End your turn now, with at most one short line.",
+      structured: { questions },
+    };
+  }
+  if (tool === "deep_research") {
+    const question = text("question", 500) || text("query", 500) || text("topic", 500);
+    if (!question) return { isError: true, text: "deep_research needs a question. Call it again with one." };
+    const chat = await projectChat(caller);
+    if (!chat) return { isError: true, text: "This chat is not saved yet, so research cannot be attached to it. Try again in a moment." };
+    const format = text("format", 20) === "academic" ? "academic" : "brief";
+    const rewrites = text("rewrites", 64);
+    const begun = await beginResearch(caller.admin, caller.userId, { kind: "project", id: chat }, {
+      question,
+      brief: text("brief", 4000) || question,
+      format,
+      ...(format === "academic" && rewrites ? { rewrites } : {}),
+    });
+    if (!begun.ok) return { isError: true, text: begun.error };
+    return {
+      text: "The research has started. A card in this chat shows its progress and opens the report when it is done. Say so in one short line and end your turn; do not write the report yourself.",
+      structured: { runId: begun.runId, question },
+    };
+  }
+  return { isError: true, text: `There is no tool called ${tool}.` };
+}

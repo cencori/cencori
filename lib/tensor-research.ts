@@ -67,7 +67,9 @@ const OPEN: ResearchStatus[] = ["queued", "waiting", "starting", "researching"];
 
 export type ResearchRunRow = {
   id: string;
-  chat_id: string;
+  /** The plain chat it was asked for in, or (cloud_chat_id) the project chat. */
+  chat_id: string | null;
+  cloud_chat_id: string | null;
   user_id: string;
   question: string;
   brief: string;
@@ -101,7 +103,8 @@ export type ResearchRunRow = {
 export function researchRunJson(row: ResearchRunRow, basedOn: string | null = null) {
   return {
     id: row.id,
-    chatId: row.chat_id,
+    chatId: row.chat_id ?? row.cloud_chat_id,
+    projectChat: row.cloud_chat_id !== null,
     question: row.question,
     format: row.format ?? "brief",
     /** For the academic version of earlier research: that research's question. */
@@ -141,12 +144,26 @@ export async function readResearchRun(admin: Admin, userId: string, runId: strin
   return (data as ResearchRunRow | null) ?? null;
 }
 
+/** A chat research is asked for in: a plain chat (tensor_chats) or a project's (tensor_cloud_chats). */
+export type ResearchChat = { kind: "plain" | "project"; id: string };
+
+/** A chat, a bare id being a plain chat's, as it was before projects had research. */
+export function researchChat(chat: ResearchChat | string): ResearchChat {
+  return typeof chat === "string" ? { kind: "plain", id: chat } : chat;
+}
+
+/** The column a chat's runs are kept under. */
+function chatColumn(chat: ResearchChat): "chat_id" | "cloud_chat_id" {
+  return chat.kind === "plain" ? "chat_id" : "cloud_chat_id";
+}
+
 /** The run under way in a chat, if there is one. */
-export async function openResearchRun(admin: Admin, chatId: string): Promise<ResearchRunRow | null> {
+export async function openResearchRun(admin: Admin, chatId: ResearchChat | string): Promise<ResearchRunRow | null> {
+  const chat = researchChat(chatId);
   const { data, error } = await admin
     .from(TABLE)
     .select("*")
-    .eq("chat_id", chatId)
+    .eq(chatColumn(chat), chat.id)
     .in("status", OPEN)
     .order("created_at", { ascending: false })
     .limit(1)
@@ -163,7 +180,7 @@ export async function createResearchRun(
   admin: Admin,
   input: {
     userId: string;
-    chatId: string;
+    chat: ResearchChat | string;
     question: string;
     brief: string;
     format?: ResearchFormat;
@@ -171,10 +188,11 @@ export async function createResearchRun(
     free?: boolean;
   },
 ): Promise<ResearchRunRow> {
+  const chat = researchChat(input.chat);
   const { data: earlier } = await admin
     .from(TABLE)
     .select("id")
-    .eq("chat_id", input.chatId)
+    .eq(chatColumn(chat), chat.id)
     .eq("status", "completed")
     .not("sources", "is", null)
     .order("created_at", { ascending: false })
@@ -184,7 +202,7 @@ export async function createResearchRun(
     .from(TABLE)
     .insert({
       brief: input.brief,
-      chat_id: input.chatId,
+      [chatColumn(chat)]: chat.id,
       format: input.format ?? "brief",
       follows_run_id: input.rewritesRunId ?? (earlier as { id: string } | null)?.id ?? null,
       rewrites_run_id: input.rewritesRunId ?? null,
@@ -483,12 +501,14 @@ export async function runResearch(
 
   let reportMessageId: string | null = run.report_message_id;
   const report = outputs.report;
-  if (report && !reportMessageId) {
+  // A plain chat gets the report as an answer of its own (shown by its card); a project's chat
+  // shows it from the card of the run, which reads it from here.
+  if (report && !reportMessageId && run.chat_id) {
     try {
       // The chat gets the bottom line and a card; the whole report opens beside the chat.
       const summary = reportSummary(report);
       const message = await addPlainMessage(admin, {
-        chatId: run.chat_id,
+        chatId: run.chat_id!,
         content: summary,
         model: "maximo-atlas-1.5",
         role: "assistant",
@@ -497,14 +517,14 @@ export async function runResearch(
       });
       reportMessageId = message.id;
       await saveTrace(admin, {
-        chatId: run.chat_id,
+        chatId: run.chat_id!,
         messageId: message.id,
         parts: [
           { text: summary, type: "text" },
           { input: { question: run.question, runId: run.id }, name: "research_report", status: "done", type: "action" },
         ],
       });
-      await updatePlainChat(admin, run.chat_id, { touch: true });
+      await updatePlainChat(admin, run.chat_id!, { touch: true });
     } catch (posting) {
       console.error(`[Tensor Research] Posting the report of run ${run.id} failed`, posting);
     }
@@ -542,11 +562,12 @@ async function readEarlierRun(admin: Admin, runId: string): Promise<Pick<Researc
  * the academic version of one is not counted as a run: it is research already paid for, in
  * another form.
  */
-export async function finishedResearch(admin: Admin, chatId: string, limit = 6): Promise<{ runId: string; question: string }[]> {
+export async function finishedResearch(admin: Admin, chatId: ResearchChat | string, limit = 6): Promise<{ runId: string; question: string }[]> {
+  const chat = researchChat(chatId);
   const { data, error } = await admin
     .from(TABLE)
     .select("id, question")
-    .eq("chat_id", chatId)
+    .eq(chatColumn(chat), chat.id)
     .eq("status", "completed")
     .not("sources", "is", null)
     .order("created_at", { ascending: false })
@@ -606,12 +627,13 @@ export async function hasFreeRewrite(admin: Admin, runId: string): Promise<boole
 }
 
 /** A run of this chat's that an academic version can be written from, or null. */
-export async function finishedResearchIn(admin: Admin, chatId: string, runId: string): Promise<{ id: string; question: string } | null> {
+export async function finishedResearchIn(admin: Admin, chatId: ResearchChat | string, runId: string): Promise<{ id: string; question: string } | null> {
+  const chat = researchChat(chatId);
   const { data, error } = await admin
     .from(TABLE)
     .select("id, question")
     .eq("id", runId)
-    .eq("chat_id", chatId)
+    .eq(chatColumn(chat), chat.id)
     .eq("status", "completed")
     .not("sources", "is", null)
     .maybeSingle();

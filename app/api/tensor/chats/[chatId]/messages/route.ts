@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { after, NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -19,7 +19,6 @@ import {
   saveTrace,
   titleFromMessage,
   type ChatAction,
-  type ResearchState,
   type TracePart,
   updatePlainChat,
   type ProjectSummary,
@@ -36,13 +35,9 @@ import { fetchWebResource } from "@/lib/web/fetch";
 import { extractWebDocument } from "@/lib/web/html";
 import { liveWebSearch, takeWebSearchSlot } from "@/lib/web/live-search";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
-import { readTensorCloudConfig } from "@/lib/tensor-cloud";
-import { readCloudAccess } from "@/lib/tensor-cloud-tasks";
-import { createResearchRun, finishedResearch, finishedResearchIn, hasFreeRewrite, openResearchRun, runResearch } from "@/lib/tensor-research";
-import { readResearchAllowance } from "@/lib/tensor-research-allowance";
-import type { createAdminClient } from "@/lib/supabaseAdmin";
+import { finishedResearch } from "@/lib/tensor-research";
+import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 
-type Admin = ReturnType<typeof createAdminClient>;
 
 /** The model a plain chat answers with: the one the web's project chats use, open to every plan. */
 const CHAT_MODEL = "maximo-atlas-1.5";
@@ -806,80 +801,6 @@ async function readUsage(admin: Parameters<typeof readPlainMessages>[0], userId:
 }
 
 /** A tool call as one of the chat's actions, with what it was asked, or null when it is not one. */
-/** Whether deep research can start in this chat now, for the instructions. Unknown reads as available. */
-async function researchState(admin: Admin, userId: string, chatId: string): Promise<ResearchState> {
-  try {
-    const [running, access] = await Promise.all([openResearchRun(admin, chatId), readCloudAccess(admin, userId)]);
-    if (running) return { kind: "running", question: running.question };
-    if (!readTensorCloudConfig() || !access.tasks) return { kind: "plan_required" };
-    const allowance = await readResearchAllowance(admin, userId);
-    if (allowance.included === 0) return { kind: "not_included" };
-    if (allowance.used >= allowance.included) return { kind: "used_up", included: allowance.included, resetsAt: allowance.resetsAt };
-    return { kind: "available", left: allowance.included - allowance.used, included: allowance.included };
-  } catch (error) {
-    console.error("[Tensor Chats] Reading research state failed", error);
-  }
-  return { kind: "available" };
-}
-
-/** Records a research run and starts it after this answer; the run outlives the request. */
-async function beginResearch(
-  admin: Admin,
-  userId: string,
-  chatId: string,
-  input: Record<string, string>,
-): Promise<{ ok: true; runId: string } | { ok: false; error: string }> {
-  const cloud = readTensorCloudConfig();
-  if (!cloud) return { ok: false, error: "Deep research is not available right now." };
-  try {
-    if (!(await readCloudAccess(admin, userId)).tasks) {
-      return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
-    }
-    if (await openResearchRun(admin, chatId)) {
-      return { ok: false, error: "Research is already running in this chat. Wait for its report." };
-    }
-    // The academic version of research already done here is that research rewritten: not counted.
-    // Tensor names the run it is of; it must be this chat's, and finished. An academic piece on a
-    // new question names none and is a full run.
-    let rewritesRunId: string | null = null;
-    if (input.format === "academic" && input.rewrites) {
-      const earlier = await finishedResearchIn(admin, chatId, input.rewrites);
-      if (!earlier) {
-        return { ok: false, error: "That research is not finished in this chat. Use the id of research listed as finished here, or leave rewrites out for new research." };
-      }
-      rewritesRunId = earlier.id;
-    }
-    // The first academic version of a piece of research is free; another of it counts.
-    const free = Boolean(rewritesRunId) && !(await hasFreeRewrite(admin, rewritesRunId!));
-    if (!free) {
-      const allowance = await readResearchAllowance(admin, userId);
-      if (allowance.included === 0) {
-        return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
-      }
-      if (allowance.used >= allowance.included) {
-        const when = allowance.resetsAt ? ` More come on ${allowance.resetsAt.slice(0, 10)}.` : "";
-        return { ok: false, error: `This month's ${allowance.included} deep research runs are used.${when}` };
-      }
-    }
-    const run = await createResearchRun(admin, {
-      brief: input.brief,
-      chatId,
-      format: input.format === "academic" ? "academic" : "brief",
-      question: input.question,
-      rewritesRunId,
-      free,
-      userId,
-    });
-    after(() =>
-      runResearch(admin, cloud, run).catch((error) => console.error(`[Tensor Research] Run ${run.id} broke`, error)),
-    );
-    return { ok: true, runId: run.id };
-  } catch (error) {
-    console.error("[Tensor Chats] Starting research failed", error);
-    return { ok: false, error: "The research could not be started. Try again shortly." };
-  }
-}
-
 function readAction(call: ToolCall): { name: ChatAction; input: Record<string, string> } | null {
   let args: Record<string, unknown>;
   try {
