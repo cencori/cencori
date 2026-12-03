@@ -14,7 +14,7 @@ import { AgentWidget } from "@/components/agents/AgentWidget";
 import { AgentWhatsApp } from "@/components/agents/AgentWhatsApp";
 import { AgentOwnerAlerts } from "@/components/agents/AgentOwnerAlerts";
 import { Trash2 } from "lucide-react";
-import { Group, Tile } from "@/components/agents/settings-layout";
+import { Group, Tile, modalSurface } from "@/components/agents/settings-layout";
 
 /** Agent settings: the website widget, WhatsApp, owner alerts, and deleting the agent. */
 export default function AgentSettingsPage() {
@@ -84,7 +84,7 @@ export default function AgentSettingsPage() {
             </div>
 
             <Dialog open={open} onOpenChange={close}>
-                <DialogContent className="sm:max-w-[440px]">
+                <DialogContent className={`${modalSurface} sm:max-w-[440px]`}>
                     <DialogHeader>
                         <DialogTitle className="text-base font-medium">Delete {agent.name}?</DialogTitle>
                         <DialogDescription className="text-xs leading-5">
