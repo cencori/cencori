@@ -45,7 +45,9 @@ const CHAT_MODEL = "maximo-atlas-1.5";
 const PICKABLE_MODELS = new Set(["deepseek-v4-pro", "glm-5.3-flash", "gpt-6-astra", "claude-opus-5-5"]);
 
 /** How long one answer may go on. */
-const ANSWER_MAX_TOKENS = 4096;
+const ANSWER_MAX_TOKENS = 8192;
+/** Times an answer cut off at the length limit is carried on, in the same answer. */
+const MAX_CONTINUATIONS = 2;
 /** Searches one message may make, and results each brings back. */
 const MAX_SEARCHES = 3;
 
@@ -483,6 +485,7 @@ export async function POST(request: NextRequest, context: Context) {
       /** Questions were asked: the answer ends there, and the person's answers come next. */
       let asked = false;
       let reads = 0;
+      let continued = 0;
       try {
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           const upstream = await callModel(conversation, round < MAX_ROUNDS - 1);
@@ -493,18 +496,33 @@ export async function POST(request: NextRequest, context: Context) {
           }
           const calls: ToolCall[] = [];
           let said = "";
+          let cut = false;
           head = "";
           try {
             for await (const event of readStream(upstream.body, upstreamAbort.signal)) {
               if (event.kind === "text") {
                 said += event.text;
                 write(event.text);
+              } else if (event.kind === "cut") {
+                cut = true;
               } else {
                 calls.push(event.call);
               }
             }
           } finally {
             flushHead();
+          }
+          // Stopped at the length limit mid-answer: it carries on from where it stopped, in the
+          // same answer, so nobody sees a sentence end halfway.
+          if (calls.length === 0 && cut && said && continued < MAX_CONTINUATIONS) {
+            continued += 1;
+            conversation.push({ role: "assistant", content: said });
+            conversation.push({
+              role: "user",
+              content: "[Tensor's note, not written by them: your answer was cut off at the length limit. Continue exactly where it stopped, mid-sentence if need be, without repeating anything or saying that you are continuing.]",
+            });
+            round -= 1;
+            continue;
           }
           if (calls.length === 0) break;
 

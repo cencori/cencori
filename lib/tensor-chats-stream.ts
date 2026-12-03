@@ -17,7 +17,7 @@ export type ChatMessage =
 export async function* readStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
-): AsyncGenerator<{ kind: "text"; text: string } | { kind: "call"; call: ToolCall }> {
+): AsyncGenerator<{ kind: "text"; text: string } | { kind: "call"; call: ToolCall } | { kind: "cut" }> {
   const reader = body.getReader();
   // Stopping cancels the stream itself, so the model stops generating, not only the reading.
   const stop = () => void reader.cancel().catch(() => {});
@@ -26,6 +26,8 @@ export async function* readStream(
   let buffer = "";
   // Tool calls may arrive whole or in pieces; either way they are put together by their index.
   const calls = new Map<number, ToolCall>();
+  /** The model stopped at its length limit, mid-answer, rather than finishing. */
+  let cut = false;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -42,6 +44,7 @@ export async function* readStream(
         if (!data || data === "[DONE]") continue;
         let parsed: {
           choices?: {
+            finish_reason?: string | null;
             delta?: {
               content?: unknown;
               tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
@@ -55,6 +58,7 @@ export async function* readStream(
           continue;
         }
         if (parsed.error) throw new Error(String(parsed.error.message ?? "upstream_error"));
+        if (parsed.choices?.[0]?.finish_reason === "length") cut = true;
         const delta = parsed.choices?.[0]?.delta;
         if (typeof delta?.content === "string" && delta.content) yield { kind: "text", text: delta.content };
         for (const piece of delta?.tool_calls ?? []) {
@@ -74,6 +78,7 @@ export async function* readStream(
   for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {
     yield { kind: "call", call: { ...call, id: call.id || `call_${index}` } };
   }
+  if (cut) yield { kind: "cut" };
 }
 
 /** The search a tool call asks for, or null when it is not one. */
