@@ -271,7 +271,8 @@ export async function runV1ProviderExecution(
             autoRouterInput: {
                 text: params.messages?.map((m) => m.content ?? '').join('\n') ?? null,
                 tools: (params.tools as unknown[] | null) ?? null,
-                hasImage: false,
+                // `auto` must pick a model that can see when the turn carries images or PDFs.
+                hasImage: params.messages?.some((m) => (m.images?.length ?? 0) > 0 || (m.files?.length ?? 0) > 0) ?? false,
             },
         });
         params.performance?.markPreflightComplete();

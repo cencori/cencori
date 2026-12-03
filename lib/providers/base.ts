@@ -17,6 +17,18 @@ export interface UnifiedImagePart {
 }
 
 /**
+ * A document attached to a turn, as base64 bytes. Today that is a PDF: OpenAI, Anthropic and
+ * Gemini read PDFs natively (text and page images, so scanned pages work), and each adapter sends
+ * it in its own shape. Adapters for providers that can't take files leave a note in its place.
+ */
+export interface UnifiedFilePart {
+    filename: string;
+    mimeType: string;
+    /** Raw base64, no `data:` prefix. */
+    data: string;
+}
+
+/**
  * Unified message format across all providers
  *
  * `content` stays a string on purpose: every consumer of it — the security pipeline, custom data
@@ -30,6 +42,8 @@ export interface UnifiedMessage {
     content: string;
     /** Images accompanying this turn, for providers that accept them. */
     images?: UnifiedImagePart[];
+    /** Documents (PDFs) accompanying this turn, for providers that read them natively. */
+    files?: UnifiedFilePart[];
     /** Tool call ID (for tool role messages) */
     toolCallId?: string;
     /** Tool calls made by the model (for assistant role messages) */

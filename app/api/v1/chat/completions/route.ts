@@ -35,11 +35,9 @@ import { toOpenAiErrorBody } from "@/lib/gateway/guard-types";
 import { runV1ProviderExecution } from "@/lib/gateway/v1-execute";
 import { parseRequestControls } from "@/lib/gateway/request-controls";
 import { makeChatLogSuccess } from "@/lib/gateway/chat-post-success";
-import {
-    hasImageInMessages,
-    runVisionChat,
-    toVisionGuardMessages,
-} from "@/lib/gateway/chat-vision-router";
+import { hasImageInMessages, upgradeModelForVision } from "@/lib/gateway/chat-vision-router";
+import { ChatContentError, parseChatContent } from "@/lib/gateway/chat-content";
+import { detectProviderFromModel } from "@/lib/providers/config";
 import { waitUntil } from "@vercel/functions";
 import { promptPayload } from '@/lib/gateway/log-payload';
 import { buildInputSafetyBlock, safetyHeaders } from '@/lib/gateway/safety-response';
@@ -459,14 +457,14 @@ export async function POST(req: NextRequest) {
         if (messages.length === 0) {
             return respondError(400, "Missing messages", "missing_messages");
         }
+        // Images and PDFs run through the same pipeline as text, as they do on OpenAI: roles,
+        // system prompts, history, tools and streaming all apply. See lib/gateway/chat-content.ts.
         const isVisionRequest = hasImageInMessages(messages);
-        if (isVisionRequest && tools && tools.length > 0) {
-            return respondError(
-                400,
-                "Tool calling is not supported for image chat requests.",
-                "vision_tools_unsupported"
-            );
-        }
+        const hasFiles = messages.some((m) => Array.isArray(m.content) && m.content.some((part: unknown) => {
+            const type = (part as { type?: unknown } | null)?.type;
+            return type === 'file' || type === 'input_file' || type === 'document';
+        }));
+        const hasMedia = isVisionRequest || hasFiles;
 
         // Resolve model: agent config overrides request model; non-agent mode uses request/default project model.
         const configuredModel = agentConfig?.model || body.model || gatewayCtx?.defaultModel;
@@ -481,6 +479,11 @@ export async function POST(req: NextRequest) {
             );
         }
         let model = normalizeGatewayModelId(configuredModel.trim());
+        // A model that can't see is switched to one that can, as before; vision-capable models,
+        // `auto` and unknown providers pass through untouched.
+        if (isVisionRequest && !isAutoRouterModel(model)) {
+            model = normalizeGatewayModelId(upgradeModelForVision(model).model);
+        }
 
         // Inject system prompt from agent config (agent mode only).
         if (agentConfig?.system_prompt) {
@@ -516,11 +519,10 @@ export async function POST(req: NextRequest) {
                 return respondError(400, msg, 'prompt_resolution_failed');
             }
         }
-        const visionSourceMessages = isVisionRequest ? [...messages] : null;
 
         let effectiveMaxTokens = body.max_tokens ?? body.max_completion_tokens;
         let hedgeDelayMs: number | undefined;
-        if (routingProfile === 'speed' && !isVisionRequest && !isAutoRouterModel(model)) {
+        if (routingProfile === 'speed' && !hasMedia && !isAutoRouterModel(model)) {
             const speed = applySpeedProfile({
                 model,
                 maxTokens: effectiveMaxTokens,
@@ -533,10 +535,16 @@ export async function POST(req: NextRequest) {
         }
 
         const toUnifiedMessages = (items: ChatMessage[]): UnifiedMessage[] => {
-            return items.map((m) => ({
-                role: (m.role === "system" || m.role === "assistant" || m.role === "tool") ? m.role : "user",
-                // An assistant turn that only calls tools has `content: null`.
-                content: typeof m.content === "string" ? m.content : m.content == null ? "" : JSON.stringify(m.content),
+            return items.map((m) => {
+                const role = (m.role === "system" || m.role === "assistant" || m.role === "tool") ? m.role : "user";
+                // An assistant turn that only calls tools has `content: null`. Part lists join
+                // their text; images and PDFs ride beside it on user turns, as OpenAI allows.
+                const parsed = parseChatContent(m.content);
+                return {
+                role,
+                content: parsed.text,
+                ...(role === "user" && parsed.images.length > 0 ? { images: parsed.images } : {}),
+                ...(role === "user" && parsed.files.length > 0 ? { files: parsed.files } : {}),
                 ...(m.role === "tool" && typeof m.tool_call_id === "string" ? { toolCallId: m.tool_call_id } : {}),
                 ...(m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length > 0
                     ? { tool_calls: m.tool_calls }
@@ -544,7 +552,8 @@ export async function POST(req: NextRequest) {
                 ...(m.role === "assistant" && typeof m.reasoning_content === "string" && m.reasoning_content
                     ? { reasoningContent: m.reasoning_content }
                     : {}),
-            }));
+                };
+            });
         };
 
         // ── End-User Billing: Quota Check ──
@@ -662,9 +671,43 @@ export async function POST(req: NextRequest) {
             knowledgeBaseIds = knowledgeRequest.ids;
         }
 
-        const pipelineMessages: UnifiedMessage[] = isVisionRequest
-            ? toVisionGuardMessages(messages)
-            : toUnifiedMessages(messages);
+        let pipelineMessages: UnifiedMessage[];
+        try {
+            pipelineMessages = toUnifiedMessages(messages);
+        } catch (contentError) {
+            if (contentError instanceof ChatContentError) {
+                return respondError(400, contentError.message, contentError.code);
+            }
+            throw contentError;
+        }
+
+        // OpenAI, Anthropic and Google read PDFs natively, scanned pages included. Any other
+        // provider gets the PDF's text, read here, so the request still works.
+        if (hasFiles && !isAutoRouterModel(model)) {
+            const provider = detectProviderFromModel(model);
+            if (!provider || !['openai', 'anthropic', 'google'].includes(provider)) {
+                const { extractDocument } = await import("@/lib/documents/extract");
+                for (const message of pipelineMessages) {
+                    if (!message.files?.length) continue;
+                    const notes: string[] = [];
+                    for (const file of message.files) {
+                        try {
+                            const extracted = await extractDocument(activeGatewayCtx, {
+                                bytes: Buffer.from(file.data, "base64"),
+                                mimeType: file.mimeType,
+                                filename: file.filename,
+                            });
+                            notes.push(`[Attached file: ${file.filename}]\n${extracted.text.slice(0, 200_000)}`);
+                        } catch (extractError) {
+                            const reason = extractError instanceof Error ? extractError.message : "it could not be read";
+                            notes.push(`[Attached file: ${file.filename} (not read: ${reason} Models from OpenAI, Anthropic and Google read scanned PDFs directly.)]`);
+                        }
+                    }
+                    message.content = [message.content, ...notes].filter(Boolean).join("\n\n");
+                    delete message.files;
+                }
+            }
+        }
 
         // Data-plane split: warm network/security/rules/failover/BYOK/cache
         // config in one fetch so the input pipeline and provider resolution
@@ -811,96 +854,6 @@ export async function POST(req: NextRequest) {
             ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}),
         }));
 
-        // Vision uses the same quota, memory, input rules, output guard, and
-        // billing hooks as text chat. The image-bearing source is preserved
-        // separately while the provider receives only guarded text.
-        if (isVisionRequest && visionSourceMessages) {
-            const guardedPrompt = guardedMessages
-                .map((message) => `${message.role}: ${message.content}`)
-                .join('\n');
-            // Auto-router + vision: resolve `auto` to a concrete BYOK vision
-            // model first — the vision analyzer only knows real model ids.
-            let visionModel = model;
-            if (isAutoRouterModel(model)) {
-                const { resolveGatewayProvider } = await import("@/lib/gateway/providers-setup");
-                try {
-                    const autoResolved = await resolveGatewayProvider({
-                        supabase: adminClient,
-                        projectId: activeGatewayCtx.projectId,
-                        organizationId: activeGatewayCtx.organizationId,
-                        requestedModel: model,
-                        allowedModels: activeGatewayCtx.allowedModels,
-                        sponsoredModels: activeGatewayCtx.sponsoredModels,
-                        autoRouterInput: {
-                            text: guardedPrompt,
-                            tools: (tools as unknown[] | null) ?? null,
-                            hasImage: true,
-                        },
-                    });
-                    visionModel = autoResolved.model;
-                } catch (autoError) {
-                    const { mapProviderErrorToHttpResponse } = await import("@/lib/gateway-reliability");
-                    const failure = mapProviderErrorToHttpResponse(autoError, undefined, model);
-                    return respond(
-                        NextResponse.json({ error: { message: failure.message, type: 'invalid_request_error', code: failure.error } }, { status: failure.status }),
-                        failure.error,
-                        failure.message
-                    );
-                }
-            }
-            const visionResponse = await runVisionChat({
-                ctx: activeGatewayCtx,
-                rawMessages: visionSourceMessages,
-                requestedModel: visionModel,
-                maxTokens: effectiveMaxTokens,
-                temperature: body.temperature,
-                reasoningEffort: parseReasoningEffort(body.reasoning_effort),
-                stream: shouldStream,
-                guardedPrompt,
-                inputText: inputPipeline.inputText,
-                inputSecurity: inputPipeline.inputSecurity,
-                conversationHistory: guardedMessages,
-                tokenMap: inputPipeline.tokenMap,
-                endUserId,
-                wireFormat: 'openai',
-                recordEndUserUsage: maybeRecordEndUserUsage,
-                onCompletion: (assistantText) => {
-                    if (memoryDirective?.write && memorySettings && assistantText) {
-                        waitUntil(runChatMemoryWriteback({
-                            supabase: adminClient,
-                            gatewayCtx: activeGatewayCtx,
-                            directive: memoryDirective,
-                            settings: memorySettings,
-                            userText: inputPipeline.inputText,
-                            assistantText,
-                        }));
-                    }
-                    if (resolvedPrompt) {
-                        void logPromptUsage({
-                            projectId: activeGatewayCtx.projectId,
-                            promptId: resolvedPrompt.promptId,
-                            versionId: resolvedPrompt.versionId,
-                            model,
-                            apiKeyId: activeGatewayCtx.apiKeyId ?? undefined,
-                            requestId: activeGatewayCtx.requestId,
-                            variablesUsed: body.prompt?.variables || null,
-                            latencyMs: Date.now() - startedAt,
-                        });
-                    }
-                },
-            });
-            if (memoryDirective) {
-                visionResponse.headers.set(
-                    'X-Cencori-Memory-Retrieved',
-                    String(retrievedMemories.length)
-                );
-            }
-            if (knowledgeBaseIds.length > 0) {
-                visionResponse.headers.set(KNOWLEDGE_CITATIONS_HEADER, knowledgeHeaderValue);
-            }
-            return respond(visionResponse as NextResponse);
-        }
-
         // ── Prompt Cache Intercept ──
         let cacheConfig: CacheConfig | null = null;
         let cacheResult: CacheLookupResult | null = null;
@@ -919,7 +872,9 @@ export async function POST(req: NextRequest) {
         // could serve a model the current key set can no longer reach.
         // Knowledge-grounded answers skip it too: the bases change under the
         // same prompt as sources are added or re-synced.
-        if (gatewayCtx && !tools && !skipCache && !memoryDirective?.retrieve && knowledgeBaseIds.length === 0 && !fastLane && !isAutoRouterModel(model)) {
+        // Requests carrying images or PDFs skip it too: the key is built from text, so two
+        // different scans under the same prompt would otherwise share an answer.
+        if (gatewayCtx && !tools && !hasMedia && !skipCache && !memoryDirective?.retrieve && knowledgeBaseIds.length === 0 && !fastLane && !isAutoRouterModel(model)) {
             try {
                 // Try cache first - use cached config if available
                 const cachedConfig = await performance.timed('cache_config', getCachedCacheConfig(gatewayCtx.projectId));

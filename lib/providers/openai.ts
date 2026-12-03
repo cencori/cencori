@@ -152,7 +152,7 @@ export class OpenAIProvider extends AIProvider {
 
             const completion = await this.clientFor(transport).chat.completions.create({
                 model: request.model,
-                messages: toOpenAIMessages(request.messages) as any,
+                messages: toOpenAIMessages(request.messages, { nativeFiles: true }) as any,
                 ...openAICompletionLimits(request),
                 ...(openAIReasoningEffort(request) ? { reasoning_effort: openAIReasoningEffort(request) } : {}),
                 stream: false,
@@ -272,7 +272,7 @@ export class OpenAIProvider extends AIProvider {
 
             const stream = await this.clientFor(transport).chat.completions.create({
                 model: request.model,
-                messages: toOpenAIMessages(request.messages) as any,
+                messages: toOpenAIMessages(request.messages, { nativeFiles: true }) as any,
                 ...openAICompletionLimits(request),
                 ...(openAIReasoningEffort(request) ? { reasoning_effort: openAIReasoningEffort(request) } : {}),
                 stream: true,

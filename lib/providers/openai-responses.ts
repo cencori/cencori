@@ -57,10 +57,13 @@ export function toResponsesInput(messages: UnifiedMessage[]): ResponseInputItem[
             continue;
         }
 
-        if (msg.images?.length) {
+        if (msg.images?.length || msg.files?.length) {
             const content: ResponseInputContent[] = [];
             if (msg.content) content.push({ type: 'input_text', text: msg.content });
-            for (const image of msg.images) {
+            for (const file of msg.files ?? []) {
+                content.push({ type: 'input_file', filename: file.filename, file_data: `data:${file.mimeType};base64,${file.data}` });
+            }
+            for (const image of msg.images ?? []) {
                 content.push({ type: 'input_image', image_url: image.url, detail: image.detail ?? 'auto' });
             }
             input.push({ role: msg.role, content });

@@ -83,7 +83,8 @@ export function parseImageDataUrl(
  */
 export type OpenAIContentPart =
     | { type: 'text'; text: string }
-    | { type: 'image_url'; image_url: { url: string; detail?: 'auto' | 'low' | 'high' } };
+    | { type: 'image_url'; image_url: { url: string; detail?: 'auto' | 'low' | 'high' } }
+    | { type: 'file'; file: { filename: string; file_data: string } };
 
 export interface OpenAIMessage {
     role: 'system' | 'user' | 'assistant' | 'tool';
@@ -113,6 +114,7 @@ export type AnthropicImageSource =
 export type AnthropicContentBlock =
     | { type: 'text'; text: string }
     | { type: 'image'; source: AnthropicImageSource }
+    | { type: 'document'; source: { type: 'base64'; media_type: string; data: string } }
     | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
     | { type: 'tool_result'; tool_use_id: string; content: string };
 
@@ -180,13 +182,16 @@ export interface GeminiMessage {
  * URLs, so callers must resolve `https:` images to bytes first (see the
  * Gemini adapter); an unresolved URL throws rather than being dropped.
  */
-function toGeminiParts(msg: Pick<UnifiedMessage, 'content' | 'images'>): GeminiPart[] {
+function toGeminiParts(msg: Pick<UnifiedMessage, 'content' | 'images' | 'files'>): GeminiPart[] {
     const images = msg.images ?? [];
+    const files = msg.files ?? [];
     // Text-only turns keep the exact single-text-part shape the adapter has
     // always sent — including the empty-string edge, which the SDK accepts.
-    if (images.length === 0) return [{ text: msg.content }];
+    if (images.length === 0 && files.length === 0) return [{ text: msg.content }];
     const parts: GeminiPart[] = [];
     if (msg.content) parts.push({ text: msg.content });
+    // Gemini reads PDFs natively, scanned pages included, as inline data.
+    for (const file of files) parts.push({ inlineData: { mimeType: file.mimeType, data: file.data } });
     for (const image of images) {
         if (!image.url.startsWith('data:')) {
             throw new InvalidRequestError(
@@ -214,11 +219,11 @@ function toGeminiParts(msg: Pick<UnifiedMessage, 'content' | 'images'>): GeminiP
  */
 export function toOpenAIMessages(
     messages: UnifiedMessage[],
-    { echoReasoning = false }: { echoReasoning?: boolean } = {},
+    { echoReasoning = false, nativeFiles = false }: { echoReasoning?: boolean; nativeFiles?: boolean } = {},
 ): OpenAIMessage[] {
     return messages.map(msg => ({
         role: msg.role,
-        content: toOpenAIContent(msg),
+        content: toOpenAIContent(msg, nativeFiles),
         // `tool_call_id` is only meaningful on `tool` turns. Emitting it on
         // assistant turns is at best ignored and at worst a strictness trip
         // on providers that validate turn shapes.
@@ -235,12 +240,20 @@ export function toOpenAIMessages(
  * behind rather than sent where they would be rejected. The Responses surface never produces that
  * shape — it moves an image tool's output onto the user turn that follows it.
  */
-function toOpenAIContent(msg: UnifiedMessage): string | OpenAIContentPart[] {
-    if (!msg.images?.length || msg.role === 'tool') return msg.content;
+function toOpenAIContent(msg: UnifiedMessage, nativeFiles: boolean): string | OpenAIContentPart[] {
+    const files = msg.role === 'tool' ? [] : msg.files ?? [];
+    if ((!msg.images?.length || msg.role === 'tool') && files.length === 0) return msg.content;
 
     const parts: OpenAIContentPart[] = [];
     if (msg.content) parts.push({ type: 'text', text: msg.content });
-    for (const image of msg.images) {
+    // OpenAI takes a PDF as a `file` part and reads its text and page images. Other providers on
+    // this wire format can't, so they get a note in its place rather than a request they'd reject.
+    for (const file of files) {
+        parts.push(nativeFiles
+            ? { type: 'file', file: { filename: file.filename, file_data: `data:${file.mimeType};base64,${file.data}` } }
+            : { type: 'text', text: `[Attached file: ${file.filename} (this model can't read files; use a model from OpenAI, Anthropic or Google)]` });
+    }
+    for (const image of msg.images ?? []) {
         parts.push({
             type: 'image_url',
             image_url: { url: image.url, ...(image.detail ? { detail: image.detail } : {}) },
@@ -315,7 +328,14 @@ export function toAnthropicMessages(
             continue;
         }
 
-        const imageBlocks = (msg.images ?? []).map(image => toAnthropicImageBlock(image.url, provider));
+        // Claude reads PDFs natively as document blocks, scanned pages included.
+        const imageBlocks: AnthropicContentBlock[] = [
+            ...(msg.files ?? []).map((file): AnthropicContentBlock => ({
+                type: 'document',
+                source: { type: 'base64', media_type: file.mimeType, data: file.data },
+            })),
+            ...(msg.images ?? []).map(image => toAnthropicImageBlock(image.url, provider)),
+        ];
         if (imageBlocks.length === 0) {
             converted.push({
                 role: msg.role === 'assistant' ? 'assistant' : 'user',
