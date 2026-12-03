@@ -38,6 +38,23 @@ describe('compatible provider SSE transport', () => {
         expect(JSON.parse(tool!.function.arguments)).toEqual({ text: 'synthetic draft' });
     });
 
+    it('lets Maximo’s replay replace fragments that differ from it in escaping', async () => {
+        safeFetch.mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(frame({ tool_calls: [{ index: 0, id: 'research-1', type: 'function', function: { name: 'deep_research', arguments: '' } }] }));
+                controller.enqueue(frame({ tool_calls: [{ index: 0, function: { arguments: '{"brief": "a — b"}' } }] }));
+                // The replay escapes the dash; it is not byte-identical to the fragments.
+                controller.enqueue(frame({ tool_calls: [{ index: 0, id: 'research-1', type: 'function', function: { name: 'deep_research', arguments: '{"brief": "a \\u2014 b"}' } }] }));
+                controller.enqueue(frame({}, 'tool_calls'));
+                controller.close();
+            },
+        }), { headers: { 'Content-Type': 'text/event-stream' } }));
+        const chunks = [];
+        for await (const chunk of new OpenAICompatibleProvider('maximo', 'synthetic-key').stream(request)) chunks.push(chunk);
+        const tool = chunks.at(-1)?.toolCalls?.[0];
+        expect(JSON.parse(tool!.function.arguments)).toEqual({ brief: 'a — b' });
+    });
+
     it('preserves repeated argument fragments and distinct calls with identical payloads', async () => {
         safeFetch.mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
             start(controller) {

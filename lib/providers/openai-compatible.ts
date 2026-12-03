@@ -526,12 +526,17 @@ export class OpenAICompatibleProvider extends AIProvider {
                                 // Maximo replays the fully assembled call before its finish frame.
                                 // A confirmed snapshot of this same call is not an argument delta.
                                 // Ordinary fragments, including repeated text, still append.
+                                // Its fragments carry no id; the replay does, and is the whole call. A
+                                // replay that differs from the fragments in any byte (escaping, say) is
+                                // still the replay: it replaces them, never appends to them.
                                 const replaysSnapshot = this.providerName === 'maximo'
+                                    && !!tc.id
                                     && tc.id === existing.id
-                                    && tc.function.name === existing.name
-                                    && tc.function.arguments === existing.arguments
+                                    && existing.arguments.length > 0
                                     && isCompleteArgumentsObject(tc.function.arguments);
-                                if (!replaysSnapshot) {
+                                if (replaysSnapshot) {
+                                    existing.arguments = tc.function.arguments;
+                                } else {
                                     existing.arguments += tc.function.arguments;
                                     liveToolCalls.push({ index: tc.index, id: existing.id, name: existing.name, arguments: tc.function.arguments });
                                 }

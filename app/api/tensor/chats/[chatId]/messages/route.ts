@@ -25,7 +25,7 @@ import {
   isUuid,
   readQuestions,
 } from "@/lib/tensor-chats";
-import { readStream, searchQuery, type ChatMessage, type StreamSeen, type ToolCall } from "@/lib/tensor-chats-stream";
+import { readArguments, readStream, searchQuery, type ChatMessage, type StreamSeen, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
 import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
 import { describeImage, IMAGE_DATA_URL, imageNotes } from "@/lib/tensor-vision";
@@ -586,13 +586,21 @@ export async function POST(request: NextRequest, context: Context) {
               // A call that could not be read is said back exactly, so the model can fix it and
               // try again rather than invent a reason it could not do it.
               const known = TOOLS.find((tool) => tool.function.name === call.function.name);
-              console.warn(
-                `[Tensor Chats] Unreadable ${call.function.name} call`,
-                (call.function.arguments ?? "").slice(0, 300),
-              );
-              const error = known
-                ? `That ${call.function.name} call was missing what it needs (${("required" in known.function.parameters ? [...known.function.parameters.required] : []).join(", ") || "valid arguments"}). Call it again with them filled in.`
-                : "That is not something you can do here.";
+              const raw = call.function.arguments ?? "";
+              const parsed = readArguments(raw) !== null;
+              console.warn(`[Tensor Chats] Unreadable ${call.function.name} call`, {
+                parsed,
+                length: raw.length,
+                start: raw.slice(0, 200),
+                end: raw.slice(-300),
+              });
+              // Said plainly as a fault in the call, never as a limit: told only "it failed", the
+              // model has explained a refused research call to the person as a spent quota.
+              const error = !known
+                ? "That is not something you can do here."
+                : parsed
+                  ? `That ${call.function.name} call was missing what it needs (${("required" in known.function.parameters ? [...known.function.parameters.required] : []).join(", ") || "valid arguments"}). Call it again with them filled in. Nothing else stopped it: there is no quota or billing problem.`
+                  : `That ${call.function.name} call's arguments were not valid JSON, so it did not run. Call it again with the same content as one valid JSON object. Nothing else stopped it: there is no quota or billing problem.`;
               conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error }) });
               continue;
             }
@@ -804,12 +812,8 @@ async function readUsage(admin: Parameters<typeof readPlainMessages>[0], userId:
 
 /** A tool call as one of the chat's actions, with what it was asked, or null when it is not one. */
 function readAction(call: ToolCall): { name: ChatAction; input: Record<string, string> } | null {
-  let args: Record<string, unknown>;
-  try {
-    args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  const args = readArguments(call.function.arguments);
+  if (!args) return null;
   const text = (key: string, max: number) => (typeof args[key] === "string" ? (args[key] as string).trim().slice(0, max) : "");
   if (call.function.name === "web_search") {
     const query = searchQuery(call);

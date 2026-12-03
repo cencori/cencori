@@ -96,12 +96,61 @@ export async function* readStream(
 /** The search a tool call asks for, or null when it is not one. */
 export function searchQuery(call: ToolCall): string | null {
   if (call.function.name !== "web_search") return null;
-  try {
-    const args = JSON.parse(call.function.arguments || "{}") as { query?: unknown };
-    const query = typeof args.query === "string" ? args.query.trim().slice(0, 300) : "";
-    return query || null;
-  } catch {
-    return null;
+  const args = readArguments(call.function.arguments);
+  const query = args && typeof args.query === "string" ? args.query.trim().slice(0, 300) : "";
+  return query || null;
+}
+
+/**
+ * A tool call's arguments as an object, or null when they cannot be read. Models sometimes put a
+ * raw line break inside a long string, and a provider that replays the finished call can leave it
+ * written twice (`{...}{...}`); both are read rather than refused, since a refused research call
+ * once led Tensor to invent a quota to explain it.
+ */
+export function readArguments(raw: string | undefined): Record<string, unknown> | null {
+  const text = (raw ?? "").trim() || "{}";
+  const asObject = (value: string) => {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  const direct = asObject(text);
+  if (direct) return direct;
+  // Raw control characters inside strings: escape them.
+  let inString = false;
+  let escaped = false;
+  let mended = "";
+  for (const char of text) {
+    if (inString && !escaped && (char === "\n" || char === "\r" || char === "\t")) {
+      mended += char === "\n" ? "\\n" : char === "\r" ? "\\r" : "\\t";
+      continue;
+    }
+    if (escaped) escaped = false;
+    else if (char === "\\") escaped = inString;
+    else if (char === '"') inString = !inString;
+    mended += char;
   }
+  const fixed = asObject(mended);
+  if (fixed) return fixed;
+  // The same call written more than once: the first complete object is the call.
+  const source = mended;
+  let depth = 0;
+  inString = false;
+  escaped = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (escaped) escaped = false;
+    else if (char === "\\") escaped = inString;
+    else if (char === '"') inString = !inString;
+    else if (!inString && char === "{") depth += 1;
+    else if (!inString && char === "}") {
+      depth -= 1;
+      if (depth === 0) return asObject(source.slice(0, index + 1));
+    }
+  }
+  return null;
 }
 
