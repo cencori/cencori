@@ -76,6 +76,8 @@ export type ResearchRunRow = {
   follows_run_id: string | null;
   /** The run this one writes the academic version of: free, and no new searching. */
   rewrites_run_id: string | null;
+  /** Not counted against the month's runs: the first academic version of a piece of research. */
+  free: boolean;
   status: ResearchStatus;
   steps: ResearchStep[];
   stats: ResearchStats;
@@ -159,7 +161,15 @@ export async function openResearchRun(admin: Admin, chatId: string): Promise<Res
  */
 export async function createResearchRun(
   admin: Admin,
-  input: { userId: string; chatId: string; question: string; brief: string; format?: ResearchFormat; rewritesRunId?: string | null },
+  input: {
+    userId: string;
+    chatId: string;
+    question: string;
+    brief: string;
+    format?: ResearchFormat;
+    rewritesRunId?: string | null;
+    free?: boolean;
+  },
 ): Promise<ResearchRunRow> {
   const { data: earlier } = await admin
     .from(TABLE)
@@ -178,6 +188,7 @@ export async function createResearchRun(
       format: input.format ?? "brief",
       follows_run_id: input.rewritesRunId ?? (earlier as { id: string } | null)?.id ?? null,
       rewrites_run_id: input.rewritesRunId ?? null,
+      free: input.free ?? false,
       question: input.question,
       stats: emptyStats(),
       user_id: input.userId,
@@ -549,6 +560,20 @@ export async function researchQuestion(admin: Admin, userId: string, runId: stri
   if (!runId) return null;
   const { data } = await admin.from(TABLE).select("question").eq("id", runId).eq("user_id", userId).maybeSingle();
   return (data as { question: string } | null)?.question ?? null;
+}
+
+/** Whether a piece of research already has its free academic version (one not failed). */
+export async function hasFreeRewrite(admin: Admin, runId: string): Promise<boolean> {
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("id")
+    .eq("rewrites_run_id", runId)
+    .eq("free", true)
+    .neq("status", "failed")
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
 }
 
 /** A run of this chat's that an academic version can be written from, or null. */

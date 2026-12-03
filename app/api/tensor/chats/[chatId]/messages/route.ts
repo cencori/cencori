@@ -24,6 +24,7 @@ import {
   updatePlainChat,
   type ProjectSummary,
   isUuid,
+  readQuestions,
 } from "@/lib/tensor-chats";
 import { readStream, searchQuery, type ChatMessage, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
@@ -37,7 +38,7 @@ import { liveWebSearch, takeWebSearchSlot } from "@/lib/web/live-search";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { readCloudAccess } from "@/lib/tensor-cloud-tasks";
-import { createResearchRun, finishedResearch, finishedResearchIn, openResearchRun, runResearch } from "@/lib/tensor-research";
+import { createResearchRun, finishedResearch, finishedResearchIn, hasFreeRewrite, openResearchRun, runResearch } from "@/lib/tensor-research";
 import { readResearchAllowance } from "@/lib/tensor-research-allowance";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 
@@ -218,6 +219,39 @@ const TOOLS = [
           },
         },
         required: ["question", "brief"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "ask_questions",
+      description:
+        "Ask the person what you need to know instead of guessing: up to 10 questions, each with options to pick from, shown in a card above their message box. They answer one at a time and submit; their answers come as their next message. Asking ends your answer, so write at most a short line before it.",
+      parameters: {
+        type: "object",
+        properties: {
+          questions: {
+            type: "array",
+            maxItems: 10,
+            items: {
+              type: "object",
+              properties: {
+                question: { type: "string", description: "One clear question." },
+                options: {
+                  type: "array",
+                  minItems: 2,
+                  maxItems: 8,
+                  items: { type: "string" },
+                  description: "The likely answers, short. Include a sensible general one (Not sure, Any) where it fits.",
+                },
+                multiple: { type: "boolean", description: "true when more than one option may apply." },
+              },
+              required: ["question", "options"],
+            },
+          },
+        },
+        required: ["questions"],
       },
     },
   },
@@ -456,6 +490,8 @@ export async function POST(request: NextRequest, context: Context) {
       // next. The last round has no tools, so it can only answer.
       let searches = 0;
       let proposed = false;
+      /** Questions were asked: the answer ends there, and the person's answers come next. */
+      let asked = false;
       let reads = 0;
       try {
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
@@ -560,6 +596,17 @@ export async function POST(request: NextRequest, context: Context) {
               const usage = await readUsage(admin, user.id);
               step = usage ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: "Usage could not be read." };
               result = usage ?? { error: "Usage could not be read just now." };
+            } else if (action.name === "ask_questions") {
+              if (asked) {
+                step = { type: "action", ...action, status: "failed", error: "Only one set of questions per answer." };
+                result = { error: "You already asked your questions in this answer." };
+              } else {
+                asked = true;
+                step = { type: "action", ...action, status: "done" };
+                result = {
+                  shown: "The person sees your questions in a card above their message box and answers them there; their answers come as their next message. Stop here: write nothing more in this answer.",
+                };
+              }
             } else if (action.name === "deep_research") {
               const begun = await beginResearch(admin, user.id, chat.id, action.input);
               step = begun.ok
@@ -586,6 +633,8 @@ export async function POST(request: NextRequest, context: Context) {
             send({ type: "action_done", ...stepEvent(step) });
             conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(afterWords(result, said)) });
           }
+          // Questions asked: the answer waits for theirs.
+          if (asked) break;
           // Words said before an action run on into the answer that follows it.
           if (said && !said.endsWith("\n")) write("\n\n");
         }
@@ -800,7 +849,9 @@ async function beginResearch(
       }
       rewritesRunId = earlier.id;
     }
-    if (!rewritesRunId) {
+    // The first academic version of a piece of research is free; another of it counts.
+    const free = Boolean(rewritesRunId) && !(await hasFreeRewrite(admin, rewritesRunId!));
+    if (!free) {
       const allowance = await readResearchAllowance(admin, userId);
       if (allowance.included === 0) {
         return { ok: false, error: "Deep research runs come with the Pro, Max and Ultra plans." };
@@ -816,6 +867,7 @@ async function beginResearch(
       format: input.format === "academic" ? "academic" : "brief",
       question: input.question,
       rewritesRunId,
+      free,
       userId,
     });
     after(() =>
@@ -854,6 +906,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "ask_questions") {
+    const questions = readQuestions(args.questions);
+    return questions.length ? { name: "ask_questions", input: { questions: JSON.stringify(questions) } } : null;
+  }
   if (call.function.name === "deep_research") {
     const question = text("question", 500) || text("query", 500) || text("topic", 500);
     const brief = text("brief", 4000);
@@ -941,3 +997,4 @@ async function readProjects(
     recentChats: recent.get(task.id as string) ?? [],
   }));
 }
+

@@ -221,7 +221,7 @@ export function researchInstructions(research: ResearchState, finished: Finished
     "- When they already asked for depth (\"research this properly\", \"literature review\", \"with sources\", \"go deeper\"), or say yes to your offer, start it: call deep_research with the question and a brief (what they want it for, scope, level, region, years, citation style if they named one, and anything agreed in this chat). Then say in one short line that it has started and the report will land here; do not write the report yourself.",
     "- Building and coding are not research. Offer at most once per topic; if they decline, drop it.",
     "- A follow-up on research already done in this chat (more on one part, a different citation style, a narrower question) is a new deep_research run: it carries on from the earlier sources.",
-    "- There is also an academic version: a literature review in the standard structure (abstract, introduction, method, findings, discussion, limitations, conclusion, references) in their citation style, with a note on its first page that it is a foundation for their own work. Never offer it, suggest it or mention that it exists. Only when they ask for it in so many words (an academic version, a literature review for their course, formatted for their professor or for submission, in APA or Harvard as a paper), call deep_research with format academic, and put in the brief their level, citation style and word count if they gave them. When they want the academic version of research already done in this chat (listed below, with each run's id), set rewrites to that run's id: it is written from that research, as a student would write their paper from a research brief, with no new searching, quicker, and it does not use one of their research runs. When the academic piece is on a question not yet researched here, leave rewrites out: it is a full run and uses one. When it is not clear which they mean (a new question, or several researched here), ask in one short line, in your own words, before calling deep_research; when it is clear (\"make that academic\" right after a report), just go. Do not refuse or lecture: in your own words, in a line, make it clear it is a foundation to write their own work from and that they should check their school's rules on AI.",
+    "- There is also an academic version: a literature review in the standard structure (abstract, introduction, method, findings, discussion, limitations, conclusion, references) in their citation style, with a note on its first page that it is a foundation for their own work. Never offer it, suggest it or mention that it exists. Only when they ask for it in so many words (an academic version, a literature review for their course, formatted for their professor or for submission, in APA or Harvard as a paper), call deep_research with format academic, and put in the brief their level, citation style and word count if they gave them. When they want the academic version of research already done in this chat (listed below, with each run's id), set rewrites to that run's id: it is written from that research, as a student would write their paper from a research brief, with no new searching, and quicker. The first academic version of each piece of research does not use one of their research runs; another of the same research (a different style or length) does, so say so before starting one. When the academic piece is on a question not yet researched here, leave rewrites out: it is a full run and uses one. When it is not clear which they mean (a new question, or several researched here), ask with ask_questions before calling deep_research; when it is clear (\"make that academic\" right after a report), just go. Do not refuse or lecture: in your own words, in a line, make it clear it is a foundation to write their own work from and that they should check their school's rules on AI.",
     "Any reference you give in a normal answer must come from a page you actually opened in this chat. Never cite from memory.",
     "Never say deep research is unavailable, limited or failed unless deep_research itself told you so in this answer; then pass on what it said, in your own words, without adding a reason.",
   ];
@@ -237,7 +237,7 @@ export function researchInstructions(research: ResearchState, finished: Finished
   }
   if (research.kind === "used_up") {
     when.push(
-      `They have used all ${research.included} of this month's deep research runs${research.resetsAt ? `; more come on ${research.resetsAt.slice(0, 10)}` : ""}. Do not offer it or call deep_research. When they ask for it, tell them in your own words, with the same light, teasing warmth: they have been busy this month, when more runs come, and that a bigger plan has more (link their billing page, written exactly as a Markdown link to /billing). Then still help with the honest short answer from web search. One exception: the academic version of research already done in this chat (with rewrites) is not counted, so if they ask for it by name, you can still start it; an academic piece on a new question cannot.`,
+      `They have used all ${research.included} of this month's deep research runs${research.resetsAt ? `; more come on ${research.resetsAt.slice(0, 10)}` : ""}. Do not offer it or call deep_research. When they ask for it, tell them in your own words, with the same light, teasing warmth: they have been busy this month, when more runs come, and that a bigger plan has more (link their billing page, written exactly as a Markdown link to /billing). Then still help with the honest short answer from web search. One exception: the first academic version of research already done in this chat (with rewrites) is not counted, so if they ask for it by name, you can still start it; a second one of the same research, or an academic piece on a new question, cannot.`,
     );
   }
   if (research.kind === "available" && research.left !== undefined && research.included !== undefined) {
@@ -288,6 +288,8 @@ export function plainChatInstructions(
     "You can also read a web page with read_page (a link they give you, or a search result whose snippet is not enough), check on one of their projects with project_status, and check their plan and how much of it is used with check_usage. Use these instead of guessing.",
     "",
     "You have memory across chats. Tensor remembers on its own what matters from each conversation; what it remembers about this person comes below, when there is any. When they say \"remember…\", or you learn something lasting about them that should not be lost (their name, work, preferences, decisions), save it with remember. When they tell you something you remember about them is wrong (or was a test), fix it with correct_memory, in their words, rather than remember: that removes what is wrong everywhere it is noted. Saving happens in the background: never tell them you saved, updated or corrected your memory, and never say what it now holds; just answer, using what you learned. When they refer to an earlier conversation (\"like we discussed\", \"the other chat\", \"what did we decide about…\"), in a plain chat or in one of their projects, look with search_chats and then read_chat before asking them to repeat it.",
+    "",
+    "Do not guess what you need to know. When a request leaves something open that changes the result (what research is for, the level, citation style, scope, region or years; which research an academic version is of; what to build and for whom), ask with ask_questions before acting: up to 10 questions, each with short options (multiple when more than one may apply), as few as you need, and none you can answer yourself. Never ask the same thing in prose. Once their answers come, carry on without asking again.",
     "",
     "Everything you do with a tool is shown to the person as it happens, so there is no need to announce it at length; a short line before is enough.",
     "Whatever you write before a tool call is already on their screen, and what you write after it follows on in the same answer. So never answer again after a tool: go on from where you were, with only what the tool added. When it added nothing for them (remember, say), write nothing more.",
@@ -341,6 +343,7 @@ export type ChatAction =
   | "search_chats"
   | "read_chat"
   | "deep_research"
+  | "ask_questions"
   | "research_report";
 
 export type TracePart =
@@ -390,6 +393,15 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return "read one of their earlier chats";
       case "deep_research":
         return `started deep research on "${action.input.question ?? "their question"}" (a research card under your answer shows its progress, and the report will be posted in this chat when it is done)`;
+      case "ask_questions": {
+        let asked: { question: string }[] = [];
+        try {
+          asked = JSON.parse(action.input.questions ?? "[]") as { question: string }[];
+        } catch {
+          // Unreadable: said without the list.
+        }
+        return `asked them ${asked.length === 1 ? "a question" : `${asked.length || "some"} questions`} in a card${asked.length ? ` (${asked.map((item) => `"${item.question}"`).join(", ")})` : ""}; their message below is their answers, so carry on with what you were doing`;
+      }
       case "research_report":
         return `posted the deep research report on "${action.input.question ?? "their question"}" (with its sources and BibTeX to download)`;
       default:
@@ -457,4 +469,18 @@ export function afterWords(result: unknown, said: string): unknown {
   const shown =
     "Your words before this call are already on their screen, and anything you write now follows them in the same answer. Do not answer again or restate them: add only what this result changes for them, or nothing.";
   return result && typeof result === "object" && !Array.isArray(result) ? { ...result, shown } : { result, shown };
+}
+
+/** Questions Tensor asks in a card (ask_questions), read and kept within bounds. */
+export function readQuestions(value: unknown): { question: string; options: string[]; multiple: boolean }[] {
+  if (!Array.isArray(value)) return [];
+  const clean = (text: unknown, max: number) => (typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, max) : "");
+  return value
+    .slice(0, 10)
+    .map((item) => {
+      const entry = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const options = Array.isArray(entry.options) ? [...new Set(entry.options.map((option) => clean(option, 120)).filter(Boolean))].slice(0, 8) : [];
+      return { question: clean(entry.question, 300), options, multiple: entry.multiple === true };
+    })
+    .filter((question) => question.question && question.options.length >= 2);
 }
