@@ -32,7 +32,11 @@ export async function GET(request: NextRequest, context: Context) {
     const run = await readResearchRun(session.admin, session.user.id, runId);
     if (!run || run.chat_id !== chatId) return json({ error: "That research does not exist." }, 404);
     const file = request.nextUrl.searchParams.get("file");
-    if (file === null) return json({ run: researchRunJson(run) });
+    if (file === null) {
+      // The academic version of earlier research says what it is written from, on its card.
+      const based = run.rewrites_run_id ? await readResearchRun(session.admin, session.user.id, run.rewrites_run_id) : null;
+      return json({ run: researchRunJson(run, based?.question ?? null) });
+    }
     if (!(file in RESEARCH_FILES)) return json({ error: "There is no such file." }, 404);
     const text = run[file as ResearchFile];
     if (!text) return json({ error: "This research did not make that file." }, 404);

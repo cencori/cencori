@@ -210,7 +210,10 @@ export type ResearchState =
  * When Tensor goes deep, in a plain chat: the same instinct a project's chat has
  * (research-instinct.md in the Tensor repo), with the tool that starts a run here.
  */
-export function researchInstructions(research: ResearchState): string {
+/** Research finished in a plain chat, for naming the one an academic version is of. */
+export type FinishedResearch = { runId: string; question: string };
+
+export function researchInstructions(research: ResearchState, finished: FinishedResearch[] = []): string {
   const when = [
     "Deep research. Tensor has no research mode: you decide when a question deserves more than a quick answer, and you offer it.",
     "- Quick questions (a fact, a definition, how to do something, anything a search or two settles): answer them. No offer.",
@@ -218,7 +221,7 @@ export function researchInstructions(research: ResearchState): string {
     "- When they already asked for depth (\"research this properly\", \"literature review\", \"with sources\", \"go deeper\"), or say yes to your offer, start it: call deep_research with the question and a brief (what they want it for, scope, level, region, years, citation style if they named one, and anything agreed in this chat). Then say in one short line that it has started and the report will land here; do not write the report yourself.",
     "- Building and coding are not research. Offer at most once per topic; if they decline, drop it.",
     "- A follow-up on research already done in this chat (more on one part, a different citation style, a narrower question) is a new deep_research run: it carries on from the earlier sources.",
-    "- There is also an academic version: a literature review in the standard structure (abstract, introduction, method, findings, discussion, limitations, conclusion, references) in their citation style, with a note on its first page that it is a foundation for their own work. Never offer it, suggest it or mention that it exists. Only when they ask for it in so many words (an academic version, a literature review for their course, formatted for their professor or for submission, in APA or Harvard as a paper), call deep_research with format academic, and put in the brief their level, citation style and word count if they gave them. When they want the academic version of the research already done in this chat (the same question), set rewrite to true: it is written from that research, as a student would write their paper from a research brief, with no new searching, quicker, and it does not use one of their research runs. When the academic piece is on a question not yet researched here, set rewrite to false: it is a full run and uses one. Do not refuse or lecture: in your own words, in a line, make it clear it is a foundation to write their own work from and that they should check their school's rules on AI.",
+    "- There is also an academic version: a literature review in the standard structure (abstract, introduction, method, findings, discussion, limitations, conclusion, references) in their citation style, with a note on its first page that it is a foundation for their own work. Never offer it, suggest it or mention that it exists. Only when they ask for it in so many words (an academic version, a literature review for their course, formatted for their professor or for submission, in APA or Harvard as a paper), call deep_research with format academic, and put in the brief their level, citation style and word count if they gave them. When they want the academic version of research already done in this chat (listed below, with each run's id), set rewrites to that run's id: it is written from that research, as a student would write their paper from a research brief, with no new searching, quicker, and it does not use one of their research runs. When the academic piece is on a question not yet researched here, leave rewrites out: it is a full run and uses one. When it is not clear which they mean (a new question, or several researched here), ask in one short line, in your own words, before calling deep_research; when it is clear (\"make that academic\" right after a report), just go. Do not refuse or lecture: in your own words, in a line, make it clear it is a foundation to write their own work from and that they should check their school's rules on AI.",
     "Any reference you give in a normal answer must come from a page you actually opened in this chat. Never cite from memory.",
     "Never say deep research is unavailable, limited or failed unless deep_research itself told you so in this answer; then pass on what it said, in your own words, without adding a reason.",
   ];
@@ -234,7 +237,7 @@ export function researchInstructions(research: ResearchState): string {
   }
   if (research.kind === "used_up") {
     when.push(
-      `They have used all ${research.included} of this month's deep research runs${research.resetsAt ? `; more come on ${research.resetsAt.slice(0, 10)}` : ""}. Do not offer it or call deep_research. When they ask for it, tell them in your own words, with the same light, teasing warmth: they have been busy this month, when more runs come, and that a bigger plan has more (link their billing page, written exactly as a Markdown link to /billing). Then still help with the honest short answer from web search. One exception: the academic version of research already done in this chat (rewrite true) is not counted, so if they ask for it by name, you can still start it; an academic piece on a new question cannot.`,
+      `They have used all ${research.included} of this month's deep research runs${research.resetsAt ? `; more come on ${research.resetsAt.slice(0, 10)}` : ""}. Do not offer it or call deep_research. When they ask for it, tell them in your own words, with the same light, teasing warmth: they have been busy this month, when more runs come, and that a bigger plan has more (link their billing page, written exactly as a Markdown link to /billing). Then still help with the honest short answer from web search. One exception: the academic version of research already done in this chat (with rewrites) is not counted, so if they ask for it by name, you can still start it; an academic piece on a new question cannot.`,
     );
   }
   if (research.kind === "available" && research.left !== undefined && research.included !== undefined) {
@@ -242,6 +245,11 @@ export function researchInstructions(research: ResearchState): string {
       `Their plan includes ${research.included} deep research runs a month and ${research.left} ${research.left === 1 ? "is" : "are"} left. A run is worth offering when the question deserves it; mention how many are left in the offer only when it is the last one.`,
     );
   }
+  when.push(
+    finished.length
+      ? `Research finished in this chat, newest first:\n${finished.map((done) => `- "${done.question}" (run ${done.runId})`).join("\n")}`
+      : "No research is finished in this chat yet, so any academic version is a full run.",
+  );
   if (research.kind === "running") {
     when.push(
       `Deep research on "${research.question}" is running in this chat right now. Do not start another; if they ask about it, say it is still working and the report will appear here when done (they can watch its card). You can keep talking about anything else meanwhile.`,
@@ -255,6 +263,7 @@ export function plainChatInstructions(
   today: Date,
   memory = "",
   research: ResearchState = { kind: "available" },
+  finished: FinishedResearch[] = [],
 ): string {
   const list = projects.length
     ? projects.map(describeProject).join("\n")
@@ -283,7 +292,7 @@ export function plainChatInstructions(
     "Everything you do with a tool is shown to the person as it happens, so there is no need to announce it at length; a short line before is enough.",
     "Whatever you write before a tool call is already on their screen, and what you write after it follows on in the same answer. So never answer again after a tool: go on from where you were, with only what the tool added. When it added nothing for them (remember, say), write nothing more.",
     "",
-    researchInstructions(research),
+    researchInstructions(research, finished),
     "",
     "Their projects, most recently worked on first:",
     list,

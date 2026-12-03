@@ -104,6 +104,19 @@ export function stepFromNotification(
  * conversation, so it must not ask or wait for anything, and its report is what they will read:
  * written for their chat, not as a file.
  */
+/** What a rewrite writes instead of a report when it was asked about research it does not have. */
+export const MISMATCH_MARK = "TENSOR_MISMATCH:";
+
+/**
+ * Why a rewrite stopped instead of writing: the request was about something the earlier research
+ * did not cover. Null for a real report.
+ */
+export function readMismatch(report: string | null): string | null {
+  const first = report?.trim().split("\n")[0]?.trim() ?? "";
+  if (!first.startsWith(MISMATCH_MARK)) return null;
+  return first.slice(MISMATCH_MARK.length).trim() || "it asks about something the earlier research did not cover";
+}
+
 /** What a run writes: the research brief, or the academic version, written only when asked for. */
 export type ResearchFormat = "brief" | "academic";
 
@@ -150,7 +163,7 @@ export function buildResearchPrompt(input: {
       : "- research/report.md: the full report. It is posted in their chat as your answer, so write it for reading there: Markdown, a short title, the bottom line first, a section per sub-question with inline [n] citations, limitations, and the references formatted with format_citations (APA unless the brief says otherwise). Never mention files, folders, the workspace or this run in it.",
     "- research/references.bib: BibTeX for every reference (format_citations with style bibtex).",
     input.earlier
-      ? `\nThis follows earlier research in the same chat: research/sources.md, research/references.bib and research/previous-report.md hold what was found before. Build on them (keep the sources that still matter, add what the new question needs) rather than starting over, and write the new report so it answers what was asked now.${academic && input.rewrite ? ` This is the academic version of that research. Write it from the earlier work, the way a student turns a research brief into their paper: do not search for new sources. Work from previous-report.md, sources.md and references.bib; open a source already in sources.md only to check a detail, and keep every claim to what those sources support. Its Method describes the search the earlier run made (the databases and terms you can tell from sources.md and the earlier report).${earlierCounts} Skip research/search-log.md.` : ""}`
+      ? `\nThis follows earlier research in the same chat: research/sources.md, research/references.bib and research/previous-report.md hold what was found before. Build on them (keep the sources that still matter, add what the new question needs) rather than starting over, and write the new report so it answers what was asked now.${academic && input.rewrite ? ` This is the academic version of that research. Check first: if the question above asks about something previous-report.md does not cover (another topic, population, outcome or setting, not just the same question reworded or narrowed), write nothing else and put exactly one line in research/report.md: ${MISMATCH_MARK} followed by one sentence on what the earlier research does not cover. Otherwise write it from the earlier work, the way a student turns a research brief into their paper: do not search for new sources. Work from previous-report.md, sources.md and references.bib; open a source already in sources.md only to check a detail, and keep every claim to what those sources support. Its Method describes the search the earlier run made (the databases and terms you can tell from sources.md and the earlier report).${earlierCounts} Skip research/search-log.md.` : ""}`
       : "",
     "",
     "Your final message can be a single line: the report is what they see.",

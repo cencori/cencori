@@ -23,6 +23,7 @@ import {
   buildResearchPrompt,
   emptyStats,
   stepFromNotification,
+  readMismatch,
   type ResearchFormat,
   type ResearchStats,
   type ResearchStep,
@@ -95,12 +96,14 @@ export type ResearchRunRow = {
 };
 
 /** What the page is shown of a run: never its machine, conversation or reservation. */
-export function researchRunJson(row: ResearchRunRow) {
+export function researchRunJson(row: ResearchRunRow, basedOn: string | null = null) {
   return {
     id: row.id,
     chatId: row.chat_id,
     question: row.question,
     format: row.format ?? "brief",
+    /** For the academic version of earlier research: that research's question. */
+    basedOn,
     status: row.status,
     steps: (row.steps ?? []).slice(-MAX_STEPS),
     stats: { ...emptyStats(), ...(row.stats ?? {}) },
@@ -441,6 +444,11 @@ export async function runResearch(
     await flush().catch(() => undefined);
   }
 
+  // A rewrite asked about research it does not have stops with a reason instead of a report: it is
+  // not posted, and the card says what happened.
+  const mismatch = run.rewrites_run_id ? readMismatch(outputs.report) : null;
+  if (mismatch) outputs.report = null;
+
   // How it ended, and the report, if there is one, in the chat as Tensor's answer.
   const stopped = stop.signal.aborted;
   const status: ResearchStatus = outputs.report && !stopped
@@ -455,7 +463,9 @@ export async function runResearch(
       ? null
       : stopped
         ? null
-        : failure ??
+        : mismatch
+          ? `Not written: ${mismatch.replace(/\.$/, "")}. That needs research of its own; ask Tensor to research it.`
+          : failure ??
           (result?.status === "busy"
             ? "Tensor stayed busy in another project for too long. Ask again when it is free."
             : result?.error ?? (result?.status === "completed" ? "The research finished without writing its report." : "The research did not finish."));
@@ -517,21 +527,35 @@ async function readEarlierRun(admin: Admin, runId: string): Promise<Pick<Researc
 }
 
 /**
- * The latest research done in the chat, which an academic version can be written from. Writing it
- * is not counted as a run: it is the research already paid for, in another form.
+ * Research finished in the chat, newest first, for Tensor to name the one a rewrite is of. Writing
+ * the academic version of one is not counted as a run: it is research already paid for, in
+ * another form.
  */
-export async function latestFinishedResearch(admin: Admin, chatId: string): Promise<string | null> {
+export async function finishedResearch(admin: Admin, chatId: string, limit = 6): Promise<{ runId: string; question: string }[]> {
   const { data, error } = await admin
     .from(TABLE)
-    .select("id")
+    .select("id, question")
     .eq("chat_id", chatId)
     .eq("status", "completed")
     .not("sources", "is", null)
     .order("created_at", { ascending: false })
-    .limit(1)
+    .limit(limit);
+  if (error) throw error;
+  return ((data ?? []) as { id: string; question: string }[]).map((row) => ({ runId: row.id, question: row.question }));
+}
+
+/** A run of this chat's that an academic version can be written from, or null. */
+export async function finishedResearchIn(admin: Admin, chatId: string, runId: string): Promise<{ id: string; question: string } | null> {
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("id, question")
+    .eq("id", runId)
+    .eq("chat_id", chatId)
+    .eq("status", "completed")
+    .not("sources", "is", null)
     .maybeSingle();
   if (error) throw error;
-  return (data as { id: string } | null)?.id ?? null;
+  return (data as { id: string; question: string } | null) ?? null;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

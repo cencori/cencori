@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildResearchPrompt, stepFromNotification } from "@/lib/tensor-research-steps";
+import { buildResearchPrompt, MISMATCH_MARK, readMismatch, stepFromNotification } from "@/lib/tensor-research-steps";
 
 const AT = "2026-12-01T08:00:00.000Z";
 const started = (item: Record<string, unknown>) => ({ method: "item/started", params: { item, threadId: "t" } });
@@ -94,5 +94,19 @@ describe("buildResearchPrompt formats", () => {
     expect(prompt).toContain("Abstract (150 to 250 words)");
     expect(prompt).not.toContain("do not search for new sources");
     expect(prompt).toContain("research/search-log.md");
+  });
+});
+
+describe("academic rewrites that do not fit", () => {
+  it("are told to stop with a mismatch line rather than write", () => {
+    const prompt = buildResearchPrompt({ question: "Screen time and grades?", brief: "", earlier: true, format: "academic", rewrite: true });
+    expect(prompt).toContain(`${MISMATCH_MARK} followed by one sentence`);
+  });
+
+  it("are read from the report's first line, and a real report is not one", () => {
+    expect(readMismatch("TENSOR_MISMATCH: The earlier research covered sleep, not grades.\n")).toBe("The earlier research covered sleep, not grades.");
+    expect(readMismatch("TENSOR_MISMATCH:")).toMatch(/did not cover/);
+    expect(readMismatch("# A review\n\nTENSOR_MISMATCH: quoted later")).toBeNull();
+    expect(readMismatch(null)).toBeNull();
   });
 });

@@ -23,6 +23,7 @@ import {
   type TracePart,
   updatePlainChat,
   type ProjectSummary,
+  isUuid,
 } from "@/lib/tensor-chats";
 import { readStream, searchQuery, type ChatMessage, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
@@ -36,7 +37,7 @@ import { liveWebSearch, takeWebSearchSlot } from "@/lib/web/live-search";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { readCloudAccess } from "@/lib/tensor-cloud-tasks";
-import { createResearchRun, latestFinishedResearch, openResearchRun, runResearch } from "@/lib/tensor-research";
+import { createResearchRun, finishedResearch, finishedResearchIn, openResearchRun, runResearch } from "@/lib/tensor-research";
 import { readResearchAllowance } from "@/lib/tensor-research-allowance";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 
@@ -205,10 +206,10 @@ const TOOLS = [
             description:
               "brief (always, unless told otherwise): Tensor's research report. academic: a literature review in the standard academic structure and their citation style, only when the person has asked for an academic version in so many words (an academic version, a literature review for their course, formatted for their professor, in APA for submission). Never choose it on your own.",
           },
-          rewrite: {
-            type: "boolean",
+          rewrites: {
+            type: "string",
             description:
-              "With format academic only. true when they want the academic version of the research already done in this chat (the same question): it is written from that research, without new searching, and is not counted. false when the academic piece is on a question not yet researched here: a full run that counts.",
+              "With format academic only: the id of the research finished in this chat (listed in your instructions) that they want the academic version of. It is written from that research, without new searching, and is not counted. Leave it out when the academic piece is on a question not yet researched here: a full run that counts.",
           },
           brief: {
             type: "string",
@@ -376,9 +377,15 @@ export async function POST(request: NextRequest, context: Context) {
     place: { kind: "plain", chatId: chat.id },
   }).catch(() => ({ context: "", ids: [] as string[] }));
 
-  const research = await researchState(admin, user.id, chat.id);
+  const [research, finished] = await Promise.all([
+    researchState(admin, user.id, chat.id),
+    finishedResearch(admin, chat.id).catch((error: unknown) => {
+      console.error("[Tensor Chats] Reading finished research failed", error);
+      return [];
+    }),
+  ]);
   const conversation: ChatMessage[] = [
-    { role: "system", content: plainChatInstructions(projects, new Date(), memory.context, research) },
+    { role: "system", content: plainChatInstructions(projects, new Date(), memory.context, research, finished) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
     // it, so the model knows the cards under its answers are there.
     ...contextMessages(withActionNotes([...history, saved], traces, Boolean(chat.project_task_id))),
@@ -783,8 +790,16 @@ async function beginResearch(
       return { ok: false, error: "Research is already running in this chat. Wait for its report." };
     }
     // The academic version of research already done here is that research rewritten: not counted.
-    // Tensor says when it is (rewrite); an academic piece on a new question is a full run.
-    const rewritesRunId = input.format === "academic" && input.rewrite === "yes" ? await latestFinishedResearch(admin, chatId) : null;
+    // Tensor names the run it is of; it must be this chat's, and finished. An academic piece on a
+    // new question names none and is a full run.
+    let rewritesRunId: string | null = null;
+    if (input.format === "academic" && input.rewrites) {
+      const earlier = await finishedResearchIn(admin, chatId, input.rewrites);
+      if (!earlier) {
+        return { ok: false, error: "That research is not finished in this chat. Use the id of research listed as finished here, or leave rewrites out for new research." };
+      }
+      rewritesRunId = earlier.id;
+    }
     if (!rewritesRunId) {
       const allowance = await readResearchAllowance(admin, userId);
       if (allowance.included === 0) {
@@ -844,7 +859,8 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const brief = text("brief", 4000);
     const format = text("format", 20) === "academic" ? "academic" : "brief";
     const input: Record<string, string> = { question, brief: brief || question, format };
-    if (format === "academic" && args.rewrite === true) input.rewrite = "yes";
+    const rewrites = text("rewrites", 64);
+    if (format === "academic" && isUuid(rewrites)) input.rewrites = rewrites;
     return question ? { name: "deep_research", input } : null;
   }
   if (call.function.name === "remember") {
