@@ -514,7 +514,7 @@ export function AgentIntegrations() {
             {action}
         </h3>
     );
-    const grid = "grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4";
+    const grid = "grid grid-cols-2 gap-2 sm:grid-cols-3";
     const loading = appsQuery.isLoading || appsCatalogQuery.isLoading;
 
     if (openApp) {
