@@ -58,10 +58,10 @@ export default function AgentConfigurePage() {
                         {dirty && (
                             <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={discardChanges} disabled={!!busy}>Discard</Button>
                         )}
-                        {/* Always shown as a solid button; it just does nothing until there's something to save. */}
+                        {/* Solid when there's something to save; a muted, disabled "Saved" otherwise. */}
                         <Button
                             size="sm"
-                            className="h-7 bg-foreground text-xs text-background hover:bg-foreground/90 disabled:opacity-100"
+                            className="h-7 bg-foreground text-xs text-background hover:bg-foreground/90 disabled:bg-border/40 disabled:text-muted-foreground disabled:opacity-100"
                             onClick={() => void saveDraft()}
                             disabled={!dirty || !!busy}
                         >
