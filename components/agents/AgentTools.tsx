@@ -72,9 +72,9 @@ export function AgentTools() {
     // Cohere models don't take tools through the gateway yet; say so rather than let tools sit unused.
     const modelProvider = models?.models.find((model) => model.id === form.model)?.provider;
     const hasAnyTools = tools.length > 0 || Object.keys((version?.config_json.system_tools ?? {}) as object).length > 0 || ((version?.config_json.mcp_servers ?? []) as unknown[]).length > 0;
-    // `?tab=integrations` opens on that tab (the setup checklist links there).
+    // Integrations first: connecting apps is what most agents need. `?tab=` opens another tab (the setup checklist links here).
     const initialTab = useSearchParams().get("tab");
-    const [tab, setTab] = useState<"tools" | "integrations" | "mcp">(initialTab === "integrations" || initialTab === "mcp" ? initialTab : "tools");
+    const [tab, setTab] = useState<"tools" | "integrations" | "mcp">(initialTab === "tools" || initialTab === "mcp" ? initialTab : "integrations");
     const [mcpAdding, setMcpAdding] = useState(false);
     const [appsAdding, setAppsAdding] = useState(false);
     const appCount = Array.isArray(version?.config_json.integrations) ? (version.config_json.integrations as unknown[]).length : 0;
@@ -118,7 +118,7 @@ export function AgentTools() {
             <h1 className="text-base font-medium">Tools</h1>
             <header className="mb-6 mt-3 flex items-end justify-between gap-4 border-b border-border/60">
                 <div role="tablist" aria-label="Tool type" className="-mb-px flex gap-5 text-sm">
-                    {(["tools", "integrations", "mcp"] as const).map((value) => (
+                    {(["integrations", "mcp", "tools"] as const).map((value) => (
                         <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => { setTab(value); setMcpAdding(false); setAppsAdding(false); }} className={cn("border-b-2 pb-2 transition-colors", tab === value ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
                             {value === "tools" ? "Configure" : value === "integrations" ? "Integrations" : "MCP"}
                         </button>
