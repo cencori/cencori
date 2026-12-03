@@ -31,10 +31,7 @@ import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, r
 import { describeImage, IMAGE_DATA_URL, imageNotes } from "@/lib/tensor-vision";
 import { gatewayEntitlementFrom } from "@/lib/tensor-entitlement";
 import { getTensorBillingSnapshot } from "@/lib/tensor-billing";
-import { fetchWebResource } from "@/lib/web/fetch";
-import { extractWebDocument } from "@/lib/web/html";
-import { liveWebSearch, takeWebSearchSlot } from "@/lib/web/live-search";
-import { WEB_PRICES_USD } from "@/lib/web/pricing";
+import { readPage, searchTheWeb } from "@/lib/tensor-chat-web";
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 
@@ -51,7 +48,6 @@ const PICKABLE_MODELS = new Set(["deepseek-v4-pro", "glm-5.3-flash", "gpt-6-astr
 const ANSWER_MAX_TOKENS = 4096;
 /** Searches one message may make, and results each brings back. */
 const MAX_SEARCHES = 3;
-const SEARCH_RESULTS = 6;
 
 /** Images with one message: how many, and how large each may be as a data URL (about 5 MB). */
 const MAX_IMAGES = 4;
@@ -263,7 +259,6 @@ const TOOLS = [
 
 /** Pages one message may read, and how much of each Tensor is given. */
 const MAX_READS = 3;
-const PAGE_TEXT_MAX = 12_000;
 
 export const maxDuration = 300;
 
@@ -699,44 +694,6 @@ export async function POST(request: NextRequest, context: Context) {
   });
 }
 
-/**
- * One search of the live web, for Tensor to read. Billed like a model call, against the account's
- * month: Cencori Web's price per search, recorded on this turn. A search that fails costs nothing,
- * and an account searching faster than its per-minute allowance is told to wait.
- */
-async function searchTheWeb(
-  admin: Parameters<typeof readPlainMessages>[0],
-  userId: string,
-  turnKey: string,
-  number: number,
-  query: string,
-): Promise<unknown> {
-  const slot = await takeWebSearchSlot(`tensor-chat:${userId}`, "free").catch(() => ({ allowed: true }));
-  if (!slot.allowed) return { error: "Too many searches this minute. Answer from what you know, and say so." };
-  let results: Awaited<ReturnType<typeof liveWebSearch>>;
-  try {
-    results = await liveWebSearch(query, { limit: SEARCH_RESULTS });
-  } catch (error) {
-    console.error("[Tensor Chats] A web search failed", error);
-    return { error: "The search did not work. Answer from what you know, and say so." };
-  }
-  const { error } = await admin.rpc("basecode_record_gateway_usage", {
-    p_user_id: userId,
-    p_gateway_request_id: `${turnKey}:search:${number}`,
-    p_cost_microusd: Math.round(WEB_PRICES_USD["web/search"] * 1_000_000),
-  });
-  if (error) console.error("[Tensor Chats] Recording a web search failed", error);
-  return {
-    query,
-    results: results.map((result) => ({
-      title: result.title,
-      url: result.canonicalUrl || result.url,
-      snippet: result.snippet,
-      published: result.publishedAt,
-    })),
-  };
-}
-
 /** What to tell the person when the model call itself was refused. */
 async function upstreamFailure(response: Response | null): Promise<{ code: string; error: string }> {
   if (!response) return { code: "upstream_unavailable", error: "Tensor could not reach its model. Try again." };
@@ -751,35 +708,6 @@ async function upstreamFailure(response: Response | null): Promise<{ code: strin
     return { code, error: "You have used this month's allowance." };
   }
   return { code, error: "Tensor could not answer just now. Try again." };
-}
-
-/**
- * One web page, read for Tensor: its title and text, cut to a length it can use. Billed like a
- * search, at Cencori Web's price for a fetch; a page that cannot be read costs nothing.
- */
-async function readPage(
-  admin: Parameters<typeof readPlainMessages>[0],
-  userId: string,
-  turnKey: string,
-  number: number,
-  url: string,
-): Promise<{ title: string; url: string; content: string } | { error: string }> {
-  let document: ReturnType<typeof extractWebDocument>;
-  try {
-    const resource = await fetchWebResource(url, { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024 });
-    document = extractWebDocument(resource);
-  } catch (error) {
-    console.error("[Tensor Chats] Reading a page failed", error);
-    return { error: "That page could not be read (it may block readers, need a sign-in, or not be a web page). Say so." };
-  }
-  const { error } = await admin.rpc("basecode_record_gateway_usage", {
-    p_user_id: userId,
-    p_gateway_request_id: `${turnKey}:read:${number}`,
-    p_cost_microusd: Math.round(WEB_PRICES_USD["web/fetch"] * 1_000_000),
-  });
-  if (error) console.error("[Tensor Chats] Recording a page read failed", error);
-  const content = document.content.length > PAGE_TEXT_MAX ? `${document.content.slice(0, PAGE_TEXT_MAX)}\n\n[The rest of the page is not shown.]` : document.content;
-  return { title: document.title || document.canonicalUrl, url: document.canonicalUrl || url, content };
 }
 
 /** The person's plan and how much of it is used, as the usage card reads it. */

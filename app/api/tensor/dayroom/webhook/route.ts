@@ -59,6 +59,14 @@ export async function POST(request: NextRequest) {
     } else if (received.taskId) {
       const taskId = received.taskId;
       after(() => takeUpRoomMessages(admin, cloud, taskId, { voice }).catch((error) => console.error("[Tensor Dayroom] Acting on messages failed", error)));
+    } else if (received.later) {
+      // A room with no project: Tensor answers now, and takes up the work if a project was chosen.
+      const later = received.later;
+      after(() =>
+        later()
+          .then((taskId) => (taskId ? takeUpRoomMessages(admin, cloud, taskId, { voice }) : null))
+          .catch((error) => console.error("[Tensor Dayroom] Answering in a room failed", error)),
+      );
     }
   } catch (error) {
     console.error("[Tensor Dayroom] Keeping a message failed", error);

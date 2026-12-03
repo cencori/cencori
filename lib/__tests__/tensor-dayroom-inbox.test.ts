@@ -10,7 +10,7 @@ vi.mock("@/lib/tensor-background-turn", () => ({
   }),
   runBackgroundTurn: vi.fn(),
 }));
-vi.mock("@/lib/tensor-helper-call", () => ({ serverHelperCall: vi.fn(async () => null) }));
+vi.mock("@/lib/tensor-helper-call", () => ({ serverChatCall: vi.fn(async () => null), serverHelperCall: vi.fn(async () => null) }));
 vi.mock("@/lib/tensor-memory", () => ({
   memoryForElsewhere: vi.fn(async () => ""),
   rememberElsewhere: vi.fn(async () => undefined),
@@ -184,6 +184,14 @@ describe("choosing a room's project", () => {
   });
 });
 
+/** Receives an event and, in a room with no project, waits for Tensor's answer there too. */
+async function receive(...args: Parameters<typeof receiveDayroomEvent>) {
+  const received = await receiveDayroomEvent(...args);
+  if (!received.kept || !received.later) return received;
+  const chosen = await received.later();
+  return { kept: true, taskId: chosen };
+}
+
 describe("receiveDayroomEvent", () => {
   it("keeps an @Tensor message in a room with a project, and ignores the rest", async () => {
     const db = fakeDb({ tensor_cloud_tasks: projects, tensor_dayroom_rooms: [{ installation_id: "inst_1", room_id: "room_1", task_id: TASK }] });
@@ -210,7 +218,7 @@ describe("receiveDayroomEvent", () => {
   it("asks which project when the account has several, and takes it up once one is chosen", async () => {
     const db = fakeDb({ tensor_cloud_tasks: projects });
     const voice = fakeVoice();
-    expect(await receiveDayroomEvent(db.admin, event("evt_1", "@Tensor fix the footer"), installation, voice)).toEqual({ kept: true, taskId: null });
+    expect(await receive(db.admin, event("evt_1", "@Tensor fix the footer"), installation, voice)).toEqual({ kept: true, taskId: null });
     expect(voice.posts[0].text).toMatch(/Which project/);
     expect(voice.posts[0].text).toMatch(/Acme site, Bakery app/);
 
@@ -225,12 +233,12 @@ describe("receiveDayroomEvent", () => {
     const db = fakeDb({ tensor_cloud_tasks: projects });
     const voice = fakeVoice();
     vi.mocked(serverHelperCall).mockResolvedValueOnce("TALK Hey Ada, good to be here.");
-    expect(await receiveDayroomEvent(db.admin, event("evt_1", "@Tensor hi"), installation, voice)).toEqual({ kept: true, taskId: null });
+    expect(await receive(db.admin, event("evt_1", "@Tensor hi"), installation, voice)).toEqual({ kept: true, taskId: null });
     expect(voice.posts[0].text).toBe("Hey Ada, good to be here.");
     expect(db.tables.tensor_dayroom_messages[0]).toMatchObject({ handled: "talked" });
 
     vi.mocked(serverHelperCall).mockResolvedValueOnce("WORK");
-    await receiveDayroomEvent(db.admin, event("evt_2", "@Tensor fix the footer"), installation, voice);
+    await receive(db.admin, event("evt_2", "@Tensor fix the footer"), installation, voice);
     expect(voice.posts[1].text).toMatch(/Which project/);
   });
 
@@ -239,7 +247,7 @@ describe("receiveDayroomEvent", () => {
     const asked = readMessage({ author: { id: "agent_tensor", kind: "agent", name: "Tensor" }, conversation_id: "room_1", created: 1795000000, id: 2, text: "Which project is this for? Acme site, Bakery app. Just tell me here.", thread_root_id: 1 });
     const voice = fakeVoice([asked]);
     vi.mocked(serverHelperCall).mockResolvedValueOnce("WORK");
-    await receiveDayroomEvent(db.admin, event("evt_3", "@Tensor make it blue", { threadRootId: 1 }), installation, voice);
+    await receive(db.admin, event("evt_3", "@Tensor make it blue", { threadRootId: 1 }), installation, voice);
     expect(voice.posts).toHaveLength(0);
   });
 

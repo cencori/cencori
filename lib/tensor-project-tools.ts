@@ -4,6 +4,7 @@ import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { ASK_INSTRUCTIONS, readQuestions, researchInstructions } from "@/lib/tensor-chats";
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
+import { backgroundTurnOf, elsewhereFor } from "@/lib/tensor-research-elsewhere";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -37,6 +38,11 @@ export const PROJECT_TOOLS: McpTool[] = [
           enum: ["brief", "academic"],
           description:
             "brief (always, unless told otherwise): Tensor's research report. academic: a literature review in the standard academic structure and their citation style, only when they asked for an academic version in so many words. Never choose it on your own.",
+        },
+        thread: {
+          type: "string",
+          description:
+            "Only when you were asked in Dayroom or in Quality's comments: the THREAD it is for, as your instructions name it. Its bottom line is posted there when it is done.",
         },
         rewrites: {
           type: "string",
@@ -97,6 +103,8 @@ async function projectChat(caller: ProjectCaller): Promise<string | null> {
  */
 export async function projectInstructions(caller: ProjectCaller, first: boolean): Promise<string> {
   const chat = await projectChat(caller);
+  // A turn Cencori runs for Dayroom or Quality: nobody sees cards there.
+  if (!chat && (await backgroundTurnOf(caller.admin, caller.taskId, caller.threadId))) return first ? ELSEWHERE_INSTRUCTIONS : "";
   const ref = chat ? { kind: "project" as const, id: chat } : null;
   const [state, finished] = await Promise.all([
     ref ? researchState(caller.admin, caller.userId, ref) : Promise.resolve({ kind: "available" as const }),
@@ -118,12 +126,21 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
   return notes.join("\n");
 }
 
+/** What Tensor is told in a turn for Dayroom or Quality, where there is no chat to show a card. */
+const ELSEWHERE_INSTRUCTIONS = [
+  "You are answering people in Dayroom or in the comments on the live site, not in a Tensor chat: nobody sees cards here.",
+  "- To ask them something, ask in the thread, in words (your reply, or the say tool). Do not use ask_questions.",
+  "- Deep research works: when they ask for research, call deep_research (on the tensor server) with the THREAD it is for. It takes ten to fifteen minutes and posts its bottom line in that thread, with a link to the whole report. Tell them it has started and end your turn; do not write the report yourself.",
+].join("\n");
+
 /** What a tool call returns to the agent: words for it, and for the page what it needs to show. */
 export type ProjectToolResult = { text: string; isError?: boolean; structured?: Record<string, unknown> };
 
 export async function callProjectTool(caller: ProjectCaller, tool: string, input: Record<string, unknown>): Promise<ProjectToolResult> {
   const text = (key: string, max: number) => (typeof input[key] === "string" ? (input[key] as string).trim().slice(0, max) : "");
+  const turn = (await projectChat(caller)) ? null : await backgroundTurnOf(caller.admin, caller.taskId, caller.threadId);
   if (tool === "ask_questions") {
+    if (turn) return { isError: true, text: "Nobody sees a card here. Ask your questions in the thread, in words, and end your turn." };
     const questions = readQuestions(input.questions);
     if (!questions.length) return { isError: true, text: "Each question needs a question and at least two options. Call it again with them." };
     return {
@@ -134,17 +151,25 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
   if (tool === "deep_research") {
     const question = text("question", 500) || text("query", 500) || text("topic", 500);
     if (!question) return { isError: true, text: "deep_research needs a question. Call it again with one." };
-    const chat = await projectChat(caller);
-    if (!chat) return { isError: true, text: "This chat is not saved yet, so research cannot be attached to it. Try again in a moment." };
+    const elsewhere = turn ? await elsewhereFor(caller.admin, caller.taskId, turn, text("thread", 200)) : null;
+    const chat = elsewhere ? null : await projectChat(caller);
+    if (!chat && !elsewhere) return { isError: true, text: "This chat is not saved yet, so research cannot be attached to it. Try again in a moment." };
+    const home = elsewhere ? { kind: "elsewhere" as const, id: elsewhere } : { kind: "project" as const, id: chat! };
     const format = text("format", 20) === "academic" ? "academic" : "brief";
     const rewrites = text("rewrites", 64);
-    const begun = await beginResearch(caller.admin, caller.userId, { kind: "project", id: chat }, {
+    const begun = await beginResearch(caller.admin, caller.userId, home, {
       question,
       brief: text("brief", 4000) || question,
       format,
       ...(format === "academic" && rewrites ? { rewrites } : {}),
     });
     if (!begun.ok) return { isError: true, text: begun.error };
+    if (elsewhere) {
+      return {
+        text: "The research has started. Its bottom line is posted in the thread when it is done (ten to fifteen minutes), with a link to the whole report. Say so in one short line in the thread; do not write the report yourself.",
+        structured: { runId: begun.runId, question },
+      };
+    }
     return {
       text: "The research has started. A card in this chat shows its progress and opens the report when it is done. Say so in one short line and end your turn; do not write the report yourself.",
       structured: { runId: begun.runId, question },

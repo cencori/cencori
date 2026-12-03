@@ -369,6 +369,8 @@ export function commentsPrompt(
     "- A request may already have a short line from you in the thread, posted the moment it came in. Do not acknowledge it again; get on with it.",
     "- More messages can reach you while you work, in a message that starts \"New in the threads\". Read them at once and fold them in: answer what is quick with say, take up new requests with the rest, and when a later message changes or cancels an earlier one, follow the later one.",
     "",
+    "Nobody here sees Tensor's cards: ask what you need in the thread, in words, not with ask_questions. When they ask for deep research, call deep_research with the THREAD_ID it is for as its thread; its bottom line is posted there when it is done.",
+    "",
     "Some comments are just conversation: a greeting, small talk, a question. Answer those the way a teammate would in a chat: short and natural, replying to what they actually said, in the light of the thread so far. Do not tell them the site is live, sum up the project, or offer to make changes unless they asked about that, and do not repeat what you already said in the thread.",
     "",
     "When a comment asks for a change, first run `node /data/home/tools/tensor.mjs feedback THREAD_ID` to see exactly which element they pinned it to and what the page was doing, then make the change.",

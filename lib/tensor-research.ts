@@ -70,6 +70,8 @@ export type ResearchRunRow = {
   /** The plain chat it was asked for in, or (cloud_chat_id) the project chat. */
   chat_id: string | null;
   cloud_chat_id: string | null;
+  /** Or the conversation elsewhere it was asked for in (a Dayroom or Quality thread), told when it is done. */
+  elsewhere: string | null;
   user_id: string;
   question: string;
   brief: string;
@@ -144,8 +146,11 @@ export async function readResearchRun(admin: Admin, userId: string, runId: strin
   return (data as ResearchRunRow | null) ?? null;
 }
 
-/** A chat research is asked for in: a plain chat (tensor_chats) or a project's (tensor_cloud_chats). */
-export type ResearchChat = { kind: "plain" | "project"; id: string };
+/**
+ * A chat research is asked for in: a plain chat (tensor_chats), a project's (tensor_cloud_chats),
+ * or a conversation elsewhere (lib/tensor-research-elsewhere.ts), its id like "dayroom:...".
+ */
+export type ResearchChat = { kind: "plain" | "project" | "elsewhere"; id: string };
 
 /** A chat, a bare id being a plain chat's, as it was before projects had research. */
 export function researchChat(chat: ResearchChat | string): ResearchChat {
@@ -153,8 +158,8 @@ export function researchChat(chat: ResearchChat | string): ResearchChat {
 }
 
 /** The column a chat's runs are kept under. */
-function chatColumn(chat: ResearchChat): "chat_id" | "cloud_chat_id" {
-  return chat.kind === "plain" ? "chat_id" : "cloud_chat_id";
+function chatColumn(chat: ResearchChat): "chat_id" | "cloud_chat_id" | "elsewhere" {
+  return chat.kind === "plain" ? "chat_id" : chat.kind === "project" ? "cloud_chat_id" : "elsewhere";
 }
 
 /** The run under way in a chat, if there is one. */
@@ -542,6 +547,14 @@ export async function runResearch(
     steps: run.steps.slice(-MAX_STEPS),
     turn_key: null,
   }).catch((saving) => console.error(`[Tensor Research] Keeping how run ${run.id} ended failed`, saving));
+
+  // Asked for in a Dayroom or Quality thread: its bottom line goes there.
+  if (run.elsewhere && (status === "completed" || status === "failed")) {
+    const ended = { ...run, error, report: outputs.report, status };
+    await import("@/lib/tensor-research-elsewhere")
+      .then(({ announceResearch }) => announceResearch(admin, cloud, ended))
+      .catch((telling) => console.error(`[Tensor Research] Telling the thread of run ${run.id} failed`, telling));
+  }
 
   // The workspace has given up what it made; nothing else is kept on it.
   if (task) {

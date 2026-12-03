@@ -26,6 +26,7 @@ import {
 } from "@/lib/tensor-dayroom";
 import { serverHelperCall } from "@/lib/tensor-helper-call";
 import { profileJson, readProfileRow } from "@/lib/tensor-profile";
+import { answerInRoom, type RoomChatAnswer } from "@/lib/tensor-room-chat";
 import { memoryForElsewhere, rememberElsewhere } from "@/lib/tensor-memory";
 import { threadOutcomes, withoutThreadLines, type ThreadOutcome } from "@/lib/tensor-quality-inbox";
 import { readTriage, type ThreadLine, type Triage } from "@/lib/tensor-quality-reactions";
@@ -231,7 +232,11 @@ export function dayroomVoice(admin: Admin, cloud: TensorCloudConfig): DayroomVoi
   };
 }
 
-export type Received = { kept: false; why: string } | { kept: true; taskId: string | null };
+/**
+ * A message kept for Tensor: the project to take it up in, or (a room with no project) `later`,
+ * Tensor's answer, run after Dayroom has been answered; it gives the project when one was chosen.
+ */
+export type Received = { kept: false; why: string } | { kept: true; taskId: string | null; later?: () => Promise<string | null> };
 
 const quietly = (what: string) => (failure: unknown) => console.error(`[Tensor Dayroom] ${what} failed`, failure);
 
@@ -327,36 +332,109 @@ export async function receiveDayroomEvent(
       taskId = projects[0].id;
       await linkRoom(admin, { installationId: installation.installation_id, roomId: message.roomId, taskId });
     } else {
-      // No project here yet: still a teammate. Talk is answered; only work waits for a project.
-      const [where, memory, owner] = await Promise.all([
-        placeOf(admin, installation.installation_id, message.roomId).catch(() => "a room"),
-        memoryForElsewhere(admin, { conversationId: `${message.roomId}:${rootId}`, said: content, surface: "dayroom", taskId: null, userId: installation.user_id }).catch(() => ""),
-        ownerName(admin, installation.user_id).catch(() => null),
-      ]);
-      const reply = await replyWithoutProject(installation.user_id, { author: message.author.name, memory, message: content, owner, projects, thread, where });
-      const named = reply.kind === "use" ? matchProject(projects, reply.name) : null;
-      if (named) {
-        await keep(named.id, "linked");
-        await linkRoom(admin, { installationId: installation.installation_id, roomId: message.roomId, taskId: named.id });
-        await say(`Got it, ${named.name} it is. I'll work on that in this room.`, "use");
-        await requeue(named.id);
-        return { kept: true, taskId: named.id };
-      }
-      if (reply.kind === "nothing") {
-        await keep(null, "nothing");
-      } else if (reply.kind === "talk") {
-        await keep(null, "talked");
-        await say(reply.text, "talk");
-      } else {
-        await keep(null, "no-project");
-        // Asked once in a thread; after that the question is not repeated.
-        if (!tensorAsked && reply.kind === "ask") await say(reply.text, "which");
-      }
-      return { kept: true, taskId: null };
+      // No project here yet: still a teammate, with a plain chat's tools (lib/tensor-room-chat.ts).
+      // Answered after Dayroom is told the message arrived: a search can take a while.
+      await keep(null, "chatting");
+      const later = () =>
+        chatWithoutProject(admin, voice, installation, {
+          at,
+          author: message.author.name,
+          content,
+          eventId: event.id as string,
+          projects,
+          tensorAsked,
+          thread,
+        });
+      return { kept: true, later, taskId: null };
     }
   }
   await keep(taskId, null);
   return { kept: true, taskId };
+}
+
+/** Tensor's answer in a room with no project. Gives the project when they chose one. */
+export async function chatWithoutProject(
+  admin: Admin,
+  voice: DayroomVoice | null,
+  installation: DayroomInstallation,
+  input: { at: ThreadAt; eventId: string; author: string | null; content: string; projects: Project[]; thread: ThreadLine[]; tensorAsked: boolean },
+  answer: typeof answerInRoom = answerInRoom,
+): Promise<string | null> {
+  const say = (text: string, which: string) => voice?.post(input.at, text, dayroomKey(input.eventId, which)).catch(quietly("Answering in a room"));
+  const mark = async (handled: string, taskId: string | null = null) => {
+    const { error } = await admin.from(MESSAGES).update({ handled, task_id: taskId }).eq("event_id", input.eventId);
+    if (error) throw error;
+  };
+  const [where, memory, owner] = await Promise.all([
+    placeOf(admin, input.at.installationId, input.at.roomId).catch(() => "a room"),
+    memoryForElsewhere(admin, { conversationId: threadKey({ room_id: input.at.roomId, thread_root_id: input.at.rootId }), said: input.content, surface: "dayroom", taskId: null, userId: installation.user_id }).catch(() => ""),
+    ownerName(admin, installation.user_id).catch(() => null),
+  ]);
+  const isOwner = Boolean(owner && input.author && plainName(owner) === plainName(input.author));
+  const reply =
+    (await answer(admin, {
+      author: input.author,
+      elsewhere: `dayroom:${input.at.installationId}:${input.at.roomId}:${input.at.rootId}`,
+      isOwner,
+      memory,
+      message: input.content,
+      owner,
+      projects: input.projects,
+      thread: input.thread,
+      userId: installation.user_id,
+      where,
+    }).catch((error) => {
+      console.error("[Tensor Dayroom] Answering in a room failed", error);
+      return null;
+    })) ??
+    // Without the chat model (it failed, or is not set up), the helper still answers.
+    fromHelper(await replyWithoutProject(installation.user_id, { author: input.author, memory, message: input.content, owner, projects: input.projects, thread: input.thread, where }), input.projects);
+
+  if (reply.kind === "use") {
+    await mark("linked", reply.project.id);
+    await linkRoom(admin, { installationId: input.at.installationId, roomId: input.at.roomId, taskId: reply.project.id });
+    await say(reply.text ?? `Got it, ${reply.project.name} it is. I'll work on that in this room.`, "use");
+    const { error } = await admin
+      .from(MESSAGES)
+      .update({ handled: null, task_id: reply.project.id })
+      .eq("installation_id", input.at.installationId)
+      .eq("room_id", input.at.roomId)
+      .eq("handled", "no-project")
+      .gte("received_at", new Date(Date.now() - 60 * 60_000).toISOString());
+    if (error) throw error;
+    return reply.project.id;
+  }
+  if (reply.kind === "say") {
+    await mark("talked");
+    await say(reply.text, "talk");
+  } else if (reply.kind === "nothing") {
+    await mark("nothing");
+  } else {
+    await mark("no-project");
+    // Asked once in a thread; after that the question is not repeated.
+    if (!input.tensorAsked) await say(askWhich(input.projects), "which");
+  }
+  return null;
+}
+
+const plainName = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** The question for a room with no project, listing them. */
+function askWhich(projects: Project[]): string {
+  return projects.length === 0
+    ? `I don't have a project to work on yet. Make one in Tensor (${TENSOR_SITE}/chat), then tell me its name here.`
+    : `${WHICH} ${projectList(projects)} Just tell me here.`;
+}
+
+/** The helper's answer, in the room chat's terms. */
+function fromHelper(reply: NoProjectReply, projects: Project[]): RoomChatAnswer {
+  if (reply.kind === "use") {
+    const project = matchProject(projects, reply.name);
+    return project ? { kind: "use", project, text: null } : { kind: "work" };
+  }
+  if (reply.kind === "talk") return { kind: "say", text: reply.text };
+  if (reply.kind === "nothing") return { kind: "nothing" };
+  return { kind: "work" };
 }
 
 /** Where in Dayroom: "#studio in the Cencori workspace", as people there call it. */
@@ -537,6 +615,8 @@ export function roomPrompt(
     `- \`${DAYROOM_TOOL_COMMAND} say THREAD "message"\` posts in a thread at once (THREAD as given above). Answer a quick question straight away rather than after the work; when there are several things to do, say when each is done; ask as soon as you are stuck. Do not narrate every step.`,
     "- A request may already have a short line from you in the thread, posted the moment it came in. Do not acknowledge it again; get on with it.",
     "- More messages can reach you while you work, in a message that starts \"New in Dayroom\". Read them at once and fold them in; when a later message changes or cancels an earlier one, follow the later one.",
+    "",
+    "Nobody here sees Tensor's cards: ask what you need in the thread, in words, not with ask_questions. When they ask for deep research, call deep_research with the THREAD it is for; its bottom line is posted there when it is done.",
     "",
     "Some messages are just conversation: a greeting, a question. Answer those briefly and naturally, as a teammate would in a chat.",
     "",
