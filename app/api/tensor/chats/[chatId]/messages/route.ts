@@ -425,6 +425,17 @@ export async function POST(request: NextRequest, context: Context) {
     // it, so the model knows the cards under its answers are there.
     ...contextMessages(withActionNotes([...history, saved], traces, Boolean(chat.project_task_id))),
   ];
+  /**
+   * Once a run has started in this answer, the instructions say so: written for the state before
+   * it, they could still say this month's runs are used up (true of new research, not of the free
+   * academic version), and the model blended that with "it started" into a made-up quota.
+   */
+  const nowRunning = (question: string) => {
+    conversation[0] = {
+      role: "system",
+      content: plainChatInstructions(projects, new Date(), memory.context, { kind: "running", question }, finished),
+    };
+  };
   // This message's pictures are looked at by the vision model first, as the desktop app does, and
   // what it sees goes into the message as words: so the answer can use them whatever model writes
   // it. A picture that could not be looked at is said so, rather than guessed at.
@@ -518,6 +529,7 @@ export async function POST(request: NextRequest, context: Context) {
           parts.push(step);
           send({ type: "action_done", ...stepEvent(step) });
           startedHere = begun.ok;
+          if (begun.ok) nowRunning(latest.question);
           conversation.push({
             role: "system",
             content: begun.ok
@@ -681,6 +693,7 @@ export async function POST(request: NextRequest, context: Context) {
               result = { error: "The academic version is already started in this answer; its card shows it. Do not start another." };
             } else if (action.name === "deep_research") {
               const begun = await beginResearch(admin, user.id, chat.id, action.input);
+              if (begun.ok) nowRunning(action.input.question);
               step = begun.ok
                 ? { type: "action", ...action, input: { question: action.input.question, runId: begun.runId }, status: "done" }
                 : { type: "action", ...action, input: { question: action.input.question }, status: "failed", error: begun.error };
