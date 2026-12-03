@@ -42,12 +42,12 @@ export function KnowledgeSkeleton() {
 export function AppTilesSkeleton() {
     return (
         <div className="space-y-5" aria-busy="true" aria-label="Loading">
-            {[4, 2].map((count, group) => (
+            {[6, 3].map((count, group) => (
                 <section key={group}>
                     <Skeleton className="mb-2 h-2.5 w-20" />
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {Array.from({ length: count }, (_, index) => (
-                            <div key={index} className="flex items-center gap-2.5 rounded-lg border border-border/60 p-3">
+                            <div key={index} className="flex items-center gap-2.5 rounded-lg bg-border/30 p-3">
                                 <Skeleton className="h-8 w-8 shrink-0" />
                                 <div className="flex-1 space-y-1.5">
                                     <Skeleton className="h-3 w-24" />
