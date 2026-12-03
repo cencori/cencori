@@ -495,9 +495,38 @@ export async function POST(request: NextRequest, context: Context) {
       let asked = false;
       let reads = 0;
       let continued = 0;
+      /** The academic version was asked for outright and Cencori started it itself. */
+      let startedHere = false;
       try {
+        // Asked outright for the academic version of research done here: Cencori starts it, rather
+        // than leave it to the model, which has answered such requests by narrating a run and a
+        // made-up quota without calling the tool (and some models ignore a required tool). The
+        // card shows at once; the model only says a line about it.
+        if (academicAsk && finished[0]) {
+          const latest = finished[0];
+          const action = { name: "deep_research" as const, input: { question: latest.question } };
+          send({ type: "action", ...action });
+          const begun = await beginResearch(admin, user.id, chat.id, {
+            question: latest.question,
+            brief: `The academic version of the research already done in this chat, as they asked: "${text.slice(0, 600)}".`,
+            format: "academic",
+            rewrites: latest.runId,
+          });
+          const step: TracePart = begun.ok
+            ? { type: "action", ...action, input: { question: latest.question, runId: begun.runId }, status: "done" }
+            : { type: "action", ...action, status: "failed", error: begun.error };
+          parts.push(step);
+          send({ type: "action_done", ...stepEvent(step) });
+          startedHere = begun.ok;
+          conversation.push({
+            role: "system",
+            content: begun.ok
+              ? "Tensor has just started the academic version they asked for (a deep research run, shown by its card under your answer). Say so in one or two short lines: what it is and that it lands in its card. Do not call deep_research, do not write any of the report, and say nothing about quotas or limits."
+              : `Tensor tried to start the academic version they asked for and it was refused with: "${begun.error}". Tell them that in your own words, in a line or two, with what they can do. Do not invent any other reason, and do not write the report.`,
+          });
+        }
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
-          const upstream = await callModel(conversation, round < MAX_ROUNDS - 1, round === 0 && academicAsk ? "deep_research" : undefined);
+          const upstream = await callModel(conversation, round < MAX_ROUNDS - 1);
           if (!upstream || !upstream.ok || !upstream.body) {
             status = "failed";
             failure = await upstreamFailure(upstream);
@@ -624,13 +653,11 @@ export async function POST(request: NextRequest, context: Context) {
                   shown: "The person sees your questions in a card above their message box and answers them there; their answers come as their next message. Stop here: write nothing more in this answer.",
                 };
               }
+            } else if (action.name === "deep_research" && startedHere) {
+              step = { type: "action", ...action, status: "failed", error: "Already started in this answer." };
+              result = { error: "The academic version is already started in this answer; its card shows it. Do not start another." };
             } else if (action.name === "deep_research") {
-              // The academic version asked for: academic, of the latest research here, unless the
-              // call names other research.
-              const input = academicAsk
-                ? { ...action.input, format: "academic", rewrites: action.input.rewrites || finished[0]?.runId || "" }
-                : action.input;
-              const begun = await beginResearch(admin, user.id, chat.id, input);
+              const begun = await beginResearch(admin, user.id, chat.id, action.input);
               step = begun.ok
                 ? { type: "action", ...action, input: { question: action.input.question, runId: begun.runId }, status: "done" }
                 : { type: "action", ...action, input: { question: action.input.question }, status: "failed", error: begun.error };
