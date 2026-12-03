@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import DashboardCircleIcon from "@hugeicons/core-free-icons/DashboardCircleIcon";
-import UserSettings01Icon from "@hugeicons/core-free-icons/UserSettings01Icon";
+import User02Icon from "@hugeicons/core-free-icons/User02Icon";
 import LeftToRightListDashIcon from "@hugeicons/core-free-icons/LeftToRightListDashIcon";
 import UserMultipleIcon from "@hugeicons/core-free-icons/UserMultipleIcon";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
@@ -49,7 +49,7 @@ export function AgentSubnav() {
     const agentHref = `${basePath}/${encodeURIComponent(agentId)}`;
     const items = [
         { href: agentHref, label: "Overview", icon: DashboardCircleIcon, exact: true },
-        { href: `${agentHref}/configure`, label: "Agent", icon: UserSettings01Icon },
+        { href: `${agentHref}/configure`, label: "Agent", icon: User02Icon },
         { href: `${agentHref}/knowledge`, label: "Knowledge", icon: Folder02Icon },
         { href: `${agentHref}/tools`, label: "Tools", icon: Wrench01Icon },
         { href: `${agentHref}/runs`, label: "Runs", icon: LeftToRightListDashIcon },
