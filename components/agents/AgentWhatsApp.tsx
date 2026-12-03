@@ -12,8 +12,8 @@ import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { readJson } from "@/components/agents/widget-preview";
 import { cn } from "@/lib/utils";
 import { useWhatsAppSignup, type SignupConfig } from "@/components/agents/whatsapp-signup";
-import { SettingsCard, SettingsFooter, SettingsRow, SettingsSection, settingsInputClass } from "@/components/agents/settings-layout";
-import { SettingsCardSkeleton } from "@/components/agents/AgentSkeletons";
+import { MessageCircle } from "lucide-react";
+import { FieldLabel, Hint, SettingsModal, Tile, fieldClass } from "@/components/agents/settings-layout";
 
 interface Channel {
     id: string;
@@ -49,7 +49,7 @@ const CONNECT_ERRORS: Record<string, string> = {
 };
 type Form = { phoneNumberId: string; accessToken: string; appSecret: string; cap: string };
 
-function CopyRow({ label, value }: { label: string; value: string }) {
+function CopyField({ label, value }: { label: string; value: string }) {
     const copy = async () => {
         try {
             await navigator.clipboard.writeText(value);
@@ -59,14 +59,13 @@ function CopyRow({ label, value }: { label: string; value: string }) {
         }
     };
     return (
-        <SettingsRow label={label} stacked>
-            <div className="relative">
-                <div className="overflow-x-auto whitespace-nowrap rounded-md border border-border/40 bg-background px-3 py-2 pr-10 font-mono text-[11px] leading-5">{value}</div>
-                <button type="button" onClick={() => void copy()} aria-label={`Copy ${label.toLowerCase()}`} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                    <HugeiconsIcon icon={Copy01Icon} className="h-3.5 w-3.5" />
-                </button>
-            </div>
-        </SettingsRow>
+        <div className="flex items-center gap-3 rounded-md bg-border/30 py-1.5 pl-3 pr-1.5">
+            <span className="w-28 shrink-0 text-[11px] text-muted-foreground">{label}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{value}</span>
+            <button type="button" onClick={() => void copy()} aria-label={`Copy ${label.toLowerCase()}`} className="rounded p-1.5 text-muted-foreground hover:bg-background/60 hover:text-foreground">
+                <HugeiconsIcon icon={Copy01Icon} className="h-3.5 w-3.5" />
+            </button>
+        </div>
     );
 }
 
@@ -90,6 +89,7 @@ export function AgentWhatsApp() {
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [editing, setEditing] = useState(false);
+    const [manageOpen, setManageOpen] = useState(false);
     // Embedded Signup ("Connect WhatsApp") when Cencori's Meta app is set up; the
     // business's own Meta app (the form) otherwise, or when they choose it.
     const signup = useWhatsAppSignup(query.data?.signup ?? null);
@@ -180,7 +180,7 @@ export function AgentWhatsApp() {
         // Kapso adds its own parameters on the way back; none of them stay in the address bar.
         for (const key of ["whatsapp", "setup_link_id", "status", "phone_number_id", "business_account_id", "whatsapp_config_id", "provisioned_phone_number_id", "display_phone_number", "error_code"]) params.delete(key);
         window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}${window.location.hash}`);
-        window.requestAnimationFrame(() => document.getElementById("whatsapp")?.scrollIntoView({ block: "start" }));
+        window.requestAnimationFrame(() => document.getElementById("channels")?.scrollIntoView({ block: "start" }));
         if (outcome !== "connected") {
             setError((errorCode && CONNECT_ERRORS[errorCode]) || "WhatsApp didn't finish connecting. Try again.");
             return;
@@ -217,14 +217,15 @@ export function AgentWhatsApp() {
         }
     };
 
-    const description = "Customers message your WhatsApp number and the published version replies.";
+    const hint = "Customers message your WhatsApp number and the published version replies.";
     if (query.isLoading || query.isError) {
         return (
-            <SettingsSection id="whatsapp" title="WhatsApp" description={description}>
-                {query.isLoading
-                    ? <SettingsCardSkeleton rows={3} />
-                    : <p className="text-sm text-destructive">{query.error instanceof Error ? query.error.message : "Could not load WhatsApp."}</p>}
-            </SettingsSection>
+            <Tile
+                icon={<MessageCircle className="h-4 w-4" />}
+                title="WhatsApp"
+                hint={hint}
+                status={query.isLoading ? "Loading…" : <span className="text-destructive">{query.error instanceof Error ? query.error.message : "Could not load WhatsApp."}</span>}
+            />
         );
     }
 
@@ -232,37 +233,27 @@ export function AgentWhatsApp() {
     // Meta's own signup when it's open to this user (App Review approved 2026-11-16); Kapso otherwise.
     const viaKapso = !query.data?.signup && !!query.data?.kapso;
     const signupAvailable = viaKapso || !!query.data?.signup;
+    // Connecting (or changing the number) happens in a modal.
+    const connectOpen = editing;
     // The form is for a business's own Meta app: shown when signup isn't available, chosen, or editing such a number.
-    const showForm = (!channel && (!signupAvailable || ownApp)) || (editing && !channel?.managed);
-    const showSignup = signupAvailable && !ownApp && (!channel || (editing && !!channel.managed));
+    const showForm = connectOpen && ((!channel && (!signupAvailable || ownApp)) || (!!channel && !channel.managed));
+    const showSignup = connectOpen && !showForm && signupAvailable && (!channel || !!channel.managed);
     const canSubmit = form.phoneNumberId.trim() && (channel || (form.accessToken.trim() && form.appSecret.trim()));
+    const closeConnect = () => { if (busy) return; setEditing(false); setOwnApp(false); setForm(formFrom(channel)); setError(null); };
+    const webhookPending = !!channel && !channel.managed && !channel.webhook_verified;
+
+    const status = !channel
+        ? (!published ? <span className="text-amber-600 dark:text-amber-400">Publish first: WhatsApp always runs the published version.</span> : "Not connected")
+        : webhookPending
+            ? <span className="text-amber-600 dark:text-amber-400">{channel.display_phone_number ?? channel.phone_number_id} · waiting for Meta to verify the webhook</span>
+            : <>{channel.display_phone_number ?? channel.phone_number_id} · {channel.enabled ? "Replies on" : "Replies off"}{channel.last_message_at ? ` · last message ${new Date(channel.last_message_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}</>;
 
     return (
-        <SettingsSection
-            id="whatsapp"
-            title="WhatsApp"
-            description={description}
-        >
-            {!published && (
-                <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">Publish this agent first. WhatsApp always runs the published version.</p>
-            )}
-            {!canManage && <p className="text-xs text-muted-foreground">Only project admins can connect WhatsApp.</p>}
-
-            {channel && !editing && (
-                <SettingsCard>
-                    <SettingsRow
-                        label={channel.display_phone_number ?? channel.phone_number_id}
-                        description={<>{channel.verified_name ? `${channel.verified_name} · ` : ""}{channel.last_message_at ? `Last message ${new Date(channel.last_message_at).toLocaleString()}` : "No messages yet"}</>}
-                    >
-                        <div className="flex gap-2">
-                            <Button variant="outline" size="sm" className="h-7 text-xs" disabled={disabled} onClick={() => { setEditing(true); setError(null); }}>{channel.managed ? "Change number" : "Edit"}</Button>
-                            <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs text-destructive hover:text-destructive" disabled={disabled} onClick={async () => { if (await request("DELETE", null, "delete")) toast.success("WhatsApp disconnected"); }}>
-                                {busy === "delete" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
-                                Disconnect
-                            </Button>
-                        </div>
-                    </SettingsRow>
-                    <SettingsRow label="Replies" description={channel.enabled ? `On: ${agent.name} answers messages to this number.` : "Off: messages to this number go unanswered by the agent."}>
+        <>
+            <Tile icon={<MessageCircle className="h-4 w-4" />} title="WhatsApp" hint={hint} status={status}>
+                {channel ? (
+                    <>
+                        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setError(null); setManageOpen(true); }}>Manage</Button>
                         <Switch
                             checked={channel.enabled}
                             disabled={disabled || !published}
@@ -271,117 +262,150 @@ export function AgentWhatsApp() {
                                 if (await request("PUT", { enabled: checked }, "toggle")) toast.success(checked ? "WhatsApp replies are on" : "WhatsApp replies are off");
                             }}
                         />
-                    </SettingsRow>
-                    {channel.managed && (
-                        <SettingsRow
-                            label="Connection"
-                            description={channel.coexistence
-                                ? "Alongside the WhatsApp Business app on your phone. Open the app at least once every 14 days to stay connected."
-                                : "On the WhatsApp Cloud API."}
-                        />
-                    )}
-                </SettingsCard>
-            )}
+                    </>
+                ) : (
+                    <Button size="sm" className="h-7 gap-1.5 text-xs" disabled={disabled || !published} onClick={() => { setError(null); setEditing(true); }}>
+                        {busy === "signup" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
+                        Connect
+                    </Button>
+                )}
+            </Tile>
+            {error && !connectOpen && !manageOpen && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
-            {showSignup && (
-                <SettingsCard>
-                    {viaKapso ? (
+            {/* The number: what it is, how it's connected, and changing or disconnecting it. */}
+            {channel && (
+                <SettingsModal
+                    open={manageOpen}
+                    onOpenChange={(open) => { if (!busy) setManageOpen(open); }}
+                    wide={!channel.managed}
+                    title={channel.display_phone_number ?? channel.phone_number_id}
+                    description={channel.verified_name ?? undefined}
+                    footer={(
                         <>
-                            <SettingsRow
-                                label={channel ? "Connect another number" : "Connect your WhatsApp"}
-                                description={<>{agent.name} answers on the WhatsApp Business number you already use. You keep the app on your phone and see every chat.</>}
-                            />
-                            <div className="space-y-3 px-4 py-3">
-                                <p className="text-xs font-medium text-foreground">Facebook will ask you to:</p>
-                                <ol className="space-y-2 text-xs leading-5 text-muted-foreground">
-                                    {[
-                                        "Log in with Facebook.",
-                                        "Choose your business, or create it with the details below.",
-                                        "Approve the connection in the WhatsApp Business app on your phone.",
-                                    ].map((step, index) => (
-                                        <li key={step} className="flex gap-2.5">
-                                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-border/60 text-[10px] font-medium text-foreground">{index + 1}</span>
-                                            <span className="pt-px">{step}</span>
-                                        </li>
-                                    ))}
-                                </ol>
-                                <p className="text-[11px] leading-4 text-muted-foreground">About two minutes. Needs the WhatsApp Business app (not regular WhatsApp) on that number. Your recent chats come across so {agent.name} has context.</p>
-                            </div>
-                            {query.data?.details && (
-                                <>
-                                    <SettingsRow label="Have these ready" description="Copy them into Facebook when it asks." />
-                                    <CopyRow label="Business name" value={query.data.details.business_name} />
-                                    {query.data.details.email && <CopyRow label="Email" value={query.data.details.email} />}
-                                    {query.data.details.website && <CopyRow label="Website" value={query.data.details.website} />}
-                                </>
-                            )}
-                        </>
-                    ) : (
-                        <>
-                            <SettingsRow label={channel ? "Connect another number" : "Connect your number"} description="Log in with Facebook, pick your business and confirm your number with the code WhatsApp sends. About two minutes." />
-                            <SettingsRow
-                                label="I use the WhatsApp Business app on this number"
-                                description={<>Keep using the app on your phone; {agent.name} answers alongside you and you see every chat. Off for a new number that isn&apos;t on WhatsApp yet.</>}
-                            >
-                                <Switch checked={coexistence} onCheckedChange={setCoexistence} disabled={disabled} aria-label="I use the WhatsApp Business app on this number" />
-                            </SettingsRow>
-                        </>
-                    )}
-                    <SettingsFooter className="justify-between">
-                        <button type="button" className="text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => { setOwnApp(true); setError(null); }}>
-                            Use my own Meta app instead
-                        </button>
-                        <div className="flex items-center gap-2">
-                            {channel && <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!!busy} onClick={() => { setEditing(false); setError(null); }}>Cancel</Button>}
-                            <Button size="sm" className="h-7 gap-1.5 px-3 text-xs" disabled={disabled || !published || (!viaKapso && !signup.ready)} onClick={() => void (viaKapso ? connectWithKapso() : connectWithMeta())}>
-                                {busy === "signup" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
-                                Connect WhatsApp
+                            {error && <p role="alert" className="mr-auto text-xs text-destructive">{error}</p>}
+                            <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-destructive hover:text-destructive" disabled={disabled} onClick={async () => { if (await request("DELETE", null, "delete")) { setManageOpen(false); toast.success("WhatsApp disconnected"); } }}>
+                                {busy === "delete" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
+                                Disconnect
                             </Button>
+                            <Button size="sm" className="h-7 text-xs" disabled={disabled} onClick={() => { setManageOpen(false); setError(null); setEditing(true); }}>{channel.managed ? "Change number" : "Edit credentials"}</Button>
+                        </>
+                    )}
+                >
+                    <dl className="space-y-2 rounded-md bg-border/30 p-3 text-xs">
+                        <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Replies</dt><dd>{channel.enabled ? `On: ${agent.name} answers` : "Off"}</dd></div>
+                        <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Last message</dt><dd>{channel.last_message_at ? new Date(channel.last_message_at).toLocaleString() : "None yet"}</dd></div>
+                        <div className="flex justify-between gap-3">
+                            <dt className="flex items-center gap-1.5 text-muted-foreground">
+                                Connection
+                                {channel.managed && channel.coexistence && <Hint>Open the WhatsApp Business app on your phone at least once every 14 days to stay connected.</Hint>}
+                            </dt>
+                            <dd>{!channel.managed ? "Your own Meta app" : channel.coexistence ? "Alongside the Business app" : "WhatsApp Cloud API"}</dd>
                         </div>
-                    </SettingsFooter>
-                </SettingsCard>
+                    </dl>
+                    {!channel.managed && channel.webhook_url && channel.verify_token && (
+                        <div className="space-y-2">
+                            <p className="flex items-center gap-1.5 text-xs font-medium">
+                                Webhook
+                                <Hint>In your Meta app: WhatsApp → Configuration → Webhook → Edit. Paste these, verify, then subscribe to the messages field.</Hint>
+                            </p>
+                            <CopyField label="Callback URL" value={channel.webhook_url} />
+                            <CopyField label="Verify token" value={channel.verify_token} />
+                            <p className={cn("flex items-center gap-2 text-xs", channel.webhook_verified ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+                                <span className={cn("h-1.5 w-1.5 rounded-full", channel.webhook_verified ? "bg-emerald-500" : "animate-pulse bg-muted-foreground/50")} />
+                                {channel.webhook_verified ? "Meta verified the webhook." : "Waiting for Meta to verify the webhook…"}
+                            </p>
+                        </div>
+                    )}
+                </SettingsModal>
             )}
-            {showSignup && (error || signup.error) && <p role="alert" className="text-xs text-destructive">{error ?? signup.error}</p>}
 
-            {showForm && (
-                <SettingsCard>
-                    <SettingsRow label={channel ? "Credentials" : "Connect with your own Meta app"} description="From your Meta app with the WhatsApp product added (developers.facebook.com → your app → WhatsApp → API Setup)." />
-                    <SettingsRow label="Phone number ID" description="The long ID under the phone number in API Setup, not the number itself.">
-                        <input value={form.phoneNumberId} onChange={(event) => setForm((current) => ({ ...current, phoneNumberId: event.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" placeholder="106540352242922" disabled={disabled} className={cn(settingsInputClass, "font-mono md:w-64")} />
-                    </SettingsRow>
-                    <SettingsRow label="Access token" description={channel ? "Leave blank to keep the saved token." : "A permanent system-user token, not the 24-hour test token."}>
-                        <input type="password" autoComplete="off" value={form.accessToken} onChange={(event) => setForm((current) => ({ ...current, accessToken: event.target.value }))} placeholder={channel ? "••••••••" : "EAAG…"} disabled={disabled} className={cn(settingsInputClass, "font-mono md:w-64")} />
-                    </SettingsRow>
-                    <SettingsRow label="App secret" description={channel ? "Leave blank to keep the saved secret." : "App settings → Basic. Checks messages really come from Meta."}>
-                        <input type="password" autoComplete="off" value={form.appSecret} onChange={(event) => setForm((current) => ({ ...current, appSecret: event.target.value }))} placeholder={channel ? "••••••••" : ""} disabled={disabled} className={cn(settingsInputClass, "font-mono md:w-64")} />
-                    </SettingsRow>
-                    <SettingsRow label="Conversations per day" description="New conversations stop for the day at this number. A conversation restarts after 40 messages or a day of quiet.">
-                        <input value={form.cap} onChange={(event) => setForm((current) => ({ ...current, cap: event.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" disabled={disabled} className={cn(settingsInputClass, "md:w-28")} />
-                    </SettingsRow>
-                    <SettingsFooter>
+            {/* Connecting a number (or changing it): Facebook's signup, or the business's own Meta app. */}
+            <SettingsModal
+                open={connectOpen}
+                onOpenChange={(open) => { if (!open) closeConnect(); }}
+                wide
+                title={showForm ? (channel ? "Your Meta app's credentials" : "Connect with your own Meta app") : channel ? "Connect another number" : "Connect your WhatsApp"}
+                description={showForm
+                    ? "From your Meta app with the WhatsApp product added (developers.facebook.com → your app → WhatsApp → API Setup)."
+                    : <>{agent.name} answers on your WhatsApp Business number. You keep the app on your phone and see every chat.</>}
+                footer={showForm ? (
+                    <>
                         {error && <p role="alert" className="mr-auto text-xs text-destructive">{error}</p>}
-                        {!channel && signupAvailable && <Button variant="outline" size="sm" className="mr-auto h-7 text-xs" disabled={!!busy} onClick={() => { setOwnApp(false); setError(null); }}>Back</Button>}
-                        {channel && <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!!busy} onClick={() => { setEditing(false); setForm(formFrom(channel)); setError(null); }}>Cancel</Button>}
-                        <Button size="sm" className="h-7 gap-1.5 px-3 text-xs" disabled={disabled || !published || !canSubmit} onClick={() => void connect()}>
+                        {!channel && signupAvailable && <Button variant="ghost" size="sm" className="mr-auto h-7 text-xs" disabled={!!busy} onClick={() => { setOwnApp(false); setError(null); }}>Back</Button>}
+                        <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={!!busy} onClick={closeConnect}>Cancel</Button>
+                        <Button size="sm" className="h-7 gap-1.5 text-xs" disabled={disabled || !published || !canSubmit} onClick={() => void connect()}>
                             {busy === "save" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
                             {channel ? "Save" : "Connect"}
                         </Button>
-                    </SettingsFooter>
-                </SettingsCard>
-            )}
-            {!showForm && !showSignup && error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-
-            {channel && !channel.managed && channel.webhook_url && channel.verify_token && (
-                <SettingsCard>
-                    <SettingsRow label="Webhook" description="In your Meta app: WhatsApp → Configuration → Webhook → Edit. Paste these, verify, then subscribe to the messages field." />
-                    <CopyRow label="Callback URL" value={channel.webhook_url} />
-                    <CopyRow label="Verify token" value={channel.verify_token} />
-                    <div className={cn("flex items-center gap-2 px-4 py-3 text-xs", channel.webhook_verified ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
-                        <span className={cn("h-1.5 w-1.5 rounded-full", channel.webhook_verified ? "bg-emerald-500" : "animate-pulse bg-muted-foreground/50")} />
-                        {channel.webhook_verified ? "Meta verified the webhook. Messages to this number now reach the agent." : "Waiting for Meta to verify the webhook…"}
+                    </>
+                ) : (
+                    <>
+                        {(error || signup.error) && <p role="alert" className="mr-auto text-xs text-destructive">{error ?? signup.error}</p>}
+                        <Button size="sm" className="h-7 gap-1.5 text-xs" disabled={disabled || !published || (!viaKapso && !signup.ready)} onClick={() => void (viaKapso ? connectWithKapso() : connectWithMeta())}>
+                            {busy === "signup" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
+                            Continue with Facebook
+                        </Button>
+                    </>
+                )}
+            >
+                {showSignup && (
+                    <>
+                        <ol className="space-y-2 text-xs leading-5 text-muted-foreground">
+                            {[
+                                "Log in with Facebook.",
+                                viaKapso ? "Choose your business, or create it with the details below." : "Pick your business.",
+                                viaKapso ? "Approve the connection in the WhatsApp Business app on your phone." : "Confirm your number with the code WhatsApp sends.",
+                            ].map((step, index) => (
+                                <li key={step} className="flex gap-2.5">
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-border/40 text-[10px] font-medium text-foreground">{index + 1}</span>
+                                    <span className="pt-px">{step}</span>
+                                </li>
+                            ))}
+                        </ol>
+                        {viaKapso && query.data?.details && (
+                            <div className="space-y-2">
+                                <p className="flex items-center gap-1.5 text-xs font-medium">
+                                    Have these ready
+                                    <Hint>About two minutes. Needs the WhatsApp Business app (not regular WhatsApp) on that number. Your recent chats come across so {agent.name} has context.</Hint>
+                                </p>
+                                <CopyField label="Business name" value={query.data.details.business_name} />
+                                {query.data.details.email && <CopyField label="Email" value={query.data.details.email} />}
+                                {query.data.details.website && <CopyField label="Website" value={query.data.details.website} />}
+                            </div>
+                        )}
+                        {!viaKapso && (
+                            <div className="flex items-center justify-between gap-4 rounded-md bg-border/30 px-3 py-2.5">
+                                <span className="flex items-center gap-1.5 text-xs">
+                                    I use the WhatsApp Business app on this number
+                                    <Hint>Keep using the app on your phone; {agent.name} answers alongside you and you see every chat. Turn it off for a new number that isn&apos;t on WhatsApp yet.</Hint>
+                                </span>
+                                <Switch checked={coexistence} onCheckedChange={setCoexistence} disabled={disabled} aria-label="I use the WhatsApp Business app on this number" />
+                            </div>
+                        )}
+                        {!channel && (
+                            <button type="button" className="text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => { setOwnApp(true); setError(null); }}>
+                                Use my own Meta app instead
+                            </button>
+                        )}
+                    </>
+                )}
+                {showForm && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <FieldLabel label="Phone number ID" hint="The long ID under the phone number in API Setup, not the number itself.">
+                            <input value={form.phoneNumberId} onChange={(event) => setForm((current) => ({ ...current, phoneNumberId: event.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" placeholder="106540352242922" disabled={disabled} className={cn(fieldClass, "font-mono")} />
+                        </FieldLabel>
+                        <FieldLabel label="Conversations per day" hint="New conversations stop for the day at this number. A conversation restarts after 40 messages or a day of quiet.">
+                            <input value={form.cap} onChange={(event) => setForm((current) => ({ ...current, cap: event.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" disabled={disabled} className={fieldClass} />
+                        </FieldLabel>
+                        <FieldLabel label="Access token" hint={channel ? "Leave blank to keep the saved token." : "A permanent system-user token, not the 24-hour test token."}>
+                            <input type="password" autoComplete="off" value={form.accessToken} onChange={(event) => setForm((current) => ({ ...current, accessToken: event.target.value }))} placeholder={channel ? "••••••••" : "EAAG…"} disabled={disabled} className={cn(fieldClass, "font-mono")} />
+                        </FieldLabel>
+                        <FieldLabel label="App secret" hint={channel ? "Leave blank to keep the saved secret." : "App settings → Basic. Checks messages really come from Meta."}>
+                            <input type="password" autoComplete="off" value={form.appSecret} onChange={(event) => setForm((current) => ({ ...current, appSecret: event.target.value }))} placeholder={channel ? "••••••••" : ""} disabled={disabled} className={cn(fieldClass, "font-mono")} />
+                        </FieldLabel>
                     </div>
-                </SettingsCard>
-            )}
-        </SettingsSection>
+                )}
+            </SettingsModal>
+        </>
     );
 }

@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import Loading03Icon from "@hugeicons/core-free-icons/Loading03Icon";
-import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -21,10 +20,10 @@ import {
     type WidgetAppearance,
     type WidgetPayload,
 } from "@/components/agents/widget-preview";
-import { Segmented, SettingsCard, SettingsFooter, SettingsRow, SettingsSection, settingsInputClass } from "@/components/agents/settings-layout";
+import { Globe } from "lucide-react";
+import { Chip, FieldLabel, Hint, Segmented, SettingsModal, Tile, fieldClass } from "@/components/agents/settings-layout";
 import { cn } from "@/lib/utils";
 import { WIDGET_MAX_PAGE_PATHS, normalizePagePath } from "@/lib/embedded/widget-pages";
-import { SettingsCardSkeleton } from "@/components/agents/AgentSkeletons";
 
 const FALLBACK_LOOK: WidgetAppearance = { title: "Assistant", greeting: "Hi! How can I help?", launcher_text: "Need help?", accent: "#111111", theme: "auto", position: "right", launcher_style: "card", pages: "only", page_paths: ["/"] };
 
@@ -59,6 +58,8 @@ export function AgentWidget() {
     const [error, setError] = useState<string | null>(null);
     const [pathInput, setPathInput] = useState("");
     const [snippetMode, setSnippetMode] = useState<"widget" | "inline">("widget");
+    const [whereOpen, setWhereOpen] = useState(false);
+    const [installOpen, setInstallOpen] = useState(false);
 
     // Load the saved settings into the form whenever they change on the server.
     useEffect(() => {
@@ -77,7 +78,6 @@ export function AgentWidget() {
     }, [form.appearance, payload?.ready, setDraftAppearance]);
 
     const saved = useMemo(() => formFrom(widget, payload?.defaults), [widget, payload?.defaults]);
-    const dirty = JSON.stringify(form) !== JSON.stringify(saved);
     const canManage = !!payload?.can_manage;
     // From the workspace, not the widget payload: publishing elsewhere on the page updates it.
     const published = !!agent.stable_version_id;
@@ -148,144 +148,172 @@ export function AgentWidget() {
         }
     };
 
+    const websiteHint = "A chat on your website, added with one script tag. Visitors talk to the published version.";
     if (query.isLoading || query.isError || !payload || !payload.ready) {
         return (
-            <SettingsSection id="website" title="Website" description={<>Put {agent.name} on your website with one script tag.</>}>
-                {query.isLoading
-                    ? <SettingsCardSkeleton rows={4} />
-                    : !payload || query.isError
-                        ? <p className="text-sm text-destructive">{query.error instanceof Error ? query.error.message : "Could not load the widget."}</p>
-                        : <p className="text-sm text-muted-foreground">{payload.message}</p>}
-            </SettingsSection>
+            <Tile
+                icon={<Globe className="h-4 w-4" />}
+                title="Website chat"
+                hint={websiteHint}
+                status={query.isLoading ? "Loading…" : !payload || query.isError ? <span className="text-destructive">{query.error instanceof Error ? query.error.message : "Could not load the widget."}</span> : payload.message}
+            />
         );
     }
 
     const disabled = !canManage || !!busy;
+    const sites = (widget?.allowed_origins ?? []).map((origin) => origin.replace(/^https?:\/\//, ""));
+    const where = sites.length === 0 ? "not on any site yet" : sites.length === 1 ? sites[0] : `${sites[0]} +${sites.length - 1}`;
+    const status = !published
+        ? <span className="text-amber-600 dark:text-amber-400">Publish first: the website chat always runs the published version.</span>
+        : `${widget?.enabled ? "On" : "Off"} · ${where}`;
+    const look = form.appearance;
+    const lookDirty = JSON.stringify(form.appearance) !== JSON.stringify(saved.appearance);
+    const resetWhere = () => {
+        setForm((current) => ({ ...current, origins: saved.origins, cap: saved.cap, appearance: { ...current.appearance, pages: saved.appearance.pages, page_paths: saved.appearance.page_paths } }));
+        setOriginInput("");
+        setPathInput("");
+        setError(null);
+    };
 
     return (
         <>
-            <SettingsSection
-                id="website"
-                title="Website"
-                description="A chat on your website, added with one script tag. Visitors talk to the published version."
+            <Tile
+                icon={<Globe className="h-4 w-4" />}
+                title="Website chat"
+                hint={websiteHint}
+                status={status}
+                footer={widget ? (
+                    <div className="space-y-3">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <FieldLabel label="Title" hint="Shown at the top of the chat.">
+                                <input value={look.title} onChange={(event) => update({ title: event.target.value })} maxLength={60} disabled={disabled} className={fieldClass} />
+                            </FieldLabel>
+                            <FieldLabel label={look.launcher_style === "card" ? "Card heading" : "Button text"} hint="What the launcher says.">
+                                <input value={look.launcher_text} onChange={(event) => update({ launcher_text: event.target.value })} maxLength={40} disabled={disabled} className={fieldClass} />
+                            </FieldLabel>
+                            <FieldLabel label="Greeting" hint="The first message visitors see." className="sm:col-span-2">
+                                <input value={look.greeting} onChange={(event) => update({ greeting: event.target.value })} maxLength={300} disabled={disabled} className={fieldClass} />
+                            </FieldLabel>
+                        </div>
+                        <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+                            <FieldLabel label="Launcher" hint="A card with the agent's orb and heading, or a pill with an icon and text.">
+                                <Segmented value={look.launcher_style} disabled={disabled} onChange={(launcher_style) => update({ launcher_style })} options={[{ value: "card", label: "Card" }, { value: "pill", label: "Pill" }]} />
+                            </FieldLabel>
+                            <FieldLabel label="Position">
+                                <Segmented value={look.position} disabled={disabled} onChange={(position) => update({ position })} options={[{ value: "left", label: "Left" }, { value: "right", label: "Right" }]} />
+                            </FieldLabel>
+                            <FieldLabel label="Theme">
+                                <Segmented value={look.theme} disabled={disabled} onChange={(theme) => update({ theme })} options={[{ value: "auto", label: "Auto" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
+                            </FieldLabel>
+                            <FieldLabel label="Colour" hint="The launcher, your messages and buttons.">
+                                <span className="flex items-center gap-1.5">
+                                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(look.accent) ? look.accent : "#111111"} onChange={(event) => update({ accent: event.target.value })} disabled={disabled} className="h-7 w-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0" aria-label="Accent colour" />
+                                    <input value={look.accent} onChange={(event) => update({ accent: event.target.value })} maxLength={7} disabled={disabled} className={cn(fieldClass, "h-7 w-24 font-mono text-xs")} />
+                                </span>
+                            </FieldLabel>
+                            {lookDirty && (
+                                <span className="ml-auto flex items-center gap-2">
+                                    <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" disabled={!!busy} onClick={() => setForm((current) => ({ ...current, appearance: { ...saved.appearance, pages: current.appearance.pages, page_paths: current.appearance.page_paths } }))}>Discard</Button>
+                                    <Button size="sm" className="h-7 gap-1.5 text-xs" disabled={disabled} onClick={async () => { if (await save()) toast.success("Website chat saved"); }}>
+                                        {busy === "save" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
+                                        Save
+                                    </Button>
+                                </span>
+                            )}
+                        </div>
+                    </div>
+                ) : undefined}
             >
-                {!published && (
-                    <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">Publish this agent first. The widget always runs the published version.</p>
-                )}
-                {!canManage && <p className="text-xs text-muted-foreground">Only project admins can change the website widget.</p>}
+                <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={!canManage} onClick={() => { setError(null); setWhereOpen(true); }}>{widget ? "Sites" : "Set up"}</Button>
+                {widget && <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setInstallOpen(true)}>Install</Button>}
+                <Switch
+                    checked={!!widget?.enabled}
+                    disabled={disabled || !published}
+                    aria-label="Website chat"
+                    onCheckedChange={async (checked) => {
+                        if (checked && !(widget?.allowed_origins.length)) { setWhereOpen(true); return; }
+                        const next = await save({ enabled: checked }, "toggle");
+                        if (next) toast.success(checked ? "Website chat is on" : "Website chat is off");
+                    }}
+                />
+            </Tile>
+            {error && !whereOpen && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
-                <SettingsCard>
-                    <SettingsRow label="Website chat" description={widget?.enabled ? "On: visitors to the sites below can chat with the agent." : "Off: the chat doesn't appear anywhere yet."}>
-                        <Switch
-                            checked={!!widget?.enabled}
-                            disabled={disabled || !published}
-                            aria-label="Website chat"
-                            onCheckedChange={async (checked) => {
-                                const next = await save({ enabled: checked }, "toggle");
-                                if (next) toast.success(checked ? "Website chat is on" : "Website chat is off");
-                            }}
-                        />
-                    </SettingsRow>
-                    <SettingsRow label="Websites" description="The chat only appears on these sites. Use *.example.com to include subdomains." stacked>
-                        {form.origins.length > 0 && (
-                            <div className="mb-2 flex flex-wrap gap-1.5">
-                                {form.origins.map((origin) => (
-                                    <span key={origin} className="inline-flex items-center gap-1 rounded-full bg-background px-2.5 py-1 font-mono text-[11px] ring-1 ring-border/40">
-                                        {origin}
-                                        <button type="button" disabled={disabled} aria-label={`Remove ${origin}`} onClick={() => setForm((current) => ({ ...current, origins: current.origins.filter((item) => item !== origin) }))} className="text-muted-foreground hover:text-foreground">
-                                            <HugeiconsIcon icon={Cancel01Icon} className="h-3 w-3" />
-                                        </button>
-                                    </span>
-                                ))}
-                            </div>
-                        )}
-                        <div className="flex gap-2">
-                            <input value={originInput} onChange={(event) => setOriginInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addOrigin(); } }} placeholder="example.com" inputMode="url" disabled={disabled} className={settingsInputClass} />
-                            <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 text-xs md:h-8" onClick={addOrigin} disabled={disabled || !originInput.trim()}>Add</Button>
-                        </div>
-                    </SettingsRow>
-                    <SettingsRow label="Pages" description={form.appearance.pages === "all" ? "Every page of your site, including signed-in areas like a dashboard." : form.appearance.pages === "only" ? "Only these pages. / is your landing page; /blog/* covers a whole section." : "Every page except these, e.g. /dashboard/* to keep it out of your app."} stacked>
-                        <Segmented value={form.appearance.pages} disabled={disabled} onChange={setPages} options={[{ value: "only", label: "Only these" }, { value: "except", label: "All except" }, { value: "all", label: "All pages" }]} />
-                        {form.appearance.pages !== "all" && (
-                            <div className="mt-2">
-                                {form.appearance.page_paths.length > 0 && (
-                                    <div className="mb-2 flex flex-wrap gap-1.5">
-                                        {form.appearance.page_paths.map((path) => (
-                                            <span key={path} className="inline-flex items-center gap-1 rounded-full bg-background px-2.5 py-1 font-mono text-[11px] ring-1 ring-border/40">
-                                                {path}
-                                                <button type="button" disabled={disabled} aria-label={`Remove ${path}`} onClick={() => update({ page_paths: form.appearance.page_paths.filter((item) => item !== path) })} className="text-muted-foreground hover:text-foreground">
-                                                    <HugeiconsIcon icon={Cancel01Icon} className="h-3 w-3" />
-                                                </button>
-                                            </span>
-                                        ))}
-                                    </div>
-                                )}
-                                <div className="flex gap-2">
-                                    <input value={pathInput} onChange={(event) => setPathInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addPath(); } }} placeholder={form.appearance.pages === "only" ? "/pricing" : "/dashboard/*"} disabled={disabled} className={settingsInputClass} />
-                                    <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 text-xs md:h-8" onClick={addPath} disabled={disabled || !pathInput.trim()}>Add</Button>
-                                </div>
-                            </div>
-                        )}
-                    </SettingsRow>
-                    <SettingsRow label="Launcher" description="A card with the agent's orb and heading, or a pill with an icon and text.">
-                        <Segmented value={form.appearance.launcher_style} disabled={disabled} onChange={(launcher_style) => update({ launcher_style })} options={[{ value: "card", label: "Card" }, { value: "pill", label: "Pill" }]} />
-                    </SettingsRow>
-                    <SettingsRow label="Title" description="Shown at the top of the chat.">
-                        <input value={form.appearance.title} onChange={(event) => update({ title: event.target.value })} maxLength={60} disabled={disabled} className={cn(settingsInputClass, "md:w-64")} />
-                    </SettingsRow>
-                    <SettingsRow label={form.appearance.launcher_style === "card" ? "Card heading" : "Button text"} description="What the launcher says.">
-                        <input value={form.appearance.launcher_text} onChange={(event) => update({ launcher_text: event.target.value })} maxLength={40} disabled={disabled} className={cn(settingsInputClass, "md:w-64")} />
-                    </SettingsRow>
-                    <SettingsRow label="Greeting" description="The first message visitors see." stacked>
-                        <textarea value={form.appearance.greeting} onChange={(event) => update({ greeting: event.target.value })} maxLength={300} rows={2} disabled={disabled} className={cn(settingsInputClass, "h-auto resize-none py-2 md:h-auto")} />
-                    </SettingsRow>
-                    <SettingsRow label="Colour" description="The launcher, your messages and buttons.">
-                        <div className="flex items-center gap-2">
-                            <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(form.appearance.accent) ? form.appearance.accent : "#111111"} onChange={(event) => update({ accent: event.target.value })} disabled={disabled} className="h-8 w-9 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0" aria-label="Accent colour" />
-                            <input value={form.appearance.accent} onChange={(event) => update({ accent: event.target.value })} maxLength={7} disabled={disabled} className={cn(settingsInputClass, "w-28 font-mono")} />
-                        </div>
-                    </SettingsRow>
-                    <SettingsRow label="Theme">
-                        <Segmented value={form.appearance.theme} disabled={disabled} onChange={(theme) => update({ theme })} options={[{ value: "auto", label: "Auto" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
-                    </SettingsRow>
-                    <SettingsRow label="Position" description="Which corner of the page.">
-                        <Segmented value={form.appearance.position} disabled={disabled} onChange={(position) => update({ position })} options={[{ value: "left", label: "Left" }, { value: "right", label: "Right" }]} />
-                    </SettingsRow>
-                    <SettingsRow label="Conversations per day" description="Protects your balance from abuse. Each conversation is also capped at 40 messages, and each connection at 20 new conversations an hour.">
-                        <input value={form.cap} onChange={(event) => setForm((current) => ({ ...current, cap: event.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" disabled={disabled} className={cn(settingsInputClass, "md:w-28")} />
-                    </SettingsRow>
-                    <SettingsFooter>
+            <SettingsModal
+                open={whereOpen}
+                onOpenChange={(open) => { if (!open && !busy) { resetWhere(); setWhereOpen(false); } }}
+                title="Where the chat shows"
+                description="Only on the sites and pages you list here."
+                footer={(
+                    <>
                         {error && <p role="alert" className="mr-auto text-xs text-destructive">{error}</p>}
-                        {dirty && <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!!busy} onClick={() => { setForm(saved); setError(null); }}>Discard</Button>}
-                        <Button size="sm" className="h-7 gap-1.5 px-3 text-xs" disabled={disabled || (!dirty && !!widget && !originInput.trim())} onClick={async () => { if (await save()) toast.success("Widget saved"); }}>
+                        <Button variant="ghost" size="sm" className="h-7 text-xs" disabled={!!busy} onClick={() => { resetWhere(); setWhereOpen(false); }}>Cancel</Button>
+                        <Button size="sm" className="h-7 gap-1.5 text-xs" disabled={disabled} onClick={async () => { if (await save()) { toast.success(widget ? "Saved" : "Website chat created"); setWhereOpen(false); } }}>
                             {busy === "save" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
-                            {widget ? "Save" : "Create widget"}
+                            {widget ? "Save" : "Create"}
                         </Button>
-                    </SettingsFooter>
-                </SettingsCard>
-            </SettingsSection>
+                    </>
+                )}
+            >
+                <FieldLabel label="Websites" hint="Use *.example.com to include subdomains.">
+                    {form.origins.length > 0 && (
+                        <span className="mb-2 flex flex-wrap gap-1.5">
+                            {form.origins.map((origin) => <Chip key={origin} mono disabled={disabled} onRemove={() => setForm((current) => ({ ...current, origins: current.origins.filter((item) => item !== origin) }))}>{origin}</Chip>)}
+                        </span>
+                    )}
+                    <span className="flex gap-2">
+                        <input value={originInput} onChange={(event) => setOriginInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addOrigin(); } }} placeholder="example.com" inputMode="url" disabled={disabled} className={fieldClass} />
+                        <Button type="button" variant="ghost" size="sm" className="h-9 shrink-0 text-xs" onClick={addOrigin} disabled={disabled || !originInput.trim()}>Add</Button>
+                    </span>
+                </FieldLabel>
+                <FieldLabel label="Pages" hint="/ is your landing page; /blog/* covers a whole section; /dashboard/* keeps it out of your app.">
+                    <Segmented value={look.pages} disabled={disabled} onChange={setPages} options={[{ value: "only", label: "Only these" }, { value: "except", label: "All except" }, { value: "all", label: "All pages" }]} />
+                    {look.pages !== "all" && (
+                        <span className="mt-2 block">
+                            {look.page_paths.length > 0 && (
+                                <span className="mb-2 flex flex-wrap gap-1.5">
+                                    {look.page_paths.map((path) => <Chip key={path} mono disabled={disabled} onRemove={() => update({ page_paths: look.page_paths.filter((item) => item !== path) })}>{path}</Chip>)}
+                                </span>
+                            )}
+                            <span className="flex gap-2">
+                                <input value={pathInput} onChange={(event) => setPathInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addPath(); } }} placeholder={look.pages === "only" ? "/pricing" : "/dashboard/*"} disabled={disabled} className={fieldClass} />
+                                <Button type="button" variant="ghost" size="sm" className="h-9 shrink-0 text-xs" onClick={addPath} disabled={disabled || !pathInput.trim()}>Add</Button>
+                            </span>
+                        </span>
+                    )}
+                </FieldLabel>
+                <FieldLabel label="Conversations per day" hint="Protects your balance from abuse. Each conversation is also capped at 40 messages, and each connection at 20 new conversations an hour.">
+                    <input value={form.cap} onChange={(event) => setForm((current) => ({ ...current, cap: event.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" disabled={disabled} className={cn(fieldClass, "w-28")} />
+                </FieldLabel>
+            </SettingsModal>
 
             {widget && (
-                <SettingsSection id="website-install" title="Install" description={<>Paste this into your site&apos;s HTML, just before &lt;/body&gt;.</>}>
-                    <SettingsCard>
-                        <div className="space-y-3 p-4">
-                            <Segmented value={snippetMode} onChange={setSnippetMode} options={[{ value: "widget", label: "Launcher" }, { value: "inline", label: "In the page" }]} />
-                            <div className="relative">
-                                <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-border/40 bg-background p-3 pr-12 font-mono text-[11px] leading-5">{snippet}</pre>
-                                <button type="button" onClick={() => void copy()} aria-label="Copy snippet" className="absolute right-2 top-2 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                                    <HugeiconsIcon icon={Copy01Icon} className="h-3.5 w-3.5" />
-                                </button>
-                            </div>
-                        </div>
-                        <SettingsFooter className="justify-between">
-                            <p className="text-[11px] text-muted-foreground">The key isn&apos;t secret; the website list keeps it on your sites.</p>
-                            <Button variant="outline" size="sm" className="h-7 shrink-0 gap-1.5 text-xs" disabled={disabled} onClick={async () => { if (await save({ rotate_key: true }, "rotate")) toast.success("New key created. Update the snippet on your site."); }}>
+                <SettingsModal
+                    open={installOpen}
+                    onOpenChange={setInstallOpen}
+                    wide
+                    title="Install on your website"
+                    description={<>Paste this into your site&apos;s HTML, just before &lt;/body&gt;.</>}
+                    footer={(
+                        <>
+                            <span className="mr-auto flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                                The key isn&apos;t secret
+                                <Hint>Only the sites you listed can use it, so it&apos;s safe in your page&apos;s source. Replace it if you want the old snippet to stop working.</Hint>
+                            </span>
+                            <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1.5 text-xs" disabled={disabled} onClick={async () => { if (await save({ rotate_key: true }, "rotate")) toast.success("New key created. Update the snippet on your site."); }}>
                                 {busy === "rotate" && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
                                 Replace key
                             </Button>
-                        </SettingsFooter>
-                    </SettingsCard>
-                </SettingsSection>
+                            <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={() => void copy()}>
+                                <HugeiconsIcon icon={Copy01Icon} className="h-3.5 w-3.5" />
+                                Copy
+                            </Button>
+                        </>
+                    )}
+                >
+                    <Segmented value={snippetMode} onChange={setSnippetMode} options={[{ value: "widget", label: "Launcher" }, { value: "inline", label: "In the page" }]} />
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-border/30 p-3 font-mono text-[11px] leading-5">{snippet}</pre>
+                </SettingsModal>
             )}
         </>
     );

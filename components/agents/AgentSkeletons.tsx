@@ -1,22 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
 
-/** A settings card while it loads: rows shaped like SettingsRow. */
-export function SettingsCardSkeleton({ rows = 3 }: { rows?: number }) {
-    return (
-        <div className="overflow-hidden rounded-lg border border-border/35 bg-muted/30" aria-busy="true" aria-label="Loading">
-            {Array.from({ length: rows }, (_, index) => (
-                <div key={index} className="flex items-center justify-between gap-6 border-b border-border/30 px-4 py-3.5 last:border-b-0">
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                        <Skeleton className="h-3 w-32" />
-                        <Skeleton className="h-2.5 w-2/3 max-w-[420px]" />
-                    </div>
-                    <Skeleton className="h-7 w-24 shrink-0" />
-                </div>
-            ))}
-        </div>
-    );
-}
-
 /** The knowledge list while it loads. */
 export function KnowledgeSkeleton() {
     return (
