@@ -352,7 +352,7 @@ type ConnectionRow = {
  * one when it has expired (or `force`, after the server rejected it). The
  * refresh token is replaced when the server rotates it.
  */
-export async function mcpAccessToken(db: Admin, connectionId: string, organizationId: string, opts: { force?: boolean } = {}): Promise<string> {
+export async function mcpAccessToken(db: Admin, connectionId: string, organizationId: string, opts: { force?: boolean; projectId?: string } = {}): Promise<string> {
     const { data } = await db.from('tool_connections')
         .select('id, project_id, status, encrypted_access_ref, encrypted_refresh_ref, expires_at, metadata')
         .eq('id', connectionId)
@@ -360,6 +360,8 @@ export async function mcpAccessToken(db: Admin, connectionId: string, organizati
         .maybeSingle();
     const connection = data as ConnectionRow | null;
     if (!connection || connection.status === 'revoked') throw new Error('signed_out');
+    // A sign-in is only ever used inside the project it was made in.
+    if (opts.projectId && connection.project_id !== opts.projectId) throw new Error('signed_out');
     const expired = !!connection.expires_at && Date.parse(connection.expires_at) - Date.now() < EXPIRY_SKEW_MS;
     if (!opts.force && !expired && connection.encrypted_access_ref) return decryptApiKey(connection.encrypted_access_ref, organizationId);
 

@@ -400,7 +400,7 @@ export async function POST(
                     // A business that takes bank transfers (Studio → Money) gets the payment tools without republishing;
                     // one with its appointment book set up (Studio → Schedule), the appointment tools.
                     installedToolset = (await import('@/lib/embedded/agent-tools')).agentToolset(config, { takesTransfers, takesBookings });
-                    installedToolset.warm(session.project_id as string);
+                    installedToolset.warm(session.project_id as string, insAgentId ?? undefined);
                     effectiveNetworkPolicy = intersectNetworkPolicy(manifest.policy, (ins as { overlay_config?: unknown }).overlay_config);
                     effectiveBrowserEnabled = intersectBrowserEnabled(manifest.policy, (ins as { overlay_config?: unknown }).overlay_config);
                 }

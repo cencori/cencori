@@ -34,11 +34,17 @@ describe('Nango integrations', () => {
     });
 
     it('pins a session to the agent\'s own connection and its switched-on tools, and reuses it', async () => {
-        fetchMock.mockImplementation(async () => json({ data: { session_token: 'nango_agent_session_1', mcp_url: 'https://api.nango.dev/session/s1/mcp' } }));
-        const app = { integration: 'google-calendar', connectionId: 'conn_a', tools: ['google-calendar__list-events', 'google-calendar__create-event'] };
+        const listing = json({ connections: [
+            { connection_id: 'conn_a', provider_config_key: 'google-calendar', provider: 'google-calendar', created: '2026-12-01', tags: { cencori_project: 'proj_reuse', cencori_owner: 'agent_a' } },
+            { connection_id: 'conn_b', provider_config_key: 'google-calendar', provider: 'google-calendar', created: '2026-12-01', tags: { cencori_project: 'proj_reuse', cencori_owner: 'agent_b' } },
+        ] });
+        fetchMock.mockImplementation(async (url: string) => (String(url).includes('/connections')
+            ? listing.clone()
+            : json({ data: { session_token: 'nango_agent_session_1', mcp_url: 'https://api.nango.dev/session/s1/mcp' } })));
+        const app = { integration: 'google-calendar', connectionId: 'conn_a', agentId: 'agent_a', tools: ['google-calendar__list-events', 'google-calendar__create-event'] };
         const session = await agentToolSession('proj_reuse', app);
         expect(session).toMatchObject({ mcpUrl: 'https://api.nango.dev/session/s1/mcp', token: 'nango_agent_session_1' });
-        expect(bodyOf(0)).toEqual({
+        expect(bodyOf(1)).toEqual({
             tenant: { connections: { pinned: [{ integration_id: 'google-calendar', connection_id: 'conn_a' }] } },
             toolset: { 'google-calendar': { allow: { tools: ['list-events', 'create-event'] } } },
             pinned_tools: { 'google-calendar': ['list-events', 'create-event'] },
@@ -46,12 +52,13 @@ describe('Nango integrations', () => {
             expires_in: '1h',
         });
         await agentToolSession('proj_reuse', { ...app, tools: ['google-calendar__create-event', 'google-calendar__list-events'] });
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        await agentToolSession('proj_reuse', app, { force: true });
         expect(fetchMock).toHaveBeenCalledTimes(2);
-        // Another agent's connection to the same app gets its own session.
-        await agentToolSession('proj_reuse', { ...app, connectionId: 'conn_b' });
-        expect(fetchMock).toHaveBeenCalledTimes(3);
+        await agentToolSession('proj_reuse', app, { force: true });
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        // Agent A can't use agent B's connection, even with its id.
+        await expect(agentToolSession('proj_reuse', { ...app, connectionId: 'conn_b' })).rejects.toThrow(/isn't connected for this agent/);
+        // Nor can a connection from another project be pinned.
+        await expect(agentToolSession('proj_reuse', { ...app, connectionId: 'conn_elsewhere' })).rejects.toThrow(/isn't connected for this agent/);
     });
 
     it('pins an agent from before owners to the project\'s ownerless connection, never another agent\'s', async () => {

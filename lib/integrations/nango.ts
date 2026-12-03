@@ -218,10 +218,10 @@ function sessionTenant(projectId: string, integration: string, connectionId?: st
  */
 export async function agentToolSession(
     projectId: string,
-    app: { integration: string; connectionId?: string | null; tools: string[] },
+    app: { integration: string; connectionId?: string | null; tools: string[]; agentId?: string | null },
     opts: { force?: boolean } = {},
 ): Promise<Session> {
-    const key = `${projectId}|${app.integration}|${app.connectionId ?? ''}|${[...app.tools].sort().join(',')}`;
+    const key = `${projectId}|${app.agentId ?? ''}|${app.integration}|${app.connectionId ?? ''}|${[...app.tools].sort().join(',')}`;
     const cached = sessionCache.get(key);
     if (!opts.force && cached && cached.expiresAt > Date.now()) return cached;
     // A warm-up started at the top of the turn may still be creating it: share that.
@@ -236,15 +236,22 @@ export async function agentToolSession(
     }
 }
 
-async function createAgentSession(key: string, projectId: string, app: { integration: string; connectionId?: string | null; tools: string[] }): Promise<Session> {
+async function createAgentSession(key: string, projectId: string, app: { integration: string; connectionId?: string | null; tools: string[]; agentId?: string | null }): Promise<Session> {
     const { integration } = app;
     // Sessions list a tool as `<app>__<action>`; the toolset names the action alone.
     const actions = app.tools.map((name) => (name.startsWith(`${integration}__`) ? name.slice(integration.length + 2) : name));
-    // An agent from before owners: pin the project's ownerless connection, so another agent's
-    // connection to the same app can't be matched as well (Nango refuses an ambiguous session).
-    const connectionId = app.connectionId ?? (await listProjectConnections(projectId))
-        .filter((c) => c.integration === integration && c.owner === null)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.connectionId;
+    const connections = (await listProjectConnections(projectId)).filter((c) => c.integration === integration);
+    let connectionId: string | undefined;
+    if (app.connectionId) {
+        // The stored connection must be this project's, and this agent's (or from before owners).
+        const own = connections.find((c) => c.connectionId === app.connectionId);
+        if (!own || (own.owner !== null && own.owner !== app.agentId)) throw new NangoError('That app isn\'t connected for this agent.', 403, 'not_owner');
+        connectionId = own.connectionId;
+    } else {
+        // An agent from before owners: pin the project's ownerless connection, so another agent's
+        // connection to the same app can't be matched as well (Nango refuses an ambiguous session).
+        connectionId = connections.filter((c) => c.owner === null).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.connectionId;
+    }
     const { data } = await nango<{ data: { session_token: string; mcp_url: string } }>('POST', '/sessions', {
         tenant: sessionTenant(projectId, integration, connectionId),
         toolset: { [integration]: { allow: { tools: actions } } },

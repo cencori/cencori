@@ -170,7 +170,7 @@ function plainHeaders(headers: AgentMcpServer['headers'], organizationId: string
 }
 
 /** The headers a request to the server carries: its saved key, or a Bearer token from its sign-in. */
-async function serverHeaders(server: Pick<AgentMcpServer, 'headers' | 'oauth'>, organizationId: string, opts: { force?: boolean } = {}): Promise<Record<string, string>> {
+async function serverHeaders(server: Pick<AgentMcpServer, 'headers' | 'oauth'>, organizationId: string, opts: { force?: boolean; projectId?: string } = {}): Promise<Record<string, string>> {
     if (server.oauth) {
         const token = await mcpAccessToken(createAdminClient(), server.oauth.connection_id, organizationId, opts);
         return { Authorization: `Bearer ${token}` };
@@ -347,6 +347,7 @@ export async function runAgentMcpTool(
     argumentsJson: string,
     organizationId: string,
     projectId?: string,
+    agentId?: string,
 ): Promise<{ ok: boolean; output: string }> {
     let args: Record<string, unknown>;
     try {
@@ -361,10 +362,10 @@ export async function runAgentMcpTool(
             // A connected app: a session on this agent's connection, limited to its switched-on tools.
             if (!projectId) throw new Error('signed_out');
             const { integration, connection_id } = binding.server.nango;
-            const session = await agentToolSession(projectId, { integration, connectionId: connection_id, tools: binding.server.enabled }, { force });
+            const session = await agentToolSession(projectId, { integration, connectionId: connection_id, tools: binding.server.enabled, agentId }, { force });
             return callMcpTool({ url: session.mcpUrl, headers: { Authorization: `Bearer ${session.token}` }, tool: binding.tool, args });
         }
-        const headers = await serverHeaders(binding.server, organizationId, { force });
+        const headers = await serverHeaders(binding.server, organizationId, { force, projectId });
         return callMcpTool({ url: binding.server.url, headers, tool: binding.tool, args });
     };
     try {
@@ -388,13 +389,13 @@ export async function runAgentMcpTool(
 
 /** MCP results are content parts; the model gets their text. */
 /** Create the connected apps' sessions ahead of the first call (cached, so calls reuse them). */
-export function warmAgentMcpSessions(bindings: AgentMcpBinding[], projectId: string): void {
+export function warmAgentMcpSessions(bindings: AgentMcpBinding[], projectId: string, agentId?: string): void {
     const seen = new Set<string>();
     for (const binding of bindings) {
         const nango = binding.server.nango;
         if (!nango || seen.has(nango.integration)) continue;
         seen.add(nango.integration);
-        void agentToolSession(projectId, { integration: nango.integration, connectionId: nango.connection_id, tools: binding.server.enabled }).catch(() => undefined);
+        void agentToolSession(projectId, { integration: nango.integration, connectionId: nango.connection_id, tools: binding.server.enabled, agentId }).catch(() => undefined);
     }
 }
 

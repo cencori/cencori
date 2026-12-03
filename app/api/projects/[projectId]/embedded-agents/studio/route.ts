@@ -750,7 +750,7 @@ export async function POST(request: Request, ctx: Context) {
                             // action) and the agent answers from the result, a few rounds at most.
                             const { takesTransfers } = await import('@/lib/embedded/transfers');
                             const toolset = agentToolset(config as Record<string, unknown>, { takesTransfers: await takesTransfers(db as never, projectId) });
-                            toolset.warm(projectId);
+                            toolset.warm(projectId, agentId);
                             let conversationEnded = false;
                             let conversation: UnifiedMessage[] = messages;
                             let content = '';

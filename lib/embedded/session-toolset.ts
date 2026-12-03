@@ -37,6 +37,6 @@ export async function loadSessionAgentTools(
     ]);
     const { agentToolset } = await import('./agent-tools');
     const toolset = agentToolset(v.config_json ?? {}, { takesTransfers, takesBookings });
-    toolset.warm(projectId);
+    toolset.warm(projectId, agentId);
     return { toolset, agentId };
 }

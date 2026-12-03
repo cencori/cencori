@@ -244,7 +244,7 @@ export interface AgentToolset {
      * Start what a tool call will need (a connected app's session) while the
      * model is still deciding, so the call doesn't wait for it. Never throws.
      */
-    warm(projectId: string): void;
+    warm(projectId: string, agentId?: string): void;
 }
 
 /**
@@ -280,8 +280,8 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
     return {
         definitions,
         has: (name) => names.has(name),
-        warm(projectId) {
-            warmAgentMcpSessions(mcp, projectId);
+        warm(projectId, agentId) {
+            warmAgentMcpSessions(mcp, projectId, agentId);
         },
         async run(call, context) {
             if (call.name === END_CONVERSATION_TOOL && system.end_conversation) {
@@ -303,7 +303,7 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
             if (webhook) return executeWebhookTool(webhook, call.args, { organizationId: context.organizationId, signal: context.signal });
             const binding = mcpByName.get(call.name);
             if (binding) {
-                const outcome = await runAgentMcpTool(binding, call.args, context.organizationId, context.projectId);
+                const outcome = await runAgentMcpTool(binding, call.args, context.organizationId, context.projectId, context.agentId);
                 // The owner hears about each booking the agent makes (owner alerts), without holding up the reply.
                 if (outcome.ok && isBookingTool(binding.tool)) {
                     waitUntil(import('./owner-alerts').then(async ({ notifyBooking }) => {
