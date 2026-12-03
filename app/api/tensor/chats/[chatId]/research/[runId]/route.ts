@@ -6,6 +6,7 @@ import {
   readResearchRun,
   requestResearchStop,
   researchQuestion,
+  saveEditedReport,
   RESEARCH_FILES,
   researchRunJson,
   type ResearchFile,
@@ -75,5 +76,29 @@ export async function DELETE(request: NextRequest, context: Context) {
   } catch (error) {
     console.error("[Tensor Research] Stopping a run failed", error);
     return json({ error: "Tensor could not stop this research." }, 503);
+  }
+}
+
+/** Keeps the person's edit to the run's report (`{ report }`, Markdown), from the report panel. */
+export async function PUT(request: NextRequest, context: Context) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  const { chatId, runId } = await context.params;
+  if (!isUuid(runId)) return json({ error: "That research does not exist." }, 404);
+  let report: unknown;
+  try {
+    ({ report } = (await request.json()) as { report?: unknown });
+  } catch {
+    return json({ error: "Send the report as JSON." }, 400);
+  }
+  if (typeof report !== "string") return json({ error: "Send the report as text." }, 400);
+  try {
+    const run = await readResearchRun(session.admin, session.user.id, runId);
+    if (!run || run.chat_id !== chatId) return json({ error: "That research does not exist." }, 404);
+    const saved = await saveEditedReport(session.admin, run, report);
+    return saved.ok ? json({ saved: true }) : json({ error: saved.error }, saved.status);
+  } catch (error) {
+    console.error("[Tensor Research] Saving an edited report failed", error);
+    return json({ error: "The report could not be saved. Try again shortly." }, 503);
   }
 }

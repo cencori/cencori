@@ -555,6 +555,35 @@ export async function finishedResearch(admin: Admin, chatId: string, limit = 6):
   return ((data ?? []) as { id: string; question: string }[]).map((row) => ({ runId: row.id, question: row.question }));
 }
 
+/**
+ * Keeps the person's edit to a finished report (the report panel's editor). The run's report is
+ * what the downloads, the panel and the chat's next research read, so they all take the edit; the
+ * hidden summary Tensor remembers the report by is written again from it. Only a report that
+ * exists can be edited, and only within the size a run may keep.
+ */
+export async function saveEditedReport(
+  admin: Admin,
+  run: ResearchRunRow,
+  report: string,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (!run.report || (run.status !== "completed" && run.status !== "stopped")) {
+    return { ok: false, status: 409, error: "Only a finished report can be edited." };
+  }
+  if (report.length > MAX_FILE_CHARS) return { ok: false, status: 413, error: "That report is too long to keep." };
+  if (!report.trim()) return { ok: false, status: 400, error: "A report cannot be left empty." };
+  await updateRun(admin, run.id, { report });
+  if (run.report_message_id) {
+    await admin
+      .from("tensor_chat_messages")
+      .update({ content: reportSummary(report) })
+      .eq("id", run.report_message_id)
+      .then(({ error }) => {
+        if (error) console.error(`[Tensor Research] Refreshing the summary of run ${run.id} failed`, error);
+      });
+  }
+  return { ok: true };
+}
+
 /** The question of the research a rewrite is written from, for its card: the question alone. */
 export async function researchQuestion(admin: Admin, userId: string, runId: string | null): Promise<string | null> {
   if (!runId) return null;
