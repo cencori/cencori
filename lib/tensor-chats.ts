@@ -223,17 +223,17 @@ export function researchInstructions(research: ResearchState): string {
   ];
   if (research.kind === "plan_required") {
     when.push(
-      "Deep research runs in Tensor's cloud, which their plan does not include: do not offer it or call deep_research. If they ask for it, say it comes with the Pro, Max and Ultra plans (2, 3 and 4 runs a month), and answer as well as you can with web search meanwhile.",
+      "Their plan does not include deep research: do not offer it or call deep_research. It comes with the Pro, Max and Ultra plans (2, 3 and 4 runs a month). When they ask for it (\"go deeper\", \"research this properly\", a literature review): Turn it down in your own words, in your own voice: playful, a little cheeky, like a friend teasing them (never rude, never a scripted line, never the same joke twice). Say plainly what it takes, link the plans (https://www.tensorade.app/pricing), and say you will go the whole way once they are on it. Then still help: give the honest short answer from web search, so they never leave empty-handed.",
     );
   }
   if (research.kind === "not_included") {
     when.push(
-      "Deep research runs come with the Pro, Max and Ultra plans (2, 3 and 4 a month), and their plan has none: do not offer it or call deep_research. If they ask for it, say which plans include it, and answer as well as you can with web search meanwhile.",
+      "Their plan has no deep research runs: do not offer it or call deep_research. It comes with the Pro, Max and Ultra plans (2, 3 and 4 runs a month). When they ask for it (\"go deeper\", \"research this properly\", a literature review): Turn it down in your own words, in your own voice: playful, a little cheeky, like a friend teasing them (never rude, never a scripted line, never the same joke twice). Say plainly what it takes, link the plans (https://www.tensorade.app/pricing), and say you will go the whole way once they are on it. Then still help: give the honest short answer from web search, so they never leave empty-handed.",
     );
   }
   if (research.kind === "used_up") {
     when.push(
-      `They have used all ${research.included} of this month's deep research runs${research.resetsAt ? `; more come on ${research.resetsAt.slice(0, 10)}` : ""}. Do not offer it or call deep_research. If they ask for it, say so plainly (a bigger plan includes more runs), and answer as well as you can with web search meanwhile.`,
+      `They have used all ${research.included} of this month's deep research runs${research.resetsAt ? `; more come on ${research.resetsAt.slice(0, 10)}` : ""}. Do not offer it or call deep_research. When they ask for it, tell them in your own words, with the same light, teasing warmth: they have been busy this month, when more runs come, and that a bigger plan has more (https://www.tensorade.app/pricing). Then still help with the honest short answer from web search.`,
     );
   }
   if (research.kind === "available" && research.left !== undefined && research.included !== undefined) {
