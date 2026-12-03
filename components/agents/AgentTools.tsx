@@ -76,8 +76,6 @@ export function AgentTools() {
     const initialTab = useSearchParams().get("tab");
     const [tab, setTab] = useState<"tools" | "integrations" | "mcp">(initialTab === "tools" || initialTab === "mcp" ? initialTab : "integrations");
     const [mcpAdding, setMcpAdding] = useState(false);
-    const [appsAdding, setAppsAdding] = useState(false);
-    const appCount = Array.isArray(version?.config_json.integrations) ? (version.config_json.integrations as unknown[]).length : 0;
     const mcpServerCount = Array.isArray(version?.config_json.mcp_servers) ? (version.config_json.mcp_servers as unknown[]).length : 0;
     const [editing, setEditing] = useState<{ index: number | null; draft: Draft } | null>(null);
     const [saving, setSaving] = useState(false);
@@ -119,17 +117,11 @@ export function AgentTools() {
             <header className="mb-6 mt-3 flex items-end justify-between gap-4 border-b border-border/60">
                 <div role="tablist" aria-label="Tool type" className="-mb-px flex gap-5 text-sm">
                     {(["integrations", "mcp", "tools"] as const).map((value) => (
-                        <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => { setTab(value); setMcpAdding(false); setAppsAdding(false); }} className={cn("border-b-2 pb-2 transition-colors", tab === value ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
+                        <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => { setTab(value); setMcpAdding(false); }} className={cn("border-b-2 pb-2 transition-colors", tab === value ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}>
                             {value === "tools" ? "Configure" : value === "integrations" ? "Integrations" : "MCP"}
                         </button>
                     ))}
                 </div>
-                {tab === "integrations" && canManage && editable && appCount > 0 && (
-                    <Button size="sm" className="mb-2 h-7 shrink-0 gap-1.5 text-xs" onClick={() => setAppsAdding(true)} disabled={!!busy || appsAdding}>
-                        <Plus className="h-3.5 w-3.5" />
-                        Add integration
-                    </Button>
-                )}
                 {tab === "mcp" && canManage && editable && mcpServerCount > 0 && (
                     <Button size="sm" className="mb-2 h-7 shrink-0 gap-1.5 text-xs" onClick={() => setMcpAdding(true)} disabled={!!busy || mcpAdding}>
                         <Plus className="h-3.5 w-3.5" />
@@ -145,7 +137,7 @@ export function AgentTools() {
             </header>
 
             {tab === "integrations" ? (
-                <AgentIntegrations key={version?.id ?? "none"} adding={appsAdding} onAddingChange={setAppsAdding} />
+                <AgentIntegrations key={version?.id ?? "none"} />
             ) : tab === "mcp" ? (
                 <AgentMcp key={version?.id ?? "none"} adding={mcpAdding} onAddingChange={setMcpAdding} />
             ) : (

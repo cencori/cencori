@@ -5,14 +5,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import Loading03Icon from "@hugeicons/core-free-icons/Loading03Icon";
 import PlugSocketIcon from "@hugeicons/core-free-icons/PlugSocketIcon";
-import { ArrowLeft, ChevronDown, Plus, RefreshCw, Search, ShoppingBag, Trash2 } from "lucide-react";
+import { ArrowLeft, RefreshCw, Search, ShoppingBag, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
-import { DockedPanel } from "@/components/agents/DockedPanel";
-import { ServerIcon } from "@/components/agents/AgentMcp";
 import { AgentCatalog, catalogQueryKey, startCatalog, useCatalog } from "@/components/agents/AgentCatalog";
 import { applyStudioResult, postStudioAction } from "@/components/agents/studio";
 import { readJson } from "@/components/agents/widget-preview";
@@ -110,13 +107,36 @@ function openConnectWindow(appName: string): Window | null {
     return popup;
 }
 
+/** A tile's status: grey to connect, green once connected, amber when it needs signing in again. */
+function Badge({ tone, children }: { tone: "gray" | "green" | "amber"; children: React.ReactNode }) {
+    return (
+        <span className={cn(
+            "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
+            tone === "green" && "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+            tone === "amber" && "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+            tone === "gray" && "bg-muted text-muted-foreground",
+        )}>{children}</span>
+    );
+}
+
+function Logo({ src, icon, busy }: { src?: string | null; icon?: React.ReactNode; busy?: boolean }) {
+    return (
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted/70">
+            {busy
+                ? <HugeiconsIcon icon={Loading03Icon} className="h-4 w-4 animate-spin text-muted-foreground" />
+                // eslint-disable-next-line @next/next/no-img-element -- the app's logo from the integrations catalog
+                : src ? <img src={src} alt="" loading="lazy" className="h-5 w-5 object-contain" /> : icon ?? <HugeiconsIcon icon={PlugSocketIcon} className="h-4 w-4" />}
+        </span>
+    );
+}
+
 /**
  * The agent's connected apps: 2,000+ apps from the catalog (Composio, plus
  * the Nango apps it lacks), each connected for this agent alone, and the
  * tools of each it may use; plus its own payment provider account and its own products, which
  * belong to this agent alone. The page header owns the Add integration button once apps exist.
  */
-export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean; onAddingChange: (adding: boolean) => void }) {
+export function AgentIntegrations() {
     const { projectId, agent, version, editable, canManage, busy } = useAgentWorkspace();
     const queryClient = useQueryClient();
     const apps = ((version?.config_json.integrations ?? []) as AgentApp[]).filter((app) => app && typeof app.id === "string" && (app.nango || app.composio));
@@ -163,7 +183,6 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
         queryKey: appsCatalogKey(projectId),
         queryFn: async () => postStudioAction(projectId, "apps_catalog") as Promise<{ apps: ComposioApp[] }>,
         staleTime: 10 * 60_000,
-        enabled: adding || apps.some((app) => app.composio),
     });
     const composioApps = appsCatalogQuery.data?.apps ?? [];
     const appConnections = appsQuery.data?.app_connections ?? [];
@@ -178,13 +197,12 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
     const serverFor = (app: McpApp) => (app.url ? servers.find((server) => server.url.replace(/\/$/, "") === app.url!.replace(/\/$/, "")) ?? null : null);
     const connectedMcpApps = mcpApps.map((app) => ({ app, server: serverFor(app) })).filter((entry): entry is { app: McpApp; server: AgentServer } => !!entry.server);
 
-    useEffect(() => {
-        if (!adding) return;
+    /** Back to the whole catalog once something is connected: it now shows under Connected. */
+    const done = () => {
         setQuery("");
-        setError(null);
         setPaymentForm(null);
         setPaymentKey("");
-    }, [adding]);
+    };
     useEffect(() => () => { cancelled.current = true; }, []);
 
     // Show the saved draft from the response; the full reload runs in the background.
@@ -234,7 +252,7 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
                 popupRef.current?.close();
             }
             await attachApp(app);
-            onAddingChange(false);
+            done();
         } catch (cause) {
             popup?.close();
             setError(cause instanceof Error ? cause.message : `Couldn't add ${app.name}.`);
@@ -272,7 +290,7 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
                 popupRef.current?.close();
             }
             await attach(app.id, app.name);
-            onAddingChange(false);
+            done();
         } catch (cause) {
             popup?.close();
             setError(cause instanceof Error ? cause.message : `Couldn't add ${app.name}.`);
@@ -309,7 +327,7 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
                 return;
             }
             void refetchAgent();
-            onAddingChange(false);
+            done();
             toast.success(`${result.name} connected`, { description: `${result.on} of ${result.total} tools on.` });
         };
         window.addEventListener("message", onMessage);
@@ -324,7 +342,7 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
             window.removeEventListener("message", onMessage);
             window.clearInterval(poll);
         };
-    }, [onAddingChange]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const removeServer = async (server: AgentServer, name: string) => {
         if (!version) return;
@@ -389,7 +407,7 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
             }
             toast.success(`${provider.name} connected`, { description: note });
             setPaymentForm(null);
-            onAddingChange(false);
+            done();
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : `Couldn't connect ${provider.name}.`);
         } finally {
@@ -420,19 +438,13 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
             queryClient.setQueryData(catalogQueryKey(projectId, agent.id), payload);
             refetchAgent();
             toast.success("Products added", { description: note || (payload.catalog?.products.length ? "" : "Add your products, or import a spreadsheet.") || undefined });
-            onAddingChange(false);
+            done();
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : "Couldn't add products.");
         } finally {
             setWorking(null);
         }
     };
-
-    const toggleExpanded = (id: string) => setExpanded((current) => {
-        const next = new Set(current);
-        if (next.has(id)) next.delete(id); else next.add(id);
-        return next;
-    });
 
     const term = query.trim().toLowerCase();
     // The catalog (Composio), then the Nango apps it doesn't have (WooCommerce…). Big apps first: more tools, more use.
@@ -461,325 +473,278 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
     const specialGroup = term ? "results" : "commerce";
     const notConfigured = appsQuery.data && !appsQuery.data.configured && !composioApps.length;
 
-    return (
-        <div className="space-y-4">
-            {payments && (
-                <div className="overflow-hidden rounded-lg border border-border/60">
-                    <header className={cn("flex items-center gap-3 px-4 py-3", expanded.has("payments") && "border-b border-border/60")}>
-                        <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => toggleExpanded("payments")} aria-expanded={expanded.has("payments")} aria-label={`${expanded.has("payments") ? "Hide" : "Show"} recent payments`}>
-                            <ServerIcon icon={providerLogo(payments.provider)} />
-                            <span className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-medium">{payments.provider_name}</span>
-                                <span className="block truncate text-xs text-muted-foreground">
-                                    Payments in {payments.currency}{payments.mode === "test" ? " · test mode" : ""} · {takePaymentsOn ? "Take payments on" : "Take payments off (turn it on under Tools)"}
-                                </span>
-                            </span>
-                            <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", expanded.has("payments") && "rotate-180")} />
-                        </button>
+    const tile = "relative flex items-center gap-2.5 rounded-lg border border-border/60 p-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent";
+
+    // What the agent has: its apps, payment account, products and signed-in MCP apps. They sit first, and open in place.
+    const connectedItems: Array<{ key: string; name: string; logo?: string | null; icon?: React.ReactNode; sub: string; broken?: boolean }> = [
+        ...(payments ? [{ key: "payments", name: payments.provider_name, logo: providerLogo(payments.provider), sub: `Payments in ${payments.currency}${payments.mode === "test" ? " · test" : ""}` }] : []),
+        ...(hasCatalog ? [{ key: "products", name: "Your products", icon: <ShoppingBag className="h-4 w-4" />, sub: `${catalogQuery.data?.catalog?.products.length ?? 0} products` }] : []),
+        ...connectedMcpApps.map(({ app, server }) => ({ key: `mcp:${server.id}`, name: app.name, logo: faviconFor(app.domain), sub: `${server.enabled.length} of ${server.tools.length} tools on` })),
+        ...apps.map((app) => {
+            const integration = app.nango?.integration ?? app.composio!.toolkit;
+            const catalogApp = app.composio ? composioApps.find((c) => c.id === integration) : undefined;
+            const broken = app.composio
+                ? !!appsQuery.data && !!catalogApp && catalogApp.auth !== "none" && !appSignedIn(integration)
+                : brokenFor(integration) || (!!appsQuery.data && !connected(integration));
+            return { key: `app:${app.id}`, name: app.name, logo: app.icon ?? catalogApp?.logo ?? logoFor(integration), sub: `${app.enabled.length} of ${app.tools.length} tools on`, broken };
+        }),
+    ];
+    const selected = connectedItems.find((item) => expanded.has(item.key)) ?? null;
+    const select = (key: string) => setExpanded((current) => (current.has(key) ? new Set() : new Set([key])));
+    const onAgentComposio = new Set(apps.flatMap((app) => (app.composio ? [app.composio.toolkit] : [])));
+    const onAgentNango = new Set(apps.flatMap((app) => (app.nango ? [app.nango.integration] : [])));
+
+    /** What a connected item shows when opened: its tools, payments or products, and how to remove it. */
+    const detail = (key: string) => {
+        if (key === "payments" && payments) {
+            return (
+                <div>
+                    <header className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
+                        <span className="text-xs text-muted-foreground">Payments in {payments.currency}{payments.mode === "test" ? " · test mode" : ""} · {takePaymentsOn ? "Take payments on" : "Take payments off (turn it on under Configure)"}</span>
                         {canEdit && paymentsQuery.data?.can_manage && (
-                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => void disconnectPayments()} disabled={locked} aria-label={`Disconnect ${payments.provider_name} from ${agent.name}`} title="Disconnect from this agent">
+                            <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={() => void disconnectPayments()} disabled={locked}>
                                 {working === "pay:disconnect" ? <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                                Disconnect
                             </Button>
                         )}
                     </header>
-                    {expanded.has("payments") && (
-                        payments.recent.length === 0
-                            ? <p className="px-4 py-3 text-xs text-muted-foreground">No payments yet. Links {agent.name} sends show up here.</p>
-                            : (
-                                <ul className="divide-y divide-border/60">
-                                    {payments.recent.map((payment) => (
-                                        <li key={payment.reference} className="flex items-start justify-between gap-4 px-4 py-2.5 text-xs">
-                                            <span className="min-w-0">
-                                                <span className="font-medium">{formatMoney(payment.amount, payment.currency)}</span> · {payment.description}
-                                                {payment.customer && <span className="block text-[11px] text-muted-foreground">{payment.customer}</span>}
-                                            </span>
-                                            <span className={cn("shrink-0 text-[11px]", payment.status === "paid" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
-                                                {payment.status === "paid" ? "Paid" : payment.status === "pending" ? "Waiting" : "Expired"} · {new Date(payment.paid_at ?? payment.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
-                                            </span>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )
-                    )}
+                    {payments.recent.length === 0
+                        ? <p className="px-4 py-3 text-xs text-muted-foreground">No payments yet. Links {agent.name} sends show up here.</p>
+                        : (
+                            <ul className="divide-y divide-border/60">
+                                {payments.recent.map((payment) => (
+                                    <li key={payment.reference} className="flex items-start justify-between gap-4 px-4 py-2.5 text-xs">
+                                        <span className="min-w-0">
+                                            <span className="font-medium">{formatMoney(payment.amount, payment.currency)}</span> · {payment.description}
+                                            {payment.customer && <span className="block text-[11px] text-muted-foreground">{payment.customer}</span>}
+                                        </span>
+                                        <span className={cn("shrink-0 text-[11px]", payment.status === "paid" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+                                            {payment.status === "paid" ? "Paid" : payment.status === "pending" ? "Waiting" : "Expired"} · {new Date(payment.paid_at ?? payment.created_at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
                 </div>
-            )}
-            <AgentCatalog />
-            {connectedMcpApps.length > 0 && (
-                <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60">
-                    {connectedMcpApps.map(({ app, server }) => (
-                        <header key={server.id} className="flex items-center gap-3 px-4 py-3">
-                            <ServerIcon icon={faviconFor(app.domain)} />
-                            <span className="min-w-0 flex-1">
-                                <span className="block truncate text-sm font-medium">{app.name}</span>
-                                <span className="block truncate text-xs text-muted-foreground">{server.enabled.length} of {server.tools.length} tools on · signed in · tools under MCP</span>
-                            </span>
-                            {canEdit && (
-                                <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => void removeServer(server, app.name)} disabled={locked} aria-label={`Remove ${app.name}`} title="Remove from this agent">
-                                    {working === server.id ? <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                                </Button>
-                            )}
-                        </header>
-                    ))}
-                </div>
-            )}
-            {apps.length === 0 && !payments && !hasCatalog && connectedMcpApps.length === 0 ? (
-                <div className="flex flex-col items-center rounded-lg border border-border/60 px-6 py-14 text-center">
-                    <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl bg-muted/70 text-foreground"><HugeiconsIcon icon={PlugSocketIcon} className="h-5 w-5" /></span>
-                    <p className="text-sm font-medium">No integrations yet</p>
-                    <p className="mt-1 max-w-[42ch] text-xs leading-5 text-muted-foreground">
-                        Connect the apps the business already uses, like its calendar or WhatsApp, and {agent.name} can work in them.
-                    </p>
-                    {canEdit && !notConfigured && (
-                        <Button size="sm" className="mt-4 h-7 gap-1.5 text-xs" onClick={() => onAddingChange(true)} disabled={locked}>
-                            <Plus className="h-3.5 w-3.5" />
-                            Add integration
+            );
+        }
+        if (key === "products") return <div className="p-4"><AgentCatalog /></div>;
+        const mcp = connectedMcpApps.find(({ server }) => key === `mcp:${server.id}`);
+        if (mcp) {
+            return (
+                <header className="flex items-center justify-between gap-3 px-4 py-3">
+                    <span className="text-xs text-muted-foreground">Signed in. Its tools are switched on and off under MCP.</span>
+                    {canEdit && (
+                        <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={() => void removeServer(mcp.server, mcp.app.name)} disabled={locked}>
+                            {working === mcp.server.id ? <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                            Remove
                         </Button>
                     )}
-                    {notConfigured && <p className="mt-4 text-[11px] text-muted-foreground">Integrations aren&apos;t set up on this server yet.</p>}
+                </header>
+            );
+        }
+        const app = apps.find((item) => key === `app:${item.id}`);
+        if (!app) return null;
+        const integration = app.nango?.integration ?? app.composio!.toolkit;
+        const catalogApp = app.composio ? composioApps.find((c) => c.id === integration) : undefined;
+        const broken = connectedItems.find((item) => item.key === key)?.broken;
+        return (
+            <div>
+                <header className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
+                    <span className="text-xs text-muted-foreground">{app.enabled.length} of {app.tools.length} tools on{broken ? " · needs reconnecting" : ""}</span>
+                    {canEdit && (
+                        <div className="flex shrink-0 items-center gap-1">
+                            {broken && (
+                                <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={() => { if (catalogApp) { void pickApp(catalogApp); return; } const nangoApp = catalog.find((c) => c.id === integration); if (nangoApp) void pick(nangoApp); }} disabled={locked}>
+                                    Reconnect
+                                </Button>
+                            )}
+                            <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-foreground" onClick={() => void refresh(app)} disabled={locked}>
+                                {working === app.id ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                                Refresh tools
+                            </Button>
+                            <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={() => { setExpanded(new Set()); void saveApps(apps.filter((a) => a.id !== app.id), `${app.name} removed`); }} disabled={locked}>
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Remove
+                            </Button>
+                        </div>
+                    )}
+                </header>
+                <ul className="max-h-[28rem] divide-y divide-border/60 overflow-y-auto">
+                    {[...app.tools].sort((a, b) => Number(app.enabled.includes(b.name)) - Number(app.enabled.includes(a.name))).map((tool) => (
+                        <li key={tool.name} className="flex items-start justify-between gap-4 px-4 py-2.5">
+                            <div className="min-w-0">
+                                <p className="flex items-center gap-2">
+                                    <span className="truncate font-mono text-[13px]">{toolLabel(app, tool.name)}</span>
+                                    {tool.destructive && <span className="shrink-0 rounded-[4px] border border-destructive/30 px-1.5 text-[10px] text-destructive">Can delete</span>}
+                                </p>
+                                {tool.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{tool.description}</p>}
+                            </div>
+                            <Switch
+                                checked={app.enabled.includes(tool.name)}
+                                disabled={locked}
+                                aria-label={tool.name}
+                                onCheckedChange={(checked) => void saveApps(apps.map((a) => (a.id === app.id ? { ...a, enabled: checked ? [...a.enabled, tool.name] : a.enabled.filter((n) => n !== tool.name) } : a)), "")}
+                            />
+                        </li>
+                    ))}
+                </ul>
+            </div>
+        );
+    };
+
+    const sectionTitle = (label: string, action?: React.ReactNode) => (
+        <h3 className="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            <span>{label}</span>
+            {action}
+        </h3>
+    );
+    const grid = "grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4";
+    const loading = appsQuery.isLoading || appsCatalogQuery.isLoading;
+
+    if (paymentForm) {
+        return (
+            <div className="max-w-md space-y-4">
+                <button type="button" onClick={() => { setPaymentForm(null); setError(null); }} className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+                    <ArrowLeft className="h-3.5 w-3.5" /> All integrations
+                </button>
+                <div className="flex items-center gap-3">
+                    <Logo src={providerLogo(paymentForm.id)} />
+                    <div>
+                        <p className="text-sm font-medium">Connect {paymentForm.name}</p>
+                        <p className="text-xs text-muted-foreground">Payments {agent.name} takes go straight to this {paymentForm.name} account. Other agents don&apos;t use it.</p>
+                    </div>
                 </div>
-            ) : apps.length === 0 ? (
-                canEdit && !notConfigured && (
-                    <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" onClick={() => onAddingChange(true)} disabled={locked}>
-                        <Plus className="h-3.5 w-3.5" />
-                        Add integration
-                    </Button>
-                )
+                <label className="block">
+                    <span className="mb-1.5 block text-xs font-medium">Secret key</span>
+                    <input type="password" autoComplete="off" value={paymentKey} onChange={(event) => setPaymentKey(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && paymentKey.trim()) void connectPayments(paymentForm); }} placeholder={paymentForm.key_placeholder} autoFocus className={cn(inputClass, "font-mono")} />
+                    <span className="mt-1.5 block text-[11px] leading-4 text-muted-foreground">{paymentForm.key_help}</span>
+                </label>
+                {payments && payments.provider !== paymentForm.id && (
+                    <p className="rounded-md bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">This replaces {payments.provider_name}: {agent.name} takes payments through one provider at a time.</p>
+                )}
+                {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+                <Button size="sm" className="h-8 w-full gap-1.5 text-xs" disabled={!paymentKey.trim() || !!working || !paymentsQuery.data?.can_manage} onClick={() => void connectPayments(paymentForm)}>
+                    {working === `pay:${paymentForm.id}` && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
+                    Connect {paymentForm.name}
+                </Button>
+                {!paymentsQuery.data?.can_manage && <p className="text-[11px] text-muted-foreground">Only project admins can connect payments.</p>}
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-6">
+            <div className="space-y-2">
+                <label className="relative block">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" aria-label="Search apps" className={cn(inputClass, "pl-8")} />
+                </label>
+                {composioApps.length > 0 && (
+                    <p className="text-xs text-muted-foreground">{entries.length.toLocaleString()} apps · {totalTools.toLocaleString()} tools. Each connection is {agent.name}&apos;s alone.</p>
+                )}
+            </div>
+
+            {connectedItems.length > 0 && !term && (
+                <section>
+                    {sectionTitle("Connected")}
+                    <div className={grid}>
+                        {connectedItems.map((item) => (
+                            <button key={item.key} type="button" onClick={() => select(item.key)} aria-expanded={selected?.key === item.key} className={cn(tile, selected?.key === item.key && "border-foreground/40 bg-muted/40")}>
+                                <Logo src={item.logo} icon={item.icon} busy={working === item.key.replace(/^app:/, "")} />
+                                <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm">{item.name}</span>
+                                    <span className="block truncate text-[11px] text-muted-foreground">{item.sub}</span>
+                                </span>
+                                <Badge tone={item.broken ? "amber" : "green"}>{item.broken ? "Reconnect" : "Connected"}</Badge>
+                            </button>
+                        ))}
+                    </div>
+                    {selected && <div className="mt-2 overflow-hidden rounded-lg border border-border/60">{detail(selected.key)}</div>}
+                </section>
+            )}
+
+            {notConfigured ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">Integrations aren&apos;t set up on this server yet.</p>
+            ) : loading ? (
+                <AppTilesSkeleton />
             ) : (
-                <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60">
-                    {apps.map((app) => {
-                        const integration = app.nango?.integration ?? app.composio!.toolkit;
-                        const isOpen = expanded.has(app.id);
-                        const catalogApp = app.composio ? composioApps.find((c) => c.id === integration) : undefined;
-                        const broken = app.composio
-                            ? !!appsQuery.data && !!catalogApp && catalogApp.auth !== "none" && !appSignedIn(integration)
-                            : brokenFor(integration) || (appsQuery.data && !connected(integration));
-                        return (
-                            <section key={app.id}>
-                                <header className={cn("flex items-center gap-3 px-4 py-3", isOpen && "border-b border-border/60")}>
-                                    <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => toggleExpanded(app.id)} aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} ${app.name} tools`}>
-                                        <ServerIcon icon={app.icon ?? (catalogApp?.logo || logoFor(integration)) ?? undefined} />
+                <>
+                    {visibleProviders.filter((provider) => payments?.provider !== provider.id).length > 0 && (
+                        <section>
+                            {sectionTitle("Payments")}
+                            <div className={grid}>
+                                {visibleProviders.filter((provider) => payments?.provider !== provider.id).map((provider) => (
+                                    <button key={provider.id} type="button" onClick={() => { setError(null); setPaymentForm(provider); }} disabled={!provider.available || !canEdit || locked} className={tile}>
+                                        <Logo src={providerLogo(provider.id)} />
                                         <span className="min-w-0 flex-1">
-                                            <span className="block truncate text-sm font-medium">{app.name}</span>
-                                            <span className="block truncate text-xs text-muted-foreground">
-                                                {app.enabled.length} of {app.tools.length} tools on{broken ? " · needs reconnecting" : " · connected"}
-                                            </span>
+                                            <span className="block truncate text-sm">{provider.name}</span>
+                                            <span className="block truncate text-[11px] text-muted-foreground">Take payments</span>
                                         </span>
-                                        <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
+                                        <Badge tone="gray">{provider.available ? "Connect" : "Coming soon"}</Badge>
                                     </button>
-                                    {canEdit && (
-                                        <div className="flex shrink-0 items-center gap-1">
-                                            {broken && (
-                                                <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={() => { if (catalogApp) { void pickApp(catalogApp); return; } const nangoApp = catalog.find((c) => c.id === integration); if (nangoApp) void pick(nangoApp); }} disabled={locked}>
-                                                    Reconnect
-                                                </Button>
-                                            )}
-                                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-foreground" onClick={() => void refresh(app)} disabled={locked} aria-label={`Refresh ${app.name} tools`} title="Refresh tools">
-                                                {working === app.id ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                                            </Button>
-                                            <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => void saveApps(apps.filter((a) => a.id !== app.id), `${app.name} removed`)} disabled={locked} aria-label={`Remove ${app.name}`} title="Remove from this agent">
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
+                                ))}
+                            </div>
+                        </section>
+                    )}
+                    {groups.length === 0 && visibleProviders.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-muted-foreground">{entries.length === 0 ? "No apps are available yet." : "No apps match."}</p>
+                    ) : groups.map((group) => {
+                        const list = group.apps.filter((entry) => !(entry.source === "composio" ? onAgentComposio : onAgentNango).has(entry.id));
+                        const mcpTiles = visibleMcpApps.filter((app) => !serverFor(app) && (app.category === group.id || (term && group.id === specialGroup)));
+                        const productsTile = group.id === specialGroup && showCatalogTile && !hasCatalog;
+                        if (list.length === 0 && mcpTiles.length === 0 && !productsTile) return null;
+                        return (
+                            <section key={group.id}>
+                                {sectionTitle(group.label, !term && group.total > GROUP_PREVIEW && (
+                                    <button type="button" className="normal-case tracking-normal transition-colors hover:text-foreground" onClick={() => setShowAll((current) => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })}>
+                                        {showAll.has(group.id) ? "Show fewer" : `Show all ${group.total.toLocaleString()}`}
+                                    </button>
+                                ))}
+                                <div className={grid}>
+                                    {productsTile && (
+                                        <button type="button" onClick={() => void addCatalog()} disabled={locked || !canManage} className={tile}>
+                                            <Logo icon={<ShoppingBag className="h-4 w-4" />} busy={working === "catalog"} />
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate text-sm">Your products</span>
+                                                <span className="block truncate text-[11px] text-muted-foreground">List or import them</span>
+                                            </span>
+                                            <Badge tone="gray">Add</Badge>
+                                        </button>
                                     )}
-                                </header>
-                                {isOpen && (
-                                    <ul className="divide-y divide-border/60">
-                                        {[...app.tools].sort((a, b) => Number(app.enabled.includes(b.name)) - Number(app.enabled.includes(a.name))).map((tool) => (
-                                            <li key={tool.name} className="flex items-start justify-between gap-4 px-4 py-2.5">
-                                                <div className="min-w-0">
-                                                    <p className="flex items-center gap-2">
-                                                        <span className="truncate font-mono text-[13px]">{toolLabel(app, tool.name)}</span>
-                                                        {tool.destructive && <span className="shrink-0 rounded-[4px] border border-destructive/30 px-1.5 text-[10px] text-destructive">Can delete</span>}
-                                                    </p>
-                                                    {tool.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{tool.description}</p>}
-                                                </div>
-                                                <Switch
-                                                    checked={app.enabled.includes(tool.name)}
-                                                    disabled={locked}
-                                                    aria-label={tool.name}
-                                                    onCheckedChange={(checked) => void saveApps(apps.map((a) => (a.id === app.id ? { ...a, enabled: checked ? [...a.enabled, tool.name] : a.enabled.filter((n) => n !== tool.name) } : a)), "")}
-                                                />
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
+                                    {mcpTiles.map((app) => (
+                                        <button key={`mcp:${app.id}`} type="button" onClick={() => void signInApp(app)} disabled={locked || !app.available} className={tile}>
+                                            <Logo src={faviconFor(app.domain)} busy={working === app.id} />
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate text-sm">{app.name}</span>
+                                                <span className="block truncate text-[11px] text-muted-foreground">{working === app.id ? "Waiting for sign-in…" : "Sign in"}</span>
+                                            </span>
+                                            <Badge tone="gray">{app.available ? "Connect" : "Coming soon"}</Badge>
+                                        </button>
+                                    ))}
+                                    {list.map((entry) => {
+                                        const composioApp = entry.source === "composio" ? entry.app as ComposioApp : null;
+                                        const busy = working === (composioApp ? `app:${entry.id}` : entry.id);
+                                        const sub = busy
+                                            ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…")
+                                            : composioApp ? `${entry.tools.toLocaleString()} tools${composioApp.auth === "key" ? " · API key" : ""}` : "Sign in";
+                                        return (
+                                            <button key={entry.key} type="button" onClick={() => void (composioApp ? pickApp(composioApp) : pick(entry.app as CatalogApp))} disabled={locked || !canEdit} title={entry.description || undefined} className={tile}>
+                                                <Logo src={entry.logo} busy={busy} />
+                                                <span className="min-w-0 flex-1">
+                                                    <span className="block truncate text-sm">{entry.name}</span>
+                                                    <span className="block truncate text-[11px] text-muted-foreground">{sub}</span>
+                                                </span>
+                                                <Badge tone="gray">Connect</Badge>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </section>
                         );
                     })}
-                </div>
+                </>
             )}
-
-            <DockedPanel open={adding} onOpenChange={(next) => { if (!next && !working) onAddingChange(false); }}>
-                <SheetHeader className="border-b border-border/60 px-5 py-4">
-                    <SheetTitle className="text-base font-medium">Add integration</SheetTitle>
-                    <SheetDescription className="text-xs">
-                        {composioApps.length > 0
-                            ? `${entries.length.toLocaleString()} apps · ${totalTools.toLocaleString()} tools. Each connection is ${agent.name}'s alone.`
-                            : "Connect the app your business uses."}
-                    </SheetDescription>
-                </SheetHeader>
-                <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-                    {paymentForm ? (
-                        <div className="space-y-4">
-                            <button type="button" onClick={() => { setPaymentForm(null); setError(null); }} className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
-                                <ArrowLeft className="h-3.5 w-3.5" /> All apps
-                            </button>
-                            <div className="flex items-center gap-3">
-                                <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted/70">
-                                    {/* eslint-disable-next-line @next/next/no-img-element -- the provider's favicon */}
-                                    <img src={providerLogo(paymentForm.id)} alt="" className="h-6 w-6 object-contain" />
-                                </span>
-                                <div>
-                                    <p className="text-sm font-medium">Connect {paymentForm.name}</p>
-                                    <p className="text-xs text-muted-foreground">Payments {agent.name} takes go straight to this {paymentForm.name} account. Other agents don&apos;t use it.</p>
-                                </div>
-                            </div>
-                            <label className="block">
-                                <span className="mb-1.5 block text-xs font-medium">Secret key</span>
-                                <input type="password" autoComplete="off" value={paymentKey} onChange={(event) => setPaymentKey(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && paymentKey.trim()) void connectPayments(paymentForm); }} placeholder={paymentForm.key_placeholder} autoFocus className={cn(inputClass, "font-mono")} />
-                                <span className="mt-1.5 block text-[11px] leading-4 text-muted-foreground">{paymentForm.key_help}</span>
-                            </label>
-                            {payments && payments.provider !== paymentForm.id && (
-                                <p className="rounded-md bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-400">This replaces {payments.provider_name}: {agent.name} takes payments through one provider at a time.</p>
-                            )}
-                            {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-                            <Button size="sm" className="h-8 w-full gap-1.5 text-xs" disabled={!paymentKey.trim() || !!working || !paymentsQuery.data?.can_manage} onClick={() => void connectPayments(paymentForm)}>
-                                {working === `pay:${paymentForm.id}` && <HugeiconsIcon icon={Loading03Icon} className="h-3.5 w-3.5 animate-spin" />}
-                                Connect {paymentForm.name}
-                            </Button>
-                            {!paymentsQuery.data?.can_manage && <p className="text-[11px] text-muted-foreground">Only project admins can connect payments.</p>}
-                        </div>
-                    ) : (
-                        <>
-                            <label className="relative block">
-                                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps" aria-label="Search apps" className={cn(inputClass, "pl-8")} />
-                            </label>
-                            {visibleProviders.length > 0 && (
-                                <section>
-                                    <h3 className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Payments</h3>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        {visibleProviders.map((provider) => {
-                                            const isConnected = payments?.provider === provider.id;
-                                            return (
-                                                <button
-                                                    key={provider.id}
-                                                    type="button"
-                                                    onClick={() => { setError(null); setPaymentForm(provider); }}
-                                                    disabled={!provider.available || isConnected || locked}
-                                                    className="flex items-center gap-2.5 rounded-lg border border-border/60 p-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
-                                                >
-                                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted/70">
-                                                        {/* eslint-disable-next-line @next/next/no-img-element -- the provider's favicon */}
-                                                        <img src={providerLogo(provider.id)} alt="" className="h-5 w-5 object-contain" />
-                                                    </span>
-                                                    <span className="min-w-0">
-                                                        <span className="block truncate text-sm">{provider.name}</span>
-                                                        <span className="block truncate text-[11px] text-muted-foreground">{!provider.available ? "Coming soon" : isConnected ? "Connected" : "Connect"}</span>
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </section>
-                            )}
-                            {appsQuery.isLoading || (appsCatalogQuery.isLoading && adding) ? (
-                                <AppTilesSkeleton />
-                            ) : groups.length === 0 && visibleProviders.length === 0 ? (
-                                <p className="py-8 text-center text-xs text-muted-foreground">{entries.length === 0 && paymentProviders.length === 0 ? "No apps are available yet." : "No apps match."}</p>
-                            ) : (
-                                groups.map((group) => (
-                                    <section key={group.id}>
-                                        <h3 className="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                                            <span>{group.label}</span>
-                                            {!term && group.total > GROUP_PREVIEW && (
-                                                <button type="button" className="normal-case tracking-normal transition-colors hover:text-foreground" onClick={() => setShowAll((current) => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })}>
-                                                    {showAll.has(group.id) ? "Show fewer" : `Show all ${group.total.toLocaleString()}`}
-                                                </button>
-                                            )}
-                                        </h3>
-                                        <div className="grid grid-cols-2 gap-2">
-                                            {group.id === specialGroup && showCatalogTile && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => void addCatalog()}
-                                                    disabled={locked || hasCatalog || !canManage}
-                                                    className="flex items-center gap-2.5 rounded-lg border border-border/60 p-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
-                                                >
-                                                    <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted/70">
-                                                        {working === "catalog" ? <HugeiconsIcon icon={Loading03Icon} className="h-4 w-4 animate-spin text-muted-foreground" /> : <ShoppingBag className="h-4 w-4" />}
-                                                    </span>
-                                                    <span className="min-w-0">
-                                                        <span className="block truncate text-sm">Your products</span>
-                                                        <span className="block truncate text-[11px] text-muted-foreground">{hasCatalog ? "Added" : "List or import them"}</span>
-                                                    </span>
-                                                </button>
-                                            )}
-                                            {visibleMcpApps.filter((app) => app.category === group.id || (term && group.id === specialGroup)).map((app) => {
-                                                const added = !!serverFor(app);
-                                                return (
-                                                    <button
-                                                        key={`mcp:${app.id}`}
-                                                        type="button"
-                                                        onClick={() => void signInApp(app)}
-                                                        disabled={locked || !app.available || added}
-                                                        className="flex items-center gap-2.5 rounded-lg border border-border/60 p-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
-                                                    >
-                                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted/70">
-                                                            {working === app.id
-                                                                ? <HugeiconsIcon icon={Loading03Icon} className="h-4 w-4 animate-spin text-muted-foreground" />
-                                                                // eslint-disable-next-line @next/next/no-img-element -- the app's favicon
-                                                                : <img src={faviconFor(app.domain)} alt="" className="h-5 w-5 object-contain" />}
-                                                        </span>
-                                                        <span className="min-w-0">
-                                                            <span className="block truncate text-sm">{app.name}</span>
-                                                            <span className="block truncate text-[11px] text-muted-foreground">{working === app.id ? "Waiting for sign-in…" : !app.available ? "Coming soon" : added ? "Added" : "Sign in"}</span>
-                                                        </span>
-                                                    </button>
-                                                );
-                                            })}
-                                            {group.apps.map((entry) => {
-                                                const composioApp = entry.source === "composio" ? entry.app as ComposioApp : null;
-                                                const onAgent = composioApp ? apps.some((a) => a.composio?.toolkit === entry.id) : apps.some((a) => a.nango?.integration === entry.id);
-                                                const busy = working === (composioApp ? `app:${entry.id}` : entry.id);
-                                                const status = busy
-                                                    ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…")
-                                                    : onAgent ? "Added"
-                                                        : composioApp
-                                                            ? composioApp.auth === "none" ? `Add · ${entry.tools} tools`
-                                                                : appSignedIn(entry.id) ? "Connected"
-                                                                    : composioApp.auth === "key" ? `Add key · ${entry.tools} tools` : `Connect · ${entry.tools} tools`
-                                                            : connected(entry.id) ? "Connected" : "Connect";
-                                                return (
-                                                    <button
-                                                        key={entry.key}
-                                                        type="button"
-                                                        onClick={() => void (composioApp ? pickApp(composioApp) : pick(entry.app as CatalogApp))}
-                                                        disabled={locked || onAgent}
-                                                        title={entry.description || undefined}
-                                                        className="flex items-center gap-2.5 rounded-lg border border-border/60 p-3 text-left transition-colors hover:bg-muted/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
-                                                    >
-                                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted/70">
-                                                            {busy
-                                                                ? <HugeiconsIcon icon={Loading03Icon} className="h-4 w-4 animate-spin text-muted-foreground" />
-                                                                // eslint-disable-next-line @next/next/no-img-element -- the app's logo from the integrations catalog
-                                                                : entry.logo ? <img src={entry.logo} alt="" loading="lazy" className="h-5 w-5 object-contain" /> : <HugeiconsIcon icon={PlugSocketIcon} className="h-4 w-4" />}
-                                                        </span>
-                                                        <span className="min-w-0">
-                                                            <span className="block truncate text-sm">{entry.name}</span>
-                                                            <span className="block truncate text-[11px] text-muted-foreground">{status}</span>
-                                                        </span>
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    </section>
-                                ))
-                            )}
-                        </>
-                    )}
-                </div>
-            </DockedPanel>
         </div>
     );
 }
