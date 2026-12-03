@@ -215,7 +215,7 @@ export type ResearchState =
 export const ASK_INSTRUCTIONS =
   "Do not guess what you need to know. When a request leaves something open that changes the result (what research is for, the level, citation style, scope, region or years; which research an academic version is of; what to build and for whom), ask with ask_questions before acting: up to 10 questions, each with short options (multiple when more than one may apply), as few as you need, and none you can answer yourself. Never ask the same thing in prose. Once their answers come, carry on without asking again.";
 
-export type FinishedResearch = { runId: string; question: string };
+export type FinishedResearch = { runId: string; question: string; academicFree?: boolean };
 
 export function researchInstructions(research: ResearchState, finished: FinishedResearch[] = []): string {
   const when = [
@@ -252,7 +252,7 @@ export function researchInstructions(research: ResearchState, finished: Finished
   }
   when.push(
     finished.length
-      ? `Research finished in this chat, newest first. To write the academic version of one when they ask for it, call deep_research with format "academic" and rewrites set to its run id, exactly as shown:\n${finished.map((done) => `- "${done.question}": deep_research(question: "${done.question.replace(/"/g, "'")}", format: "academic", rewrites: "${done.runId}", brief: their level, citation style and length if given)`).join("\n")}`
+      ? `Research finished in this chat, newest first. To write the academic version of one when they ask for it, call deep_research with format "academic" and rewrites set to its run id, exactly as shown:\n${finished.map((done) => `- "${done.question}": deep_research(question: "${done.question.replace(/"/g, "'")}", format: "academic", rewrites: "${done.runId}", brief: their level, citation style and length if given). ${done.academicFree === false ? "Its free academic version is already written; another uses one of their runs." : "Its academic version is free: none has been written yet (anything you wrote in the chat yourself does not count)."}`).join("\n")}`
       : "No research is finished in this chat yet, so any academic version is a full run.",
   );
   if (research.kind === "running") {

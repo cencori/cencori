@@ -575,7 +575,11 @@ async function readEarlierRun(admin: Admin, runId: string): Promise<Pick<Researc
  * the academic version of one is not counted as a run: it is research already paid for, in
  * another form.
  */
-export async function finishedResearch(admin: Admin, chatId: ResearchChat | string, limit = 6): Promise<{ runId: string; question: string }[]> {
+export async function finishedResearch(
+  admin: Admin,
+  chatId: ResearchChat | string,
+  limit = 6,
+): Promise<{ runId: string; question: string; academicFree: boolean }[]> {
   const chat = researchChat(chatId);
   const { data, error } = await admin
     .from(TABLE)
@@ -586,7 +590,14 @@ export async function finishedResearch(admin: Admin, chatId: ResearchChat | stri
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw error;
-  return ((data ?? []) as { id: string; question: string }[]).map((row) => ({ runId: row.id, question: row.question }));
+  const rows = (data ?? []) as { id: string; question: string }[];
+  // Whether each still has its free academic version to come: none written of it yet (not failed).
+  const ids = rows.map((row) => row.id);
+  const { data: rewrites } = ids.length
+    ? await admin.from(TABLE).select("rewrites_run_id").in("rewrites_run_id", ids).eq("free", true).neq("status", "failed")
+    : { data: [] };
+  const done = new Set(((rewrites ?? []) as { rewrites_run_id: string }[]).map((row) => row.rewrites_run_id));
+  return rows.map((row) => ({ runId: row.id, question: row.question, academicFree: !done.has(row.id) }));
 }
 
 /**
