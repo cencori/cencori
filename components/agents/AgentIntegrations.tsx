@@ -37,7 +37,7 @@ const inputClass = "w-full rounded-md border border-border/50 bg-background px-3
 const CONNECT_WAIT_MS = 5 * 60_000;
 const CONNECT_POLL_MS = 2_000;
 
-const appsQueryKey = (projectId: string) => ["agent-integrations", projectId];
+const appsQueryKey = (projectId: string, agentId: string) => ["agent-integrations", projectId, agentId];
 const paymentsQueryKey = (projectId: string, agentId: string) => ["agent-payments", projectId, agentId];
 
 type PaymentProviderInfo = { id: string; name: string; key_help: string; key_placeholder: string; available: boolean };
@@ -90,8 +90,8 @@ function openConnectWindow(appName: string): Window | null {
 
 /**
  * The agent's connected apps: business accounts (Google Calendar, WhatsApp,
- * Instagram…) connected once per project, and the tools of each the agent
- * may use; plus its own payment provider account and its own products, which
+ * Instagram…) connected for this agent alone, and the tools of each it may
+ * use; plus its own payment provider account and its own products, which
  * belong to this agent alone. The page header owns the Add integration button once apps exist.
  */
 export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean; onAddingChange: (adding: boolean) => void }) {
@@ -132,8 +132,8 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
     const hasCatalog = !!catalogQuery.data?.catalog;
 
     const appsQuery = useQuery({
-        queryKey: appsQueryKey(projectId),
-        queryFn: async () => postStudioAction(projectId, "integrations_list") as Promise<AppsPayload>,
+        queryKey: appsQueryKey(projectId, agent.id),
+        queryFn: async () => postStudioAction(projectId, "integrations_list", { agent_id: agent.id }) as Promise<AppsPayload>,
         staleTime: 30_000,
     });
     const catalog = appsQuery.data?.catalog ?? [];
@@ -177,7 +177,7 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
         try {
             if (needsSignIn) {
                 if (!popup) throw new Error("Your browser blocked the sign-in window. Allow pop-ups for this site and try again.");
-                const { url } = await postStudioAction(projectId, "integration_connect", { integration: app.id }) as { url: string };
+                const { url } = await postStudioAction(projectId, "integration_connect", { agent_id: agent.id, integration: app.id }) as { url: string };
                 popup.location.href = url;
                 popupRef.current = popup;
                 const started = Date.now();
@@ -186,7 +186,7 @@ export function AgentIntegrations({ adding, onAddingChange }: { adding: boolean;
                 for (;;) {
                     if (cancelled.current) return;
                     await new Promise((resolve) => setTimeout(resolve, CONNECT_POLL_MS));
-                    const fresh = await queryClient.fetchQuery({ queryKey: appsQueryKey(projectId), queryFn: async () => postStudioAction(projectId, "integrations_list") as Promise<AppsPayload>, staleTime: 0 });
+                    const fresh = await queryClient.fetchQuery({ queryKey: appsQueryKey(projectId, agent.id), queryFn: async () => postStudioAction(projectId, "integrations_list", { agent_id: agent.id }) as Promise<AppsPayload>, staleTime: 0 });
                     if (fresh.connections.some((c) => c.integration === app.id && !before.has(c.connectionId))) break;
                     const closed = !popupRef.current || popupRef.current.closed;
                     if ((closed && Date.now() - started > CONNECT_POLL_MS * 3) || Date.now() - started > CONNECT_WAIT_MS) {

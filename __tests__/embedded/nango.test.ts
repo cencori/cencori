@@ -14,40 +14,55 @@ describe('Nango integrations', () => {
         fetchMock.mockReset();
     });
 
-    it('tags connections with the project, and only shows the project its own', async () => {
+    it('tags connections with the project and their owner, and only shows the project its own', async () => {
         fetchMock.mockResolvedValueOnce(json({ data: { token: 't', connect_link: 'https://connect.nango.dev/?session_token=t', expires_at: 'x' } }));
-        expect((await createConnectLink('proj_1', 'google-calendar')).url).toBe('https://connect.nango.dev/?session_token=t');
-        expect(bodyOf(0)).toEqual({ tags: { cencori_project: 'proj_1' }, allowed_integrations: ['google-calendar'] });
+        expect((await createConnectLink('proj_1', 'google-calendar', 'agent_a')).url).toBe('https://connect.nango.dev/?session_token=t');
+        expect(bodyOf(0)).toEqual({ tags: { cencori_project: 'proj_1', cencori_owner: 'agent_a' }, allowed_integrations: ['google-calendar'] });
 
         fetchMock.mockResolvedValueOnce(json({ connections: [
-            { connection_id: 'c1', provider_config_key: 'google-calendar', provider: 'google-calendar', created: '2026-10-25', tags: { cencori_project: 'proj_1' } },
+            { connection_id: 'c1', provider_config_key: 'google-calendar', provider: 'google-calendar', created: '2026-10-25', tags: { cencori_project: 'proj_1', cencori_owner: 'agent_a' } },
             { connection_id: 'c2', provider_config_key: 'instagram', provider: 'instagram', created: '2026-10-25', tags: { cencori_project: 'other' }, errors: [] },
             { connection_id: 'c3', provider_config_key: 'whatsapp-business', provider: 'whatsapp-business', created: '2026-10-25', tags: { cencori_project: 'proj_1' }, errors: [{ type: 'auth' }] },
         ] }));
         const connections = await listProjectConnections('proj_1');
         expect(String(fetchMock.mock.calls[1][0])).toContain('tags%5Bcencori_project%5D=proj_1');
         expect(connections).toEqual([
-            { connectionId: 'c1', integration: 'google-calendar', provider: 'google-calendar', createdAt: '2026-10-25', broken: false },
-            { connectionId: 'c3', integration: 'whatsapp-business', provider: 'whatsapp-business', createdAt: '2026-10-25', broken: true },
+            { connectionId: 'c1', integration: 'google-calendar', provider: 'google-calendar', createdAt: '2026-10-25', broken: false, owner: 'agent_a' },
+            // Made before owners: no owner.
+            { connectionId: 'c3', integration: 'whatsapp-business', provider: 'whatsapp-business', createdAt: '2026-10-25', broken: true, owner: null },
         ]);
     });
 
-    it('opens one scoped session per toolset, pinning the switched-on tools, and reuses it', async () => {
+    it('pins a session to the agent\'s own connection and its switched-on tools, and reuses it', async () => {
         fetchMock.mockImplementation(async () => json({ data: { session_token: 'nango_agent_session_1', mcp_url: 'https://api.nango.dev/session/s1/mcp' } }));
-        const toolset = { 'google-calendar': ['google-calendar__list-events', 'google-calendar__create-event'] };
-        const session = await agentToolSession('proj_reuse', toolset);
+        const app = { integration: 'google-calendar', connectionId: 'conn_a', tools: ['google-calendar__list-events', 'google-calendar__create-event'] };
+        const session = await agentToolSession('proj_reuse', app);
         expect(session).toMatchObject({ mcpUrl: 'https://api.nango.dev/session/s1/mcp', token: 'nango_agent_session_1' });
         expect(bodyOf(0)).toEqual({
-            tenant: { connections: { any: [{ tags: { cencori_project: 'proj_reuse' } }] } },
+            tenant: { connections: { pinned: [{ integration_id: 'google-calendar', connection_id: 'conn_a' }] } },
             toolset: { 'google-calendar': { allow: { tools: ['list-events', 'create-event'] } } },
             pinned_tools: { 'google-calendar': ['list-events', 'create-event'] },
             meta_tools: { nango_tool_search: false, nango_execute: false, nango_proxy: false },
             expires_in: '1h',
         });
-        await agentToolSession('proj_reuse', { 'google-calendar': ['google-calendar__create-event', 'google-calendar__list-events'] });
+        await agentToolSession('proj_reuse', { ...app, tools: ['google-calendar__create-event', 'google-calendar__list-events'] });
         expect(fetchMock).toHaveBeenCalledTimes(1);
-        await agentToolSession('proj_reuse', toolset, { force: true });
+        await agentToolSession('proj_reuse', app, { force: true });
         expect(fetchMock).toHaveBeenCalledTimes(2);
+        // Another agent's connection to the same app gets its own session.
+        await agentToolSession('proj_reuse', { ...app, connectionId: 'conn_b' });
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('pins an agent from before owners to the project\'s ownerless connection, never another agent\'s', async () => {
+        fetchMock
+            .mockResolvedValueOnce(json({ connections: [
+                { connection_id: 'old', provider_config_key: 'google-calendar', provider: 'google-calendar', created: '2026-10-01', tags: { cencori_project: 'proj_legacy' } },
+                { connection_id: 'b_own', provider_config_key: 'google-calendar', provider: 'google-calendar', created: '2026-12-01', tags: { cencori_project: 'proj_legacy', cencori_owner: 'agent_b' } },
+            ] }))
+            .mockResolvedValueOnce(json({ data: { session_token: 's', mcp_url: 'https://api.nango.dev/session/s2/mcp' } }));
+        await agentToolSession('proj_legacy', { integration: 'google-calendar', tools: ['google-calendar__list-events'] });
+        expect(bodyOf(1).tenant).toEqual({ connections: { pinned: [{ integration_id: 'google-calendar', connection_id: 'old' }] } });
     });
 
     it('explains a missing key instead of calling out', async () => {

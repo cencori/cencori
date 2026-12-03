@@ -55,9 +55,11 @@ export interface AgentMcpServer {
     oauth?: { connection_id: string; issuer: string };
     /**
      * A connected app (integration) rather than a pasted server: its tools run
-     * through an integration session for the project, opened at call time.
+     * through an integration session opened at call time, pinned to this
+     * agent's own connection. Apps added before connections had owners have
+     * no `connection_id` and use the project's connection, as they did then.
      */
-    nango?: { integration: string };
+    nango?: { integration: string; connection_id?: string };
 }
 
 /** A header from the console: a new value, or `keep` to reuse the stored one. */
@@ -106,15 +108,18 @@ function readServerList(raw: unknown): AgentMcpServer[] {
             discovered_at: typeof s.discovered_at === 'string' ? s.discovered_at : '',
             ...(readStoredIcon(s.icon) ? { icon: readStoredIcon(s.icon)! } : {}),
             ...(s.oauth && typeof s.oauth.connection_id === 'string' ? { oauth: { connection_id: s.oauth.connection_id, issuer: typeof s.oauth.issuer === 'string' ? s.oauth.issuer : '' } } : {}),
-            ...(s.nango && typeof s.nango.integration === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(s.nango.integration) ? { nango: { integration: s.nango.integration } } : {}),
+            ...(s.nango && typeof s.nango.integration === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(s.nango.integration)
+                ? { nango: { integration: s.nango.integration, ...(typeof s.nango.connection_id === 'string' && s.nango.connection_id ? { connection_id: s.nango.connection_id.slice(0, 200) } : {}) } }
+                : {}),
         }];
     });
 }
 
 /** What the console may see: everything but header values and the connection behind a sign-in. */
 export function publicAgentMcpServers(servers: AgentMcpServer[]) {
-    return servers.map(({ headers, oauth, ...rest }) => ({
+    return servers.map(({ headers, oauth, nango, ...rest }) => ({
         ...rest,
+        ...(nango ? { nango: { integration: nango.integration } } : {}),
         headers: headers.map((h) => ({ name: h.name })),
         ...(oauth ? { signed_in: { issuer: oauth.issuer } } : {}),
     }));
@@ -353,9 +358,10 @@ export async function runAgentMcpTool(
     const unavailable = { ok: false, output: `${binding.server.name} isn't connected right now (its sign-in or key needs renewing). Tell the user it's unavailable.` };
     const call = async (force: boolean) => {
         if (binding.server.nango) {
-            // A connected app: the project's integration session, limited to this agent's switched-on tools.
+            // A connected app: a session on this agent's connection, limited to its switched-on tools.
             if (!projectId) throw new Error('signed_out');
-            const session = await agentToolSession(projectId, { [binding.server.nango.integration]: binding.server.enabled }, { force });
+            const { integration, connection_id } = binding.server.nango;
+            const session = await agentToolSession(projectId, { integration, connectionId: connection_id, tools: binding.server.enabled }, { force });
             return callMcpTool({ url: session.mcpUrl, headers: { Authorization: `Bearer ${session.token}` }, tool: binding.tool, args });
         }
         const headers = await serverHeaders(binding.server, organizationId, { force });
@@ -388,7 +394,7 @@ export function warmAgentMcpSessions(bindings: AgentMcpBinding[], projectId: str
         const nango = binding.server.nango;
         if (!nango || seen.has(nango.integration)) continue;
         seen.add(nango.integration);
-        void agentToolSession(projectId, { [nango.integration]: binding.server.enabled }).catch(() => undefined);
+        void agentToolSession(projectId, { integration: nango.integration, connectionId: nango.connection_id, tools: binding.server.enabled }).catch(() => undefined);
     }
 }
 

@@ -7,11 +7,13 @@
  * from Nango Cloud to a self-hosted Nango (or another provider) touches only
  * this file.
  *
- * - Connections are project-level: a business connects its Google Calendar
- *   once and every agent in the project can use it. They're tagged with the
- *   project id; one connection per app per project.
+ * - Connections belong to one agent: connecting Google Calendar on one agent
+ *   doesn't give it to the project's other agents. Each is tagged with the
+ *   project and its owner (the agent's id, or `store` for Studio's store
+ *   sync); one connection per app per owner. Connections made before owners
+ *   existed carry no owner tag and stay with the agents already using them.
  * - Agents reach an app's tools through a Nango agent session: an MCP server
- *   scoped to the project's connections and the agent's switched-on tools.
+ *   pinned to the agent's own connection and its switched-on tools.
  *   Sessions are short-lived and recreated as needed.
  */
 
@@ -23,6 +25,9 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const SESSION_TTL = '1h';
 const SESSION_REUSE_MS = 50 * 60_000;
 const PROJECT_TAG = 'cencori_project';
+const OWNER_TAG = 'cencori_owner';
+/** The owner of the connections Studio's store sync makes (agents own theirs by id). */
+export const STORE_OWNER = 'store';
 
 export class NangoError extends Error {
     constructor(message: string, readonly status: number, readonly code?: string) {
@@ -114,6 +119,8 @@ export interface NangoConnection {
     createdAt: string;
     /** Set when Nango couldn't refresh the credentials: the business needs to reconnect. */
     broken: boolean;
+    /** The agent (or `store`) it was connected for; null for connections made before owners existed. */
+    owner: string | null;
 }
 
 /** The project's connected apps. */
@@ -123,13 +130,20 @@ export async function listProjectConnections(projectId: string): Promise<NangoCo
     return connections
         // The tag filter is applied server-side; checked again so a mismatch can't leak another project's apps.
         .filter((c) => !c.tags || c.tags[PROJECT_TAG] === projectId)
-        .map((c) => ({ connectionId: c.connection_id, integration: c.provider_config_key, provider: c.provider, createdAt: c.created, broken: Array.isArray(c.errors) && c.errors.length > 0 }));
+        .map((c) => ({
+            connectionId: c.connection_id,
+            integration: c.provider_config_key,
+            provider: c.provider,
+            createdAt: c.created,
+            broken: Array.isArray(c.errors) && c.errors.length > 0,
+            owner: c.tags?.[OWNER_TAG] || null,
+        }));
 }
 
-/** A sign-in link for one app, tagging the resulting connection with the project. */
-export async function createConnectLink(projectId: string, integration: string): Promise<{ url: string; expiresAt: string }> {
+/** A sign-in link for one app, tagging the resulting connection with the project and its owner. */
+export async function createConnectLink(projectId: string, integration: string, owner: string): Promise<{ url: string; expiresAt: string }> {
     const { data } = await nango<{ data: { token: string; connect_link?: string; expires_at: string } }>('POST', '/connect/sessions', {
-        tags: { [PROJECT_TAG]: projectId },
+        tags: { [PROJECT_TAG]: projectId, [OWNER_TAG]: owner },
         allowed_integrations: [integration],
     });
     return { url: data.connect_link ?? `https://connect.nango.dev/?session_token=${encodeURIComponent(data.token)}`, expiresAt: data.expires_at };
@@ -187,19 +201,33 @@ const sessionCache = new Map<string, Session>();
 const sessionsInFlight = new Map<string, Promise<Session>>();
 
 /**
- * An agent session for the project, limited to the given tools per app.
+ * Which connections a session may use: the agent's own connection, pinned by
+ * id, or (for an agent added before connections had owners, with no id
+ * stored) the project's connection for the app, as before.
+ */
+function sessionTenant(projectId: string, integration: string, connectionId?: string | null) {
+    return connectionId
+        ? { connections: { pinned: [{ integration_id: integration, connection_id: connectionId }] } }
+        : { connections: { any: [{ tags: { [PROJECT_TAG]: projectId } }] } };
+}
+
+/**
+ * An agent session for one connected app, limited to the given tools.
  * Reused while fresh; a new one is created when it's about to expire (or
  * `force`, after the session was rejected).
  */
-export async function agentToolSession(projectId: string, toolset: Record<string, string[]>, opts: { force?: boolean } = {}): Promise<Session> {
-    const integrations = Object.keys(toolset).sort();
-    const key = `${projectId}|${integrations.map((i) => `${i}:${[...toolset[i]].sort().join(',')}`).join('|')}`;
+export async function agentToolSession(
+    projectId: string,
+    app: { integration: string; connectionId?: string | null; tools: string[] },
+    opts: { force?: boolean } = {},
+): Promise<Session> {
+    const key = `${projectId}|${app.integration}|${app.connectionId ?? ''}|${[...app.tools].sort().join(',')}`;
     const cached = sessionCache.get(key);
     if (!opts.force && cached && cached.expiresAt > Date.now()) return cached;
     // A warm-up started at the top of the turn may still be creating it: share that.
     const pending = sessionsInFlight.get(key);
     if (!opts.force && pending) return pending;
-    const creating = createAgentSession(key, projectId, integrations, toolset);
+    const creating = createAgentSession(key, projectId, app);
     sessionsInFlight.set(key, creating);
     try {
         return await creating;
@@ -208,14 +236,20 @@ export async function agentToolSession(projectId: string, toolset: Record<string
     }
 }
 
-async function createAgentSession(key: string, projectId: string, integrations: string[], toolset: Record<string, string[]>): Promise<Session> {
+async function createAgentSession(key: string, projectId: string, app: { integration: string; connectionId?: string | null; tools: string[] }): Promise<Session> {
+    const { integration } = app;
     // Sessions list a tool as `<app>__<action>`; the toolset names the action alone.
-    const actions = (integration: string) => toolset[integration].map((name) => (name.startsWith(`${integration}__`) ? name.slice(integration.length + 2) : name));
+    const actions = app.tools.map((name) => (name.startsWith(`${integration}__`) ? name.slice(integration.length + 2) : name));
+    // An agent from before owners: pin the project's ownerless connection, so another agent's
+    // connection to the same app can't be matched as well (Nango refuses an ambiguous session).
+    const connectionId = app.connectionId ?? (await listProjectConnections(projectId))
+        .filter((c) => c.integration === integration && c.owner === null)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.connectionId;
     const { data } = await nango<{ data: { session_token: string; mcp_url: string } }>('POST', '/sessions', {
-        tenant: { connections: { any: [{ tags: { [PROJECT_TAG]: projectId } }] } },
-        toolset: Object.fromEntries(integrations.map((i) => [i, { allow: { tools: actions(i) } }])),
+        tenant: sessionTenant(projectId, integration, connectionId),
+        toolset: { [integration]: { allow: { tools: actions } } },
         // Pinned so they're callable directly by name; no search, and no raw API access.
-        pinned_tools: Object.fromEntries(integrations.map((i) => [i, actions(i)])),
+        pinned_tools: { [integration]: actions },
         meta_tools: { nango_tool_search: false, nango_execute: false, nango_proxy: false },
         expires_in: SESSION_TTL,
     });
@@ -251,9 +285,9 @@ const DISCOVERY_QUERIES = ['list', 'get', 'create', 'update', 'delete', 'search'
  * endpoint, so names are found through the session's search (until the
  * count it reports is reached) and then listed in full by pinning them.
  */
-export async function discoverIntegrationTools(projectId: string, integration: string): Promise<NangoTool[]> {
+export async function discoverIntegrationTools(projectId: string, integration: string, connectionId: string): Promise<NangoTool[]> {
     const { data } = await nango<{ data: { session_token: string; mcp_url: string; toolset: Record<string, { tools_searchable?: number; tools_pinned?: number }> } }>('POST', '/sessions', {
-        tenant: { connections: { any: [{ tags: { [PROJECT_TAG]: projectId } }] } },
+        tenant: sessionTenant(projectId, integration, connectionId),
         toolset: { [integration]: '*' },
         meta_tools: { nango_tool_search: true, nango_execute: false, nango_proxy: false },
         expires_in: '120s',
@@ -278,7 +312,7 @@ export async function discoverIntegrationTools(projectId: string, integration: s
 
     // Pin what was found to get every tool's full definition.
     const listing = await nango<{ data: { session_token: string; mcp_url: string } }>('POST', '/sessions', {
-        tenant: { connections: { any: [{ tags: { [PROJECT_TAG]: projectId } }] } },
+        tenant: sessionTenant(projectId, integration, connectionId),
         toolset: { [integration]: '*' },
         pinned_tools: { [integration]: [...names] },
         meta_tools: { nango_tool_search: false, nango_execute: false, nango_proxy: false },

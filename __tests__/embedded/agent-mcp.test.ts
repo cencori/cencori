@@ -128,14 +128,14 @@ describe('agent MCP servers', () => {
         expect((await runAgentMcpTool(binding, '{}', ORG)).output).toContain("isn't connected");
     });
 
-    it('runs a connected app\'s tools through the project\'s integration session', async () => {
+    it('runs a connected app\'s tools through a session on the agent\'s own connection', async () => {
         const app = {
             id: 'int_google-calendar', name: 'Google Calendar', url: 'nango:google-calendar', headers: [], discovered_at: '',
             tools: [
                 { name: 'google-calendar__list-events', description: 'List events', inputSchema: { type: 'object' }, readOnly: true, destructive: false },
                 { name: 'google-calendar__delete-event', description: 'Delete', inputSchema: { type: 'object' }, readOnly: false, destructive: true },
             ],
-            enabled: ['google-calendar__list-events'], nango: { integration: 'google-calendar' },
+            enabled: ['google-calendar__list-events'], nango: { integration: 'google-calendar', connection_id: 'conn_a1' },
         };
         const config = { integrations: [app] };
         const toolset = agentToolset(config);
@@ -145,7 +145,7 @@ describe('agent MCP servers', () => {
         mcp.call.mockResolvedValueOnce({ content: [{ type: 'text', text: '3 events' }] });
         const outcome = await toolset.run({ id: 'c1', name: 'google-calendar__list-events', args: '{"calendarId":"primary"}' }, { organizationId: ORG, projectId: 'proj_1', agentId: 'a1', surface: 'preview' });
         expect(outcome).toEqual({ ok: true, output: '3 events' });
-        expect(nangoSession).toHaveBeenCalledWith('proj_1', { 'google-calendar': ['google-calendar__list-events'] }, { force: false });
+        expect(nangoSession).toHaveBeenCalledWith('proj_1', { integration: 'google-calendar', connectionId: 'conn_a1', tools: ['google-calendar__list-events'] }, { force: false });
         expect(mcp.call).toHaveBeenCalledWith(expect.objectContaining({ url: 'https://api.nango.dev/session/s1/mcp', headers: { Authorization: 'Bearer nango_agent_session_1' }, tool: 'google-calendar__list-events', args: { calendarId: 'primary' } }));
         // Pasted MCP servers and connected apps are kept apart.
         expect(readAgentMcpServers(config)).toEqual([]);

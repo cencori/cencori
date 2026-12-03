@@ -16,7 +16,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { requireProjectAccess } from '@/lib/require-project-access';
-import { NangoError, createConnectLink, deleteConnection, listNangoIntegrations, listProjectConnections } from '@/lib/integrations/nango';
+import { NangoError, STORE_OWNER, createConnectLink, deleteConnection, listNangoIntegrations, listProjectConnections, type NangoConnection } from '@/lib/integrations/nango';
 import { getProjectChannel } from '@/lib/channels/whatsapp';
 import { activeComposioConnection, composioConfigured, createComposioLink, deleteComposioConnection, listComposioConnections } from '@/lib/integrations/composio';
 import { studioOrigin } from '@/lib/studio/routing';
@@ -39,6 +39,16 @@ async function canManage(db: Admin, organizationId: string, userId: string) {
     if (organization?.owner_id === userId) return true;
     const { data: membership } = await db.from('organization_members').select('role').eq('organization_id', organizationId).eq('user_id', userId).maybeSingle();
     return ['owner', 'admin'].includes((membership?.role as string) ?? '');
+}
+
+/**
+ * The store connection for an app: the one Studio made (owner `store`), or one
+ * from before connections had owners. An agent's own connection is never used.
+ */
+function storeConnection(connections: NangoConnection[], integration: string | undefined): NangoConnection | undefined {
+    return connections
+        .filter((item) => item.integration === integration && (item.owner === STORE_OWNER || item.owner === null))
+        .sort((a, b) => Number(b.owner === STORE_OWNER) - Number(a.owner === STORE_OWNER) || b.createdAt.localeCompare(a.createdAt))[0];
 }
 
 /** The Nango app for each store provider we offer (only those switched on in Nango). */
@@ -82,7 +92,7 @@ export async function GET(req: NextRequest) {
         };
         const stores = [
             ...(['shopify', 'woocommerce'] as const).filter((provider) => integrations[provider]).map((provider) => {
-                const connection = connections.find((item) => item.integration === integrations[provider]);
+                const connection = storeConnection(connections, integrations[provider]);
                 return status(provider, !!connection && !connection.broken, !!connection?.broken);
             }),
             // Through Composio (it signs in to Square itself).
@@ -169,11 +179,11 @@ export async function POST(req: NextRequest) {
         if (!integration) return fail(`${STORES[provider].label} isn't available yet.`, 404);
 
         if (body.action === 'connect') {
-            const link = await createConnectLink(projectId, integration);
+            const link = await createConnectLink(projectId, integration, STORE_OWNER);
             return NextResponse.json({ url: link.url });
         }
 
-        const connection = (await listProjectConnections(projectId)).find((item) => item.integration === integration);
+        const connection = storeConnection(await listProjectConnections(projectId), integration);
         if (!connection) return fail(`Connect your ${STORES[provider].label} store first.`, 409);
 
         if (body.action === 'fetch') {

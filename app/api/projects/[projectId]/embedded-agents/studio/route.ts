@@ -11,7 +11,7 @@ import { buildWebhookTools, publicWebhookTools, readWebhookTools, WEBHOOK_TOOL_M
 import { agentClock, agentToolset, buildSystemTools, readSystemTools } from '@/lib/embedded/agent-tools';
 import { isBusinessTemplate, TEMPLATE_RECOMMENDED_TOOLS } from '@/lib/embedded/templates';
 import { AGENT_MCP_SERVERS_MAX, buildAgentMcpServers, connectAgentMcpServer, normalizeMcpServerUrl, publicAgentMcpServers, readAgentIntegrations, readAgentMcpServers, type AgentMcpServer } from '@/lib/embedded/agent-mcp';
-import { createConnectLink, deleteConnection, discoverIntegrationTools, listNangoIntegrations, listProjectConnections, nangoConfigured, NangoError } from '@/lib/integrations/nango';
+import { createConnectLink, deleteConnection, discoverIntegrationTools, listNangoIntegrations, listProjectConnections, nangoConfigured, NangoError, type NangoConnection } from '@/lib/integrations/nango';
 import { listMcpApps, mcpAppUrl } from '@/lib/integrations/mcp-apps';
 import { iconFrom } from '@/lib/embedded/mcp-icon';
 import { discoverMcpAuth, mcpAuthorizeUrl, mcpRedirectFor, pkcePair, registerMcpClient, revokeMcpConnections, sealMcpOAuthState } from '@/lib/embedded/mcp-oauth';
@@ -50,6 +50,26 @@ async function scopedAgent(db: Admin, projectId: string, agentId: string) {
     const { data, error } = await db.from('agents').select('id,name,description,stable_version_id,is_active').eq('project_id', projectId).eq('id', agentId).maybeSingle();
     if (error) throw error;
     return data;
+}
+
+/**
+ * The apps this agent added before connections had owners (stored without a
+ * connection id): the project's ownerless connection for them is still theirs.
+ */
+async function legacyIntegrations(db: Admin, projectId: string, agentId: string): Promise<Set<string>> {
+    const { data } = await db.from('agent_versions').select('config_json').eq('project_id', projectId).eq('agent_id', agentId).order('created_at', { ascending: false }).limit(20);
+    const found = new Set<string>();
+    for (const row of data ?? []) {
+        for (const server of readAgentIntegrations((row.config_json ?? {}) as Record<string, unknown>)) {
+            if (server.nango && !server.nango.connection_id) found.add(server.nango.integration);
+        }
+    }
+    return found;
+}
+
+/** An agent's connections: its own, plus ownerless ones for apps it already used before owners. */
+function agentConnections(connections: NangoConnection[], agentId: string, legacy: Set<string>): NangoConnection[] {
+    return connections.filter((c) => c.owner === agentId || (c.owner === null && legacy.has(c.integration)));
 }
 
 async function scopedVersion(db: Admin, projectId: string, agentId: string, versionId: string) {
@@ -187,27 +207,32 @@ export async function POST(request: Request, ctx: Context) {
         }
         if (!body || typeof body.action !== 'string') return fail('Choose an action.');
 
-        // Connected apps (integrations) are project-level: what's on offer, and
-        // what this project has connected.
+        // Connected apps (integrations) belong to one agent: what's on offer, and
+        // what this agent has connected. Another agent's connections never show.
         if (body.action === 'integrations_list') {
             // Apps signed in to through their own MCP server, available or coming soon.
             const mcpApps = listMcpApps().map(({ id, name, domain, category, url }) => ({ id, name, domain, category, url, available: !!url }));
             if (!nangoConfigured()) return NextResponse.json({ configured: false, catalog: [], connections: [], mcp_apps: mcpApps });
+            const agentId = cleanText(body.agent_id, 100);
+            if (!agentId || !await scopedAgent(db, projectId, agentId)) return fail('Agent not found in this project.', 404);
             try {
-                const [catalog, connections] = await Promise.all([listNangoIntegrations(), listProjectConnections(projectId)]);
+                const [catalog, all, legacy] = await Promise.all([listNangoIntegrations(), listProjectConnections(projectId), legacyIntegrations(db, projectId, agentId)]);
+                const connections = agentConnections(all, agentId, legacy).map(({ connectionId, integration, provider, createdAt, broken }) => ({ connectionId, integration, provider, createdAt, broken }));
                 return NextResponse.json({ configured: true, catalog, connections, mcp_apps: mcpApps });
             } catch (error) {
                 return fail(error instanceof NangoError ? error.message : 'Could not load integrations.', 502);
             }
         }
 
-        // A sign-in link for one app; the connection it makes belongs to this project.
+        // A sign-in link for one app; the connection it makes belongs to this agent alone.
         if (body.action === 'integration_connect') {
             const integration = cleanText(body.integration, 64);
+            const agentId = cleanText(body.agent_id, 100);
+            if (!agentId || !await scopedAgent(db, projectId, agentId)) return fail('Agent not found in this project.', 404);
             try {
                 const catalog = await listNangoIntegrations();
                 if (!catalog.some((item) => item.id === integration)) return fail('That app isn\'t available.', 404);
-                const link = await createConnectLink(projectId, integration);
+                const link = await createConnectLink(projectId, integration, agentId);
                 return NextResponse.json({ url: link.url, expires_at: link.expiresAt });
             } catch (error) {
                 return fail(error instanceof NangoError ? error.message : 'Could not start connecting that app.', 502);
@@ -301,6 +326,12 @@ export async function POST(request: Request, ctx: Context) {
             // business-wide records (bookings, orders).
             const { OWNER_ALERTS_SLUG } = await import('@/lib/embedded/owner-alerts');
             await db.from('tool_connections').delete().eq('project_id', projectId).eq('metadata->>agent_id', agentId).neq('connector_slug', OWNER_ALERTS_SLUG).then(() => undefined, () => undefined);
+            // Its connected apps (Nango) were its alone.
+            if (nangoConfigured()) {
+                await listProjectConnections(projectId)
+                    .then((connections) => Promise.all(connections.filter((c) => c.owner === agentId).map((c) => deleteConnection(c.integration, c.connectionId).catch(() => undefined))))
+                    .catch(() => undefined);
+            }
             await invalidateAgentConfig(agentId).catch(() => undefined);
             return NextResponse.json({ deleted: agentId });
         }
@@ -538,14 +569,17 @@ export async function POST(request: Request, ctx: Context) {
             const existing = (version.config_json ?? {}) as AgentVersionConfig;
             const stored = readAgentIntegrations(existing);
             try {
-                const [catalog, connections] = await Promise.all([listNangoIntegrations(), listProjectConnections(projectId)]);
+                const [catalog, connections, legacy] = await Promise.all([listNangoIntegrations(), listProjectConnections(projectId), legacyIntegrations(db, projectId, agentId)]);
                 const app = catalog.find((item) => item.id === integration);
                 if (!app) return fail('That app isn\'t available.', 404);
-                const mine = connections.filter((connection) => connection.integration === integration).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+                // This agent's own connections first (newest first); a connection from before owners only if it already used it.
+                const mine = agentConnections(connections, agentId, legacy)
+                    .filter((connection) => connection.integration === integration)
+                    .sort((a, b) => Number(b.owner === agentId) - Number(a.owner === agentId) || b.createdAt.localeCompare(a.createdAt));
                 if (mine.length === 0) return fail(`Connect ${app.name} first.`, 409);
-                // One account per app per project: a reconnect replaces the earlier one.
-                await Promise.all(mine.slice(1).map((old) => deleteConnection(integration, old.connectionId).catch(() => undefined)));
-                const tools = await discoverIntegrationTools(projectId, integration);
+                // One account per app per agent: a reconnect replaces the earlier one. Ownerless ones may serve other agents, so they stay.
+                await Promise.all(mine.slice(1).filter((old) => old.owner === agentId).map((old) => deleteConnection(integration, old.connectionId).catch(() => undefined)));
+                const tools = await discoverIntegrationTools(projectId, integration, mine[0].connectionId);
                 if (tools.length === 0) return fail(`${app.name} is connected, but it has no tools the agent can use yet.`, 422);
                 const previous = stored.find((server) => server.nango?.integration === integration);
                 const icon = previous?.icon ?? (app.logo ? await iconFrom(app.logo).catch(() => null) : null);
@@ -566,7 +600,7 @@ export async function POST(request: Request, ctx: Context) {
                     enabled,
                     discovered_at: new Date().toISOString(),
                     ...(icon ? { icon } : {}),
-                    nango: { integration },
+                    nango: { integration, connection_id: mine[0].connectionId },
                 };
                 const next = previous ? stored.map((item) => (item.id === previous.id ? server : item)) : [...stored, server];
                 const checked = buildAgentMcpServers(next.map(({ id, name, enabled: on }) => ({ id, name, enabled: on })), stored, [server]);
