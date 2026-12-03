@@ -31,6 +31,30 @@ export type Story = {
 export const stories: Story[] = [
   {
     kind: "customer",
+    slug: "morduos",
+    company: "Morduos",
+    title: "How Morduos builds its workspace assistant on Cencori's agent infrastructure",
+    excerpt:
+      "How Morduos, the connected workspace for running a business, builds its AI assistant on Cencori, and why its founder calls Cencori reliable.",
+    industry: "Workplace software",
+    useCase: "AI agents",
+    product: "Agents",
+    uses: ["Embedded Agents", "Agent UI", "API"],
+    publishedAt: "2026-12-02",
+    cover: "/stories/morduos-cover-amber-white.webp",
+    body: [
+      "Morduos is a connected workspace for running a business. Messages, tasks, people, goals, payroll and the company's knowledge live in one place, with an AI assistant working alongside the team.",
+      "The team builds that assistant on Cencori. As the product grew, so did what it needed: first Embedded Agents, then a chat interface that could show real UI, not just text. Cencori didn't have that yet. The team asked, and Agent UI shipped within a week or two.",
+      "For Abolade Greatness, Morduos's founder and CEO, that is what reliable means. “I always have this feeling that products built from Africa are not always built with this mindset of scalability, like what happens in the long run,” Greatness says. “If there's one thing Cencori has been able to prove, at least for the past month that I've been using it, is that you're ready to grow as the customer grows.”",
+      "The pace matters too. New pieces arrive early, sometimes before they're fully stable, and improve as feedback comes in. “That has helped me achieve my own goals, to the point of me saying, okay, I can build something,” Greatness says. “Even if Cencori does not have this thing, I can easily reach out and say, can you please give us this particular thing? And Cencori is like, no problem. All I need to do is wait, and I have it, and I proceed.”",
+    ],
+    quote: {
+      text: "I know I can rely on a partner that knows me, knows what I want, and can grow with what I want. That's what makes Cencori the perfect rice and beans.",
+      by: "Abolade Greatness, Founder and CEO, Morduos",
+    },
+  },
+  {
+    kind: "customer",
     slug: "vbox",
     company: "Vbox",
     title: "How Vbox uses the Cencori API and SDKs to cut its AI bill by 75%",
@@ -40,8 +64,8 @@ export const stories: Story[] = [
     useCase: "Conversational AI",
     product: "API",
     uses: ["Developer platform", "API", "SDKs"],
-    publishedAt: "2026-11-28",
-    cover: "/stories/vbox-mark.jpg",
+    publishedAt: "2026-07-01",
+    cover: "/stories/vbox-cover-voice.webp",
     body: [
       "Vbox is a speech AI company that builds conversational technology: products where a person talks, and the system has to understand and answer in real time.",
       "The team builds on Cencori's developer platform every day, using the API and SDKs for the models behind their conversations, with usage, costs and keys in one place.",
