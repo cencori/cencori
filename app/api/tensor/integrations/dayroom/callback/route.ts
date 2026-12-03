@@ -13,6 +13,7 @@ import {
   readDayroomApp,
   readInstallation,
   registerDayroomWebhook,
+  retireOlderInstallations,
   saveInstallation,
   saveWebhookSecret,
 } from "@/lib/tensor-dayroom";
@@ -76,6 +77,11 @@ export async function POST(request: NextRequest) {
         listening = true;
       }
     }
+
+    // Connected again: the earlier installation of this workspace goes, so Tensor is there once.
+    await retireOlderInstallations(session.admin, config, app, grant).catch((error) =>
+      console.error("[Tensor Dayroom] Retiring older installations failed", error),
+    );
     return json({
       connected: true,
       installationId: grant.installationId,

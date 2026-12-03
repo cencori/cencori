@@ -73,7 +73,9 @@ export async function GET(request: NextRequest) {
           .map((row) => ({ id: row.room_id, name: row.room_name }));
         let reachable = true;
         try {
-          const token = await dayroomToken(session.admin, config, app, installation);
+          // Read-only on record: asked again, in case posting was turned on in Dayroom since.
+          const readOnly = installation.scope !== null && !installation.scope.split(/\s+/).includes("agent:write");
+          const token = await dayroomToken(session.admin, config, app, installation, fetch, readOnly);
           if (!token) return null;
           const me = await dayroomMe({ token, workspaceId: installation.workspace_id });
           if (me.rooms.length > 0) rooms = me.rooms;
@@ -81,6 +83,8 @@ export async function GET(request: NextRequest) {
           reachable = false;
         }
         return {
+          // Posting is a separate switch on Dayroom's approval screen, off unless turned on.
+          canPost: installation.scope ? installation.scope.split(/\s+/).includes("agent:write") : null,
           connectedAt: installation.created_at,
           installationId: installation.installation_id,
           reachable,

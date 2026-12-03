@@ -226,17 +226,26 @@ export async function dayroomToken(
   app: DayroomApp,
   installation: DayroomInstallation,
   fetcher: typeof fetch = fetch,
+  /** Renew even if the token on record still works: to learn whether posting was turned on since. */
+  fresh = false,
 ): Promise<string | null> {
   if (installation.status !== "active") return null;
   const kept = installation.sealed_token
     ? (openForUser(installation.sealed_token, config.taskTokenSecret, installation.user_id, TOKEN_PURPOSE) as { accessToken?: string; expiresAt?: number } | null)
     : null;
-  if (kept?.accessToken && (kept.expiresAt ?? 0) - 120 > Math.floor(Date.now() / 1000)) return kept.accessToken;
+  if (!fresh && kept?.accessToken && (kept.expiresAt ?? 0) - 120 > Math.floor(Date.now() / 1000)) return kept.accessToken;
   try {
     const grant = await renewDayroomToken(app, installation.workspace_id, installation.installation_id, fetcher);
     const sealed = sealForUser({ accessToken: grant.accessToken, expiresAt: grant.expiresAt }, config.taskTokenSecret, installation.user_id, TOKEN_PURPOSE);
-    await admin.from(INSTALLATIONS).update({ sealed_token: sealed, updated_at: new Date().toISOString() }).eq("installation_id", installation.installation_id);
+    // The scope as granted now: the owner may have turned posting on or off since.
+    // Asked afresh and Dayroom gave no scope: unknown again, until a post says otherwise.
+    const scope = grant.scope ?? (fresh ? null : installation.scope);
+    await admin
+      .from(INSTALLATIONS)
+      .update({ scope, sealed_token: sealed, updated_at: new Date().toISOString() })
+      .eq("installation_id", installation.installation_id);
     installation.sealed_token = sealed;
+    installation.scope = scope;
     return grant.accessToken;
   } catch (error) {
     if (error instanceof DayroomError && (error.status === 400 || error.status === 401)) {
@@ -380,4 +389,54 @@ export async function registerDayroomWebhook(at: DayroomAt, url: string, fetcher
 /** Removes Tensor from a workspace. */
 export async function disconnectDayroom(at: DayroomAt, fetcher: typeof fetch = fetch): Promise<void> {
   await agent(at, "DELETE", "/installation", undefined, fetcher);
+}
+
+/** Notes that an installation may only read (Dayroom refused a post): its settings say so. */
+export async function markReadOnly(admin: Admin, installationId: string): Promise<void> {
+  await admin.from(INSTALLATIONS).update({ scope: "agent:read", updated_at: new Date().toISOString() }).eq("installation_id", installationId);
+}
+
+/** Whether Dayroom refused a post because the owner did not allow posting. */
+export const isReadOnly = (error: unknown): boolean => error instanceof DayroomError && error.status === 403;
+
+/**
+ * Connecting a workspace again makes a new installation on Dayroom's side, so Tensor would be
+ * listed twice there (@tensor, @tensor). Once the new one is saved, the older ones of the same
+ * workspace go: removed on Dayroom, marked here, and their rooms' projects carried to the new one.
+ */
+export async function retireOlderInstallations(
+  admin: Admin,
+  config: TensorCloudConfig,
+  app: DayroomApp,
+  keep: { installationId: string; workspaceId: string },
+  fetcher: typeof fetch = fetch,
+): Promise<number> {
+  const { data, error } = await admin
+    .from(INSTALLATIONS)
+    .select("*")
+    .eq("workspace_id", keep.workspaceId)
+    .eq("status", "active")
+    .neq("installation_id", keep.installationId);
+  if (error) throw error;
+  const older = (data ?? []) as DayroomInstallation[];
+  for (const installation of older) {
+    const { data: rooms } = await admin.from("tensor_dayroom_rooms").select("room_id, task_id").eq("installation_id", installation.installation_id).not("task_id", "is", null);
+    for (const room of (rooms ?? []) as { room_id: string; task_id: string }[]) {
+      // Only where the new installation has the room and no project chosen yet.
+      await admin
+        .from("tensor_dayroom_rooms")
+        .update({ task_id: room.task_id })
+        .eq("installation_id", keep.installationId)
+        .eq("room_id", room.room_id)
+        .is("task_id", null);
+    }
+    const token = await dayroomToken(admin, config, app, installation, fetcher).catch(() => null);
+    if (token) {
+      await disconnectDayroom({ token, workspaceId: installation.workspace_id }, fetcher).catch((failure) =>
+        console.error("[Tensor Dayroom] Removing an older installation on Dayroom failed", failure),
+      );
+    }
+    await markRevoked(admin, installation.installation_id);
+  }
+  return older.length;
 }

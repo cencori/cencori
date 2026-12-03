@@ -14,6 +14,8 @@ import type { TensorCloudConfig } from "@/lib/tensor-cloud";
 import {
   dayroomKey,
   dayroomToken,
+  isReadOnly,
+  markReadOnly,
   postDayroomMessage,
   readDayroomApp,
   readDayroomRoom,
@@ -39,8 +41,11 @@ import { readTriage, type ThreadLine, type Triage } from "@/lib/tensor-quality-r
  * - a message that says "@Tensor";
  * - a reply in a thread Tensor is in, until someone else is @-named there.
  *
- * Each room works on one of the connecting account's projects. A room with none asks which, and
- * "@Tensor use <project>" says. An account with one project needs no asking.
+ * Each room works on one of the connecting account's projects. A room with none still talks (the
+ * helper answers); when someone asks for work there, it asks which project, once a thread, listing
+ * them, and they answer in their own words ("Paystack", "let's do Paystack"). "switch to <project>"
+ * moves a room later. An account with one project needs no asking. A new thread's first line
+ * names the project, so people know which one without opening Tensor.
  *
  * One turn at a time in a project; what comes in while it runs is given to it there and then
  * (turn/steer). A request gets a short line of Tensor's own at once (the helper writes it); a
@@ -99,11 +104,28 @@ function mentionsSomeone(text: string): boolean {
   return /(?:^|\s)@[\p{L}\p{N}_]/u.test(text.replace(/(?:^|\s)@tensor\b/giu, " "));
 }
 
-/** "@Tensor use Acme site": the project the room should work on, as they named it. */
+/**
+ * "use Acme site", "let's work on Acme site", "switch to the Acme project": the project they want,
+ * as they named it, when the whole message is that. "@Tensor" is optional (a reply in a thread).
+ */
 export function projectAsked(text: string): string | null {
-  const match = text.match(/@tensor\b[\s,:]*(?:please\s+)?(?:use|work on|switch to|switch this room to|this room is)\s+(?:the\s+)?(?:project\s+)?["'“]?([^"'”\n]{1,120}?)["'”]?\s*(?:project)?[.!]?\s*$/iu);
+  const match = withoutMention(text).match(
+    /^(?:ok(?:ay)?[\s,]+)?(?:please\s+)?(?:(?:let'?s|lets)\s+)?(?:use|work on|do|switch to|switch this room to|move to|go with|this room is|it'?s|its|the project is)\s+(?:the\s+)?(?:project\s+)?["'“]?([^"'”\n]{1,120}?)["'”]?(?:\s+(?:one|project))?(?:\s+please)?[.!]?$/iu,
+  );
   return match ? match[1].trim() : null;
 }
+
+/** A message with "@Tensor" taken out. */
+const withoutMention = (text: string) => text.replace(/@tensor\b[\s,:]*/giu, " ").replace(/\s+/g, " ").trim();
+
+/** A bare answer to "Which project?": "Paystack", "the paystack one". */
+function bareProject(projects: Project[], text: string): Project | null {
+  const words = withoutMention(text).replace(/^(?:the\s+)/i, "").replace(/(?:\s+(?:one|project))?(?:\s+please)?[.!]?$/i, "");
+  return words.split(/\s+/).length <= 6 ? matchProject(projects, words) : null;
+}
+
+/** Tensor's question for a room with no project; the same words find it in a thread again. */
+const WHICH = "Which project is this for?";
 
 type Project = { id: string; name: string };
 
@@ -195,7 +217,15 @@ export function dayroomVoice(admin: Admin, cloud: TensorCloudConfig): DayroomVoi
   };
   return {
     agentId: async (id) => (await installation(id))?.agent_id ?? null,
-    post: async (where, text, key) => postDayroomMessage(await at(where.installationId), { key, roomId: where.roomId, text, threadRootId: where.rootId }),
+    post: async (where, text, key) => {
+      try {
+        return await postDayroomMessage(await at(where.installationId), { key, roomId: where.roomId, text, threadRootId: where.rootId });
+      } catch (error) {
+        // Posting was not allowed when the rooms were approved: Tensor's settings say so.
+        if (isReadOnly(error)) await markReadOnly(admin, where.installationId).catch(() => undefined);
+        throw error;
+      }
+    },
     read: async (where) => readDayroomRoom(await at(where.installationId), where.roomId),
   };
 }
@@ -257,45 +287,65 @@ export async function receiveDayroomEvent(
     if (error) throw error;
   };
   const say = (text: string, which: string) => voice?.post(at, text, dayroomKey(event.id as string, which)).catch(quietly("Answering in a room"));
-
-  // "@Tensor use <project>": the room's project, chosen in the room.
-  const asked = mentioned ? projectAsked(content) : null;
-  if (asked) {
-    const projects = await projectsOf(admin, installation.user_id);
-    const project = matchProject(projects, asked);
-    await keep(project?.id ?? null, "linked");
-    if (!project) {
-      await say(`I couldn't find a project called "${asked}". ${projectList(projects)}`, "use");
-      return { kept: true, taskId: null };
-    }
-    await linkRoom(admin, { installationId: installation.installation_id, roomId: message.roomId, taskId: project.id });
-    await say(`Got it, I'll work on ${project.name} in this room.`, "use");
-    // What was asked here before the room had a project is taken up now.
+  // What was asked here before the room had a project is taken up now.
+  const requeue = async (projectId: string) => {
     const { error } = await admin
       .from(MESSAGES)
-      .update({ handled: null, task_id: project.id })
+      .update({ handled: null, task_id: projectId })
       .eq("installation_id", installation.installation_id)
       .eq("room_id", message.roomId)
       .eq("handled", "no-project")
       .gte("received_at", new Date(Date.now() - 60 * 60_000).toISOString());
     if (error) throw error;
+  };
+
+  // The room's project, chosen in the room: "use Paystack", or just "Paystack" when Tensor asked.
+  let taskId = await roomProject(admin, installation.installation_id, message.roomId);
+  let projects: Project[] | null = null;
+  const allProjects = async () => (projects ??= await projectsOf(admin, installation.user_id));
+  const thread = voice && (message.threadRootId || !taskId) ? await threadSoFar(voice, at, message.id).catch(() => []) : [];
+  const tensorAsked = thread.some((line) => line.who === "Tensor (you)" && line.said.includes(WHICH));
+  const asked = projectAsked(content);
+  const chosen = asked
+    ? matchProject(await allProjects(), asked)
+    : tensorAsked && !taskId
+      ? bareProject(await allProjects(), content)
+      : null;
+  if (chosen) {
+    const project = chosen;
+    await keep(project.id, "linked");
+    await linkRoom(admin, { installationId: installation.installation_id, roomId: message.roomId, taskId: project.id });
+    await say(taskId === project.id ? `I'm already on ${project.name} here.` : `Got it, ${project.name} it is. I'll work on that in this room.`, "use");
+    await requeue(project.id);
     return { kept: true, taskId: project.id };
   }
 
-  let taskId = await roomProject(admin, installation.installation_id, message.roomId);
   if (!taskId) {
-    const projects = await projectsOf(admin, installation.user_id);
+    const projects = await allProjects();
     if (projects.length === 1) {
       taskId = projects[0].id;
       await linkRoom(admin, { installationId: installation.installation_id, roomId: message.roomId, taskId });
     } else {
-      await keep(null, "no-project");
-      await say(
-        projects.length === 0
-          ? `I don't have a project to work on yet. Make one in Tensor (${TENSOR_SITE}/chat), then say "@Tensor use <project name>" here.`
-          : `Which project should I work on in this room? Say "@Tensor use <project name>". ${projectList(projects)}`,
-        "which",
-      );
+      // No project here yet: still a teammate. Talk is answered; only work waits for a project.
+      const reply = await replyWithoutProject(installation.user_id, { author: message.author.name, message: content, projects, thread });
+      const named = reply.kind === "use" ? matchProject(projects, reply.name) : null;
+      if (named) {
+        await keep(named.id, "linked");
+        await linkRoom(admin, { installationId: installation.installation_id, roomId: message.roomId, taskId: named.id });
+        await say(`Got it, ${named.name} it is. I'll work on that in this room.`, "use");
+        await requeue(named.id);
+        return { kept: true, taskId: named.id };
+      }
+      if (reply.kind === "nothing") {
+        await keep(null, "nothing");
+      } else if (reply.kind === "talk") {
+        await keep(null, "talked");
+        await say(reply.text, "talk");
+      } else {
+        await keep(null, "no-project");
+        // Asked once in a thread; after that the question is not repeated.
+        if (!tensorAsked && reply.kind === "ask") await say(reply.text, "which");
+      }
       return { kept: true, taskId: null };
     }
   }
@@ -303,10 +353,68 @@ export async function receiveDayroomEvent(
   return { kept: true, taskId };
 }
 
+/** A thread as the room has it, without the message just received. */
+async function threadSoFar(voice: DayroomVoice, at: ThreadAt, messageId: string): Promise<ThreadLine[]> {
+  const [room, agentId] = await Promise.all([voice.read(at), voice.agentId(at.installationId)]);
+  return threadOf(room.filter((one) => one.id !== messageId), at.rootId, agentId);
+}
+
+type NoProjectReply = { kind: "nothing" } | { kind: "talk"; text: string } | { kind: "ask"; text: string } | { kind: "use"; name: string };
+
+/** What to say in a room with no project: talk as a teammate; ask which project only for work. */
+export async function replyWithoutProject(
+  userId: string,
+  input: { author: string | null; message: string; projects: Project[]; thread: ThreadLine[] },
+): Promise<NoProjectReply> {
+  const ask: NoProjectReply = {
+    kind: "ask",
+    text:
+      input.projects.length === 0
+        ? `I don't have a project to work on yet. Make one in Tensor (${TENSOR_SITE}/chat), then tell me its name here.`
+        : `${WHICH} ${projectList(input.projects)} Just tell me here.`,
+  };
+  const answer = await serverHelperCall(userId, noProjectMessages(input), { route: "dayroom-chat" });
+  if (answer === null) return onlyAcknowledges(input.message) ? { kind: "nothing" } : ask;
+  const line = answer.trim();
+  if (/^NONE\b/i.test(line)) return { kind: "nothing" };
+  if (/^WORK\b/i.test(line)) return ask;
+  const use = line.match(/^USE\s*[-:]?\s*(.+)$/i);
+  if (use) return { kind: "use", name: use[1].trim() };
+  const text = line.replace(/^TALK\s*[-:]?\s*/i, "").trim();
+  return text ? { kind: "talk", text: text.slice(0, 1500) } : { kind: "nothing" };
+}
+
+export function noProjectMessages(input: { author: string | null; message: string; projects: Project[]; thread: ThreadLine[] }) {
+  return [
+    {
+      content: [
+        "You are Tensor, an AI teammate in the team's chat (Dayroom). You build and fix the team's projects, and you are good company in the room.",
+        "This room is not set to a project yet, so you cannot change any code here, but you can talk.",
+        input.projects.length > 0 ? `The team's projects: ${input.projects.map((project) => project.name).join(", ")}.` : "The team has no projects in Tensor yet.",
+        "Answer with exactly one line:",
+        "NONE - it needs no answer: a thanks, an \"ok\", a sign-off.",
+        "USE <project name> - they say which project to work on, in any words (\"the paystack one\", \"let's do Nigeria\"). <project name> is one of the team's projects, written as listed.",
+        "WORK - they ask you to build, change or fix something.",
+        "TALK <reply> - anything else: a greeting, a question, chat. <reply> is your answer, as a friendly teammate: short (one to three sentences), plain, no emoji, in the message's language. Do not ask which project unless they want work done.",
+      ].join("\n"),
+      role: "system" as const,
+    },
+    {
+      content: [
+        input.thread.length > 0 ? `The thread so far:\n${input.thread.map((line) => `${line.who}: ${line.said}`).join("\n")}\n` : "",
+        `New message${input.author ? ` from ${input.author}` : ""}:\n${input.message}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      role: "user" as const,
+    },
+  ];
+}
+
 function projectList(projects: Project[]): string {
   if (projects.length === 0) return `There are no projects in Tensor yet: make one at ${TENSOR_SITE}/chat.`;
   const names = projects.slice(0, 8).map((project) => project.name);
-  return `Projects: ${names.join(", ")}${projects.length > names.length ? `, and ${projects.length - names.length} more` : ""}.`;
+  return `${names.join(", ")}${projects.length > names.length ? `, or one of ${projects.length - names.length} more` : ""}.`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -528,13 +636,16 @@ async function sortMessages(
 }
 
 /** In each thread where work was asked for, Tensor's first line about it. */
-async function sayAck(voice: DayroomVoice, turnId: string, messages: WaitingMessage[], acks: Map<string, string>): Promise<void> {
+async function sayAck(voice: DayroomVoice, turnId: string, messages: WaitingMessage[], acks: Map<string, string>, project: string | null = null): Promise<void> {
   await Promise.all(
     [...byThread(messages)].map(async ([key, said]) => {
       const lines = said.map((message) => acks.get(message.event_id)).filter((line): line is string => Boolean(line));
       if (lines.length === 0) return;
       const first = said.find((message) => acks.has(message.event_id)) as WaitingMessage;
-      await voice.post(atOf(first), lines.join(" "), dayroomKey(turnId, key, "ack", first.event_id)).catch(quietly("Acknowledging"));
+      // A new thread says which project, so nobody has to open Tensor to know.
+      const fresh = project && said.some((message) => message.message_id === message.thread_root_id);
+      const text = `${lines.join(" ")}${fresh ? ` (${project})` : ""}`;
+      await voice.post(atOf(first), text, dayroomKey(turnId, key, "ack", first.event_id)).catch(quietly("Acknowledging"));
     }),
   );
 }
@@ -756,7 +867,7 @@ export async function takeUpRoomMessages(
   }
 
   const since = Date.now();
-  await sayAck(voice, row.id, mine, sorted.acks);
+  await sayAck(voice, row.id, mine, sorted.acks, await projectName(admin, taskId).catch(() => null));
   const talk = conversation(admin, row, voice, triage, mine);
   const result = await (options.run ?? ((queued) => runBackgroundTurn(admin, cloud, queued, talk.deps)))(row);
   if (!result) return row;

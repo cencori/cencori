@@ -173,6 +173,8 @@ describe("choosing a room's project", () => {
     expect(projectAsked("@tensor, please work on the Bakery app project")).toBe("Bakery app");
     expect(projectAsked("@Tensor switch to \"Acme site\".")).toBe("Acme site");
     expect(projectAsked("@Tensor can you use a darker blue on the header")).toBe(null);
+    expect(projectAsked("let's work on the Bakery app one")).toBe("Bakery app");
+    expect(projectAsked("switch to Acme site please")).toBe("Acme site");
   });
   it("matches a name exactly or, failing that, only when one project fits", () => {
     const list = [{ id: "a", name: "Acme site" }, { id: "b", name: "Acme admin" }, { id: "c", name: "Bakery app" }];
@@ -213,10 +215,40 @@ describe("receiveDayroomEvent", () => {
     expect(voice.posts[0].text).toMatch(/Acme site, Bakery app/);
 
     expect(await receiveDayroomEvent(db.admin, event("evt_2", "@Tensor use bakery"), installation, voice)).toEqual({ kept: true, taskId: OTHER_TASK });
-    expect(voice.posts[1].text).toBe("Got it, I'll work on Bakery app in this room.");
+    expect(voice.posts[1].text).toBe("Got it, Bakery app it is. I'll work on that in this room.");
     expect(db.tables.tensor_dayroom_rooms[0]).toMatchObject({ room_id: "room_1", task_id: OTHER_TASK });
     // What was asked before is waiting for that project now.
     expect(db.tables.tensor_dayroom_messages.find((row) => row.event_id === "evt_1")).toMatchObject({ handled: null, task_id: OTHER_TASK });
+  });
+
+  it("talks in a room with no project, and asks which project only for work, once", async () => {
+    const db = fakeDb({ tensor_cloud_tasks: projects });
+    const voice = fakeVoice();
+    vi.mocked(serverHelperCall).mockResolvedValueOnce("TALK Hey Ada, good to be here.");
+    expect(await receiveDayroomEvent(db.admin, event("evt_1", "@Tensor hi"), installation, voice)).toEqual({ kept: true, taskId: null });
+    expect(voice.posts[0].text).toBe("Hey Ada, good to be here.");
+    expect(db.tables.tensor_dayroom_messages[0]).toMatchObject({ handled: "talked" });
+
+    vi.mocked(serverHelperCall).mockResolvedValueOnce("WORK");
+    await receiveDayroomEvent(db.admin, event("evt_2", "@Tensor fix the footer"), installation, voice);
+    expect(voice.posts[1].text).toMatch(/Which project/);
+  });
+
+  it("does not ask which project twice in a thread", async () => {
+    const db = fakeDb({ tensor_cloud_tasks: projects });
+    const asked = readMessage({ author: { id: "agent_tensor", kind: "agent", name: "Tensor" }, conversation_id: "room_1", created: 1795000000, id: 2, text: "Which project is this for? Acme site, Bakery app. Just tell me here.", thread_root_id: 1 });
+    const voice = fakeVoice([asked]);
+    vi.mocked(serverHelperCall).mockResolvedValueOnce("WORK");
+    await receiveDayroomEvent(db.admin, event("evt_3", "@Tensor make it blue", { threadRootId: 1 }), installation, voice);
+    expect(voice.posts).toHaveLength(0);
+  });
+
+  it("takes a bare project name as the answer when Tensor asked, without @Tensor", async () => {
+    const db = fakeDb({ tensor_cloud_tasks: projects, tensor_dayroom_messages: [{ event_id: "evt_0", installation_id: "inst_1", room_id: "room_1", thread_root_id: "1", handled: "no-project" }] });
+    const asked = readMessage({ author: { id: "agent_tensor", kind: "agent", name: "Tensor" }, conversation_id: "room_1", created: 1795000000, id: 2, text: "Which project is this for? Acme site, Bakery app. Just tell me here.", thread_root_id: 1 });
+    const voice = fakeVoice([asked]);
+    expect(await receiveDayroomEvent(db.admin, event("evt_4", "the bakery one", { threadRootId: 1 }), installation, voice)).toEqual({ kept: true, taskId: OTHER_TASK });
+    expect(voice.posts[0].text).toMatch(/Bakery app it is/);
   });
 
   it("works on the account's only project without asking", async () => {
@@ -238,7 +270,7 @@ describe("taking messages up", () => {
     const row = await takeUpRoomMessages(db.admin, {} as never, TASK, { quietMs: 0, run, voice });
     expect(row?.prompt).toMatch(/Thread room_1:5/);
     expect(run).toHaveBeenCalledTimes(1);
-    expect(voice.posts.map((post) => post.text)).toEqual(["Making the header blue now.", "The header is blue now."]);
+    expect(voice.posts.map((post) => post.text)).toEqual(["Making the header blue now. (Acme site)", "The header is blue now."]);
     expect(voice.posts[1].at).toEqual({ installationId: "inst_1", roomId: "room_1", rootId: "5" });
     expect(new Set(voice.posts.map((post) => post.key)).size).toBe(2);
   });
