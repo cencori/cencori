@@ -626,18 +626,18 @@ export function AgentIntegrations() {
                         <div className="flex shrink-0 items-center gap-1">
                             {openOnAgent ? (
                                 <>
-                                    {broken && <Button size="sm" className="h-8 gap-1.5 text-xs" onClick={connect} disabled={locked}>{busy && <Spinner className="h-3.5 w-3.5" />}Reconnect</Button>}
-                                    <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground" onClick={() => void refresh(openOnAgent)} disabled={locked}>
+                                    {broken && <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={connect} disabled={locked}>{busy && <Spinner className="h-3.5 w-3.5" />}Reconnect</Button>}
+                                    <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-foreground" onClick={() => void refresh(openOnAgent)} disabled={locked}>
                                         {working === openOnAgent.id ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
                                         Refresh tools
                                     </Button>
-                                    <Button variant="ghost" size="sm" className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={() => void saveApps(apps.filter((a) => a.id !== openOnAgent.id), `${name} removed`)} disabled={locked}>
+                                    <Button variant="ghost" size="sm" className="h-7 gap-1.5 text-xs text-muted-foreground hover:text-destructive" onClick={() => void saveApps(apps.filter((a) => a.id !== openOnAgent.id), `${name} removed`)} disabled={locked}>
                                         <Trash2 className="h-3.5 w-3.5" />
                                         Remove
                                     </Button>
                                 </>
                             ) : (
-                                <Button size="sm" className="h-8 gap-1.5 px-4 text-xs" onClick={connect} disabled={locked || (!composioApp && !nangoApp)}>
+                                <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={connect} disabled={locked || (!composioApp && !nangoApp)}>
                                     {busy && <Spinner className="h-3.5 w-3.5" />}
                                     {busy ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…") : "Connect"}
                                 </Button>
