@@ -97,12 +97,23 @@ describe("adoptTimeZone", () => {
 });
 
 describe("saveOwnerAlerts and the zone", () => {
-    it("saving alerts with the zone unchanged isn't a choice; a new zone is, for the whole business", async () => {
+    it("saving alerts with the zone unchanged isn't a choice; a new zone is, for that agent alone", async () => {
         const db = fakeAdmin() as never;
         const existing = await getOwnerAlerts(db, "p", "a1");
         await saveOwnerAlerts(db, { projectId: "p", agentId: "a1", existing, emails: ["a@b.co"], timeZone: "Africa/Lagos" });
         expect(rows[0].metadata.time_zone_source).toBeUndefined();
+        const before = rows.map((row) => row.metadata.time_zone);
         await saveOwnerAlerts(db, { projectId: "p", agentId: "a1", existing: await getOwnerAlerts(db, "p", "a1"), emails: ["a@b.co"], timeZone: "Africa/Accra" });
-        expect(rows.map((row) => [row.metadata.time_zone, row.metadata.time_zone_source])).toEqual([["Africa/Accra", "owner"], ["Africa/Accra", "owner"]]);
+        const mine = rows.find((row) => row.metadata.agent_id === "a1")!;
+        expect([mine.metadata.time_zone, mine.metadata.time_zone_source]).toEqual(["Africa/Accra", "owner"]);
+        // Other agents keep their own zone.
+        expect(rows.filter((row) => row.metadata.agent_id !== "a1").map((row) => row.metadata.time_zone)).toEqual(before.filter((_, i) => rows[i].metadata.agent_id !== "a1"));
+    });
+
+    it("saves just the time zone (from the Agent page) without touching the addresses", async () => {
+        const db = fakeAdmin() as never;
+        await saveOwnerAlerts(db, { projectId: "p", agentId: "a1", existing: await getOwnerAlerts(db, "p", "a1"), emails: ["a@b.co"], timeZone: "Africa/Lagos" });
+        await saveOwnerAlerts(db, { projectId: "p", agentId: "a1", existing: await getOwnerAlerts(db, "p", "a1"), emails: undefined, timeZone: "Europe/London" });
+        expect((await getOwnerAlerts(db, "p", "a1"))!.settings).toMatchObject({ emails: ["a@b.co"], time_zone: "Europe/London" });
     });
 });

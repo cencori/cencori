@@ -236,9 +236,6 @@ export function AgentWidget() {
                     <SettingsRow label={form.appearance.launcher_style === "card" ? "Card heading" : "Button text"} description="What the launcher says.">
                         <input value={form.appearance.launcher_text} onChange={(event) => update({ launcher_text: event.target.value })} maxLength={40} disabled={disabled} className={cn(settingsInputClass, "md:w-64")} />
                     </SettingsRow>
-                    <SettingsRow label="Greeting" description="The first message visitors see." stacked>
-                        <textarea value={form.appearance.greeting} onChange={(event) => update({ greeting: event.target.value })} maxLength={300} rows={2} disabled={disabled} className={cn(settingsInputClass, "h-auto resize-none py-2 md:h-auto")} />
-                    </SettingsRow>
                     <SettingsRow label="Colour" description="The launcher, your messages and buttons.">
                         <div className="flex items-center gap-2">
                             <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(form.appearance.accent) ? form.appearance.accent : "#111111"} onChange={(event) => update({ accent: event.target.value })} disabled={disabled} className="h-8 w-9 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0" aria-label="Accent colour" />

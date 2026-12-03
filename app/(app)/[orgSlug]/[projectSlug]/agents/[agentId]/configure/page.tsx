@@ -1,21 +1,21 @@
 "use client";
 
+import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ModelSelect } from "@/components/dashboard/embedded-agents/ModelSelect";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { MODEL_LOCK_NOTE, usableModels, useAgentModels } from "@/components/agents/studio";
+import { readJson, useAgentWidget, widgetEndpoint, widgetQueryKey, type WidgetPayload } from "@/components/agents/widget-preview";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-
-/** Who can use the live version, and what each choice means. */
-const VISIBILITY = [
-    { value: "private", label: "Private", note: "Only your project. Nobody else can find or install it." },
-    { value: "tenant", label: "Customers", note: "Only the customers you've installed it for." },
-    { value: "unlisted", label: "Unlisted", note: "Anyone with its link can install it. Not listed in the marketplace." },
-    { value: "public", label: "Public", note: "Listed in the marketplace for anyone to install." },
-];
 
 // Filled with the border colour, no outline: the same fields as Integrations.
 const field = "w-full rounded-md bg-border/30 px-3 text-sm outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-border/40 focus:bg-border/50 disabled:cursor-not-allowed disabled:opacity-60";
+const DEFAULT_GREETING = "Hi! How can I help?";
+const DEFAULT_TIME_ZONE = "Africa/Lagos";
+
+type AlertsPayload = { alerts: { time_zone: string } & Record<string, unknown>; configured: boolean; can_manage: boolean };
 
 function Field({ label, spot, aside, note, children }: { label: string; spot?: string; aside?: React.ReactNode; note?: React.ReactNode; children: React.ReactNode }) {
     return (
@@ -30,14 +30,88 @@ function Field({ label, spot, aside, note, children }: { label: string; spot?: s
     );
 }
 
-/** The agent itself: name, model, who can use it, and its instructions. */
+/** "+01:00" for a zone right now. */
+function offsetOf(zone: string): string {
+    try {
+        const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? "";
+        const match = /GMT([+-]\d{2}:\d{2})/.exec(name);
+        return match ? match[1] : "+00:00";
+    } catch {
+        return "+00:00";
+    }
+}
+
+/** Every time zone the browser knows, with its offset, for the picker. */
+function useTimeZones(current: string) {
+    return useMemo(() => {
+        const all = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [DEFAULT_TIME_ZONE, "UTC"];
+        const zones = [...new Set([current, "UTC", ...all])];
+        return zones.map((zone) => ({ zone, label: `${zone.replaceAll("_", " ")} (UTC${offsetOf(zone)})` })).sort((a, b) => a.zone.localeCompare(b.zone));
+    }, [current]);
+}
+
+/** The agent itself: name, model, its time zone, its instructions and how it opens a conversation. */
 export default function AgentConfigurePage() {
-    const { projectId, form, updateForm, version, visualEditable, editable, simpleVersion, canManage, setVisibility, busy, dirty, saveDraft, discardChanges, publishedVersion } = useAgentWorkspace();
+    const { projectId, agent, form, updateForm, version, visualEditable, editable, simpleVersion, canManage, busy, dirty, saveDraft, discardChanges } = useAgentWorkspace();
+    const queryClient = useQueryClient();
     const models = useAgentModels(projectId).data;
     const locked = !visualEditable || !canManage;
-    // What customers and the marketplace see comes from the live version.
-    const visibility = (publishedVersion ?? version)?.visibility ?? "private";
-    const visibilityNote = VISIBILITY.find((item) => item.value === visibility)?.note;
+
+    // Kept outside the version (they apply straight away, published or not): the greeting with
+    // the website chat's settings, the time zone with the agent's alerts.
+    const widgetQuery = useAgentWidget();
+    const alertsEndpoint = `/api/projects/${projectId}/embedded-agents/${agent.id}/alerts`;
+    const alertsKey = ["agent-alerts", projectId, agent.id];
+    const alertsQuery = useQuery({ queryKey: alertsKey, queryFn: async () => readJson<AlertsPayload>(await fetch(alertsEndpoint, { cache: "no-store" })) });
+    const appearance = { ...(widgetQuery.data?.defaults ?? {}), ...(widgetQuery.data?.widget?.appearance ?? {}) };
+    const savedGreeting = appearance.greeting ?? DEFAULT_GREETING;
+    const savedZone = alertsQuery.data?.alerts.time_zone ?? DEFAULT_TIME_ZONE;
+    const [greeting, setGreeting] = useState<string | null>(null);
+    const [zone, setZone] = useState<string | null>(null);
+    const greetingDirty = greeting !== null && greeting.trim() !== savedGreeting;
+    const zoneDirty = zone !== null && zone !== savedZone;
+    const zones = useTimeZones(zone ?? savedZone);
+    const [saving, setSaving] = useState(false);
+
+    const anyDirty = dirty || greetingDirty || zoneDirty;
+    const canSave = canManage && (visualEditable || greetingDirty || zoneDirty);
+
+    const saveAll = async () => {
+        setSaving(true);
+        try {
+            if (dirty && !(await saveDraft())) return;
+            if (greetingDirty && widgetQuery.data?.ready !== false) {
+                const result = await readJson<{ widget: NonNullable<WidgetPayload["widget"]> }>(await fetch(widgetEndpoint(projectId, agent.id), {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ appearance: { ...appearance, greeting: greeting!.trim() || DEFAULT_GREETING } }),
+                }));
+                queryClient.setQueryData<WidgetPayload>(widgetQueryKey(projectId, agent.id), (current) => (current ? { ...current, widget: result.widget } : current));
+            }
+            if (zoneDirty) {
+                const result = await readJson<AlertsPayload>(await fetch(alertsEndpoint, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ time_zone: zone }),
+                }));
+                queryClient.setQueryData(alertsKey, result);
+            }
+            setGreeting(null);
+            setZone(null);
+            if (!dirty) toast.success("Changes saved");
+        } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "Couldn't save. Try again.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const discardAll = () => {
+        if (dirty) discardChanges();
+        setGreeting(null);
+        setZone(null);
+    };
+
     const status = version
         ? [
             `v${version.version}`,
@@ -45,6 +119,7 @@ export default function AgentConfigurePage() {
             version.last_tested_at ? (version.last_test_passed ? "Test passed" : "Test failed") : "Not tested yet",
         ].join(" · ")
         : null;
+    const instructionsLength = form.instructions.length;
 
     return (
         <div>
@@ -53,19 +128,19 @@ export default function AgentConfigurePage() {
                     <h1 className="text-base font-medium">Agent</h1>
                     {status && <p className="mt-1 text-xs text-muted-foreground">{status}</p>}
                 </div>
-                {canManage && visualEditable && (
+                {canSave && (
                     <div className="flex shrink-0 items-center gap-2">
-                        {dirty && (
-                            <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={discardChanges} disabled={!!busy}>Discard</Button>
+                        {anyDirty && (
+                            <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={discardAll} disabled={!!busy || saving}>Discard</Button>
                         )}
                         {/* Always shown as a solid button; it just does nothing until there's something to save. */}
                         <Button
                             size="sm"
                             className="h-7 bg-foreground text-xs text-background hover:bg-foreground/90 disabled:opacity-100"
-                            onClick={() => void saveDraft()}
-                            disabled={!dirty || !!busy}
+                            onClick={() => void saveAll()}
+                            disabled={!anyDirty || !!busy || saving}
                         >
-                            {busy === "save_draft" ? "Saving…" : dirty ? "Save changes" : "Saved"}
+                            {saving || busy === "save_draft" ? "Saving…" : anyDirty ? "Save changes" : "Saved"}
                         </Button>
                     </div>
                 )}
@@ -73,7 +148,7 @@ export default function AgentConfigurePage() {
 
             {!editable && (
                 <p className="mb-6 rounded-md bg-border/30 px-4 py-3 text-xs text-muted-foreground">
-                    Version {version?.version} is published and locked. Create a new draft to change it.
+                    Version {version?.version} is published and locked. Create a new draft to change its name, model or instructions.
                 </p>
             )}
             {editable && !simpleVersion && (
@@ -98,29 +173,38 @@ export default function AgentConfigurePage() {
                             triggerClassName="h-10 border-transparent bg-border/30 py-0 hover:border-transparent hover:bg-border/40 focus:border-transparent focus:ring-0"
                         />
                     </Field>
-                    {version && (
-                        <Field label="Visibility" note={visibilityNote}>
-                            <Select value={visibility} onValueChange={(value) => void setVisibility(value)} disabled={!canManage || !!busy}>
-                                <SelectTrigger className="h-10 border-0 bg-border/30 text-sm shadow-none hover:bg-border/40 focus:ring-0">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {VISIBILITY.map((item) => (
-                                        <SelectItem key={item.value} value={item.value} className="text-sm">{item.label}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </Field>
-                    )}
+                    <Field label="Time zone" note={`"7 tonight" means 7pm here. Alerts and the morning summary use it too.`}>
+                        <Select value={zone ?? savedZone} onValueChange={setZone} disabled={!canManage || alertsQuery.isLoading || saving}>
+                            <SelectTrigger className="h-10 border-0 bg-border/30 text-sm shadow-none hover:bg-border/40 focus:ring-0" aria-label="Time zone">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent className="max-h-72">
+                                {zones.map((item) => (
+                                    <SelectItem key={item.zone} value={item.zone} className="text-sm">{item.label}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </Field>
                 </div>
 
-                <Field label="Instructions" spot="agent_instructions" aside={form.instructions.length ? `${form.instructions.length.toLocaleString()} characters` : undefined}>
+                <Field label="Instructions" spot="agent_instructions" aside={instructionsLength ? `${instructionsLength.toLocaleString()} characters` : undefined}>
                     <textarea
                         value={form.instructions}
                         onChange={(event) => updateForm("instructions", event.target.value)}
                         disabled={locked}
                         placeholder="Who the agent is, what it helps with, and how it should answer. For example: You answer questions about our menu and book tables…"
-                        className={`${field} block min-h-[440px] resize-y py-3 leading-6`}
+                        className={`${field} block min-h-[400px] resize-y py-3 leading-6`}
+                    />
+                </Field>
+
+                <Field label="First message" note="What it says when someone opens the chat on your website.">
+                    <textarea
+                        value={greeting ?? savedGreeting}
+                        onChange={(event) => setGreeting(event.target.value)}
+                        maxLength={300}
+                        rows={2}
+                        disabled={!canManage || widgetQuery.isLoading || widgetQuery.data?.ready === false || saving}
+                        className={`${field} block resize-none py-3 leading-6`}
                     />
                 </Field>
             </div>

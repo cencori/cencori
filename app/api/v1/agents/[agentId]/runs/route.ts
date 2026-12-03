@@ -309,7 +309,7 @@ async function prepareRunExecution(args: {
             ? `Company knowledge (cite source IDs [src] in your answer):\n${contextSnippets.map((s, i) => `[${i + 1}] ${s}`).join('\n')}`
             : null,
         runSkillsBlock ? runSkillsBlock : null,
-        (await import('@/lib/embedded/agent-tools')).agentClock(),
+        (await import('@/lib/embedded/agent-tools')).agentClock(new Date(), await import('@/lib/embedded/owner-alerts').then(({ agentTimeZone }) => agentTimeZone(supabase as never, run.project_id, run.agent_id)).catch(() => 'UTC')),
         wantsJson ? `Respond with JSON only, matching this schema: ${JSON.stringify(responseFormat?.json_schema?.schema ?? {})}` : null,
     ].filter(Boolean) as string[];
 

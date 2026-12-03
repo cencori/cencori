@@ -12,6 +12,7 @@
 import { waitUntil } from '@vercel/functions';
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
 import { isBookingTool } from './owner-alerts';
+import { utcOffset } from './templates';
 import { executeWebhookTool, readWebhookTools, webhookToolDefinitions, type WebhookTool } from './webhook-tools';
 import { agentMcpBindings, readAgentIntegrations, readAgentMcpServers, runAgentMcpTool } from './agent-mcp';
 import { APPOINTMENT_DEFINITIONS, APPOINTMENT_TOOL_NAMES, runAppointmentTool } from './appointment-tools';
@@ -38,16 +39,27 @@ export const SYSTEM_TOOL_NAMES = [END_CONVERSATION_TOOL, TRANSFER_TO_HUMAN_TOOL,
 const TRANSFER_TIMEOUT_MS = 10_000;
 
 /**
- * Today's date for the agent's instructions. Models don't know it, so without
- * it "what's on my calendar" lists from the start of time and dates in tool
- * calls get guessed (Google rejects a bare `2026-10-01` as a time bound).
+ * Today's date and time for the agent's instructions, in the agent's own time
+ * zone (set on its Agent page). Models don't know it, so without it "what's on
+ * my calendar" lists from the start of time, "7 tonight" lands at 7pm UTC, and
+ * dates in tool calls get guessed (Google rejects a bare `2026-10-01` as a time bound).
  */
-export function agentClock(now = new Date()): string {
-    const day = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-    const iso = `${now.toISOString().slice(0, 16)}:00Z`;
+export function agentClock(now = new Date(), timeZone = 'UTC'): string {
+    let zone = timeZone;
+    try {
+        new Intl.DateTimeFormat('en-GB', { timeZone: zone });
+    } catch {
+        zone = 'UTC';
+    }
+    const offset = utcOffset(zone, now);
+    const part = (options: Intl.DateTimeFormatOptions) => now.toLocaleString('en-GB', { ...options, timeZone: zone });
+    const day = part({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    const time = part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    const [d, m, y] = part({ day: '2-digit', month: '2-digit', year: 'numeric' }).split('/');
+    const local = `${y}-${m}-${d}T${time}:00${offset === '+00:00' ? 'Z' : offset}`;
     return [
-        `Current date and time: ${day}, ${iso.slice(11, 16)} UTC (${iso}).`,
-        `When a tool takes dates or times, send full RFC 3339 timestamps such as ${iso.slice(0, 10)}T00:00:00Z. For questions about upcoming, recent or "today's" things, set a time range from the current date instead of listing everything.`,
+        `Current date and time: ${day}, ${time} in ${zone === 'UTC' ? 'UTC' : `${zone} (UTC${offset})`} (${local}). Times people mention ("7 tonight", "tomorrow morning") are in this time zone unless they say otherwise.`,
+        `When a tool takes dates or times, send full RFC 3339 timestamps with this offset, such as ${y}-${m}-${d}T19:00:00${offset === '+00:00' ? 'Z' : offset}. For questions about upcoming, recent or "today's" things, set a time range from the current date instead of listing everything.`,
     ].join('\n');
 }
 const TRANSCRIPT_MAX_MESSAGES = 20;

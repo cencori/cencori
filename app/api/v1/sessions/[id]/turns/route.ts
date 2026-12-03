@@ -442,7 +442,10 @@ export async function POST(
                 installedManifest.instructions ?? '',
                 // Studio: the name and personality the owner set, live (lib/studio/persona.ts); nothing for agents without one.
                 agentId ? import('@/lib/studio/persona').then(({ personaBlock }) => personaBlock(adminClient as never, session.project_id as string, agentId)).catch(() => '') : '',
-                import('@/lib/embedded/agent-tools').then(({ agentClock }) => agentClock()),
+                Promise.all([
+                    import('@/lib/embedded/agent-tools'),
+                    agentId ? import('@/lib/embedded/owner-alerts').then(({ agentTimeZone }) => agentTimeZone(adminClient as never, session.project_id as string, agentId!)).catch(() => 'UTC') : 'UTC',
+                ]).then(([{ agentClock }, zone]) => agentClock(new Date(), zone)),
                 import('@/lib/studio/events').then(({ eventsBriefing }) => eventsBriefing(adminClient as never, session.project_id as string)).catch(() => ''),
                 // The business itself (what it is, hours, where, website), as its owner set it up.
                 import('@/lib/studio/business-profile').then(({ businessBriefing }) => businessBriefing(adminClient as never, session.project_id as string)).catch(() => ''),
