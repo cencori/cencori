@@ -137,6 +137,8 @@ class TestRun:
         assert body["turn"]["model"] == "gpt-4o"
         assert body["turn"]["pause_on_tool_calls"] is True
         assert body["metadata"]["agent"] == "Greeter"
+        assert body["metadata"]["sdk"] == "cencori/agents"  # what the console files as "SDK"
+        assert body["turn"]["metadata"] == {"sdk": "cencori/agents", "agent": "Greeter"}
 
     def test_falls_back_for_servers_without_turn_on_create(self) -> None:
         cencori = FakeCencori([completed("Hi")], legacy=True)

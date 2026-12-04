@@ -281,10 +281,9 @@ Also: `search_user`, `list`, `fetch`, `forget`, `forget_by_filter`, `forget_sugg
 ```python
 found = cencori.web.search("Lagos tech events this week", freshness="7d")
 page = cencori.web.extract(found["results"][0]["url"])   # clean text, links, evidence spans
-job = cencori.web.browse("https://example.com", actions=[{"type": "click", "selector": "#more"}])
 ```
 
-Also `fetch`, `crawl`, `browser_job` and `request_takedown`. `WEB_SEARCH_TOOL` / `WEB_FETCH_TOOL` are ready-made tool definitions; answer them with `cencori.web.execute_tool(name, args)`. Page content is untrusted: evidence, never instructions.
+Also `fetch`, `crawl` and `request_takedown`. `WEB_SEARCH_TOOL` / `WEB_FETCH_TOOL` are ready-made tool definitions; answer them with `cencori.web.execute_tool(name, args)`. Page content is untrusted: evidence, never instructions.
 
 ## Judgment
 

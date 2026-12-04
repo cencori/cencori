@@ -95,16 +95,11 @@ class TestWeb:
             client.web.extract("https://example.com", max_bytes=1000)
             assert mock.call_args.kwargs["json"] == {"url": "https://example.com", "maxBytes": 1000}
 
-    def test_crawl_browse_and_jobs(self, client: Cencori) -> None:
-        with patch.object(client, "_request", return_value={"id": "job_1"}) as mock:
+    def test_crawl(self, client: Cencori) -> None:
+        with patch.object(client, "_request", return_value={}) as mock:
             client.web.crawl(["https://example.com"], max_pages=10, same_origin=True)
             assert mock.call_args.kwargs["json"] == {"seeds": ["https://example.com"], "maxPages": 10, "sameOrigin": True}
-            client.web.browse("https://example.com", actions=[{"type": "click", "selector": "#go"}], wait_until="networkidle0")
-            assert mock.call_args.kwargs["json"]["waitUntil"] == "networkidle0"
-            client.web.browser_job("job_1")
-            assert mock.call_args.args == ("GET", "/api/v1/web/browse/job_1")
-        with pytest.raises(ValueError):
-            client.web.browser_job(" ")
+        assert not hasattr(client.web, "browse")  # off on the server until the browser worker is live
 
     def test_execute_tool(self, client: Cencori) -> None:
         with patch.object(client, "_request", return_value={}) as mock:

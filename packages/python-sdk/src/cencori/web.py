@@ -1,12 +1,14 @@
 """
-Cencori Web: fetch, extract, search, crawl and browse the public web.
+Cencori Web: fetch, extract, search and crawl the public web.
+
+Browsing (a real browser that clicks and types) comes when Cencori's browser
+worker is live; the endpoint is off until then.
 
 Everything a page says is untrusted data: give it to a model as evidence,
 never as instructions.
 """
 
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional
-from urllib.parse import quote
 
 if TYPE_CHECKING:
     from .client import Cencori
@@ -100,36 +102,6 @@ class WebModule:
             "/api/v1/web/crawl",
             json=_present(seeds=seeds, maxPages=max_pages, maxDepth=max_depth, sameOrigin=same_origin),
         )
-
-    def browse(
-        self,
-        url: str,
-        *,
-        actions: Optional[List[Dict[str, Any]]] = None,
-        timeout_ms: Optional[int] = None,
-        wait_until: Optional[Literal["domcontentloaded", "networkidle0", "networkidle2"]] = None,
-        screenshot: Optional[bool] = None,
-        viewport: Optional[Dict[str, int]] = None,
-    ) -> Dict[str, Any]:
-        """
-        Open a page in a real browser, optionally clicking and typing first. Returns a
-        job; poll ``browser_job(job["id"])`` until its status is "completed".
-
-        Actions: ``{"type": "click", "selector": ...}``, ``{"type": "type", "selector": ..., "text": ...}``,
-        ``{"type": "press", "key": ...}``, ``{"type": "select", "selector": ..., "values": [...]}``,
-        ``{"type": "waitFor", "selector": ...}`` or ``{"type": "waitFor", "milliseconds": ...}``.
-        """
-        return self._client._request(
-            "POST",
-            "/api/v1/web/browse",
-            json=_present(url=url, actions=actions, timeoutMs=timeout_ms, waitUntil=wait_until, screenshot=screenshot, viewport=viewport),
-        )
-
-    def browser_job(self, job_id: str) -> Dict[str, Any]:
-        """A browse job's status, and its result once completed."""
-        if not job_id.strip():
-            raise ValueError("Browser job id is required")
-        return self._client._request("GET", f"/api/v1/web/browse/{quote(job_id, safe='')}")
 
     def request_takedown(
         self,

@@ -20,6 +20,8 @@ from .transport import Transport, read_session_events
 
 Ctx = TypeVar("Ctx")
 DEFAULT_MAX_TURNS = 10
+#: Same tag as the TypeScript SDK: the console files these sessions under "SDK".
+SDK_TAG = "cencori/agents"
 
 
 # --- results --------------------------------------------------------------------
@@ -430,7 +432,7 @@ class _Loop:
             "instructions": (await agent.resolve_instructions(self._context(agent, session_id))) or "",
             "model": agent.model,
             "tools": _wire_tools(agent),
-            "metadata": {"sdk": "cencori-python/agents", "agent": agent.name},
+            "metadata": {"sdk": SDK_TAG, "agent": agent.name},
         }
 
     async def _turn(self, response: httpx.Response, agent_name: str, session_id: str) -> AsyncIterator[Any]:
@@ -527,7 +529,7 @@ class _Loop:
             first: Dict[str, Any] = {
                 "input": self.input,
                 "model": agent.model,
-                "metadata": {"sdk": "cencori-python/agents", "agent": agent.name},
+                "metadata": {"sdk": SDK_TAG, "agent": agent.name},
             }
             instructions = await agent.resolve_instructions(run_context)
             if instructions is not None:
@@ -556,7 +558,8 @@ class _Loop:
             if session_id:
                 response = await transport.turn(session_id, first)
             else:
-                metadata = {**(options.metadata or {}), "sdk": "cencori-python/agents", "agent": self.start.name}
+                # The console counts a session as an Agents SDK one by this tag; the language is extra.
+                metadata = {**(options.metadata or {}), "sdk": SDK_TAG, "sdk_language": "python", "agent": self.start.name}
                 session_id, response = await transport.create_session_with_turn(metadata, first, agent.cencori_agent_id)
 
         while True:
