@@ -22,6 +22,7 @@ import { CommandBlock } from "./components/command-block";
 import { Alert, AlertContent } from "./components/alert";
 import { Table, Tr, Th, Td } from "./components/table";
 import { LinkedCard } from "./components/linked-card";
+import { BuildCard, BuildCards } from "./components/build-cards";
 import { Blockquote } from "./components/blockquote";
 import { Img, MDXImage } from "./components/image";
 import CopyButton from "./components/copy-button";
@@ -162,6 +163,8 @@ export const mdxComponents: MDXComponents = {
   Image: MDXImage,
   Link: MDXLink,
   LinkedCard,
+  BuildCard,
+  BuildCards,
   Kbd,
   CliBlock,
   CommandBlock,
