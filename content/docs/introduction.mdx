@@ -1,137 +1,19 @@
 ---
 title: "Introduction"
-description: "The infrastructure for building and running AI products and agents."
+description: "Cencori is the infrastructure for building and running AI products and agents. Model access, agents, memory, billing and monitoring, behind one API."
 section: "Getting Started"
 order: 1
+layout: landing
 ---
 
-Cencori is the infrastructure for building and running AI products and agents. Model access, agents, memory, billing and monitoring, behind one API.
-
-You get one project key and one SDK. You stop wiring up providers, agent runtimes, memory stores and billing pipelines yourself, and you spend that time on your product.
-
----
-
-## What do you want to build?
-
-<BuildCards>
-  <BuildCard href="/docs/ai/gateway" icon="models" title="Call any model">
-    Send requests to OpenAI, Anthropic, Google and more through one endpoint, with failover when a provider is down.
-  </BuildCard>
-  <BuildCard href="/docs/agents-sdk/overview" icon="agents" title="Build and run an agent">
-    Define agents and tools in code, or build one in the console with no code.
-  </BuildCard>
-  <BuildCard href="/docs/memory" icon="memory" title="Add memory to your app">
-    Let your product remember its users across chats, devices and models.
-  </BuildCard>
-  <BuildCard href="/docs/platform/monetization" icon="billing" title="Charge your users for AI usage">
-    Meter what each customer uses, apply your markup, and bill them.
-  </BuildCard>
-  <BuildCard href="/docs/observability" icon="security" title="Monitor and secure your traffic">
-    Trace every model call, tool and agent step, and block personal data if you need to.
-  </BuildCard>
-  <BuildCard href="https://tensorade.app" icon="tensor" title="Build with Tensor">
-    Work in Tensor, our desktop app.
-  </BuildCard>
-</BuildCards>
-
----
-
-## What you get
-
-### Models
-
-One endpoint for models from many providers. Send a request with a model ID and Cencori routes it to the right provider.
-
-- **Routing and failover.** If a provider is down, requests are rerouted.
-- **Your keys or ours.** Use Cencori's managed access, or [bring your own provider keys](/docs/platform/byok).
-- **Logs.** Every request is logged with its prompt, response, tokens, cost and latency.
-
-### Agents
-
-Build agents the way that fits you. They all run on the same runtime: durable, traced, and able to wait for a person.
-
-- **[Agent SDK](/docs/agents-sdk/overview).** Define agents, tools, handoffs and guardrails in TypeScript.
-- **[Agent API](/docs/agents-api/overview).** The HTTP runtime under every agent. Use it from any language.
-- **[Agent UI](/docs/agent-ui/overview).** A chat where your agent answers with charts, tables, buttons and forms.
-- **[Business Agents](/docs/agents/overview).** Build an agent in the console and put it on your website and WhatsApp.
-- **[Embedded Agents](/docs/embedded-agents/overview).** Give each of your own customers their own agents.
-
-### Memory
-
-Your product remembers its users: preferences, decisions, project context. A new chat doesn't start from zero.
-
-- **On any request.** Turn memory on for a gateway request with one field.
-- **As its own API.** Store and search memories from any model or stack. See the [Memory API](/docs/api/memory).
-
-### Billing
-
-Meter AI usage per customer and charge them for it. Cencori tracks every token, applies your markup, and invoices through Stripe Connect.
-
-- **Plans.** Set token, request and spend limits per customer, and block or alert when a limit is reached.
-- **Spend caps.** Stop one customer from using up your provider budget.
-- **Pricing.** Use percentage markups and flat fees per plan.
-
-### Observability and security
-
-See what your app did on every request: each step, model call and tool, how long it took, what it cost, and where it failed. Traces work even for calls that don't go through Cencori.
-
-[PII protection](/docs/security/pii-detection) is off by default, so new projects pass traffic through unchanged. Turn it on in the project's **Settings → General** to block requests that contain personal data.
-
----
-
-## How it works
-
-<GhostContainer maxWidth="full" className="my-20">
-
-  <GhostBox variant="muted" className="flex items-center justify-center py-6">
-    <span className="text-sm font-medium tracking-wide">Your app</span>
-  </GhostBox>
-
-  <GhostArrow label="csk_project_key" />
-
-  <GhostBox variant="muted" label="Cencori" className="p-8 md:p-12">
-    <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
-        <span className="text-sm font-bold tracking-tight">Gateway</span>
-        <GhostDashedLine className="w-10 my-3" />
-        <span className="text-xs text-muted-foreground">Route, fail over, cache</span>
-      </GhostBox>
-      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
-        <span className="text-sm font-bold tracking-tight">Agents</span>
-        <GhostDashedLine className="w-10 my-3" />
-        <span className="text-xs text-muted-foreground">Runs, tools, approvals</span>
-      </GhostBox>
-      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
-        <span className="text-sm font-bold tracking-tight">Memory</span>
-        <GhostDashedLine className="w-10 my-3" />
-        <span className="text-xs text-muted-foreground">What users told you</span>
-      </GhostBox>
-      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
-        <span className="text-sm font-bold tracking-tight">Billing</span>
-        <GhostDashedLine className="w-10 my-3" />
-        <span className="text-xs text-muted-foreground">Meter and charge</span>
-      </GhostBox>
-      <GhostBox className="col-span-2 md:col-span-1 py-8 flex flex-col items-center justify-center text-center">
-        <span className="text-sm font-bold tracking-tight">Observability</span>
-        <GhostDashedLine className="w-10 my-3" />
-        <span className="text-xs text-muted-foreground">Traces, logs, cost</span>
-      </GhostBox>
-    </div>
-  </GhostBox>
-
-  <GhostArrow />
-
-  <GhostBox variant="success" className="flex items-center justify-center py-6">
-    <span className="text-sm font-medium tracking-wide">Models</span>
-  </GhostBox>
-
-</GhostContainer>
-
----
-
-## Try it
-
-[Install the SDK](/docs/installation), add your project key, and make a request:
+<OverviewHero
+  title="Build and run AI products and agents"
+  description="Cencori is the infrastructure for building and running AI products and agents. Model access, agents, memory, billing and monitoring, behind one API."
+  primaryHref="/docs/quick-start"
+  primaryLabel="Quick Start"
+  secondaryHref="/docs/api/chat"
+  secondaryLabel="API reference"
+>
 
 <Tabs defaultValue="typescript">
   <TabsList>
@@ -146,9 +28,7 @@ See what your app did on every request: each step, model call and tool, how long
 ```typescript
 import { Cencori } from 'cencori';
 
-const cencori = new Cencori({
-  apiKey: process.env.CENCORI_API_KEY,
-});
+const cencori = new Cencori(); // reads CENCORI_API_KEY
 
 const response = await cencori.ai.chat({
   model: 'gpt-4o',
@@ -156,7 +36,6 @@ const response = await cencori.ai.chat({
 });
 
 console.log(response.content);
-console.log(response.usage); // { promptTokens, completionTokens, totalTokens }
 ```
 
   </TabsPanel>
@@ -203,9 +82,6 @@ fmt.Println(resp.Choices[0].Message.Content)
   <TabsPanel value="php">
 
 ```php
-<?php
-require_once 'vendor/autoload.php';
-
 $cencori = new \Cencori\Cencori(); // reads CENCORI_API_KEY
 
 $response = $cencori->ai->chat(
@@ -219,16 +95,104 @@ echo $response->content;
   </TabsPanel>
 </Tabs>
 
-The request is routed, logged and metered in one call. To charge your own customers for it, set up [Revenue](/docs/platform/monetization).
+</OverviewHero>
 
----
+<OverviewStrip logo="tensor" title="Build with Tensor" href="https://tensorade.app" cta="Open Tensor">
+  Work in Tensor, our desktop app.
+</OverviewStrip>
 
-## Next steps
+<OverviewSection id="build-paths" title="What do you want to build?" description="Every path runs on the same project key and the same API.">
+  <PathCards>
+    <PathCard href="/docs/ai/gateway" icon="models" title="Call any model" cta="Start with the gateway">
+      Send requests to OpenAI, Anthropic, Google and more through one endpoint, with failover when a provider is down. Use our access or bring your own keys.
+    </PathCard>
+    <PathCard href="/docs/agents-sdk/overview" icon="agents" title="Build and run an agent" cta="Start with agents">
+      Define agents and tools in code, or build one in the console with no code. Runs are durable, traced, and can wait for a person.
+    </PathCard>
+    <PathCard href="/docs/memory" icon="memory" title="Add memory to your app" cta="Start with Memory">
+      Let your product remember its users across chats, devices and models. Turn it on per request, or use it as its own API.
+    </PathCard>
+    <PathCard href="/docs/platform/monetization" icon="billing" title="Charge your users for AI usage" cta="Start with Revenue">
+      Meter what each customer uses, apply your markup, set limits per plan, and invoice through Stripe Connect.
+    </PathCard>
+    <PathCard href="/docs/observability" icon="security" title="Monitor and secure your traffic" cta="Start with Observability">
+      Trace every model call, tool and agent step, with cost and latency. PII protection is off by default; turn it on in Settings → General.
+    </PathCard>
+    <PathCard href="/docs/getting-started/existing-product" icon="plug" title="Add Cencori to an existing app" cta="Wire it in">
+      Keep your OpenAI client and change the base URL, or switch to the Cencori SDK. No rebuild needed.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
 
-| | |
-| :--- | :--- |
-| **[Quick Start](/docs/quick-start)** | Get a key and make your first request. |
-| **[Add to an existing app](/docs/getting-started/existing-product)** | Wire Cencori into a backend you already have. |
-| **[Agent SDK](/docs/agents-sdk/overview)** | Build your first agent in code. |
-| **[Memory](/docs/memory)** | Give your product a memory of its users. |
-| **[Revenue](/docs/platform/monetization)** | Meter usage, set plans, and bill your customers. |
+<OverviewSection id="agents" title="Choose how you build agents" description="All of them run on the same runtime: sessions, tool calls, approvals and traces." href="/docs/agents-api/overview" linkLabel="How the runtime works">
+  <PathCards columns={3}>
+    <PathCard href="/docs/agents-sdk/overview" icon="code" title="Agent SDK">
+      Define agents, tools, handoffs and guardrails in TypeScript.
+    </PathCard>
+    <PathCard href="/docs/agents-api/overview" icon="api" title="Agent API">
+      The HTTP runtime under every agent. Use it from any language.
+    </PathCard>
+    <PathCard href="/docs/agent-ui/overview" icon="ui" title="Agent UI">
+      A chat where your agent answers with charts, tables, buttons and forms.
+    </PathCard>
+    <PathCard href="/docs/agents/overview" icon="store" title="Business Agents">
+      Build an agent in the console and put it on your website and WhatsApp.
+    </PathCard>
+    <PathCard href="/docs/embedded-agents/overview" icon="tenants" title="Embedded Agents">
+      Give each of your own customers their own agents.
+    </PathCard>
+    <PathCard href="/docs/platform/agent-frameworks" icon="layers" title="Agent frameworks">
+      Use Cencori with CrewAI, AutoGen, LangChain and other frameworks.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
+
+<OverviewSection id="how-it-works" title="How it works" description="Your app talks to Cencori with one project key. Cencori talks to the models.">
+
+<GhostContainer maxWidth="full" className="my-6">
+
+  <GhostBox variant="muted" className="flex items-center justify-center py-6">
+    <span className="text-sm font-medium tracking-wide">Your app</span>
+  </GhostBox>
+
+  <GhostArrow label="csk_project_key" />
+
+  <GhostBox variant="muted" label="Cencori" className="p-8 md:p-12">
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Gateway</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Route, fail over, cache</span>
+      </GhostBox>
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Agents</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Runs, tools, approvals</span>
+      </GhostBox>
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Memory</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">What users told you</span>
+      </GhostBox>
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Billing</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Meter and charge</span>
+      </GhostBox>
+      <GhostBox className="col-span-2 md:col-span-1 py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Observability</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Traces, logs, cost</span>
+      </GhostBox>
+    </div>
+  </GhostBox>
+
+  <GhostArrow />
+
+  <GhostBox variant="success" className="flex items-center justify-center py-6">
+    <span className="text-sm font-medium tracking-wide">Models</span>
+  </GhostBox>
+
+</GhostContainer>
+
+</OverviewSection>

@@ -36,6 +36,8 @@ export const docs = defineDocs({
       section: z.string().optional(),
       order: z.number().optional(),
       lastUpdated: z.string().optional(),
+      // "landing": the page draws its own hero; no title block or table of contents.
+      layout: z.enum(["landing"]).optional(),
       image: z.string().optional(),
       links: z
         .object({

@@ -66,10 +66,12 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
   const neighbours = findNeighbour(source.pageTree, page.url);
 
   const raw = await page.data.getText("raw");
+  const landing = doc.layout === "landing";
 
   return (
     <div className="relative mt-10 flex sm:mt-0">
-      <div className="docs-container flex min-w-0 flex-col py-12 pb-32">
+      <div className={landing ? "mx-auto flex w-full max-w-5xl min-w-0 flex-col px-4 py-10 pb-32" : "docs-container flex min-w-0 flex-col py-12 pb-32"}>
+        {!landing && (
         <div className="flex flex-row items-start gap-4">
           <div className="flex flex-1 flex-col gap-1">
             <h1 className="scroll-m-20 text-3xl font-semibold tracking-tight xl:text-4xl">
@@ -98,7 +100,8 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
           </div>
           <div>{raw && <DocsCopyPage mdx={raw} url={absoluteUrl(page.url)} />}</div>
         </div>
-        <div className="text-primary/80 mt-8 w-full min-w-0 flex-1 text-[14px] *:data-[slot=alert]:first:mt-0">
+        )}
+        <div className={landing ? "text-primary/80 w-full min-w-0 flex-1 text-[14px]" : "text-primary/80 mt-8 w-full min-w-0 flex-1 text-[14px] *:data-[slot=alert]:first:mt-0"}>
           <MDX components={mdxComponents} />
         </div>
         <div className="mt-40 flex flex-col gap-8">
@@ -136,7 +139,7 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
         </div>
       </div>
       <div className="sticky top-26 hidden h-fit self-start xl:flex">
-        {doc.toc?.length ? (
+        {!landing && doc.toc?.length ? (
           <div className="no-scrollbar w-72 overflow-y-auto px-8">
             <DocsTableOfContents toc={doc.toc} />
             <TocAskAIButton
