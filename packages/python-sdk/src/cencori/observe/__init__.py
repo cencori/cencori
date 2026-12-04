@@ -103,13 +103,15 @@ class _ContextSpanProcessor(SpanProcessor):
         return True
 
 
-# (module, class) of each OpenInference instrumentation tried, in order.
+# (instrumentation module, class, the library it records) for each OpenInference
+# instrumentation, tried in order. One whose library isn't installed is skipped quietly
+# (instrumenting it anyway only logs a warning).
 _INSTRUMENTORS = [
-    ("openinference.instrumentation.openai", "OpenAIInstrumentor"),
-    ("openinference.instrumentation.anthropic", "AnthropicInstrumentor"),
-    ("openinference.instrumentation.langchain", "LangChainInstrumentor"),
-    ("openinference.instrumentation.llama_index", "LlamaIndexInstrumentor"),
-    ("openinference.instrumentation.openai_agents", "OpenAIAgentsInstrumentor"),
+    ("openinference.instrumentation.openai", "OpenAIInstrumentor", "openai"),
+    ("openinference.instrumentation.anthropic", "AnthropicInstrumentor", "anthropic"),
+    ("openinference.instrumentation.langchain", "LangChainInstrumentor", "langchain_core"),
+    ("openinference.instrumentation.llama_index", "LlamaIndexInstrumentor", "llama_index.core"),
+    ("openinference.instrumentation.openai_agents", "OpenAIAgentsInstrumentor", "agents"),
 ]
 
 
@@ -137,6 +139,7 @@ def _service_name(name: Optional[str]) -> str:
 def _instrument(provider: TracerProvider, capture_content: bool) -> List[str]:
     """Instrument every supported AI library that is installed, bound to Cencori's provider."""
     import importlib
+    import importlib.util
 
     config = None
     if not capture_content:
@@ -147,7 +150,12 @@ def _instrument(provider: TracerProvider, capture_content: bool) -> List[str]:
         except ImportError:
             config = None
     done: List[str] = []
-    for module_name, class_name in _INSTRUMENTORS:
+    for module_name, class_name, library in _INSTRUMENTORS:
+        try:
+            if importlib.util.find_spec(library.split(".")[0]) is None or importlib.util.find_spec(library) is None:
+                continue
+        except (ImportError, ValueError):
+            continue
         try:
             instrumentor = getattr(importlib.import_module(module_name), class_name)()
         except Exception:
