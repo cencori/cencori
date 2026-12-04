@@ -102,7 +102,7 @@ export function OverviewStrip({
   children: React.ReactNode;
 }) {
   return (
-    <section className="not-prose my-6 flex flex-col gap-4 rounded-2xl border border-border/60 bg-surface/30 p-5 sm:flex-row sm:items-center">
+    <section className="not-prose my-6 flex flex-col gap-4 rounded-2xl bg-foreground/[0.045] p-5 sm:flex-row sm:items-center">
       {logo === "tensor" && (
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.06] ring-1 ring-inset ring-foreground/10">
           <TensorMark className="h-3.5" />
@@ -177,7 +177,7 @@ export function PathCard({
     <Link
       href={href}
       {...linkProps(href)}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-border/60 bg-surface/30 p-5 no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-border hover:bg-surface/50"
+      className="group relative flex flex-col overflow-hidden rounded-xl bg-foreground/[0.045] p-5 no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.075]"
     >
       <div className="flex items-start justify-between gap-3">
         <p className="text-[15px] font-medium text-foreground">{title}</p>
