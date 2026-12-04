@@ -10,6 +10,7 @@ on:
         options:
           - create-cencori-app
           - cencori
+          - mcp
           - both
 
 # npm trusted publishing (OIDC): no npm token is stored anywhere. Each package
@@ -46,4 +47,13 @@ jobs:
         run: |
           npm ci
           npm run build
+          npm publish --access public --provenance
+
+      # @cencori/mcp: npmjs.com must list this repo + workflow as its trusted publisher.
+      - name: Publish @cencori/mcp
+        if: inputs.package == 'mcp'
+        working-directory: packages/mcp
+        run: |
+          npm ci
+          npm test
           npm publish --access public --provenance
