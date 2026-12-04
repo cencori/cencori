@@ -6,6 +6,7 @@ import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 
 import { cn } from "@/lib/utils";
 import { TechGlyph, type GlyphName } from "./tech-glyphs";
+import { HeroBeam } from "./hero-beam";
 
 
 const isExternal = (href: string) => /^https?:\/\//.test(href);
@@ -63,7 +64,8 @@ export function OverviewHero({
   children: React.ReactNode;
 }) {
   return (
-    <section className="not-prose relative -mt-2 overflow-hidden rounded-2xl border border-border/60 bg-surface/30">
+    <HeroBeam className="not-prose -mt-2 block">
+    <section className="relative overflow-hidden rounded-2xl border border-border/60 bg-surface/30">
       {/* A faint dot grid that fades out toward the code. */}
       <div
         aria-hidden="true"
@@ -82,6 +84,7 @@ export function OverviewHero({
         <div className="min-w-0 [&_pre]:h-[17.5rem] [&_pre]:overflow-y-auto [&>div>[data-slot=tabs-content]>div]:mt-2">{children}</div>
       </div>
     </section>
+    </HeroBeam>
   );
 }
 
