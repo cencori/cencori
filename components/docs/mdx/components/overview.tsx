@@ -208,20 +208,3 @@ export function LandingHeader({ title, description }: { title: string; descripti
     </header>
   );
 }
-
-/** A row of links to the sections further down the page. */
-export function AnchorNav({ items }: { items: { id: string; label: string }[] }) {
-  return (
-    <nav className="not-prose mt-8 flex flex-wrap gap-2">
-      {items.map((item) => (
-        <a
-          key={item.id}
-          href={`#${item.id}`}
-          className="rounded-full bg-foreground/[0.06] px-3 py-1 text-[13px] text-foreground no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.1]"
-        >
-          {item.label}
-        </a>
-      ))}
-    </nav>
-  );
-}
