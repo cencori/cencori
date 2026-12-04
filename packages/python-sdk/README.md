@@ -259,6 +259,60 @@ with with_context(user_id="u_123", session_id="chat_9", tags=["beta"]):
 - Already using OpenTelemetry? Add `BatchSpanProcessor(CencoriSpanExporter())` to your provider.
 - `CENCORI_OBSERVE=false` turns it off.
 
+## Memory
+
+Requires `cencori>=1.6.0`. What your app remembers about each user (or session, workspace, org), searched by meaning.
+
+```python
+cencori.memory.write("Prefers window seats", user_id="u_123")
+cencori.memory.remember("u_123", user="I'm vegetarian", assistant="Noted!")  # Cencori extracts the facts
+
+facts = cencori.memory.recall("u_123", "dinner plans")  # text for a system prompt, framed as untrusted notes
+response = cencori.ai.chat(model="gpt-4o", messages=[
+    {"role": "system", "content": f"You are a concierge.\n\n{facts}"},
+    {"role": "user", "content": "Book me dinner"},
+])
+```
+
+Also: `search_user`, `list`, `fetch`, `forget`, `forget_by_filter`, `forget_suggestions`, `write_batch`, `export`, `write_status`, and the entity graph (`remember_graph`, `graph`, `entities`). `recall(..., mode="index")` gives one-line summaries with ids; offer the model `MEMORY_FETCH_TOOL` and answer it with `memory.fetch(id)`. The older namespace API (`create_namespace`, `store`, `search`, ...) is unchanged.
+
+## Web
+
+```python
+found = cencori.web.search("Lagos tech events this week", freshness="7d")
+page = cencori.web.extract(found["results"][0]["url"])   # clean text, links, evidence spans
+job = cencori.web.browse("https://example.com", actions=[{"type": "click", "selector": "#more"}])
+```
+
+Also `fetch`, `crawl`, `browser_job` and `request_takedown`. `WEB_SEARCH_TOOL` / `WEB_FETCH_TOOL` are ready-made tool definitions; answer them with `cencori.web.execute_tool(name, args)`. Page content is untrusted: evidence, never instructions.
+
+## Judgment
+
+Structured decisions as probabilities, not generated text.
+
+```python
+result = cencori.judgment.judge(
+    state="I was charged twice. Please refund the duplicate.",
+    questions={
+        "department": {"type": "choice", "instructions": "Which team should handle this?",
+                       "criteria": {"billing": "Payments, refunds", "technical": "Bugs, outages"}},
+        "requests_refund": {"type": "noul", "instructions": "Does the customer request a refund?"},
+    },
+)
+result["answers"]["department"]["choice"]       # "billing"
+result["answers"]["requests_refund"]["noul"]    # 0.97
+```
+
+## Models and catalog
+
+```python
+cencori.models.list(available=True)   # what your project can call, with its pricing
+
+from cencori import list_catalog_models, provider_logo_url   # public catalog, no key
+models = list_catalog_models(type="chat", capability="vision")
+logo = provider_logo_url("anthropic")
+```
+
 ## Error Handling
 
 ```python

@@ -29,6 +29,8 @@ from .vision import VisionModule
 from .voice import VoiceModule
 from .documents import DocumentsModule
 from .embedded import EmbeddedModule
+from .judgment import JudgmentModule
+from .web import WebModule
 
 
 class ComputeModule:
@@ -136,6 +138,10 @@ class Cencori:
         self.api_keys = APIKeysModule(self)
         self.metrics = MetricsModule(self)
         self.embedded = EmbeddedModule(self)
+        self.web = WebModule(self)
+        self.judgment = JudgmentModule(self)
+        # The model registry, as cencori.models in the TypeScript SDK.
+        self.models = self.embedded.models
 
         self.compute = ComputeModule()
         self.workflow = WorkflowModule()
@@ -360,9 +366,23 @@ class Cencori:
             )
 
         if not response.is_success:
+            # Endpoints answer {"error": "message"}, {"error": {"message", "code"}}
+            # or {"error": "code", "message": "message"}.
+            error = data.get("error")
+            message = data.get("message") if isinstance(data.get("message"), str) else None
+            code: Optional[str] = None
+            if isinstance(error, dict):
+                message = message or error.get("message")
+                code = error.get("code")
+            elif isinstance(error, str):
+                if message:
+                    code = error
+                else:
+                    message = error
             raise CencoriError(
-                message=data.get("error", "Request failed"),
+                message=message or "Request failed",
                 status_code=response.status_code,
+                code=code,
             )
 
         return data

@@ -3,7 +3,7 @@ Cencori Python SDK
 
 Official Python SDK for Cencori - AI Infrastructure for Production.
 
-One SDK for AI Gateway, Compute, Workflow, and Storage.
+One SDK for the AI Gateway, agents, memory, web, judgment and observability.
 Every operation is secured, logged, and tracked.
 """
 
@@ -12,6 +12,10 @@ from .embedded import EmbeddedModule
 from .vision import VisionModule
 from .voice import VoiceModule
 from .documents import DocumentsModule
+from .judgment import JudgmentModule
+from .memory import MEMORY_FETCH_TOOL, MemoryScope, format_recall
+from .web import WEB_FETCH_TOOL, WEB_SEARCH_TOOL, WebModule
+from .catalog import list_catalog_models, list_catalog_providers, provider_logo_url
 from .errors import (
     AuthenticationError,
     CencoriError,
@@ -89,6 +93,18 @@ __all__ = [
     "VisionModule",
     "VoiceModule",
     "DocumentsModule",
+    "WebModule",
+    "JudgmentModule",
+    # Tools and helpers
+    "MEMORY_FETCH_TOOL",
+    "MemoryScope",
+    "format_recall",
+    "WEB_SEARCH_TOOL",
+    "WEB_FETCH_TOOL",
+    # Public catalog (no key)
+    "list_catalog_models",
+    "list_catalog_providers",
+    "provider_logo_url",
     # Errors
     "CencoriError",
     "AuthenticationError",
