@@ -3,5 +3,5 @@
 # file, which only pulls the image (brimble.toml build.dockerfile). Roll back by
 # pointing this at an older tag. Edit a comment to redeploy the same image.
 # Redeploy: 2026-11-08 (db72b287 did not roll out).
-FROM ghcr.io/cencori/cencori:d3f994d6f1246116e4557af9970fd8aed3e42c2a
+FROM ghcr.io/cencori/cencori:5baaa93f181513b0a39272242318e976b1bb1f51
 # redeploy 2026-11-15T12:08Z
