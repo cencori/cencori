@@ -182,7 +182,7 @@ export function PathCard({
       <div className="flex items-start justify-between gap-3">
         <p className="text-[15px] font-medium text-foreground">{title}</p>
         {tag && (
-          <span className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{tag}</span>
+          <span className="shrink-0 rounded-[4px] bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-400">{tag}</span>
         )}
       </div>
       <div className="mt-1 flex-1 text-[13px] leading-5 text-muted-foreground [&_p]:m-0">{children}</div>

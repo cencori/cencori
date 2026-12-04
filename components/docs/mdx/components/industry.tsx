@@ -80,7 +80,7 @@ export function UseCase({
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className={cn("text-[15px] font-medium text-foreground/90 transition-colors group-hover:text-foreground", ease)}>{title}</span>
-          <span className="rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{tag}</span>
+          <span className="rounded-[4px] bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-400">{tag}</span>
         </div>
         <div className="mt-1 text-[13px] leading-5 text-muted-foreground [&_p]:m-0">{children}</div>
       </div>
