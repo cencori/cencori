@@ -64,15 +64,12 @@ client, _ := cencori.NewClient(
     cencori.WithAPIKey(os.Getenv("CENCORI_API_KEY")),
 )
 
-resp, err := client.Chat.Create(context.Background(), &cencori.ChatParams{
+resp, _ := client.Chat.Create(context.Background(), &cencori.ChatParams{
     Model: "gpt-4o",
     Messages: []cencori.Message{
         {Role: "user", Content: "Summarize this document."},
     },
 })
-if err != nil {
-    panic(err)
-}
 
 fmt.Println(resp.Choices[0].Message.Content)
 ```

@@ -105,7 +105,8 @@ export function OverviewHero({
             {secondaryHref && secondaryLabel && <Button href={secondaryHref}>{secondaryLabel}</Button>}
           </div>
         </div>
-        <div className="min-w-0 [&_pre]:max-h-[320px] [&>div>[data-slot=tabs-content]>div]:mt-2">{children}</div>
+        {/* Every tab's code sits in the same fixed box, so switching languages never changes the shape. */}
+        <div className="min-w-0 [&_pre]:h-[17.5rem] [&_pre]:overflow-y-auto [&>div>[data-slot=tabs-content]>div]:mt-2">{children}</div>
       </div>
     </section>
   );
