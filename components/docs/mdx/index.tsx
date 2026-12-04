@@ -22,6 +22,7 @@ import { CommandBlock } from "./components/command-block";
 import { Alert, AlertContent } from "./components/alert";
 import { Table, Tr, Th, Td } from "./components/table";
 import { LinkedCard } from "./components/linked-card";
+import { Industry, UseCase } from "./components/industry";
 import { AnchorNav, LandingHeader, OverviewHero, OverviewSection, OverviewStrip, PathCard, PathCards } from "./components/overview";
 import { Blockquote } from "./components/blockquote";
 import { Img, MDXImage } from "./components/image";
@@ -164,6 +165,8 @@ export const mdxComponents: MDXComponents = {
   Link: MDXLink,
   LinkedCard,
   AnchorNav,
+  Industry,
+  UseCase,
   LandingHeader,
   OverviewHero,
   OverviewSection,
