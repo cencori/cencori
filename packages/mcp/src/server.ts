@@ -17,7 +17,7 @@ import {
 } from './tools.js';
 
 const SERVER_NAME = 'cencori';
-const SERVER_VERSION = '0.8.0';
+const SERVER_VERSION = '0.8.1';
 
 export function createServer(config: McpConfig): McpServer {
     const server = new McpServer(

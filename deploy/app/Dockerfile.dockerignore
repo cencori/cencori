@@ -13,8 +13,6 @@ tmp
 .venv-pdf
 tsconfig.tsbuildinfo
 examples
-packages/sdk-php
-packages/sdk-rust
 assets/imported
 .env
 .env.*

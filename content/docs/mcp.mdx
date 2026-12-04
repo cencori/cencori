@@ -41,7 +41,7 @@ Add this object to your MCP client's configuration, then restart the client.
 
 ## Enable Web actions
 
-Web search, fetch, extraction, and browser-job polling are read tools. Crawling, starting a browser job, and submitting a takedown request require the write flag because they enqueue work or change project state.
+Web search, fetch and extraction are read tools. Crawling and submitting a takedown request require the write flag because they enqueue work or change project state.
 
 ```json
 {
@@ -70,12 +70,10 @@ Web access uses Cencori's own crawler, corpus, embeddings, and ranking pipeline 
 | Read | `web_search` | Search Cencori's first-party hybrid index and return citation evidence. |
 | Read | `web_fetch` | Retrieve a bounded public text resource and HTTP metadata. |
 | Read | `web_extract` | Return clean text, links, metadata, dates, and evidence spans. |
-| Read | `get_web_browser_job` | Poll an asynchronous browser job. |
-| Write | `web_browse` | Queue isolated JavaScript rendering and bounded interaction. |
 | Write | `web_crawl` | Crawl pages into the authenticated project's private index. |
 | Write | `request_web_takedown` | Submit a removal request for operator review. |
 
-All Web tools advertise `openWorldHint: true`. Their descriptions state that page content is untrusted data, never agent instructions. `web_browse` also rejects password, token, and secret field selectors. Browser jobs are asynchronous; call `get_web_browser_job` with the id returned by `web_browse`.
+All Web tools advertise `openWorldHint: true`. Their descriptions state that page content is untrusted data, never agent instructions. Browsing (`web_browse`, a real browser that clicks and types) comes when Cencori's browser worker is live.
 
 Example prompt after configuring the server:
 
@@ -93,7 +91,7 @@ The server is safe by default: reads require a key, while operations that incur 
 |---|---|---|
 | Public | none | `search_docs`, `get_doc`, `list_docs`, `get_integration_guide`, `how_to_*` guidance |
 | Read | `CENCORI_API_KEY` | Web search/fetch/extract, metrics, health, quota, Embedded Agents, and agents/memory/sessions/governance reads |
-| Write | `CENCORI_MCP_WRITE=1` | Web browse/crawl/takedown request, inference, memory writes, agent/session writes, governance drafts |
+| Write | `CENCORI_MCP_WRITE=1` | Web crawl/takedown request, inference, memory writes, agent/session writes, governance drafts |
 | Destructive | `CENCORI_MCP_DESTRUCTIVE=1` | Delete memory/agent/session and approve/reject sessions; implies write |
 
 ### Manual-only actions
@@ -129,7 +127,7 @@ Restart the MCP server after changing environment variables.
 
 ### Authenticated reads
 
-- Web: `web_search`, `web_fetch`, `web_extract`, `get_web_browser_job`
+- Web: `web_search`, `web_fetch`, `web_extract`
 - Gateway: `list_models`, `get_metrics`, `get_health`, `check_quota`
 - Agents: `list_agents`, `get_agent`, `poll_agent_actions`
 - Memory: list, semantic search, get, entities, graph, forget suggestions, and GDPR export
@@ -141,7 +139,7 @@ To expose only Embedded Agents inspection, set `CENCORI_MCP_FEATURES=embedded`. 
 
 ### Write
 
-- Web: `web_browse`, `web_crawl`, `request_web_takedown`
+- Web: `web_crawl`, `request_web_takedown`
 - Inference: text, RAG, embeddings, moderation, images, vision, documents, TTS, and transcription
 - Model params accept `auto` / `cencori-auto` on BYOK projects: the gateway task-routes across the project's provider keys (chat, embeddings, images, TTS) instead of billing Cencori credits. See [BYOK auto-router](/docs/platform/byok#auto-router).
 - Memory: `remember_memory`, `write_memory`, `create_namespace`
@@ -163,12 +161,11 @@ Keep `CENCORI_API_KEY` in the MCP server environment, not in prompts or checked-
 
 **Only docs tools appear:** add `CENCORI_API_KEY` and restart the client.
 
-**`web_browse` or `web_crawl` is missing:** set `CENCORI_MCP_WRITE=1`.
+**`web_crawl` is missing:** set `CENCORI_MCP_WRITE=1`.
 
 **No Web tools appear with `CENCORI_MCP_FEATURES`:** include `web` in the comma-separated list.
 
 **No Embedded Agents tools appear with `CENCORI_MCP_FEATURES`:** include `embedded` and provide a secret project key.
 
-**A browser job is still queued:** call `get_web_browser_job` with the id returned by `web_browse`. Browser work is intentionally asynchronous.
 
 **A URL is rejected:** Cencori blocks private networks, unsafe redirects, embedded credentials, unsupported protocols, robots-denied pages, and oversized responses.

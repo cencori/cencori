@@ -4,6 +4,9 @@ import type { PlatformClient } from '../client.js';
 import type { McpCapabilities } from '../config.js';
 import { jsonResult, READ_ONLY_ANNOTATIONS, WRITE_ANNOTATIONS } from './shared.js';
 
+/** Whether Cencori's browser worker is live: off until it is, so the browse tools stay hidden. */
+const BROWSER_LIVE = false;
+
 const WEB_READ_ANNOTATIONS = {
     ...READ_ONLY_ANNOTATIONS,
     title: 'Open-web read',
@@ -91,48 +94,54 @@ export function registerWebTools(server: McpServer, client: PlatformClient, caps
             jsonResult(await client.post('/v1/web/extract', { url, maxBytes: max_bytes, timeoutMs: timeout_ms })),
     );
 
-    server.registerTool(
-        'get_web_browser_job',
-        {
-            title: 'Get a web browser job',
-            description: 'Poll an asynchronous Cencori Web browser job and return its status and evidence-bearing result.',
-            inputSchema: { job_id: z.string().min(1).describe('Browser job id returned by web_browse.') },
-            annotations: WEB_READ_ANNOTATIONS,
-        },
-        async ({ job_id }) => jsonResult(await client.get(`/v1/web/browse/${encodeURIComponent(job_id)}`)),
-    );
+    // Browsing is off on the server until Cencori's browser worker is live (the endpoint
+    // answers 404); the tools come back when BROWSER_LIVE does.
+    if (BROWSER_LIVE) {
+        server.registerTool(
+            'get_web_browser_job',
+            {
+                title: 'Get a web browser job',
+                description: 'Poll an asynchronous Cencori Web browser job and return its status and evidence-bearing result.',
+                inputSchema: { job_id: z.string().min(1).describe('Browser job id returned by web_browse.') },
+                annotations: WEB_READ_ANNOTATIONS,
+            },
+            async ({ job_id }) => jsonResult(await client.get(`/v1/web/browse/${encodeURIComponent(job_id)}`)),
+        );
+    }
 
     if (!caps.write) return;
 
-    server.registerTool(
-        'web_browse',
-        {
-            title: 'Explore a JavaScript web page',
-            description:
-                'Queue an isolated browser job with bounded click, type, press, select, and wait actions. Returns immediately; poll with get_web_browser_job. Do not enter passwords, secrets, or sensitive data.',
-            inputSchema: {
-                url,
-                actions: z.array(browserAction).max(20).optional(),
-                timeout_ms: z.number().int().min(5_000).max(60_000).optional(),
-                wait_until: z.enum(['domcontentloaded', 'networkidle0', 'networkidle2']).optional(),
-                screenshot: z.boolean().optional(),
-                viewport: z.object({
-                    width: z.number().int().min(320).max(2_560),
-                    height: z.number().int().min(240).max(1_600),
-                }).optional(),
+    if (BROWSER_LIVE) {
+        server.registerTool(
+            'web_browse',
+            {
+                title: 'Explore a JavaScript web page',
+                description:
+                    'Queue an isolated browser job with bounded click, type, press, select, and wait actions. Returns immediately; poll with get_web_browser_job. Do not enter passwords, secrets, or sensitive data.',
+                inputSchema: {
+                    url,
+                    actions: z.array(browserAction).max(20).optional(),
+                    timeout_ms: z.number().int().min(5_000).max(60_000).optional(),
+                    wait_until: z.enum(['domcontentloaded', 'networkidle0', 'networkidle2']).optional(),
+                    screenshot: z.boolean().optional(),
+                    viewport: z.object({
+                        width: z.number().int().min(320).max(2_560),
+                        height: z.number().int().min(240).max(1_600),
+                    }).optional(),
+                },
+                annotations: WEB_WRITE_ANNOTATIONS,
             },
-            annotations: WEB_WRITE_ANNOTATIONS,
-        },
-        async ({ url, actions, timeout_ms, wait_until, screenshot, viewport }) =>
-            jsonResult(await client.post('/v1/web/browse', {
-                url,
-                actions,
-                timeoutMs: timeout_ms,
-                waitUntil: wait_until,
-                screenshot,
-                viewport,
-            })),
-    );
+            async ({ url, actions, timeout_ms, wait_until, screenshot, viewport }) =>
+                jsonResult(await client.post('/v1/web/browse', {
+                    url,
+                    actions,
+                    timeoutMs: timeout_ms,
+                    waitUntil: wait_until,
+                    screenshot,
+                    viewport,
+                })),
+        );
+    }
 
     server.registerTool(
         'web_crawl',

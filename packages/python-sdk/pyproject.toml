@@ -53,7 +53,7 @@ dev = [
 [project.urls]
 Homepage = "https://cencori.com"
 Documentation = "https://cencori.com/docs"
-Repository = "https://github.com/cencori/cencori-python"
+Repository = "https://github.com/cencori/cencori/tree/master/packages/python-sdk"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cencori"]

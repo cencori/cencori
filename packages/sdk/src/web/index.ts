@@ -200,6 +200,12 @@ export interface WebTakedownResponse {
     createdAt: string;
 }
 
+function browserUnavailable(): Error {
+    const error = new Error("Cencori Web browsing isn't available yet. Use web.extract() or web.fetch() for pages that don't need a browser.") as Error & { code?: string };
+    error.code = 'browser_unavailable';
+    return error;
+}
+
 export class WebNamespace {
     constructor(private readonly config: Required<CencoriConfig>) {}
 
@@ -223,15 +229,19 @@ export class WebNamespace {
         return this.post('/api/v1/web/search', request);
     }
 
-    /** Queue an isolated JavaScript browser exploration on Cencori-owned workers. */
-    browse(request: WebBrowseRequest): Promise<WebBrowseJob> {
-        return this.post('/api/v1/web/browse', request);
+    /**
+     * Queue an isolated JavaScript browser exploration on Cencori-owned workers.
+     *
+     * Not available yet: browsing is off on Cencori until its browser worker is live.
+     * Use fetch/extract for pages that don't need a browser.
+     */
+    async browse(_request: WebBrowseRequest): Promise<WebBrowseJob> {
+        throw browserUnavailable();
     }
 
-    /** Poll an isolated browser exploration until it completes or fails. */
-    browserJob(id: string): Promise<WebBrowseJob> {
-        if (!id.trim()) throw new Error('Browser job id is required');
-        return this.get(`/api/v1/web/browse/${encodeURIComponent(id)}`);
+    /** Poll an isolated browser exploration. Not available yet; see browse(). */
+    async browserJob(_id: string): Promise<WebBrowseJob> {
+        throw browserUnavailable();
     }
 
     /** Submit a copyright, privacy, legal, robots, or other removal request. */

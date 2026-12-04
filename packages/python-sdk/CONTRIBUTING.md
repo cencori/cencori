@@ -12,9 +12,9 @@ Thanks for your interest in contributing! This document covers the development w
 ## Setup
 
 ```bash
-# Clone the repo and enter the directory
-git clone git@github.com:cencori/cencori-python.git
-cd cencori-python
+# The SDK lives in the Cencori monorepo
+git clone git@github.com:cencori/cencori.git
+cd cencori/packages/python-sdk
 
 # Install dependencies and pre-commit hooks
 just setup
