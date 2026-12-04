@@ -1,0 +1,131 @@
+---
+title: "Use cases"
+description: "How teams in each industry put AI to work with the Cencori Platform and Tensor."
+section: "Getting Started"
+order: 2
+layout: landing
+---
+
+<LandingHeader
+  title="Use cases"
+  description="What AI can do in your industry, and how to build it. Each use case runs on the Cencori Platform (models, agents, memory, billing and monitoring behind one API) or in Tensor, our desktop app."
+/>
+
+<AnchorNav
+  items={[
+    { id: "hospitality", label: "Hospitality" },
+    { id: "retail", label: "Retail and commerce" },
+    { id: "finance", label: "Banking and finance" },
+    { id: "healthcare", label: "Healthcare" },
+    { id: "education", label: "Education and research" },
+    { id: "legal", label: "Legal and professional services" },
+    { id: "software", label: "Software and SaaS" },
+  ]}
+/>
+
+<OverviewSection id="hospitality" title="Hospitality" description="Answer every guest, take every booking, and never miss a message, day or night.">
+  <PathCards columns={3}>
+    <PathCard href="/docs/agents/whatsapp" tag="Platform" title="A host on WhatsApp" cta="Set it up">
+      Answers menu questions and books tables on your WhatsApp number, from a template you fill in instead of a prompt you write.
+    </PathCard>
+    <PathCard href="/docs/agents/overview" tag="Platform" title="A hotel concierge" cta="Build one">
+      Handles reservations, room requests and local tips, and passes payments and complaints to your front desk.
+    </PathCard>
+    <PathCard href="/docs/agents/owner-alerts" tag="Platform" title="Alerts for the owner" cta="Turn them on">
+      Get an email when the agent takes a booking, an order or a payment, or when a guest needs a call back.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
+
+<OverviewSection id="retail" title="Retail and commerce" description="Help shoppers find the right product and buy it without leaving the chat.">
+  <PathCards columns={3}>
+    <PathCard href="/docs/agents/website" tag="Platform" title="A shopping assistant on your site" cta="Add it to your site">
+      Put an agent on your website that answers questions and points shoppers to the right product.
+    </PathCard>
+    <PathCard href="/docs/agents/payments-and-products" tag="Platform" title="Sell and take payments in chat" cta="Set up payments">
+      The agent sends payment links, sells from your product list and takes orders, paid straight into your own account.
+    </PathCard>
+    <PathCard href="/docs/agents/knowledge" tag="Platform" title="Support that knows your store" cta="Add knowledge">
+      Give the agent your policies, FAQs and documents so it answers from what you've written.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
+
+<OverviewSection id="finance" title="Banking and finance" description="Give staff an assistant they can trust, and keep a record of everything it does.">
+  <PathCards columns={3}>
+    <PathCard href="/docs/agent-ui/overview" tag="Platform" title="An assistant for your staff" cta="Build the chat">
+      An internal chat that answers with charts, tables and forms, and asks for approval before it acts.
+    </PathCard>
+    <PathCard href="/docs/security/pii-detection" tag="Platform" title="Keep personal data out of prompts" cta="Turn on PII protection">
+      Block requests that contain names, emails and other personal data before they reach a model.
+    </PathCard>
+    <PathCard href="/docs/platform/ai-gateway/observability" tag="Platform" title="A record of every request" cta="See the logs">
+      Every request is logged with its prompt, response, tokens, cost and latency, and audit logs record who changed what.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
+
+<OverviewSection id="healthcare" title="Healthcare" description="Take the admin off your front desk, and keep patient details out of prompts.">
+  <PathCards columns={3}>
+    <PathCard href="/docs/agents/overview" tag="Platform" title="A clinic receptionist" cta="Build one">
+      Collects patient details and schedules visits. It never gives medical advice and sends anything urgent to your team.
+    </PathCard>
+    <PathCard href="/docs/security/pii-detection" tag="Platform" title="Protect patient data" cta="Turn on PII protection">
+      Block requests that contain personal data before they reach a model.
+    </PathCard>
+    <PathCard href="/docs/guides/build-a-voicemail-transcriber" tag="Platform" title="Transcripts from voice notes" cta="Follow the guide">
+      Turn voice notes into clean transcripts with speaker labels, including Yoruba, Hausa and Igbo.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
+
+<OverviewSection id="education" title="Education and research" description="Teach at each student's level, and research with sources you can check.">
+  <PathCards columns={3}>
+    <PathCard href="/docs/agents/overview" tag="Platform" title="A language tutor" cta="Build one">
+      An agent that adapts to each learner's level, corrects mistakes and explains why.
+    </PathCard>
+    <PathCard href="/newsroom/tensor-for-research" tag="Tensor" title="Research with checked citations" cta="Read about it">
+      Get the short answer first. Say go deeper and Tensor reads the papers, checks every citation, and writes a sourced report.
+    </PathCard>
+    <PathCard href="/newsroom/tensor-for-research" tag="Tensor" title="For students and academics" cta="Read about it">
+      The academic version of research runs, for coursework and papers.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
+
+<OverviewSection id="legal" title="Legal and professional services" description="Read faster, pull out what matters, and back it up with sources.">
+  <PathCards columns={3}>
+    <PathCard href="/docs/guides/build-a-contract-analyzer" tag="Platform" title="Ask questions of a contract" cta="Follow the guide">
+      Upload a contract and ask it questions. Answers come back grounded in the document, with the quoted excerpts.
+    </PathCard>
+    <PathCard href="/docs/guides/build-a-receipt-scanner" tag="Platform" title="Data from receipts" cta="Follow the guide">
+      Upload a receipt and get back structured data: merchant, total, tax and each line item.
+    </PathCard>
+    <PathCard href="/newsroom/tensor-for-research" tag="Tensor" title="Sourced research briefs" cta="Read about it">
+      Ask what the sources say and get a report with every citation checked.
+    </PathCard>
+  </PathCards>
+</OverviewSection>
+
+<OverviewSection id="software" title="Software and SaaS" description="Ship AI features your customers pay for, and build the product faster.">
+  <PathCards columns={3}>
+    <PathCard href="/docs/embedded-agents/overview" tag="Platform" title="Agents for each of your customers" cta="Start with Embedded Agents">
+      Give every customer their own agents, kept apart from each other, inside your product.
+    </PathCard>
+    <PathCard href="/docs/platform/monetization" tag="Platform" title="Bill customers for AI usage" cta="Start with Revenue">
+      Meter what each customer uses, apply your markup, and invoice through Stripe Connect.
+    </PathCard>
+    <PathCard href="/docs/memory" tag="Platform" title="A product that remembers its users" cta="Start with Memory">
+      Keep each user's preferences and context across chats, devices and models.
+    </PathCard>
+    <PathCard href="/newsroom/introducing-tensor" tag="Tensor" title="Build and ship with agents" cta="Read about Tensor">
+      In Tensor, agents plan, write, run and ship code with you, from a task to a live site.
+    </PathCard>
+    <PathCard href="https://tensorade.app" tag="Tensor" title="Your models, your setup" cta="Open Tensor">
+      Let Tensor pick a model for each task, choose one yourself, or bring your own provider key.
+    </PathCard>
+    <PathCard href="/docs/ai/gateway" tag="Platform" title="One API for every model" cta="Start with the gateway">
+      Call models from many providers through one endpoint, with failover when one is down.
+    </PathCard>
+  </PathCards>
+</OverviewSection>

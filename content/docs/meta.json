@@ -3,6 +3,7 @@
   "pages": [
     "---Get started---",
     "introduction",
+    "use-cases",
     "quick-start",
     "installation",
     "getting-started/first-request",

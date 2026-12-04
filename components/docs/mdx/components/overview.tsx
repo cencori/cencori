@@ -95,7 +95,7 @@ export function OverviewStrip({
   cta,
   children,
 }: {
-  logo: "tensor";
+  logo?: "tensor";
   title: string;
   href: string;
   cta: string;
@@ -103,9 +103,11 @@ export function OverviewStrip({
 }) {
   return (
     <section className="not-prose my-6 flex flex-col gap-4 rounded-2xl border border-border/60 bg-surface/30 p-5 sm:flex-row sm:items-center">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.06] ring-1 ring-inset ring-foreground/10">
-        {logo === "tensor" && <TensorMark className="h-3.5" />}
-      </span>
+      {logo === "tensor" && (
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.06] ring-1 ring-inset ring-foreground/10">
+          <TensorMark className="h-3.5" />
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-foreground">{title}</p>
         <div className="mt-0.5 text-[13px] leading-5 text-muted-foreground [&_p]:m-0">{children}</div>
@@ -161,10 +163,13 @@ export function PathCard({
   href,
   title,
   cta,
+  tag,
   children,
 }: {
   href: string;
   title: string;
+  /** Which product it runs on, shown top right. */
+  tag?: "Platform" | "Tensor";
   cta?: string;
   children: React.ReactNode;
 }) {
@@ -174,7 +179,12 @@ export function PathCard({
       {...linkProps(href)}
       className="group relative flex flex-col overflow-hidden rounded-xl border border-border/60 bg-surface/30 p-5 no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-border hover:bg-surface/50"
     >
-      <p className="text-[15px] font-medium text-foreground">{title}</p>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[15px] font-medium text-foreground">{title}</p>
+        {tag && (
+          <span className="shrink-0 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{tag}</span>
+        )}
+      </div>
       <div className="mt-1 flex-1 text-[13px] leading-5 text-muted-foreground [&_p]:m-0">{children}</div>
       {cta && (
         <span className="mt-4 inline-flex items-center gap-1 text-[13px] font-medium text-foreground">
@@ -186,5 +196,32 @@ export function PathCard({
         </span>
       )}
     </Link>
+  );
+}
+
+/** The top of a landing page that has no code sample: a headline and a line under it. */
+export function LandingHeader({ title, description }: { title: string; description: string }) {
+  return (
+    <header className="not-prose max-w-2xl">
+      <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-[2.5rem] sm:leading-[1.1]">{title}</h1>
+      <p className="mt-4 text-[15px] leading-6 text-muted-foreground">{description}</p>
+    </header>
+  );
+}
+
+/** A row of links to the sections further down the page. */
+export function AnchorNav({ items }: { items: { id: string; label: string }[] }) {
+  return (
+    <nav className="not-prose mt-8 flex flex-wrap gap-2">
+      {items.map((item) => (
+        <a
+          key={item.id}
+          href={`#${item.id}`}
+          className="rounded-full bg-foreground/[0.06] px-3 py-1 text-[13px] text-foreground no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-foreground/[0.1]"
+        >
+          {item.label}
+        </a>
+      ))}
+    </nav>
   );
 }
