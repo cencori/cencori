@@ -27,6 +27,8 @@ export interface BlogPostFrontmatter {
   date: string;
   excerpt: string;
   coverImage: string;
+  /** A short silent clip played as the cover on the post's own page; coverImage is its still everywhere else. */
+  coverVideo?: string;
   authors: string[];
   tags: string[];
   category?: BlogCategory;

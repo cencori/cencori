@@ -36,6 +36,19 @@ export function BlogGrid({ posts }: { posts: BlogCardPost[] }) {
             : {})}
         >
           <span className="relative block aspect-square w-full overflow-hidden rounded-xl bg-muted">
+            {post.coverVideo ? (
+              <video
+                aria-label={post.title}
+                className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                src={post.coverVideo}
+                poster={post.coverImage || undefined}
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="metadata"
+              />
+            ) : (
             <Image
               alt={post.title}
               className="object-cover transition-transform duration-500 group-hover:scale-[1.03]"
@@ -44,6 +57,7 @@ export function BlogGrid({ posts }: { posts: BlogCardPost[] }) {
               src={post.coverImage || `/newsroom/og/v1/square/${post.slug}.jpg?v=2`}
               unoptimized
             />
+            )}
           </span>
           <span className="mt-5 block text-xl font-medium leading-snug tracking-tight">
             {post.title}

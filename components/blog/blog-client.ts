@@ -7,6 +7,8 @@ export type BlogCardPost = {
   date: string;
   excerpt?: string;
   coverImage?: string;
+  /** A short silent clip the grid plays in place of the cover; coverImage is its still. */
+  coverVideo?: string;
   category?: string;
   tags?: string[];
   externalUrl?: string;
