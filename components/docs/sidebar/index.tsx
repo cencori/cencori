@@ -3,7 +3,6 @@ import {
   SidebarContent,
   SidebarHeader,
 } from "@/components/docs/ui/sidebar";
-import { RenderDefaultOptions } from "./render-default-options";
 import { DocsSearch } from "./docs-search";
 import { source } from "@/lib/source";
 import { NavMain } from "./nav-main";
@@ -12,18 +11,17 @@ import Link from "next/link";
 import * as React from "react";
 
 export function DocsSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  // Root-level docs pages (no folder) become the "Get Started" group, since
-  // NavMain only renders folders. Otherwise these pages have no sidebar entry.
-  const getStartedOptions = source.pageTree.children
-    .filter((node) => node.type === "page")
-    .map((node) => {
-      const page = node as { name: React.ReactNode; url: string };
-      return {
-        name: typeof page.name === "string" ? page.name : String(page.name),
-        url: page.url,
-        key: page.url.split("/").pop() ?? "",
-      };
-    });
+  // The root meta.json splits the docs into groups with "---Label---"
+  // separators; each group renders under its label.
+  const groups: { label: string; nodes: (typeof source.pageTree.children)[number][] }[] = [];
+  for (const node of source.pageTree.children) {
+    if (node.type === "separator") {
+      groups.push({ label: String(node.name ?? ""), nodes: [] });
+      continue;
+    }
+    if (groups.length === 0) groups.push({ label: "Documentation", nodes: [] });
+    groups[groups.length - 1].nodes.push(node);
+  }
 
   return (
     <Sidebar collapsible="icon" {...props}>
@@ -41,8 +39,9 @@ export function DocsSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) 
       </SidebarHeader>
       <DocsSearch />
       <SidebarContent className="select-none pt-2 pb-14">
-        <RenderDefaultOptions options={getStartedOptions} label="Get Started" />
-        <NavMain tree={source.pageTree} />
+        {groups.map((group) => (
+          <NavMain key={group.label} label={group.label} nodes={group.nodes} />
+        ))}
       </SidebarContent>
     </Sidebar>
   );

@@ -14,12 +14,37 @@ import {
 type IconComponent = React.FC<{ width?: string | number; height?: string | number; className?: string }>;
 
 const ICON_MAP: Record<string, IconComponent> = {
-  // Get Started (root pages)
+  // Pages
   "get-started": HouseIcon,
   overview: HouseIcon,
   introduction: HouseIcon,
   "quick-start": AddMagicIcon,
   installation: SquareAddonIcon,
+  "first-request": AddMagicIcon,
+  "existing-product": SquareAddonIcon,
+  console: ShapesIcon,
+  "core-architecture": InfoIcon,
+  // Models
+  "ai-gateway": ChartConfigIcon,
+  byok: SquareAddonIcon,
+  // Agents
+  agents: ShapesIcon,
+  "embedded-agents": ChartConfigIcon,
+  "agent-frameworks": SquareAddonIcon,
+  // Memory
+  memory: BookIcon,
+  dashboard: BarChartIcon,
+  // Billing
+  monetization: BarChartIcon,
+  billing: ChartConfigIcon,
+  credits: AddMagicIcon,
+  "usage-export": SquareAddonIcon,
+  // Observability and Security
+  observability: BarChartIcon,
+  "audit-logs": BookIcon,
+  // Reference
+  mcp: SquareAddonIcon,
+  oauth: InfoIcon,
   // Folders
   ai: BarChartIcon,
   "agents-api": ChartConfigIcon,

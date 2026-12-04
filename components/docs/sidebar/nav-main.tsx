@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Sidebar,
   SidebarGroup,
   SidebarGroupLabel,
   SidebarMenu,
@@ -21,7 +20,7 @@ import { ChevronRight } from "lucide-react";
 import { getNavItemIcon } from "./nav-icons";
 import { usePathname } from "next/navigation";
 import { motion } from "motion/react";
-import { source } from "@/lib/source";
+import type { source } from "@/lib/source";
 import { cn } from "@/lib/utils";
 import { useMemo } from "react";
 import Link from "next/link";
@@ -37,6 +36,8 @@ const SIDEBAR_NAME_OVERRIDES: Record<string, string> = {
 function formatSidebarName(name: string): string {
     const lower = name.toLowerCase();
     if (SIDEBAR_NAME_OVERRIDES[lower]) return SIDEBAR_NAME_OVERRIDES[lower];
+    // A title from meta.json or a page is already written out; only a bare folder name needs dressing.
+    if (name !== lower) return name;
     return name.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
@@ -134,9 +135,34 @@ interface ActiveTriggerProps {
   id?: string;
 }
 
+type TreeNode = (typeof source.pageTree.children)[number];
+type FolderNode = Extract<TreeNode, { type: "folder" }>;
+type PageNode = Extract<TreeNode, { type: "page" }>;
+
+/** A folder's pages in order: its own page first, then its pages and any nested folder's pages. */
+function folderPages(folder: FolderNode): PageNode[] {
+  const pages: PageNode[] = folder.index ? [folder.index] : [];
+  for (const child of folder.children) {
+    if (child.type === "page") pages.push(child);
+    else if (child.type === "folder") pages.push(...folderPages(child));
+  }
+  return pages.filter((page) => !EXCLUDED_PAGES.includes(page.url));
+}
+
+/** The folder's directory, from the url of its first page: picks its icon. */
+function folderKey(folder: FolderNode, pages: PageNode[]): string {
+  const segments = pages[0]?.url.split("/").filter(Boolean) ?? [];
+  return segments[segments.length - 2] ?? String(folder.name);
+}
+
+/** One group of the docs sidebar: a label, then its pages and folders. */
 export function NavMain({
-  tree,
-}: React.ComponentProps<typeof Sidebar> & { tree: typeof source.pageTree }) {
+  label,
+  nodes,
+}: {
+  label: string;
+  nodes: TreeNode[];
+}) {
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
 
@@ -148,84 +174,68 @@ export function NavMain({
 
   // Derive activeTrigger from pathname - automatically resets when navigating away
   const activeTrigger = useMemo<ActiveTriggerProps>(() => {
-    // Index every folder page by url once, so the active page is an O(1) lookup.
-    const pageIndex = new Map<string, { index: number; id?: string }>();
-
-    for (const item of tree.children) {
+    for (const item of nodes) {
       if (item.type !== "folder") continue;
-      item.children.forEach((child, index) => {
-        if (child.type === "page") {
-          pageIndex.set(child.url, { index, id: child.$id });
-        }
-      });
+      const pages = folderPages(item);
+      const index = pages.findIndex((page) => page.url === pathname);
+      if (index >= 0) return { url: pathname, index, id: pages[index].$id };
     }
+    return { url: "", index: -1 };
+  }, [pathname, nodes]);
 
-    const active = pageIndex.get(pathname);
-
-    return {
-      url: active ? pathname : "",
-      index: active ? active.index : -1,
-      id: active?.id,
-    };
-  }, [pathname, tree.children]);
+  const pageLink = (page: PageNode, name: string, iconKey: string, key: string | undefined) => {
+    const isActive = page.url === pathname;
+    return (
+      <SidebarMenuItem key={key ?? page.url}>
+        {isActive && (
+          <motion.span
+            layoutId="sidebar-pill"
+            className="absolute inset-0 rounded-md bg-sidebar-accent"
+            transition={{ type: "spring", stiffness: 350, damping: 30 }}
+          />
+        )}
+        <SidebarMenuButton
+          className={cn(
+            "relative z-10 data-[active=true]:bg-transparent",
+            !isActive &&
+              "text-muted-foreground/90 dark:text-muted-foreground/80 hover:text-primary dark:hover:text-primary",
+          )}
+          isActive={isActive}
+          asChild
+        >
+          <Link href={page.url} onClick={handleLinkClick}>
+            {getNavItemIcon(iconKey)}
+            <span>{name}</span>
+          </Link>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
+  };
 
   return (
     <SidebarGroup>
-      <SidebarGroupLabel>Documentation</SidebarGroupLabel>
+      <SidebarGroupLabel>{label}</SidebarGroupLabel>
       <SidebarMenu>
-        {tree.children.map((item) => {
+        {nodes.map((item) => {
+          if (item.type === "page") {
+            if (EXCLUDED_PAGES.includes(item.url)) return null;
+            return pageLink(item, String(item.name), item.url.split("/").pop() ?? "", item.$id);
+          }
           if (item.type !== "folder") return null;
 
-          // Filter out pages that are in EXCLUDED_PAGES
-          const visibleChildren = item.children.filter(
-            (child) =>
-              child.type === "page" && !EXCLUDED_PAGES.includes(child.url),
-          );
-
-          // Skip folder if no visible children
+          const visibleChildren = folderPages(item);
           if (visibleChildren.length === 0) return null;
+          const iconKey = folderKey(item, visibleChildren);
+          const folderName = formatSidebarName(String(item.name));
 
-          // Check if any child is active (matches current pathname)
-          const hasActiveChild = item.children.some(
-            (child) =>
-              child.type === "page" && child.url === activeTrigger?.url,
-          );
-
-          // If there is only one child, show it directly as clickable element
+          // A folder with a single page links straight to it.
           if (visibleChildren.length === 1) {
-            const singleChild = visibleChildren[0];
-            const isActive =
-              singleChild.type === "page" && singleChild.url === pathname;
-
-            return (
-              <SidebarMenuItem key={item.$id}>
-                {isActive && (
-                  <motion.span
-                    layoutId="sidebar-pill"
-                    className="absolute inset-0 rounded-md bg-sidebar-accent"
-                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                  />
-                )}
-                <SidebarMenuButton
-                  className={cn(
-                    "relative z-10 data-[active=true]:bg-transparent",
-                    !isActive &&
-                      "text-muted-foreground/90 dark:text-muted-foreground/80 hover:text-primary dark:hover:text-primary",
-                  )}
-                  isActive={isActive}
-                  asChild
-                >
-                  <Link
-                    href={singleChild.type === "page" ? singleChild.url : "#"}
-                    onClick={handleLinkClick}
-                  >
-                    {getNavItemIcon(String(item.name))}
-                    <span>{formatSidebarName(String(item.name))}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            );
+            return pageLink(visibleChildren[0], folderName, iconKey, item.$id);
           }
+
+          const hasActiveChild = visibleChildren.some(
+            (child) => child.url === activeTrigger.url,
+          );
 
           return (
             <Collapsible
@@ -244,8 +254,8 @@ export function NavMain({
                     }
                     isActive={hasActiveChild}
                   >
-                    {getNavItemIcon(String(item.name))}
-                    <span>{formatSidebarName(String(item.name))}</span>
+                    {getNavItemIcon(iconKey)}
+                    <span>{folderName}</span>
                     <ChevronRight
                       className={cn(
                         "ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90",
@@ -261,19 +271,14 @@ export function NavMain({
                       hasActiveChild={hasActiveChild}
                       key={item.$id}
                     />
-                    {item.children.map((subItem) => {
-                      if (subItem.type !== "page") return null;
-                      if (EXCLUDED_PAGES.includes(subItem.url)) return null;
-
+                    {visibleChildren.map((subItem) => {
                       const isActive = activeTrigger.url === subItem.url;
-
-                      if (item.name == subItem.name) {
-                        subItem.name = "Overview"; // the section's own page
-                      }
+                      // The folder's own page reads as its overview.
+                      const name = subItem.name === item.name || subItem === item.index ? "Overview" : subItem.name;
 
                       return (
                         <SidebarMenuSubItem
-                          key={subItem.$id}
+                          key={subItem.$id ?? subItem.url}
                           className={cn("relative flex w-full")}
                         >
                           {isActive && (
@@ -293,7 +298,7 @@ export function NavMain({
                             asChild
                           >
                             <Link href={subItem.url} onClick={handleLinkClick}>
-                              <span>{subItem.name}</span>
+                              <span>{name}</span>
                             </Link>
                           </SidebarMenuSubButton>
                         </SidebarMenuSubItem>

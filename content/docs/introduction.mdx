@@ -1,46 +1,69 @@
 ---
-title: "Get Started"
-description: "Cencori sits between your app and AI providers. One SDK for routing, security, and billing."
+title: "Introduction"
+description: "The infrastructure for building and running AI products and agents."
 section: "Getting Started"
 order: 1
 ---
 
-Cencori sits between your application and AI model providers like OpenAI, Anthropic, and Google. You send requests through Cencori instead of directly to the provider. Cencori routes them, scans them for security issues, logs everything, and bills your end users automatically.
+Cencori is the infrastructure for building and running AI products and agents. Model access, agents, memory, billing and monitoring, behind one API.
 
-One SDK. One API key. You stop building proxy servers, PII filters, and billing pipelines — and start shipping your product.
+You get one project key and one SDK. You stop wiring up providers, agent runtimes, memory stores and billing pipelines yourself, and you spend that time on your product.
 
 ---
 
-## Who it's for
+## What do you want to build?
 
-You're building an AI product that real people pay to use — a SaaS with chat, a coding tool, a customer support agent, anything that calls an LLM on behalf of your users.
-
-You need to:
-- Call multiple model providers without managing separate API keys and failover logic
-- Stop sensitive data (names, emails, credentials) from leaking into prompts
-- Charge your users based on how much AI they actually consume
-
-Cencori does all three. You add one package and move on.
+| | |
+| :--- | :--- |
+| **[Call any model](/docs/ai/gateway)** | Send requests to OpenAI, Anthropic, Google and more through one endpoint, with failover when a provider is down. |
+| **[Build and run an agent](/docs/agents-sdk/overview)** | Define agents and tools in code, or build one in the console with no code. |
+| **[Add memory to your app](/docs/memory)** | Let your product remember its users across chats, devices and models. |
+| **[Charge your users for AI usage](/docs/platform/monetization)** | Meter what each customer uses, apply your markup, and bill them. |
+| **[Monitor and secure your traffic](/docs/observability)** | Trace every model call, tool and agent step, and block personal data if you need to. |
+| **[Build with Tensor](https://tensorade.app)** | Work in Tensor, our desktop app. |
 
 ---
 
 ## What you get
 
-### AI Gateway
+### Models
 
-One endpoint, 100+ models. Send a request with any supported model ID and Cencori routes it to the right provider.
+One endpoint for models from many providers. Send a request with a model ID and Cencori routes it to the right provider.
 
-- **Routing & failover** — if a provider is down, requests are rerouted automatically
-- **Opt-in PII protection** — block requests that contain personal data after you turn it on in the project's **Settings → General**. Default is off, so new projects pass traffic through unchanged.
-- **Logs** — every request is logged with the full prompt, response, token count, cost, and latency
+- **Routing and failover.** If a provider is down, requests are rerouted.
+- **Your keys or ours.** Use Cencori's managed access, or [bring your own provider keys](/docs/platform/byok).
+- **Logs.** Every request is logged with its prompt, response, tokens, cost and latency.
 
-### Revenue
+### Agents
+
+Build agents the way that fits you. They all run on the same runtime: durable, traced, and able to wait for a person.
+
+- **[Agent SDK](/docs/agents-sdk/overview).** Define agents, tools, handoffs and guardrails in TypeScript.
+- **[Agent API](/docs/agents-api/overview).** The HTTP runtime under every agent. Use it from any language.
+- **[Agent UI](/docs/agent-ui/overview).** A chat where your agent answers with charts, tables, buttons and forms.
+- **[Business Agents](/docs/agents/overview).** Build an agent in the console and put it on your website and WhatsApp.
+- **[Embedded Agents](/docs/embedded-agents/overview).** Give each of your own customers their own agents.
+
+### Memory
+
+Your product remembers its users: preferences, decisions, project context. A new chat doesn't start from zero.
+
+- **On any request.** Turn memory on for a gateway request with one field.
+- **As its own API.** Store and search memories from any model or stack. See the [Memory API](/docs/api/memory).
+
+### Billing
 
 Meter AI usage per customer and charge them for it. Cencori tracks every token, applies your markup, and invoices through Stripe Connect.
 
-- **Plans** — per-customer token, request, and spend limits, with block or alert when a limit is reached
-- **Spend caps** — set hard limits so one customer can't blow through your provider budget
-- **Flexible pricing** — percentage markups and flat fees per plan
+- **Plans.** Set token, request and spend limits per customer, and block or alert when a limit is reached.
+- **Spend caps.** Stop one customer from using up your provider budget.
+- **Pricing.** Use percentage markups and flat fees per plan.
+
+### Observability and security
+
+See what your app did on every request: each step, model call and tool, how long it took, what it cost, and where it failed. Traces work even for calls that don't go through Cencori.
+
+[PII protection](/docs/security/pii-detection) is off by default, so new projects pass traffic through unchanged. Turn it on in the project's **Settings → General** to block requests that contain personal data.
 
 ---
 
@@ -49,35 +72,45 @@ Meter AI usage per customer and charge them for it. Cencori tracks every token, 
 <GhostContainer maxWidth="full" className="my-20">
 
   <GhostBox variant="muted" className="flex items-center justify-center py-6">
-    <span className="text-sm font-medium tracking-wide">Your App</span>
+    <span className="text-sm font-medium tracking-wide">Your app</span>
   </GhostBox>
 
   <GhostArrow label="csk_project_key" />
 
-  <GhostBox variant="muted" label="Cencori" className="p-10 md:p-14">
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-      <GhostBox className="py-10 flex flex-col items-center justify-center text-center">
-        <span className="text-lg font-bold tracking-tight">Route</span>
-        <GhostDashedLine className="w-16 my-3" />
-        <span className="text-xs text-muted-foreground">Pick model, failover, cache</span>
+  <GhostBox variant="muted" label="Cencori" className="p-8 md:p-12">
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Gateway</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Route, fail over, cache</span>
       </GhostBox>
-      <GhostBox className="py-10 flex flex-col items-center justify-center text-center">
-        <span className="text-lg font-bold tracking-tight">Scan</span>
-        <GhostDashedLine className="w-16 my-3" />
-        <span className="text-xs text-muted-foreground">Opt-in PII protection</span>
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Agents</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Runs, tools, approvals</span>
       </GhostBox>
-      <GhostBox className="py-10 flex flex-col items-center justify-center text-center">
-        <span className="text-lg font-bold tracking-tight">Bill</span>
-        <GhostDashedLine className="w-16 my-3" />
-        <span className="text-xs text-muted-foreground">Meter tokens, charge user</span>
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Memory</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">What users told you</span>
+      </GhostBox>
+      <GhostBox className="py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Billing</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Meter and charge</span>
+      </GhostBox>
+      <GhostBox className="col-span-2 md:col-span-1 py-8 flex flex-col items-center justify-center text-center">
+        <span className="text-sm font-bold tracking-tight">Observability</span>
+        <GhostDashedLine className="w-10 my-3" />
+        <span className="text-xs text-muted-foreground">Traces, logs, cost</span>
       </GhostBox>
     </div>
   </GhostBox>
 
-  <GhostArrow label="response" />
+  <GhostArrow />
 
   <GhostBox variant="success" className="flex items-center justify-center py-6">
-    <span className="text-sm font-medium tracking-wide">Your Users</span>
+    <span className="text-sm font-medium tracking-wide">Models</span>
   </GhostBox>
 
 </GhostContainer>
@@ -86,7 +119,17 @@ Meter AI usage per customer and charge them for it. Cencori tracks every token, 
 
 ## Try it
 
-Install the SDK, add your project key, and make a request:
+[Install the SDK](/docs/installation), add your project key, and make a request:
+
+<Tabs defaultValue="typescript">
+  <TabsList>
+    <TabsTab value="typescript">TypeScript</TabsTab>
+    <TabsTab value="python">Python</TabsTab>
+    <TabsTab value="go">Go</TabsTab>
+    <TabsTab value="php">PHP</TabsTab>
+  </TabsList>
+
+  <TabsPanel value="typescript">
 
 ```typescript
 import { Cencori } from 'cencori';
@@ -96,18 +139,75 @@ const cencori = new Cencori({
 });
 
 const response = await cencori.ai.chat({
-  model: 'claude-sonnet-4.5',
+  model: 'gpt-4o',
   messages: [{ role: 'user', content: 'Summarize this document.' }],
-  billing: {
-    userId: 'user_123',
-  },
 });
 
 console.log(response.content);
-console.log(response.usage); // tokens tracked and billed to user_123
+console.log(response.usage); // { promptTokens, completionTokens, totalTokens }
 ```
 
-That's it. The request is routed, logged, and billed — in one call. PII protection is off by default; turn it on in the project's **Settings → General** if you need requests with personal data blocked.
+  </TabsPanel>
+
+  <TabsPanel value="python">
+
+```python
+from cencori import Cencori
+
+cencori = Cencori()  # reads CENCORI_API_KEY
+
+response = cencori.ai.chat(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "Summarize this document."}],
+)
+
+print(response.content)
+```
+
+  </TabsPanel>
+
+  <TabsPanel value="go">
+
+```go
+client, _ := cencori.NewClient(
+    cencori.WithAPIKey(os.Getenv("CENCORI_API_KEY")),
+)
+
+resp, err := client.Chat.Create(context.Background(), &cencori.ChatParams{
+    Model: "gpt-4o",
+    Messages: []cencori.Message{
+        {Role: "user", Content: "Summarize this document."},
+    },
+})
+if err != nil {
+    panic(err)
+}
+
+fmt.Println(resp.Choices[0].Message.Content)
+```
+
+  </TabsPanel>
+
+  <TabsPanel value="php">
+
+```php
+<?php
+require_once 'vendor/autoload.php';
+
+$cencori = new \Cencori\Cencori(); // reads CENCORI_API_KEY
+
+$response = $cencori->ai->chat(
+    messages: [['role' => 'user', 'content' => 'Summarize this document.']],
+    model: 'gpt-4o',
+);
+
+echo $response->content;
+```
+
+  </TabsPanel>
+</Tabs>
+
+The request is routed, logged and metered in one call. To charge your own customers for it, set up [Revenue](/docs/platform/monetization).
 
 ---
 
@@ -116,7 +216,7 @@ That's it. The request is routed, logged, and billed — in one call. PII protec
 | | |
 | :--- | :--- |
 | **[Quick Start](/docs/quick-start)** | Get a key and make your first request. |
-| **[Add to an existing app](/docs/getting-started/existing-product)** | Wire Cencori into a Next.js or Python backend you already have. |
-| **[AI Gateway](/docs/ai/gateway)** | See all supported models, routing, and failover options. |
+| **[Add to an existing app](/docs/getting-started/existing-product)** | Wire Cencori into a backend you already have. |
+| **[Agent SDK](/docs/agents-sdk/overview)** | Build your first agent in code. |
+| **[Memory](/docs/memory)** | Give your product a memory of its users. |
 | **[Revenue](/docs/platform/monetization)** | Meter usage, set plans, and bill your customers. |
-| **[PII Protection](/docs/security/pii-detection)** | Block requests that contain personal data (opt-in). |

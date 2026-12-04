@@ -1,0 +1,4 @@
+{
+  "title": "Gateway settings",
+  "pages": ["playground", "routing-failover", "caching", "rate-limiting", "observability"]
+}
