@@ -22,7 +22,7 @@ import { CommandBlock } from "./components/command-block";
 import { Alert, AlertContent } from "./components/alert";
 import { Table, Tr, Th, Td } from "./components/table";
 import { LinkedCard } from "./components/linked-card";
-import { Industry, UseCase, UseCasesLayout } from "./components/industry";
+import { Industry, UseCase } from "./components/industry";
 import { AnchorNav } from "./components/anchor-nav";
 import { LandingHeader, OverviewHero, OverviewSection, OverviewStrip, PathCard, PathCards } from "./components/overview";
 import { Blockquote } from "./components/blockquote";
@@ -168,7 +168,6 @@ export const mdxComponents: MDXComponents = {
   AnchorNav,
   Industry,
   UseCase,
-  UseCasesLayout,
   LandingHeader,
   OverviewHero,
   OverviewSection,
