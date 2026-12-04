@@ -56,10 +56,10 @@ function Button({ href, children, primary }: { href: string; children: React.Rea
       href={href}
       {...linkProps(href)}
       className={cn(
-        "inline-flex h-8 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium no-underline transition-colors",
+        "inline-flex h-8 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
         primary
-          ? "bg-foreground text-background hover:bg-foreground/85"
-          : "bg-foreground/[0.07] text-foreground hover:bg-foreground/[0.12]",
+          ? "bg-foreground text-background hover:bg-foreground/90"
+          : "bg-foreground/[0.07] text-foreground hover:bg-foreground/[0.1]",
       )}
     >
       {children}
@@ -163,7 +163,7 @@ export function OverviewSection({
           {description && <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">{description}</p>}
         </div>
         {href && (
-          <Link href={href} className="shrink-0 text-[13px] text-muted-foreground no-underline transition-colors hover:text-foreground">
+          <Link href={href} className="shrink-0 text-[13px] text-muted-foreground no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-foreground">
             {linkLabel}
           </Link>
         )}
@@ -198,10 +198,8 @@ export function PathCard({
     <Link
       href={href}
       {...linkProps(href)}
-      className="group relative flex flex-col overflow-hidden rounded-xl border border-border/60 bg-surface/30 p-5 no-underline transition-all duration-200 hover:-translate-y-0.5 hover:border-border hover:bg-surface/70 hover:shadow-lg"
+      className="group relative flex flex-col overflow-hidden rounded-xl border border-border/60 bg-surface/30 p-5 no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-border hover:bg-surface/50"
     >
-      {/* A soft light in the corner on hover. */}
-      <span aria-hidden="true" className="pointer-events-none absolute -right-12 -top-12 h-32 w-32 rounded-full bg-foreground/[0.05] opacity-0 blur-2xl transition-opacity duration-300 group-hover:opacity-100" />
       <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground ring-1 ring-inset ring-foreground/10">
         <HugeiconsIcon icon={ICONS[icon]} className="h-[18px] w-[18px]" />
       </span>
@@ -212,7 +210,7 @@ export function PathCard({
           {cta}
           <HugeiconsIcon
             icon={isExternal(href) ? ArrowUpRight01Icon : ArrowRight01Icon}
-            className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+            className="h-3.5 w-3.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-px motion-reduce:transition-none"
           />
         </span>
       )}
