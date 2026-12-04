@@ -181,6 +181,84 @@ print(cencori.embedded.usage.summary(days=30))
 
 Modules: `tenants`, `runs`, `actions`, `knowledge`, `skills`, `usage`, `client_tokens`, `models`, `provider_connections`, `agent_versions`, `installations`, `connections`, `mcp_servers`, `webhooks`, `end_users`, `rate_plans`. Full reference: https://cencori.com/openapi/embedded-agents.json.
 
+## Agents SDK
+
+Requires `cencori>=1.6.0`. Build agents in code: your tools run in your process; the agent loop, sessions, approvals, memory, guardrails, billing and traces run on Cencori, with any model in the catalog. The Python counterpart of the TypeScript `cencori/agents`.
+
+```bash
+pip install "cencori[agents]"   # adds pydantic for typed tools and structured output
+```
+
+```python
+import asyncio
+from cencori.agents_sdk import Agent, run, tool, web_search
+
+@tool
+async def get_order(order_id: str) -> dict:
+    """Look up an order by id.
+
+    Args:
+        order_id: The order number, like 1042.
+    """
+    return await db.orders.find(order_id)
+
+@tool(needs_approval=True)  # a person approves each call; recorded in your governance ledger
+def refund(order_id: str, amount: float) -> str:
+    """Refund an order."""
+    return payments.refund(order_id, amount)
+
+support = Agent(
+    name="Support",
+    instructions="Answer order questions. Be brief.",
+    model="claude-sonnet-4-5",
+    tools=[get_order, refund, web_search()],
+)
+
+result = asyncio.run(run(support, "Where is order 1042?"))
+print(result.final_output)
+```
+
+- **Tools**: `@tool` reads the name, description and parameters from the function (type hints and the docstring's `Args:`). Sync and async both work. A parameter annotated `RunContext` gets the run context (`run_context.context` is whatever you passed as `run(..., context=...)`).
+- **Conversations**: pass `session_id=result.session_id` to continue one.
+- **Approvals**: an interrupted run has `result.interruptions`; call `result.state.approve(item)` or `.reject(item, message=...)`, then `await run(agent, result.state)`. `state.to_json()` / `RunState.from_json()` let the decision come later, from another process.
+- **Streaming**: `streamed = run_streamed(agent, "...")`, `async for event in streamed`, then `await streamed.result()`.
+- **Handoffs and agents as tools**: `Agent(handoffs=[billing])`, or `tools=[researcher.as_tool()]`.
+- **Structured output**: `Agent(output_type=MyPydanticModel)`.
+- **Guardrails**: `@input_guardrail` / `@output_guardrail` functions returning `True` (or a `GuardrailResult`) stop the run.
+- **Stored agents**: `Agent.from_cencori("agent_123", tools=[...])` runs an agent from the console.
+- **Human handoff**: `tools=[human_handoff(on_handoff=...)]`, then `human_reply()`, `release_to_agent()`, `human_status()`.
+- **Images and files**: `run(agent, [{"role": "user", "content": [input_text("..."), image(url), file("invoice.pdf", data)]}])`.
+- No event loop? `run_sync(agent, "...")`.
+
+## Observe
+
+Requires `cencori>=1.6.0`. Traces of your AI app in Cencori → Observability, from one call. The Python counterpart of the TypeScript `cencori/observe`.
+
+```bash
+pip install "cencori[observe]"
+```
+
+```python
+from cencori.observe import observe, trace, with_context
+
+observe()  # first thing in your app; reads CENCORI_API_KEY
+
+# OpenAI and Anthropic SDK calls are now recorded: prompts, responses, tokens, timing.
+# Install openinference-instrumentation-langchain (or -llama-index, -openai-agents) for those too.
+
+@trace("answer-ticket", type="agent")   # your own steps, with the model calls inside as children
+def answer_ticket(ticket):
+    ...
+
+with with_context(user_id="u_123", session_id="chat_9", tags=["beta"]):
+    answer_ticket(ticket)
+```
+
+- `observe(capture_content=False)` (or `CENCORI_OBSERVE_CONTENT=false`) keeps prompts and responses in your app; Cencori still gets models, tokens, timing and errors.
+- In serverless functions, call `flush()` before returning.
+- Already using OpenTelemetry? Add `BatchSpanProcessor(CencoriSpanExporter())` to your provider.
+- `CENCORI_OBSERVE=false` turns it off.
+
 ## Error Handling
 
 ```python

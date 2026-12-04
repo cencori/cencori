@@ -82,7 +82,7 @@ from .types import (
     WebTelemetryPayload,
 )
 
-__version__ = "1.5.2"
+__version__ = "1.6.0"
 __all__ = [
     "Cencori",
     "EmbeddedModule",

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cencori"
-version = "1.5.2"
+version = "1.6.0"
 description = "Official Python SDK for Cencori - AI Infrastructure for Production"
 readme = "README.md"
 license = "MIT"
@@ -22,16 +22,30 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-keywords = ["ai", "llm", "openai", "anthropic", "gemini", "api", "gateway", "infrastructure"]
+keywords = ["ai", "llm", "openai", "anthropic", "gemini", "api", "gateway", "infrastructure", "agents", "observability", "opentelemetry"]
 requires-python = ">=3.10"
 dependencies = [
     "httpx>=0.24.0",
 ]
 
 [project.optional-dependencies]
+# Traces to Cencori: pip install "cencori[observe]". OpenAI and Anthropic calls are recorded
+# out of the box; add openinference-instrumentation-langchain (or -llama-index) for those.
+observe = [
+    "opentelemetry-api>=1.24",
+    "opentelemetry-sdk>=1.24",
+    "openinference-instrumentation-openai>=0.1",
+    "openinference-instrumentation-anthropic>=0.1",
+]
+# Typed tool parameters and structured output for cencori.agents_sdk (optional but recommended).
+agents = [
+    "pydantic>=2.0",
+]
 dev = [
     "pytest>=7.0",
     "pytest-asyncio>=0.21",
+    "pydantic>=2.0",
+    "opentelemetry-sdk>=1.24",
     "ruff>=0.1",
     "mypy>=1.0",
 ]
