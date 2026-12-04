@@ -1,39 +1,12 @@
 import Link from "next/link";
 import React from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
-import AiNetworkIcon from "@hugeicons/core-free-icons/AiNetworkIcon";
-import RoboticIcon from "@hugeicons/core-free-icons/RoboticIcon";
-import AiBrain01Icon from "@hugeicons/core-free-icons/AiBrain01Icon";
-import Invoice03Icon from "@hugeicons/core-free-icons/Invoice03Icon";
-import ShieldKeyIcon from "@hugeicons/core-free-icons/ShieldKeyIcon";
-import PlugSocketIcon from "@hugeicons/core-free-icons/PlugSocketIcon";
-import SourceCodeIcon from "@hugeicons/core-free-icons/SourceCodeIcon";
-import ApiIcon from "@hugeicons/core-free-icons/ApiIcon";
-import DashboardSquare02Icon from "@hugeicons/core-free-icons/DashboardSquare02Icon";
-import Store01Icon from "@hugeicons/core-free-icons/Store01Icon";
-import UserGroupIcon from "@hugeicons/core-free-icons/UserGroupIcon";
-import Layers01Icon from "@hugeicons/core-free-icons/Layers01Icon";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 
 import { cn } from "@/lib/utils";
+import { TechGlyph, type GlyphName } from "./tech-glyphs";
 
-/** Icons a card can name from MDX, where an icon object can't be passed. */
-const ICONS = {
-  models: AiNetworkIcon,
-  agents: RoboticIcon,
-  memory: AiBrain01Icon,
-  billing: Invoice03Icon,
-  security: ShieldKeyIcon,
-  plug: PlugSocketIcon,
-  code: SourceCodeIcon,
-  api: ApiIcon,
-  ui: DashboardSquare02Icon,
-  store: Store01Icon,
-  tenants: UserGroupIcon,
-  layers: Layers01Icon,
-};
-type IconName = keyof typeof ICONS;
 
 const isExternal = (href: string) => /^https?:\/\//.test(href);
 const linkProps = (href: string) => (isExternal(href) ? { target: "_blank", rel: "noopener noreferrer" } : {});
@@ -190,7 +163,7 @@ export function PathCard({
   children,
 }: {
   href: string;
-  icon: IconName;
+  icon: GlyphName;
   title: string;
   cta?: string;
   children: React.ReactNode;
@@ -201,9 +174,7 @@ export function PathCard({
       {...linkProps(href)}
       className="group relative flex flex-col overflow-hidden rounded-xl border border-border/60 bg-surface/30 p-5 no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-border hover:bg-surface/50"
     >
-      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-foreground/[0.06] text-foreground ring-1 ring-inset ring-foreground/10">
-        <HugeiconsIcon icon={ICONS[icon]} className="h-[18px] w-[18px]" />
-      </span>
+      <TechGlyph name={icon} className="h-11 w-11 text-foreground/70 transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-foreground" />
       <p className="mt-4 text-[15px] font-medium text-foreground">{title}</p>
       <div className="mt-1 flex-1 text-[13px] leading-5 text-muted-foreground [&_p]:m-0">{children}</div>
       {cta && (
