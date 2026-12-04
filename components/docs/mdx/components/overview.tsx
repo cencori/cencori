@@ -5,7 +5,6 @@ import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 
 import { cn } from "@/lib/utils";
-import { TechGlyph, type GlyphName } from "./tech-glyphs";
 import { HeroBeam } from "./hero-beam";
 
 
@@ -157,16 +156,14 @@ export function PathCards({ columns = 2, children }: { columns?: 2 | 3; children
   );
 }
 
-/** One way in: an icon, a title, what it's for, and where to start. */
+/** One way in: a title, what it's for, and where to start. */
 export function PathCard({
   href,
-  icon,
   title,
   cta,
   children,
 }: {
   href: string;
-  icon: GlyphName;
   title: string;
   cta?: string;
   children: React.ReactNode;
@@ -177,8 +174,7 @@ export function PathCard({
       {...linkProps(href)}
       className="group relative flex flex-col overflow-hidden rounded-xl border border-border/60 bg-surface/30 p-5 no-underline transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-border hover:bg-surface/50"
     >
-      <TechGlyph name={icon} className="h-11 w-11 text-foreground/70 transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-foreground" />
-      <p className="mt-4 text-[15px] font-medium text-foreground">{title}</p>
+      <p className="text-[15px] font-medium text-foreground">{title}</p>
       <div className="mt-1 flex-1 text-[13px] leading-5 text-muted-foreground [&_p]:m-0">{children}</div>
       {cta && (
         <span className="mt-4 inline-flex items-center gap-1 text-[13px] font-medium text-foreground">
