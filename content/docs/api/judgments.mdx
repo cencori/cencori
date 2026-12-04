@@ -16,7 +16,7 @@ Two vendors are wired in, one request contract. TypeSafe models proxy the System
 | `POST /v1/judgments` | Judge a state against typed questions |
 | `GET /v1/judgments` | Judgment models + pricing + limits (no key required) |
 
-Authenticate with your Cencori key (`CENCORI_API_KEY: csk_...` header or `Authorization: Bearer`). A vendor key is resolved per project — your own provider key first (`typesafe`, `cloudflare`), the managed key as fallback. BYOK calls are not charged; managed calls bill input tokens (output tokens are unbilled): Jev at $0.042/MTok, Clef at $0.24/MTok, Clef Flash at $0.038/MTok, Clef Omni at $0.15/MTok. Adding a project key in [Project Settings](/docs/console) makes calls BYOK — save a Workers AI key under Cloudflare as `<ACCOUNT_ID>:<API_TOKEN>` (Workers AI runs inside a Cloudflare account, so both halves are needed). A `typesafe` key is the API key alone.
+Authenticate with your Cencori key (`CENCORI_API_KEY: csk_...` header or `Authorization: Bearer`). A vendor key is resolved per project — your own provider key first (`typesafe`, `cloudflare`), the managed key as fallback. BYOK calls are not charged; managed calls bill input tokens (output tokens are unbilled): Jev at $0.042/MTok, Clef at $0.24/MTok, Clef Flash at $0.038/MTok, Clef Omni at $0.15/MTok. Adding a project key in [Project Settings](/docs/platform/project-settings) makes calls BYOK — save a Workers AI key under Cloudflare as `<ACCOUNT_ID>:<API_TOKEN>` (Workers AI runs inside a Cloudflare account, so both halves are needed). A `typesafe` key is the API key alone.
 
 ## Quick start
 
