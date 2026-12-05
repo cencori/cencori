@@ -261,9 +261,10 @@ export async function runBusinessAction(
     return { isError: true, text: `Only the people of "${business.name}" can see or change it.` };
   }
   const { action, args } = input;
-  const done = (result: unknown, line?: string): BusinessResult => ({
+  // extra: what must outlast this turn (a link they were given), kept with the call in the chat's history.
+  const done = (result: unknown, line?: string, extra?: Record<string, unknown>): BusinessResult => ({
     text: JSON.stringify(result),
-    structured: { action, ...(line ? { line } : {}) },
+    structured: { action, ...(line ? { line } : {}), ...(extra ?? {}) },
   });
   const failed = (message: string): BusinessResult => ({ isError: true, text: message, structured: { action, error: message } });
   const projectId = business.project_id;
@@ -634,9 +635,10 @@ export async function runBusinessAction(
       return done(
         {
           link: started.link,
-          next: `${started.message} Give them this link: it opens WhatsApp to the business's number with a message typed in, and sending it links them. Then they can text you there.`,
+          next: `${started.message} Put this exact link in your reply, written out in full: they see only what you write, not this result. It opens WhatsApp to the business's number with "Link" and a code typed in, and sending that message unchanged links them; a message without the code (a plain "hi") does not. Then they can text you there.`,
         },
         "Made a link to connect their WhatsApp",
+        { link: started.link },
       );
     }
     const code = text(args.code, 12);
@@ -672,9 +674,10 @@ export async function runBusinessAction(
       return done(
         {
           sign_in_link: step.url,
-          next: "That number is already on the WhatsApp app, so Meta will not text a code. Give them this link: they sign in with Meta and pick the number, and they keep using their WhatsApp Business app on it as before. When they say they are done, call confirm_whatsapp with no code. A number on personal WhatsApp (not the Business app) cannot be connected this way: it has to move to the WhatsApp Business app first, or they use another number.",
+          next: "Put this exact link in your reply, written out in full: they see only what you write. That number is already on the WhatsApp app, so Meta will not text a code. Give them this link: they sign in with Meta and pick the number, and they keep using their WhatsApp Business app on it as before. When they say they are done, call confirm_whatsapp with no code. A number on personal WhatsApp (not the Business app) cannot be connected this way: it has to move to the WhatsApp Business app first, or they use another number.",
         },
         "Made a link to connect the number with Meta",
+        { link: step.url },
       );
     }
     const code = text(args.code, 12);
@@ -687,10 +690,11 @@ export async function runBusinessAction(
         ...finished.status,
         ...(tap?.ok ? { tap_to_text_me: tap.url } : {}),
         next: tap?.ok
-          ? `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Say so in the first person, and give them the tap_to_text_me link as the way to try it: it opens WhatsApp to you with a message ready, and sending it also links their WhatsApp, so they can text you there about the business from then on (you will answer them as their colleague, not as a customer would see it; the chat link shows the customer side). Do not ask for their number or send another code.`
+          ? `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Say so in the first person, and give them the tap_to_text_me link, written out in full in your reply (they see only what you write), as the way to try it: it opens WhatsApp to you with a message ready, and sending it also links their WhatsApp, so they can text you there about the business from then on (you will answer them as their colleague, not as a customer would see it; the chat link shows the customer side). Do not ask for their number or send another code.`
           : `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Say so in the first person.${tap && !tap.ok ? ` Their own WhatsApp cannot be linked through this number (${tap.message}); mention it only if they ask to text you there.` : ""}`,
       },
       `Live on WhatsApp${finished.status.number ? ` at ${finished.status.number}` : ""}`,
+      tap?.ok ? { link: tap.url } : undefined,
     );
   }
 
@@ -915,7 +919,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- profile; update_profile {description, address, website}.",
       "- update_schedule {services: [{name, minutes, price}], add_services, remove_services, hours: {monday: {open, close} | null}, chairs, deposit, reminders}.",
       "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, message}; cancel {id, message}; done / no_show {id}. message: what to tell the customer about it, written by you for them, sent as you on their chat; leave it out to tell them nothing.",
-      "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number, when they ask to text you on WhatsApp and the one-tap link from going live is not an option; confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked.",
+      "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number, when they ask to text you on WhatsApp and the one-tap link from going live is not an option; confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked. Only a code links them (the link's typed message, or the code said back here): a plain 'hi' from their phone does not, so never tell them it does. A link you made earlier is in that call's result in this chat; paste it again when asked, or make a new one.",
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
       "- Money owed and quotes, for any trade (a carpenter's quote, school fees, a bill, credit): owe {name, phone, for, items: [{name, quantity, unit_price}] or total, due_on, notes} makes an invoice; quote {...} makes a quote. dues {status: owed|quote|paid, person}: what is owed and by whom, with balances and each document's link. accept_quote / decline_quote / cancel_due {number}. record_payment {number, amount, via: cash|transfer|other, note}: ONLY on the owner's word that they received it. ask_payment {number, amount}: ask for all or part (a deposit) by transfer, with a reference that lands on it when the owner confirms.",
