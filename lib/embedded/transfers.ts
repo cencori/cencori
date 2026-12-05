@@ -192,12 +192,35 @@ export async function transferHistory(db: Admin, projectId: string): Promise<Tra
     return Array.isArray(transfers) ? transfers : [];
 }
 
+/**
+ * The list kept to TRANSFERS_KEPT by letting go of what no longer matters first: cancelled ones,
+ * then asked-for ones never sent (a week old), then paid ones over a year old. A claim waiting for
+ * the owner, and anything paid this year, is never dropped, so a flood of orders can't push a real
+ * payment out of reach of confirmation or of the month's figures.
+ */
+export function keepTransfers(transfers: TransferEntry[], now = Date.now()): TransferEntry[] {
+    if (transfers.length <= TRANSFERS_KEPT) return transfers;
+    const age = (entry: TransferEntry) => now - Date.parse(entry.created_at);
+    const order: Array<(entry: TransferEntry) => boolean> = [
+        (entry) => entry.status === 'cancelled',
+        (entry) => entry.status === 'awaiting' && age(entry) > 7 * 86_400_000,
+        (entry) => entry.status === 'paid' && age(entry) > 400 * 86_400_000,
+    ];
+    let kept = transfers;
+    for (const droppable of order) {
+        let over = kept.length - TRANSFERS_KEPT;
+        if (over <= 0) break;
+        kept = kept.filter((entry) => !(over > 0 && droppable(entry) && over-- > 0));
+    }
+    return kept;
+}
+
 /** Change the transfers list, re-reading it first so concurrent writes aren't lost. */
 async function updateTransfers(db: Admin, connectionId: string, change: (transfers: TransferEntry[]) => TransferEntry[]): Promise<void> {
     const { data } = await db.from('tool_connections').select('metadata').eq('id', connectionId).maybeSingle();
     const metadata = data?.metadata as TransfersMetadata | undefined;
     if (!metadata) return;
-    const transfers = change(Array.isArray(metadata.transfers) ? metadata.transfers : []).slice(-TRANSFERS_KEPT);
+    const transfers = keepTransfers(change(Array.isArray(metadata.transfers) ? metadata.transfers : []));
     await db.from('tool_connections').update({ metadata: { ...metadata, transfers } }).eq('id', connectionId);
 }
 

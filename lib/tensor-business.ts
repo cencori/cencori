@@ -239,7 +239,6 @@ export const BUSINESS_ACTIONS = [
   "group",
   "message_people",
   "remind_owed",
-  "send",
   "sends",
   "spent",
   "expenses",
@@ -489,7 +488,7 @@ export async function runBusinessAction(
     return picture ? done({ ...picture, ...(month === thisMonth ? { so_far: `to ${todayText}` } : {}) }) : failed('Give the month as "2026-12".');
   }
 
-  if (["people", "group", "message_people", "remind_owed", "send", "sends"].includes(action)) {
+  if (["people", "group", "message_people", "remind_owed", "sends"].includes(action)) {
     const people = await import("@/lib/studio/people");
     const sends = await import("@/lib/tensor-business-sends");
     const phonesOf = async (list: unknown): Promise<string[]> => {
@@ -532,16 +531,19 @@ export async function runBusinessAction(
       return done({ changed, group: people.cleanTag(group) }, `${args.remove === true ? "Took" : "Put"} ${changed} ${changed === 1 ? "person" : "people"} ${args.remove === true ? "out of" : "in"} ${people.cleanTag(group)}`);
     }
     if (action === "sends") return done({ recent: await sends.recentSends(admin, projectId) });
-    if (action === "send") {
-      const code = text(args.code, 12);
-      if (!code) return failed("Give the code from the preview, after the owner said yes to it.");
-      const started = await sends.startSend(admin, projectId, code);
-      if (!started.ok) return failed(started.message);
-      return done(
-        { sending_to: started.total, next: "It goes out over the next minutes, one by one. Check how it went with sends after a while, and tell the owner." },
-        `Sending to ${started.total} ${started.total === 1 ? "person" : "people"}`,
-      );
-    }
+    // A preview for the owner: what Tensor reads has no way to start it. The code goes only to the
+    // app's Send button (structured), and on WhatsApp the owner's own SEND starts it.
+    const preview = (shown: Awaited<ReturnType<typeof sends.prepareSend>>, extra: Record<string, unknown>, line: string): BusinessResult => {
+      const { code, ...counts } = shown;
+      return {
+        text: JSON.stringify({
+          preview: counts,
+          ...extra,
+          next: "Do not say it is sent: you cannot send it. Tell the owner, in your own words, how many it reaches, how many get a message written for them now and how many get WhatsApp's approved template (people who have not written in 24 hours; the first time, WhatsApp may take a while to approve it), and who is left out. In the app they press Send under this; on WhatsApp they reply SEND. Check how it went later with sends.",
+        }),
+        structured: { action, line, send_code: code, total: counts.total },
+      };
+    };
     const say = text(args.say, 1000);
     if (action === "message_people") {
       if (!say) return failed("Say what the message is to get across (each person's message is written from it).");
@@ -551,11 +553,7 @@ export async function runBusinessAction(
         ? (await people.listPeople(admin, projectId, { tag: group || undefined, limit: 2000 })).map((person) => person.phone)
         : await phonesOf(args.people);
       if (!phones.length) return failed("Nobody matches: give a group, people, or everyone.");
-      const preview = await sends.prepareSend(admin, projectId, { kind: "news", say, phones });
-      return done({
-        preview,
-        next: "Do not send yet. Tell the owner, in your own words, how many it reaches, how many get a message written for them now and how many get WhatsApp's approved template (people who have not written in 24 hours; the first time, WhatsApp may take a while to approve it), and that people who replied STOP are left out. Only when they say yes, call send with this code.",
-      });
+      return preview(await sends.prepareSend(admin, projectId, { kind: "news", say, phones }), {}, "Prepared a message for your yes");
     }
     // remind_owed: everyone with a balance (or the invoices named), each told their own.
     const dues = await import("@/lib/studio/dues");
@@ -569,17 +567,16 @@ export async function runBusinessAction(
       const line = { invoice: due.number, for: due.title, balance: `${due.currency} ${dues.balanceOf(due).toLocaleString("en-NG")}`, ...(due.due_on ? { due_on: due.due_on } : {}), details: await dues.dueLink(due) };
       facts[phone] = { owes: [...(((facts[phone]?.owes as unknown[]) ?? [])), line] };
     }
-    const preview = await sends.prepareSend(admin, projectId, {
-      kind: "owed",
-      say: say || "remind them, kindly, of what they still owe (from the facts), and how to pay",
-      phones: Object.keys(facts),
-      facts,
-    });
-    return done({
-      preview,
-      invoices: owed.length,
-      next: "Do not send yet. Tell the owner, in your own words, who it reminds and how many, and how (a message written for them now, or WhatsApp's approved reminder for people who have not written in 24 hours). Only when they say yes, call send with this code.",
-    });
+    return preview(
+      await sends.prepareSend(admin, projectId, {
+        kind: "owed",
+        say: say || "remind them, kindly, of what they still owe (from the facts), and how to pay",
+        phones: Object.keys(facts),
+        facts,
+      }),
+      { invoices: owed.length },
+      "Prepared reminders for your yes",
+    );
   }
 
   if (action === "products" || action === "set_products" || action === "site_connection") {
@@ -849,7 +846,7 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
     `With its customers you go by ${known && known !== "Assistant" ? known : "Tensor"}; if they want another name, rename.`,
     "Money: customers can pay by transfer straight into the owner's own account (set_bank_account); nobody else holds it. A customer saying they paid, or sending a screenshot or receipt, is a claim, never a payment: you cannot see the account, so a transfer is paid only when the owner tells you it is in their account (then confirm_transfer). When a customer says they paid, ask the owner to check, in your own words; until then their booking or order waits. Never tell a customer their money arrived before the owner confirms it.",
     "When they want a site that sells, takes bookings or sells tickets, build it in this project on the business's own connection (site_connection), so its orders, bookings and payments land in the business, with pictures they sent you (in uploads/whatsapp); publish it when they say. Keep what it sells in products.",
-    "Writing to many people at once (news, offers, reminders of what they owe) is always the owner's decision: preview it, tell them how many and how, and send only when they say yes. Never send news to anyone who replied STOP.",
+    "Writing to many people at once (news, offers, reminders of what they owe) is always the owner's own decision: you prepare a preview and tell them how many and how; only they send it (Send in the app, or replying SEND on WhatsApp). People who replied STOP never get news.",
     "When they mention money going out (\"bought stock for 40k\", \"paid rent\"), keep it (spent), so the month's picture is true.",
     "What people owe is kept as invoices, and jobs are priced with quotes (owe, quote), whatever the trade: a carpenter's quote and deposit, a school's fees, a bill, credit. Each has a link to its document. When asked who owes what, look (dues); a payment is recorded only on the owner's word.",
     "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it, in your own words: never speak of an assistant or an employee as someone else, since it is you.",
@@ -922,7 +919,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
       "- Money owed and quotes, for any trade (a carpenter's quote, school fees, a bill, credit): owe {name, phone, for, items: [{name, quantity, unit_price}] or total, due_on, notes} makes an invoice; quote {...} makes a quote. dues {status: owed|quote|paid, person}: what is owed and by whom, with balances and each document's link. accept_quote / decline_quote / cancel_due {number}. record_payment {number, amount, via: cash|transfer|other, note}: ONLY on the owner's word that they received it. ask_payment {number, amount}: ask for all or part (a deposit) by transfer, with a reference that lands on it when the owner confirms.",
-      "- People and groups: people {group, search} lists who the business deals with (from WhatsApp, its sites, bookings, invoices), their groups, and whether you can write to them now. group {group, people: [numbers or names], remove}. message_people {say, group | people | everyone: true}: news or an offer to many, each written for them; it only previews, with a code. remind_owed {say, numbers}: a reminder to everyone with a balance (or those invoices), each of their own; it only previews. send {code}: ONLY after the owner said yes to that preview. sends: how recent sends went.",
+      "- People and groups: people {group, search} lists who the business deals with (from WhatsApp, its sites, bookings, invoices), their groups, and whether you can write to them now. group {group, people: [numbers or names], remove}. message_people {say, group | people | everyone: true}: news or an offer to many, each written for them. remind_owed {say, numbers}: a reminder to everyone with a balance (or those invoices), each of their own. Both only prepare a preview: the owner alone sends it (Send in the app, or replying SEND on WhatsApp); you cannot. sends: how recent sends went.",
       "- Money going out: spent {amount, for, category: stock|rent|wages|transport|utilities|data and airtime|equipment|marketing|fees|tax|other, on: YYYY-MM-DD, via: cash|transfer|card|other, note}; expenses {month: YYYY-MM}; remove_expense {id}. month {month}: the month's picture (in, out, what is left, what is still owed), for \"how did we do this month?\" and a month-end report.",
       "- What it sells: products (the list, with ids, prices, options and stock); set_products {products: [{id?, name, price, description, options, stock, available}], currency}: the whole list (read it first, keep ids). Event tickets are products too.",
       "- Sites for the business: site_connection gives the address its sites use to show products and services, take orders and bookings and payment by transfer, and how to build on it. Build any site that sells or books for the business on it, never with payments of its own.",

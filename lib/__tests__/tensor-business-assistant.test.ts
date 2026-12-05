@@ -86,8 +86,11 @@ describe("files the owner sends on WhatsApp", () => {
 describe("pictures Tensor made, sent to the owner on WhatsApp", () => {
   it("go as pictures, taken out of the words", () => {
     const url = "https://cencori.com/api/files/tensor-images/t1/i1.png";
-    expect(picturesIn(`Here's the flyer:\n\n![flyer](${url})\n\nWant changes?`)).toEqual({ text: "Here's the flyer:\n\nWant changes?", pictures: [url] });
-    expect(picturesIn(`Done: ${url}`)).toEqual({ text: "Done:", pictures: [url] });
-    expect(picturesIn("No pictures here: https://example.com/a.png")).toEqual({ text: "No pictures here: https://example.com/a.png", pictures: [] });
+    const origin = "https://cencori.com";
+    expect(picturesIn(`Here's the flyer:\n\n![flyer](${url})\n\nWant changes?`, origin)).toEqual({ text: "Here's the flyer:\n\nWant changes?", pictures: [url] });
+    expect(picturesIn(`Done: ${url}`, origin)).toEqual({ text: "Done:", pictures: [url] });
+    expect(picturesIn("No pictures here: https://example.com/a.png", origin)).toEqual({ text: "No pictures here: https://example.com/a.png", pictures: [] });
+    // Only Cencori's own files go as pictures, whatever another address looks like.
+    expect(picturesIn("https://evil.example/api/files/tensor-images/x.png", origin).pictures).toEqual([]);
   });
 });

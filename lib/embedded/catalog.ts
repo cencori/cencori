@@ -170,12 +170,34 @@ async function defaultCurrency(db: Admin, projectId: string, agentId: string | n
 }
 
 /** Change the catalog, re-reading it first so concurrent writes (orders, edits) aren't lost. */
+/**
+ * Orders kept to ORDERS_KEPT by letting go of what no longer matters first: cancelled ones, unpaid
+ * ones a week old, then finished ones over a year old. An order this year that was paid or is
+ * still to do is never dropped.
+ */
+export function keepOrders(orders: CatalogOrder[], now = Date.now()): CatalogOrder[] {
+    if (orders.length <= ORDERS_KEPT) return orders;
+    const age = (order: CatalogOrder) => now - Date.parse(order.created_at);
+    const order: Array<(item: CatalogOrder) => boolean> = [
+        (item) => item.status === 'cancelled',
+        (item) => item.status === 'awaiting_payment' && age(item) > 7 * 86_400_000,
+        (item) => (item.status === 'done' || item.status === 'paid') && age(item) > 400 * 86_400_000,
+    ];
+    let kept = orders;
+    for (const droppable of order) {
+        let over = kept.length - ORDERS_KEPT;
+        if (over <= 0) break;
+        kept = kept.filter((item) => !(over > 0 && droppable(item) && over-- > 0));
+    }
+    return kept;
+}
+
 async function updateCatalog(db: Admin, catalogId: string, change: (metadata: CatalogMetadata) => CatalogMetadata): Promise<Catalog | null> {
     const { data } = await db.from('tool_connections').select(COLUMNS).eq('id', catalogId).maybeSingle();
     const current = toCatalog(data as Record<string, unknown> | null);
     if (!current) return null;
     const next = change(current.metadata);
-    const metadata = { ...next, orders: next.orders.slice(-ORDERS_KEPT) };
+    const metadata = { ...next, orders: keepOrders(next.orders) };
     const { error } = await db.from('tool_connections').update({ metadata }).eq('id', catalogId);
     return error ? null : { ...current, metadata };
 }
@@ -234,6 +256,8 @@ export interface OrderRequest {
     delivery: string | null;
     note: string | null;
     email: string | null;
+    /** From a site, where anyone can order: only an order that is to be paid (link or transfer) is taken, so an unpaid one never holds stock. */
+    requirePayment?: boolean;
 }
 
 /**
@@ -303,6 +327,7 @@ export async function placeOrder(ctx: OrderContext, request: OrderRequest): Prom
             }
         }
     }
+    if (request.requirePayment && order.status === 'new') return { ok: false, message: 'This business isn\'t taking payment for orders online yet.' };
     const saved = await updateCatalog(ctx.db, catalog.id, (metadata) => ({
         ...metadata,
         // Unpaid orders go to the owner as they are, so their stock is held now.

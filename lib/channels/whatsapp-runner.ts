@@ -192,10 +192,10 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
     // A customer of the business: kept with when they last wrote (WhatsApp's 24 hours run from it).
     // "STOP" ends news from the business (lib/studio/broadcast.ts); "START" brings it back.
     await import('@/lib/studio/people')
-        .then(async ({ notePerson, setOptedOut }) => {
+        .then(async ({ notePerson, setOptedOut, stopOrStart }) => {
             await notePerson(db, channel.projectId, { phone: customer, name, source: 'whatsapp', wrote: true });
-            const said = texts.join(' ').trim().toLowerCase();
-            if (said === 'stop' || said === 'unsubscribe') {
+            const said = stopOrStart(texts.join(' '));
+            if (said === 'stop') {
                 await setOptedOut(db, channel.projectId, customer, true);
                 texts.splice(0, texts.length, '[They replied STOP: they will get no more news or offers from the business; it is done. Confirm it in your own words, in a line.]');
             } else if (said === 'start') {

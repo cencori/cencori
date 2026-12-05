@@ -93,15 +93,18 @@ export async function monthPicture(db: Admin, projectId: string, month: string) 
     const time = Date.parse(at);
     return time >= start && time < end;
   };
-  const [paid, invoices, expenses, owed] = await Promise.all([
+  const [paid, invoices, allExpenses, owed] = await Promise.all([
     paidThroughAssistant(db, projectId),
-    dues.listDues(db, projectId),
+    dues.duesWithPayments(db, projectId),
     listExpenses(db, projectId, range.from, range.to),
-    dues.owedSummary(db, projectId),
+    dues.owedSummary(db, projectId, zone),
   ]);
+  const expenses = allExpenses.filter((expense) => expense.currency === paid.currency);
   const confirmed = paid.paid.filter((entry) => within(entry.at));
-  // Cash and other payments recorded on invoices; transfers on them are already counted above.
-  const recorded = invoices.flatMap((due) => due.payments.filter((payment) => payment.via !== "transfer" && within(payment.at)).map((payment) => payment.amount));
+  // Payments recorded on invoices, except transfers confirmed by their reference (counted above).
+  const recorded = invoices
+    .filter((due) => due.currency === paid.currency)
+    .flatMap((due) => due.payments.filter((payment) => !(payment.via === "transfer" && payment.reference) && within(payment.at)).map((payment) => payment.amount));
   const moneyIn = money(confirmed.reduce((sum, entry) => sum + entry.amount, 0) + recorded.reduce((sum, amount) => sum + amount, 0));
   const moneyOut = money(expenses.reduce((sum, expense) => sum + expense.amount, 0));
   const byCategory = new Map<string, number>();

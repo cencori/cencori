@@ -39,11 +39,28 @@ async function businessOf(key: string): Promise<Business | null> {
     return { projectId: data.project_id as string, name: (Array.isArray(org) ? org[0]?.name : org?.name) ?? '', agentId: agent.id as string, agentName: agent.name as string };
 }
 
-async function limited(req: NextRequest, key: string): Promise<boolean> {
+/**
+ * Per visitor, and per business as a whole: a visitor can name any address in x-forwarded-for, so
+ * the business's own limit is what bounds a flood of orders to one business.
+ */
+async function limited(req: NextRequest, key: string, kind: 'read' | 'write'): Promise<boolean> {
     const { checkCustomRateLimit } = await import('@/lib/rate-limit');
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-    const result = await checkCustomRateLimit(`business-site:${key}:${ip}`, 20, 600).catch(() => ({ allowed: true }));
-    return !result.allowed;
+    const ip = req.headers.get('x-real-ip')?.trim() || req.headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
+    const [visitor, business] = await Promise.all([
+        checkCustomRateLimit(`business-site:${kind}:${key}:${ip}`, kind === 'read' ? 120 : 20, 600).catch(() => ({ allowed: true })),
+        checkCustomRateLimit(`business-site:${kind}:${key}`, kind === 'read' ? 3000 : 200, 3600).catch(() => ({ allowed: true })),
+    ]);
+    return !visitor.allowed || !business.allowed;
+}
+
+/** A failure inside still answers as this route does (with its CORS headers), never a bare 500. */
+async function guarded(run: () => Promise<NextResponse>): Promise<NextResponse> {
+    try {
+        return await run();
+    } catch (error) {
+        console.error('[business-site] failed', error instanceof Error ? error.message : error);
+        return reply({ error: 'Something went wrong. Try again in a moment.' }, 500);
+    }
 }
 
 export async function OPTIONS() {
@@ -51,9 +68,14 @@ export async function OPTIONS() {
 }
 
 export async function GET(req: NextRequest, context: Context) {
+    return guarded(() => read(req, context));
+}
+
+async function read(req: NextRequest, context: Context): Promise<NextResponse> {
     const { key, action } = await context.params;
     const business = await businessOf(key);
     if (!business) return reply({ error: 'Unknown business.' }, 404);
+    if (await limited(req, key, 'read')) return reply({ error: 'Too many requests. Wait a few minutes.' }, 429);
     const db = createAdminClient();
 
     if (action === 'info') {
@@ -116,10 +138,17 @@ export async function GET(req: NextRequest, context: Context) {
 }
 
 export async function POST(req: NextRequest, context: Context) {
+    return guarded(() => write(req, context));
+}
+
+/** The most of one item a site order takes; more is for the business to arrange itself. */
+const SITE_QUANTITY_MAX = 50;
+
+async function write(req: NextRequest, context: Context): Promise<NextResponse> {
     const { key, action } = await context.params;
     const business = await businessOf(key);
     if (!business) return reply({ error: 'Unknown business.' }, 404);
-    if (await limited(req, key)) return reply({ error: 'Too many tries. Wait a few minutes.' }, 429);
+    if (await limited(req, key, 'write')) return reply({ error: 'Too many tries. Wait a few minutes.' }, 429);
     const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const db = createAdminClient();
     const name = text(body.name, 100);
@@ -128,15 +157,22 @@ export async function POST(req: NextRequest, context: Context) {
 
     if (action === 'order') {
         if (!name || !phone) return reply({ error: 'Give your name and WhatsApp number.' }, 400);
+        const items = (Array.isArray(body.items) ? body.items : [])
+            .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
+            .slice(0, 20);
+        if (!items.length) return reply({ error: 'Choose at least one item.' }, 400);
+        if (items.some((item) => Number(item.quantity ?? 1) > SITE_QUANTITY_MAX)) return reply({ error: `At most ${SITE_QUANTITY_MAX} of one item per order.` }, 400);
         const { placeOrder } = await import('@/lib/embedded/catalog');
         const placed = await placeOrder(
             { db, projectId: business.projectId, agentId: business.agentId, agentName: business.agentName, surface: 'site', conversationId: null },
             {
-                items: Array.isArray(body.items) ? (body.items as Array<{ product_id?: unknown; quantity?: unknown; option?: unknown }>).slice(0, 20) : [],
+                items: items as Array<{ product_id?: unknown; quantity?: unknown; option?: unknown }>,
                 customer_name: `${name} · +${phone}`,
                 delivery: text(body.delivery, 300) || null,
                 note: text(body.note, 500) || null,
                 email: text(body.email, 200) || null,
+                // Anyone can order from a site: only an order to be paid now is taken, so none holds stock unpaid.
+                requirePayment: true,
             },
         );
         if (!placed.ok) return reply({ error: placed.message }, 409);
@@ -176,6 +212,10 @@ export async function POST(req: NextRequest, context: Context) {
     if (action === 'paid') {
         // The buyer says they sent it: a claim. The owner is asked to check; only they confirm it.
         const reference = text(body.reference, 40).toUpperCase();
+        // Each claim tells the owner: a few per reference an hour, however many visitors send it.
+        const { checkCustomRateLimit } = await import('@/lib/rate-limit');
+        const perReference = await checkCustomRateLimit(`business-site:paid:${key}:${reference}`, 3, 3600).catch(() => ({ allowed: true }));
+        if (!perReference.allowed) return reply({ error: 'Already sent to the business. It confirms once it sees the money.' }, 429);
         const transfers = await import('@/lib/embedded/transfers');
         const connection = await transfers.getTransfers(db, business.projectId);
         const transfer = connection?.metadata.transfers.find((item) => item.reference === reference);

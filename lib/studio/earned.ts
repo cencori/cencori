@@ -24,7 +24,11 @@ export async function paidThroughAssistant(db: Admin, projectId: string): Promis
     const paid = [
         ...(payments?.metadata.payments ?? []).filter((entry) => entry.status === "paid" && entry.paid_at && entry.currency === currency).map((entry) => ({ amount: entry.amount, at: entry.paid_at! })),
         ...transfers.filter((entry) => entry.status === "paid" && entry.paid_at && entry.currency === currency).map((entry) => ({ amount: entry.amount, at: entry.paid_at! })),
-        ...(catalog?.metadata.orders ?? []).filter((order) => order.paid_by === "owner" && order.paid_at && order.status !== "cancelled" && order.currency === currency).map((order) => ({ amount: order.total, at: order.paid_at! })),
+        // An order the owner marked paid whose transfer was also confirmed is counted once, as the transfer.
+        ...(catalog?.metadata.orders ?? [])
+            .filter((order) => order.paid_by === "owner" && order.paid_at && order.status !== "cancelled" && order.currency === currency)
+            .filter((order) => !transfers.some((entry) => entry.status === "paid" && (entry.order_id === order.id || (order.payment_reference && entry.reference === order.payment_reference))))
+            .map((order) => ({ amount: order.total, at: order.paid_at! })),
     ];
     return { currency, connected: !!payments, paid };
 }

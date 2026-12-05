@@ -21,7 +21,13 @@ export async function startImage(
 ): Promise<{ ok: true; id: string } | { ok: false; message: string }> {
   const prompt = input.prompt.trim().slice(0, 4000);
   if (prompt.length < 10) return { ok: false, message: "Describe the picture: what it shows, its words, colours and style." };
-  const { count } = await admin.from(TABLE).select("id", { count: "exact", head: true }).eq("task_id", input.taskId).eq("status", "making");
+  // Only ones still really being made: a server that went away leaves "making" behind.
+  const { count } = await admin
+    .from(TABLE)
+    .select("id", { count: "exact", head: true })
+    .eq("task_id", input.taskId)
+    .eq("status", "making")
+    .gt("created_at", new Date(Date.now() - 10 * 60_000).toISOString());
   if ((count ?? 0) >= 3) return { ok: false, message: "Three pictures are already being made here; wait for them first." };
   const { data, error } = await admin.from(TABLE).insert({ task_id: input.taskId, user_id: input.userId, prompt, shape: input.shape }).select("id").single();
   if (error || !data) return { ok: false, message: "It could not be started just now." };

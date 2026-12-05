@@ -33,6 +33,17 @@ export type PersonSource = "whatsapp" | "site" | "booking" | "invoice";
 
 export const cleanTag = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().toLowerCase().slice(0, TAG_MAX) : "");
 
+/**
+ * A message that is only a STOP ("STOP.", "Stop please", "unsubscribe") or a START, never one with
+ * the word inside a sentence ("can I stop by Friday?").
+ */
+export function stopOrStart(text: string): "stop" | "start" | null {
+  const said = text.toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  if (/^(stop|stop please|please stop|stop it|unsubscribe|stop messages|stop all)$/.test(said)) return "stop";
+  if (/^(start|start again|resubscribe)$/.test(said)) return "start";
+  return null;
+}
+
 /** Whether the business can write to them now in its own words (they wrote within 24 hours). */
 export function canWriteFreely(person: Pick<Person, "last_wrote_at">, now = Date.now()): boolean {
   return Boolean(person.last_wrote_at && now - Date.parse(person.last_wrote_at) < FREE_WINDOW_MS);
@@ -57,15 +68,16 @@ export async function notePerson(
       sources: [input.source],
       ...(input.wrote ? { last_wrote_at: now } : {}),
     });
-    // Written at the same moment by another request: carry on as an update.
+    // Written at the same moment by another request: carry on as an update of theirs.
     if (!error || error.code !== "23505") return;
   }
-  const sources = new Set<string>((existing?.sources as string[] | undefined) ?? []);
+  const { data: current } = existing ? { data: existing } : await db.from(TABLE).select("id, name, sources").eq("project_id", projectId).eq("phone", phone).maybeSingle();
+  const sources = new Set<string>((current?.sources as string[] | undefined) ?? []);
   sources.add(input.source);
   await db
     .from(TABLE)
     .update({
-      ...(name && !existing?.name ? { name } : {}),
+      ...(name && !current?.name ? { name } : {}),
       sources: [...sources],
       ...(input.wrote ? { last_wrote_at: now } : {}),
       updated_at: now,
@@ -79,12 +91,14 @@ export async function listPeople(db: Admin, projectId: string, filter: { tag?: s
   const tag = cleanTag(filter.tag);
   if (tag) query = query.contains("tags", [tag]);
   if (filter.phones?.length) query = query.in("phone", filter.phones.map((phone) => phone.replace(/\D/g, "")));
+  // Searched in the database, before the limit, so a name is found among everyone.
+  const search = (filter.search ?? "").replace(/[^\p{L}\p{N}' -]/gu, "").trim().slice(0, 60);
+  if (search) {
+    const digits = search.replace(/\D/g, "");
+    query = digits.length >= 4 ? query.or(`name.ilike.%${search}%,phone.like.%${digits}%`) : query.ilike("name", `%${search}%`);
+  }
   const { data } = await query;
-  const people = (data ?? []) as Person[];
-  const search = filter.search?.trim().toLowerCase();
-  if (!search) return people;
-  const digits = search.replace(/\D/g, "");
-  return people.filter((person) => (person.name ?? "").toLowerCase().includes(search) || (digits.length >= 4 && person.phone.includes(digits)));
+  return (data ?? []) as Person[];
 }
 
 /** Puts people in a group, or takes them out. */

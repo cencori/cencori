@@ -410,7 +410,20 @@ export async function answerOwnerOnWhatsApp(
                 console.error("[owner-whatsapp] media failed", error instanceof Error ? error.message : error);
             }
         }
-        const answer = await tensor.helper.answerOwnerThroughTensor(db, tensor.business, { text, justLinked, name: userName, files }).catch(() => null);
+        // SEND, to a preview of a message to many that waits for them: started here, by them, never by
+        // Tensor (lib/tensor-business-sends.ts); Tensor is told it started, to say so in its own words.
+        let said = text;
+        if (!justLinked && /^send( it)?[.!]*$/i.test(text.trim())) {
+            const sends = await import("@/lib/tensor-business-sends");
+            const waiting = await sends.pendingSend(db, channel.projectId);
+            if (waiting) {
+                const started = await sends.startSend(db, channel.projectId, waiting.code);
+                said = started.ok
+                    ? `SEND\n\n[Their SEND started the ${waiting.kind === "owed" ? "reminders" : "message"} to ${started.total} ${started.total === 1 ? "person" : "people"}; it goes out over the next minutes.]`
+                    : `SEND\n\n[Their SEND did not start it: ${started.message}]`;
+            }
+        }
+        const answer = await tensor.helper.answerOwnerThroughTensor(db, tensor.business, { text: said, justLinked, name: userName, files }).catch(() => null);
         // Pictures Tensor made and named in its answer go as pictures, after its words.
         const { text: words, pictures } = answer ? tensor.helper.picturesIn(answer) : { text: "", pictures: [] as string[] };
         if (pictures.length) {
@@ -426,6 +439,8 @@ export async function answerOwnerOnWhatsApp(
             : "[Tensor couldn't answer just now: try again in a minute, or in the Tensor app.]"));
         return true;
     }
+    // Not a business Tensor runs: Studio's employee reads words only, so a picture alone is let be.
+    if (!text) return true;
     const ask = (body: string, hidden = false) => ownerSession(link!.user_id, (session) => askEmployee(session, { projectId: channel.projectId, organizationId, agentId: link!.agent_id, userName, text: body, hidden }));
 
     try {

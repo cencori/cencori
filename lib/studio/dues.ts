@@ -235,10 +235,17 @@ export async function closeDue(db: Admin, due: Due, as: "declined" | "cancelled"
   return saved ? { ok: true, due: saved } : { ok: false, message: "It changed meanwhile; try again." };
 }
 
-/** Owed in total, and by how many, in the business's money. */
-export async function owedSummary(db: Admin, projectId: string): Promise<{ owed: number; invoices: number; overdue: number; currency: string }> {
-  const open = await listDues(db, projectId, { status: "owed" });
-  const today = new Date().toISOString().slice(0, 10);
+/** Every invoice that has had a payment, however old (for the month's figures). */
+export async function duesWithPayments(db: Admin, projectId: string): Promise<Due[]> {
+  const { data } = await db.from(TABLE).select("*").eq("project_id", projectId).gt("paid", 0).limit(5000);
+  return (data ?? []).map(readRow);
+}
+
+/** Owed in total, and by how many, in the business's money; overdue by the business's own day. */
+export async function owedSummary(db: Admin, projectId: string, timeZone?: string): Promise<{ owed: number; invoices: number; overdue: number; currency: string }> {
+  const { data } = await db.from(TABLE).select("*").eq("project_id", projectId).eq("status", "open").limit(5000);
+  const open = (data ?? []).map(readRow);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || "Africa/Lagos", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   return {
     owed: money(open.reduce((sum, due) => sum + balanceOf(due), 0)),
     invoices: open.length,

@@ -42,8 +42,23 @@ export async function tensorBusinessOf(admin: Admin, projectId: string): Promise
 /** Pictures Tensor made (lib/tensor-image-make.ts) named in its answer: sent as pictures, taken out of the words. */
 const MADE_PICTURE = /https?:\/\/[^\s)\]]+\/api\/files\/tensor-images\/[^\s)\]]+/g;
 
-export function picturesIn(answer: string): { text: string; pictures: string[] } {
-  const pictures = [...new Set(answer.match(MADE_PICTURE) ?? [])];
+/** Where Cencori's own files are served: only pictures there are sent as pictures. */
+function filesOrigin(): string {
+  try {
+    return new URL(process.env.FILES_PUBLIC_BASE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://cencori.com").origin;
+  } catch {
+    return "https://cencori.com";
+  }
+}
+
+export function picturesIn(answer: string, origin = filesOrigin()): { text: string; pictures: string[] } {
+  const pictures = [...new Set(answer.match(MADE_PICTURE) ?? [])].filter((link) => {
+    try {
+      return new URL(link).origin === origin;
+    } catch {
+      return false;
+    }
+  });
   const text = answer
     .replace(/!?\[[^\]]*\]\((https?:\/\/[^)\s]+\/api\/files\/tensor-images\/[^)\s]+)\)/g, "")
     .replace(MADE_PICTURE, "")
@@ -131,5 +146,8 @@ export async function answerOwnerThroughTensor(
     console.warn("[Tensor Business] Answering the owner on WhatsApp failed", { task: business.taskId, error: result.error });
     return null;
   }
-  return toWhatsApp(result.message.content).slice(0, 4000);
+  // Pictures come out before the words are formatted (a Markdown image would not survive it) or cut,
+  // and go back on lines of their own for the sender to send as pictures.
+  const { text, pictures } = picturesIn(result.message.content);
+  return [toWhatsApp(text).slice(0, 3500), ...pictures].filter(Boolean).join("\n");
 }

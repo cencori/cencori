@@ -7,8 +7,10 @@ type Admin = ReturnType<typeof createAdminClient>;
 
 /*
  * Sends to many people from a business Tensor runs (lib/studio/broadcast.ts), in two steps so it
- * is always the owner's decision: a preview (who and how many, by which way, who is skipped) with
- * a code, which Tensor shows the owner; and the send, which only that code starts, after their yes.
+ * is always the owner's own decision, never the model's: Tensor prepares a preview (who and how
+ * many, by which way, who is skipped), and only the owner starts it: the Send button under the
+ * preview in the app (app/api/tensor/cloud/tasks/[id]/business-send, their signed-in session), or
+ * replying SEND on WhatsApp (lib/studio/owner-whatsapp.ts). Tensor has no way to start a send.
  * The send runs in the background; its outcome is kept for Tensor to read back.
  */
 
@@ -49,15 +51,31 @@ export async function prepareSend(
   return { ...counted, over_limit: Math.max(0, counted.total - MAX_PER_SEND), limit: MAX_PER_SEND, code, sample: people.slice(0, 8).map((person) => person.name ?? `+${person.phone}`) };
 }
 
-/** Step two: the owner said yes to exactly what was previewed. Runs in the background. */
+/** The preview waiting for the owner's yes, when one is (and not older than 30 minutes). */
+export async function pendingSend(admin: Admin, projectId: string): Promise<{ code: string; kind: "news" | "owed"; total: number } | null> {
+  const pending = (await row(admin, projectId)).metadata.pending;
+  if (!pending || Date.now() - Date.parse(pending.at) > CODE_TTL_MS) return null;
+  return { code: pending.code, kind: pending.kind, total: pending.phones.length };
+}
+
+/**
+ * Step two, only ever from the owner: they said yes to exactly what was previewed. The preview is
+ * taken in one conditional write, so the same code can never start two sends. Runs in the background.
+ */
 export async function startSend(admin: Admin, projectId: string, code: string): Promise<{ ok: true; total: number } | { ok: false; message: string }> {
   const current = await row(admin, projectId);
   const pending = current.metadata.pending;
-  if (!pending || pending.code !== code || Date.now() - Date.parse(pending.at) > CODE_TTL_MS) {
-    return { ok: false, message: "That send was not prepared, or its preview is more than 30 minutes old: prepare it again and show the owner." };
+  if (!current.id || !pending || pending.code !== code || Date.now() - Date.parse(pending.at) > CODE_TTL_MS) {
+    return { ok: false, message: "That send is no longer waiting (already sent, or its preview is more than 30 minutes old)." };
   }
   const started: Done = { kind: pending.kind, say: pending.say, total: pending.phones.length, started_at: new Date().toISOString(), outcome: null };
-  await save(admin, projectId, current.id, { ...current.metadata, pending: null, recent: [started, ...current.metadata.recent].slice(0, 10) });
+  const { data: taken } = await admin
+    .from("tool_connections")
+    .update({ metadata: { ...current.metadata, pending: null, recent: [started, ...current.metadata.recent].slice(0, 10) } })
+    .eq("id", current.id)
+    .filter("metadata->pending->>code", "eq", code)
+    .select("id");
+  if (!taken?.length) return { ok: false, message: "That send has already started." };
   void (async () => {
     const [{ listPeople }, { sendToPeople }] = await Promise.all([import("@/lib/studio/people"), import("@/lib/studio/broadcast")]);
     const people = await listPeople(admin, projectId, { phones: pending.phones, limit: 2000 });
