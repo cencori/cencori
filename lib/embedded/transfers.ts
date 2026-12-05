@@ -299,6 +299,10 @@ export async function confirmTransfer(db: Admin, projectId: string, reference: s
             // An appointment's deposit: confirmed, and the customer hears they're booked.
             const { markAppointmentPaid } = await import('@/lib/studio/schedule');
             await markAppointmentPaid(db, projectId, reference);
+        } else if (transfer.order_id?.startsWith('DUE-')) {
+            // Toward a quote or invoice: recorded against it, so its balance drops (lib/studio/dues.ts).
+            const { payDueByTransfer } = await import('@/lib/studio/dues');
+            await payDueByTransfer(db, projectId, transfer.order_id, { amount: transfer.amount, reference });
         } else if (transfer.order_id?.startsWith('EVT-')) {
             // Event tickets: paid, and the buyer gets them.
             const { markTicketsPaid } = await import('@/lib/studio/events');

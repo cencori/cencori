@@ -211,6 +211,14 @@ export const BUSINESS_ACTIONS = [
   "confirm_transfer",
   "reject_transfer",
   "message_customer",
+  "owe",
+  "quote",
+  "dues",
+  "accept_quote",
+  "decline_quote",
+  "cancel_due",
+  "record_payment",
+  "ask_payment",
 ];
 
 export async function runBusinessAction(
@@ -314,6 +322,109 @@ export async function runBusinessAction(
     return done(
       { back_to_awaiting: reference, customer_told: told, ...(message || !rejected.conversation_id ? {} : { note: "The customer was not told; give message to tell them, in your words." }) },
       `Not arrived: ${rejected.currency} ${rejected.amount} from ${rejected.customer ?? "a customer"}`,
+    );
+  }
+
+  if (["owe", "quote", "dues", "accept_quote", "decline_quote", "cancel_due", "record_payment", "ask_payment"].includes(action)) {
+    const dues = await import("@/lib/studio/dues");
+    const show = async (due: Awaited<ReturnType<typeof dues.readDue>> & object) => ({
+      number: due.number,
+      ...(due.quote_number && due.quote_number !== due.number ? { from_quote: due.quote_number } : {}),
+      kind: due.kind,
+      status: due.status,
+      for: due.title,
+      person: due.person_name,
+      ...(due.person_phone ? { phone: `+${due.person_phone}` } : {}),
+      total: `${due.currency} ${due.total}`,
+      paid: `${due.currency} ${due.paid}`,
+      balance: `${due.currency} ${dues.balanceOf(due)}`,
+      ...(due.due_on ? { due_on: due.due_on } : {}),
+      link: await dues.dueLink(due),
+    });
+    if (action === "owe" || action === "quote") {
+      const made = await dues.createDue(admin, {
+        projectId,
+        kind: action === "quote" ? "quote" : "invoice",
+        personName: text(args.name, 120),
+        personPhone: text(args.phone, 40) || null,
+        title: text(args.for, 200),
+        items: args.items,
+        total: typeof args.total === "number" ? args.total : Number(args.total) || null,
+        dueOn: text(args.due_on, 10) || null,
+        notes: text(args.notes, 1000) || null,
+        createdBy: input.userId,
+      });
+      if (!made.ok) return failed(made.message);
+      return done(
+        {
+          ...(await show(made.due)),
+          next: "Its link is the document to share (the person sees the items, what is paid and left, and the business's account to pay into). Offer to send it to them, or to ask them for payment (ask_payment).",
+        },
+        `${action === "quote" ? "Quote" : "Invoice"} ${made.due.number} for ${made.due.person_name}`,
+      );
+    }
+    if (action === "dues") {
+      const status = text(args.status, 20);
+      const list = await dues.listDues(admin, projectId, {
+        ...(status === "owed" || status === "quote" || status === "paid" || status === "cancelled" || status === "declined" ? { status } : {}),
+        ...(text(args.person, 120) ? { person: text(args.person, 120) } : {}),
+      });
+      return done({ summary: await dues.owedSummary(admin, projectId), dues: await Promise.all(list.slice(0, 40).map(show)) });
+    }
+    const due = await dues.readDue(admin, projectId, text(args.number, 64));
+    if (!due) return failed("No quote or invoice has that number; look with dues.");
+    if (action === "accept_quote") {
+      const accepted = await dues.acceptQuote(admin, due);
+      return accepted.ok ? done(await show(accepted.due), `${due.number} agreed: now ${accepted.due.number}`) : failed(accepted.message);
+    }
+    if (action === "decline_quote" || action === "cancel_due") {
+      const closed = await dues.closeDue(admin, due, action === "decline_quote" ? "declined" : "cancelled");
+      return closed.ok ? done(await show(closed.due), `${due.number} ${action === "decline_quote" ? "declined" : "cancelled"}`) : failed(closed.message);
+    }
+    if (action === "record_payment") {
+      const amount = Number(args.amount);
+      const via = args.via === "transfer" ? "transfer" : args.via === "other" ? "other" : "cash";
+      const paid = await dues.recordPayment(admin, due, { amount, via, note: text(args.note, 300) || null });
+      return paid.ok ? done(await show(paid.due), `Recorded ${due.currency} ${amount} on ${paid.due.number}`) : failed(paid.message);
+    }
+    // ask_payment: a transfer into the owner's account with a reference tied to this due, so the
+    // owner's confirmation lands on it; and the person's chat, when they have written before.
+    const balance = dues.balanceOf(due);
+    const amount = args.amount === undefined ? balance : Number(args.amount);
+    if (!(amount > 0)) return failed("Nothing is left to pay on it.");
+    const { studioStaff } = await import("@/lib/studio/owner-chat");
+    const [employee] = await studioStaff(admin, projectId);
+    if (!employee) return failed("The business has nothing set up to ask with yet.");
+    const chat = due.person_phone
+      ? (
+          await admin
+            .from("sessions")
+            .select("id")
+            .eq("project_id", projectId)
+            .eq("metadata->>customer_number", due.person_phone)
+            .order("updated_at", { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        ).data
+      : null;
+    const { startTransfer } = await import("@/lib/embedded/transfers");
+    const started = await startTransfer(
+      { db: admin, projectId, agentId: employee.id, conversationId: (chat?.id as string | undefined) ?? null },
+      { amount, description: `${due.number}: ${due.title}`.slice(0, 200), orderId: `DUE-${due.id}`, customer: due.person_name },
+    );
+    if (!started.ok) return failed(`${started.message} Set the account they pay into first (set_bank_account).`);
+    return done(
+      {
+        ...(await show(due)),
+        asking: started.amount,
+        pay_with: started.instructions,
+        reference: started.reference,
+        ...(chat ? { chat_id: chat.id } : {}),
+        next: chat
+          ? "Write to them yourself (message_customer with this chat_id): what it is for, the amount, the account and the reference for the narration, and the document's link, in your own words. When they say they've paid, it is a claim until the owner confirms (confirm_transfer)."
+          : "They have no WhatsApp chat with the business yet, so you cannot message them first: give the owner the details and the link to send them. When the money is in, the owner confirms it (confirm_transfer, or record_payment when it came another way).",
+      },
+      `Asked ${due.person_name} for ${started.amount}`,
     );
   }
 
@@ -455,8 +566,11 @@ export async function runBusinessAction(
 
   if (action === "brief") {
     const { briefFacts, plainBrief } = await import("@/lib/studio/brief");
-    const facts = await briefFacts(admin, projectId, business.name, timeZone);
-    return done({ yesterday: facts, plain: plainBrief(facts), time_zone: timeZone });
+    const [facts, owed] = await Promise.all([
+      briefFacts(admin, projectId, business.name, timeZone),
+      import("@/lib/studio/dues").then(({ owedSummary }) => owedSummary(admin, projectId)).catch(() => null),
+    ]);
+    return done({ yesterday: facts, plain: plainBrief(facts), ...(owed && owed.invoices ? { owed } : {}), time_zone: timeZone });
   }
 
   if (action === "profile") {
@@ -559,6 +673,7 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
     "Change things (book, move, cancel, update the book or the details) when they ask; when you move or cancel someone, tell the customer too (in the message you write for them) unless the owner says not to. Its morning brief can come here every day as a scheduled task.",
     `With its customers you go by ${known && known !== "Assistant" ? known : "Tensor"}; if they want another name, rename.`,
     "Money: customers can pay by transfer straight into the owner's own account (set_bank_account); nobody else holds it. A customer saying they paid, or sending a screenshot or receipt, is a claim, never a payment: you cannot see the account, so a transfer is paid only when the owner tells you it is in their account (then confirm_transfer). When a customer says they paid, ask the owner to check, in your own words; until then their booking or order waits. Never tell a customer their money arrived before the owner confirms it.",
+    "What people owe is kept as invoices, and jobs are priced with quotes (owe, quote), whatever the trade: a carpenter's quote and deposit, a school's fees, a bill, credit. Each has a link to its document. When asked who owes what, look (dues); a payment is recorded only on the owner's word.",
     "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it, in your own words: never speak of an assistant or an employee as someone else, since it is you.",
     briefing,
   ]
@@ -616,6 +731,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number, when they ask to text you on WhatsApp and the one-tap link from going live is not an option; confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked.",
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
+      "- Money owed and quotes, for any trade (a carpenter's quote, school fees, a bill, credit): owe {name, phone, for, items: [{name, quantity, unit_price}] or total, due_on, notes} makes an invoice; quote {...} makes a quote. dues {status: owed|quote|paid, person}: what is owed and by whom, with balances and each document's link. accept_quote / decline_quote / cancel_due {number}. record_payment {number, amount, via: cash|transfer|other, note}: ONLY on the owner's word that they received it. ask_payment {number, amount}: ask for all or part (a deposit) by transfer, with a reference that lands on it when the owner confirms.",
       "- Money by bank transfer: bank_account; set_bank_account {bank, account_number, account_name} (the owner's own account; customers pay straight into it). transfers {status: awaiting|claimed|paid}. confirm_transfer {reference}: ONLY when the owner tells you the money is in their account, never on a customer's word, a screenshot or a receipt. reject_transfer {reference, message}: the owner checked and it has not arrived; message is what to tell the customer, in your words. message_customer {chat_id, message}: write to a customer's chat yourself.",
       "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
     ].join("\n"),
