@@ -307,7 +307,11 @@ export async function confirmTransfer(db: Admin, projectId: string, reference: s
             const { markOrderPaidByTransfer } = await import('./catalog');
             await markOrderPaidByTransfer(db, projectId, transfer.order_id, paidAt);
         }
-        await Promise.allSettled([thankCustomer(db, paid), clearNeedsOwner(db, transfer.conversation_id)]);
+        // A deposit's customer already hears they're booked (markAppointmentPaid): one message, not two.
+        await Promise.allSettled([
+            transfer.order_id?.startsWith('APT-') ? Promise.resolve() : thankCustomer(db, projectId, paid),
+            clearNeedsOwner(db, transfer.conversation_id),
+        ]);
     }
     return paid;
 }
@@ -340,15 +344,23 @@ async function clearNeedsOwner(db: Admin, conversationId: string | null): Promis
     await db.from('sessions').update({ metadata: { ...metadata, needs_owner: null } }).eq('id', conversationId);
 }
 
-/** "Payment received" in the customer's WhatsApp chat, when it came from one. Best-effort. */
-async function thankCustomer(db: Admin, transfer: TransferEntry): Promise<void> {
-    if (!transfer.conversation_id) return;
-    const { data } = await db.from('sessions').select('metadata').eq('id', transfer.conversation_id).maybeSingle();
+/**
+ * A message into a customer's WhatsApp chat (the conversation a transfer, order or booking came
+ * from), kept in the chat's history too. False when it is not a WhatsApp chat or cannot be sent.
+ * Inside WhatsApp's 24 hours only, as any free-form message.
+ */
+export async function messageConversation(db: Admin, conversationId: string | null | undefined, text: string): Promise<boolean> {
+    if (!conversationId || !text.trim()) return false;
+    const { data } = await db.from('sessions').select('metadata').eq('id', conversationId).maybeSingle();
     const meta = (data?.metadata ?? {}) as { source?: string; channel_id?: string; customer_number?: string };
-    if (meta.source !== 'whatsapp' || !meta.channel_id || !meta.customer_number) return;
-    const [{ getChannelById, channelAccessToken, sendText }, { decryptApiKey }] = await Promise.all([import('@/lib/channels/whatsapp'), import('@/lib/encryption')]);
+    if (meta.source !== 'whatsapp' || !meta.channel_id || !meta.customer_number) return false;
+    const [{ getChannelById, channelAccessToken, sendText }, { decryptApiKey }, { addManualMessage }] = await Promise.all([
+        import('@/lib/channels/whatsapp'),
+        import('@/lib/encryption'),
+        import('@/lib/studio/takeover'),
+    ]);
     const channel = await getChannelById(db, meta.channel_id);
-    if (!channel) return;
+    if (!channel) return false;
     const { data: project } = await db.from('projects').select('organization_id').eq('id', channel.projectId).maybeSingle();
     const organizationId = (project?.organization_id as string | undefined) ?? '';
     const token = channelAccessToken(channel, (value) => {
@@ -358,14 +370,25 @@ async function thankCustomer(db: Admin, transfer: TransferEntry): Promise<void> 
             return null;
         }
     });
-    if (!token) return;
+    if (!token) return false;
+    try {
+        await sendText(channel, token, meta.customer_number, text);
+    } catch {
+        return false;
+    }
+    await addManualMessage(db, conversationId, { from: 'assistant', text }).catch(() => undefined);
+    return true;
+}
+
+/** "Payment received" in the customer's WhatsApp chat, in the assistant's own words. Best-effort. */
+async function thankCustomer(db: Admin, projectId: string, transfer: TransferEntry): Promise<void> {
+    if (!transfer.conversation_id) return;
     const { wordsForCustomer } = await import('@/lib/studio/customer-words');
-    const fallback = `Payment received: ${formatMoney(transfer.amount, transfer.currency)} for ${transfer.description}. Thank you!`;
     const text = await wordsForCustomer(db, {
-        projectId: channel.projectId,
+        projectId,
         say: 'tell them their bank transfer arrived, what it was for, and thank them',
         facts: { amount: formatMoney(transfer.amount, transfer.currency), for: transfer.description },
-        fallback,
+        fallback: `Payment received: ${formatMoney(transfer.amount, transfer.currency)} for ${transfer.description}. Thank you!`,
     });
-    await sendText(channel, token, meta.customer_number, text);
+    await messageConversation(db, transfer.conversation_id, text);
 }

@@ -155,7 +155,7 @@ export async function setUpBusiness(
       text: [
         `Set up: "${name}" is now this project's business, on Tensor's business free trial. Its appointment book ${schedule ? `has ${schedule.settings.services.length} service(s)` : "is empty (add services with the business tool's update_schedule when they tell you them)"}.`,
         "From now on, use the business tool for its bookings, clients, money, orders and customer chats.",
-        "Tell them in a few lines, in your own words and in the first person (you run it with them), what is set up. Then offer two things: a morning brief every day at 8 (schedule_task, its task saying to use the business tool's brief action and then today's bookings), and answering their customers yourself, on a chat link and then on WhatsApp, for which you need the WhatsApp number they want you on.",
+        "Tell them in a few lines, in your own words and in the first person (you run it with them), what is set up. Then offer two things: a morning brief every day at 8 (schedule_task, its task saying to use the business tool's brief action and then today's bookings), and answering their customers yourself, on a chat link and then on WhatsApp, for which you need the WhatsApp number they want you on. If customers pay them by bank transfer, you can give customers their account (set_bank_account).",
       ].join("\n"),
       structured: { name, kind: text(args.kind, 20).toLowerCase() || "other", services: schedule?.settings.services.length ?? 0 },
     };
@@ -205,6 +205,12 @@ export const BUSINESS_ACTIONS = [
   "text_owner",
   "confirm_owner",
   "rename",
+  "bank_account",
+  "set_bank_account",
+  "transfers",
+  "confirm_transfer",
+  "reject_transfer",
+  "message_customer",
 ];
 
 export async function runBusinessAction(
@@ -243,6 +249,72 @@ export async function runBusinessAction(
     });
     const error = result && typeof result === "object" && "error" in result ? String((result as { error: unknown }).error) : null;
     return error ? failed(error) : done(result);
+  }
+
+  if (action === "bank_account" || action === "set_bank_account" || action === "transfers" || action === "confirm_transfer" || action === "reject_transfer" || action === "message_customer") {
+    const transfers = await import("@/lib/embedded/transfers");
+    if (action === "bank_account") {
+      const connection = await transfers.getTransfers(admin, projectId);
+      return done({ accounts: transfers.accountsOf(connection?.metadata ?? null) });
+    }
+    if (action === "set_bank_account") {
+      const cleaned = transfers.cleanBankAccount({ bank: args.bank, account_number: args.account_number, account_name: args.account_name });
+      if (!cleaned.ok) return failed(cleaned.message);
+      const saved = await transfers.saveBankAccount(admin, projectId, cleaned.account, { main: true });
+      if (!saved || "error" in saved) return failed(saved && "error" in saved ? saved.error : "The account could not be saved.");
+      return done(
+        {
+          saved: cleaned.account,
+          next: "Customers can now pay by transfer: when one is ready to pay, you give them this account, the amount and a reference for the narration. Nothing counts as paid until the owner confirms the money is in their account (confirm_transfer).",
+        },
+        `Customers can pay into ${cleaned.account.bank} ${cleaned.account.account_number}`,
+      );
+    }
+    if (action === "transfers") {
+      const history = await transfers.transferHistory(admin, projectId);
+      const status = text(args.status, 20);
+      const list = (status ? history.filter((transfer) => transfer.status === status) : history).slice(-30).reverse();
+      return done({
+        transfers: list.map(({ reference, amount, currency, description, customer, status, claimed_at, paid_at, conversation_id }) => ({
+          reference,
+          amount: `${currency} ${amount}`,
+          for: description,
+          customer,
+          status,
+          said_sent_at: claimed_at,
+          confirmed_at: paid_at,
+          chat_id: conversation_id,
+        })),
+        meaning: "awaiting: asked for, not yet said sent. claimed: the customer says they sent it; unconfirmed. paid: the owner confirmed it arrived.",
+      });
+    }
+    if (action === "message_customer") {
+      const chatId = text(args.chat_id, 64);
+      const message = text(args.message, 1000);
+      if (!chatId || !message) return failed("Give the chat_id (from chats or transfers) and the message you wrote for them.");
+      const { data: chat } = await admin.from("sessions").select("id").eq("id", chatId).eq("project_id", projectId).maybeSingle();
+      if (!chat) return failed("That chat is not one of this business's.");
+      const sent = await transfers.messageConversation(admin, chatId, message);
+      return sent ? done({ sent: true }, "Messaged the customer") : failed("It could not be sent: not a WhatsApp chat, or more than 24 hours since they last wrote.");
+    }
+    const reference = text(args.reference, 40);
+    if (!reference) return failed("Give the transfer's reference (from transfers).");
+    if (action === "confirm_transfer") {
+      const confirmed = await transfers.confirmTransfer(admin, projectId, reference);
+      if (!confirmed) return failed("No transfer has that reference.");
+      return done(
+        { confirmed: { reference, amount: `${confirmed.currency} ${confirmed.amount}`, for: confirmed.description }, customer_told: Boolean(confirmed.conversation_id) },
+        `Confirmed ${confirmed.currency} ${confirmed.amount} from ${confirmed.customer ?? "a customer"}`,
+      );
+    }
+    const rejected = await transfers.rejectTransfer(admin, projectId, reference);
+    if (!rejected) return failed("No transfer has that reference.");
+    const message = text(args.message, 1000);
+    const told = message ? await transfers.messageConversation(admin, rejected.conversation_id, message) : false;
+    return done(
+      { back_to_awaiting: reference, customer_told: told, ...(message || !rejected.conversation_id ? {} : { note: "The customer was not told; give message to tell them, in your words." }) },
+      `Not arrived: ${rejected.currency} ${rejected.amount} from ${rejected.customer ?? "a customer"}`,
+    );
   }
 
   if (action === "rename") {
@@ -486,6 +558,7 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
     `This project is the business "${business.name}" (${business.kind === "school" ? "a school" : `a ${kind}`}), which Tensor runs for them. For its appointment book, bookings, clients, money, orders and customer chats, use the business tool: never guess them, and never make up a booking, a customer or a figure.`,
     "Change things (book, move, cancel, update the book or the details) when they ask; when you move or cancel someone, tell the customer too (in the message you write for them) unless the owner says not to. Its morning brief can come here every day as a scheduled task.",
     `With its customers you go by ${known && known !== "Assistant" ? known : "Tensor"}; if they want another name, rename.`,
+    "Money: customers can pay by transfer straight into the owner's own account (set_bank_account); nobody else holds it. A customer saying they paid, or sending a screenshot or receipt, is a claim, never a payment: you cannot see the account, so a transfer is paid only when the owner tells you it is in their account (then confirm_transfer). When a customer says they paid, ask the owner to check, in your own words; until then their booking or order waits. Never tell a customer their money arrived before the owner confirms it.",
     "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it, in your own words: never speak of an assistant or an employee as someone else, since it is you.",
     briefing,
   ]
@@ -543,6 +616,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number, when they ask to text you on WhatsApp and the one-tap link from going live is not an option; confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked.",
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
+      "- Money by bank transfer: bank_account; set_bank_account {bank, account_number, account_name} (the owner's own account; customers pay straight into it). transfers {status: awaiting|claimed|paid}. confirm_transfer {reference}: ONLY when the owner tells you the money is in their account, never on a customer's word, a screenshot or a receipt. reject_transfer {reference, message}: the owner checked and it has not arrived; message is what to tell the customer, in your words. message_customer {chat_id, message}: write to a customer's chat yourself.",
       "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
     ].join("\n"),
     inputSchema: {
