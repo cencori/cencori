@@ -6,6 +6,7 @@ import { asOwner, studioOrigin } from "@/lib/studio/as-owner";
 import { decryptApiKey } from "@/lib/encryption";
 import {
     channelAccessToken,
+    downloadMedia,
     ensureCodeTemplate,
     ensureTemplate,
     sendCodeTemplate,
@@ -365,10 +366,19 @@ function outcomeNote(action: PendingAction, outcome: { ok: boolean; result: stri
  * "Link" code that links it): answered as their employee. Returns false for
  * anyone else, who gets the customer flow.
  */
-export async function answerOwnerOnWhatsApp(db: Admin, channel: WhatsAppChannel, from: string, texts: string[], token: string): Promise<boolean> {
+export async function answerOwnerOnWhatsApp(
+    db: Admin,
+    channel: WhatsAppChannel,
+    from: string,
+    texts: string[],
+    token: string,
+    media: Array<{ id: string; mimeType: string | null; kind: "image" | "document"; caption: string | null; filename: string | null }> = [],
+): Promise<boolean> {
     const text = texts.join("\n").trim();
-    if (!text) return false;
+    if (!text && !media.length) return false;
     let link = await linkFor(db, channel, from);
+    // A picture alone from someone who is not a linked owner is a customer's.
+    if (!link && !text) return false;
     let justLinked = false;
     if (!link) {
         link = await completeLink(db, channel, from, text);
@@ -389,7 +399,17 @@ export async function answerOwnerOnWhatsApp(db: Admin, channel: WhatsAppChannel,
         .catch(() => null);
     if (tensor?.business) {
         if (!justLinked) await patchLink(db, channel.projectId, link, { last_inbound_at: new Date().toISOString(), pending_action: null });
-        const answer = await tensor.helper.answerOwnerThroughTensor(db, tensor.business, { text, justLinked, name: userName }).catch(() => null);
+        // Their pictures and documents, for Tensor's project (a banner for the site, a price list).
+        const files = [];
+        for (const [index, item] of media.entries()) {
+            try {
+                const got = await downloadMedia(channel, token, item.id, item.mimeType ?? (item.kind === "image" ? "image/jpeg" : "application/octet-stream"));
+                files.push({ ...got, kind: item.kind, caption: item.caption, filename: item.filename, index });
+            } catch (error) {
+                console.error("[owner-whatsapp] media failed", error instanceof Error ? error.message : error);
+            }
+        }
+        const answer = await tensor.helper.answerOwnerThroughTensor(db, tensor.business, { text, justLinked, name: userName, files }).catch(() => null);
         // Tensor's own words, always; only when it could not answer at all, a plain system notice says so.
         await reply(answer || (justLinked
             ? "[Linked to Tensor. It couldn't reply just now: text again in a minute.]"

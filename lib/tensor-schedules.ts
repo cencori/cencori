@@ -484,7 +484,15 @@ const WEB_ORIGIN = (process.env.TENSOR_WEB_ORIGIN?.trim() || "https://tensorade.
  */
 export async function runInProjectChat(
   admin: SupabaseClient,
-  input: { userId: string; taskId: string; cloudChatId: string; prompt: string; busyWaitMs?: number },
+  input: {
+    userId: string;
+    taskId: string;
+    cloudChatId: string;
+    prompt: string;
+    busyWaitMs?: number;
+    /** Files to put in the project before the turn (paths under its workspace, /data/repo). */
+    files?: Array<{ path: string; bytes: ArrayBuffer }>;
+  },
 ): Promise<RunResult> {
   const [{ readTensorCloudConfig }, { driveBackgroundTurn }, { connectSandbox }, { noteTurnEnded }, { RuntimeClient }, turns] = await Promise.all([
     import("@/lib/tensor-cloud"),
@@ -505,6 +513,17 @@ export async function runInProjectChat(
     reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, input.userId, key, model),
     finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, input.userId, key, turnId),
     turnEnded: () => noteTurnEnded(admin, input.taskId),
+    ...(input.files?.length
+      ? {
+          prepare: async (client: InstanceType<typeof RuntimeClient>) => {
+            for (const file of input.files!) {
+              const folder = file.path.slice(0, file.path.lastIndexOf("/"));
+              await client.request("fs/createDirectory", { path: folder, recursive: true }, 15_000).catch(() => undefined);
+              await client.request("fs/writeFile", { path: file.path, dataBase64: Buffer.from(file.bytes).toString("base64") }, 60_000);
+            }
+          },
+        }
+      : {}),
   };
   const giveUpAt = Date.now() + (input.busyWaitMs ?? BUSY_WAIT_MS);
   for (;;) {

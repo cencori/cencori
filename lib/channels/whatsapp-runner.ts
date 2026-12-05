@@ -70,9 +70,9 @@ async function firstDelivery(messageId: string): Promise<boolean> {
 }
 
 /** `at`: when it arrived (ms); absent on items queued before it was recorded. */
-interface Queued { id: string; text: string | null; audio?: string | null; at?: number }
+interface Queued { id: string; text: string | null; audio?: string | null; media?: InboundMessage['media']; at?: number }
 
-const queued = (m: InboundMessage): Queued => ({ id: m.id, text: m.text, audio: m.audio?.id ?? null, at: Date.now() });
+const queued = (m: InboundMessage): Queued => ({ id: m.id, text: m.text, audio: m.audio?.id ?? null, media: m.media ?? null, at: Date.now() });
 
 /** A reply this long after the customer's message quotes it, since the chat may have moved on. */
 const QUOTE_AFTER_MS = 60_000;
@@ -158,7 +158,7 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
     // The owner stepped in (Studio): the assistant stays quiet in this chat.
     const open = await openConversation(db, channel, customer);
     const paused = !!open && isOwnerActive(open.metadata);
-    if (!paused && batch.some((m) => m.text || m.audio)) void markReadAndTyping(channel, token, last.id);
+    if (!paused && batch.some((m) => m.text || m.audio || m.media)) void markReadAndTyping(channel, token, last.id);
     // Voice notes become text first; the agent sees them marked as such.
     const texts: string[] = [];
     const billing: Array<Promise<unknown>> = [];
@@ -174,11 +174,13 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
             else unheard++;
         }
     }
+    const media = batch.flatMap((message) => (message.media ? [message.media] : []));
     // The owner texting their own employee (a linked number, or the "Link 4831" that links it): answered
     // as their employee, from the owner's chat in Studio, never as a customer (lib/studio/owner-whatsapp.ts).
-    if (texts.length) {
+    // Pictures and documents they send go to Tensor's project when Tensor runs the business.
+    if (texts.length || media.length) {
         const { answerOwnerOnWhatsApp } = await import('@/lib/studio/owner-whatsapp');
-        const handled = await answerOwnerOnWhatsApp(db, channel, customer, texts, token).catch((error) => {
+        const handled = await answerOwnerOnWhatsApp(db, channel, customer, texts, token, media).catch((error) => {
             console.error('[whatsapp] owner message failed', error instanceof Error ? error.message : error);
             return false;
         });
@@ -186,6 +188,10 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
             await Promise.all(billing);
             return;
         }
+    }
+    // A customer's picture or document: the assistant cannot see it, but it hears that it came and what its caption said.
+    for (const item of media) {
+        texts.push(`[They sent ${item.kind === 'image' ? 'a picture' : `a document${item.filename ? ` (${item.filename})` : ''}`}${item.caption ? ` with the caption: "${item.caption}"` : ''}. You can't see it: say so in your own words if it matters, and ask them to tell you what it shows.]`);
     }
     if (paused && open) {
         // Kept for the owner to read in Studio, and for the assistant once it's handed back.

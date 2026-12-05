@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tensorBlock, withTensorBlock } from "@/lib/tensor-business-assistant";
 import { alertPrompt, isUrgent } from "@/lib/tensor-business-alerts";
-import { ownerPrompt, toWhatsApp } from "@/lib/tensor-business-owner";
+import { ownerPrompt, toWhatsApp, uploadPath } from "@/lib/tensor-business-owner";
 
 const notes = [{ text: "We close at 4pm on Fridays.", at: "2026-12-05T00:00:00Z" }];
 
@@ -62,5 +62,22 @@ describe("the owner on WhatsApp", () => {
     expect(prompt.startsWith("[Tensor: WhatsApp from the owner of Lekki Glow (Bola).")).toBe(true);
     expect(prompt.endsWith("]\n\nwho's booked tomorrow?")).toBe(true);
     expect(ownerPrompt({ business: "Lekki Glow", text: "", justLinked: true, name: null }).startsWith("[Tensor: WhatsApp linked:")).toBe(true);
+  });
+});
+
+describe("files the owner sends on WhatsApp", () => {
+  const at = new Date("2026-12-05T10:15:30Z");
+
+  it("land in the project's uploads, named by when they came", () => {
+    expect(uploadPath({ mimeType: "image/jpeg", kind: "image", filename: null, index: 0 }, at)).toBe("/data/repo/uploads/whatsapp/20261205-101530-1-picture.jpg");
+    expect(uploadPath({ mimeType: "application/pdf", kind: "document", filename: "Price list (Dec).pdf", index: 1 }, at)).toBe(
+      "/data/repo/uploads/whatsapp/20261205-101530-2-Price-list-Dec.pdf",
+    );
+  });
+
+  it("never leave the uploads folder, whatever the file was called", () => {
+    const path = uploadPath({ mimeType: "application/octet-stream", kind: "document", filename: "../../etc/passwd", index: 0 }, at);
+    expect(path.startsWith("/data/repo/uploads/whatsapp/")).toBe(true);
+    expect(path).not.toContain("..");
   });
 });

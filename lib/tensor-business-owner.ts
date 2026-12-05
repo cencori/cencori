@@ -65,17 +65,52 @@ export function ownerPrompt(input: { business: string; text: string; justLinked:
 }
 
 /** Tensor's answer to the owner's WhatsApp message, as WhatsApp text, or null when it could not answer. */
+export type OwnerFile = { bytes: ArrayBuffer; mimeType: string; kind: "image" | "document"; caption: string | null; filename: string | null; index: number };
+
+const EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "application/pdf": "pdf",
+  "text/csv": "csv",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+};
+
+/** Where an owner's file goes in the project: uploads/whatsapp, named by when it came and what it is. */
+export function uploadPath(file: Pick<OwnerFile, "mimeType" | "kind" | "filename" | "index">, at = new Date()): string {
+  const stamp = at.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+  // The name they gave, kept readable but only ever letters, digits, dashes and underscores: no dots
+  // or slashes, so it can never name anything outside uploads/whatsapp.
+  const original = file.filename ?? "";
+  const dot = original.lastIndexOf(".");
+  const givenExtension = dot > 0 ? original.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) : "";
+  const stem = (dot > 0 ? original.slice(0, dot) : original).replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  const extension = EXTENSIONS[file.mimeType] ?? (givenExtension || (file.kind === "image" ? "jpg" : "bin"));
+  const base = stem || (file.kind === "image" ? "picture" : "document");
+  return `/data/repo/uploads/whatsapp/${stamp}-${file.index + 1}-${base}.${extension}`;
+}
+
 export async function answerOwnerThroughTensor(
   admin: Admin,
   business: OwnerBusiness,
-  input: { text: string; justLinked: boolean; name: string | null },
+  input: { text: string; justLinked: boolean; name: string | null; files?: OwnerFile[] },
 ): Promise<string | null> {
   const { runInProjectChat } = await import("@/lib/tensor-schedules");
+  const now = new Date();
+  const files = (input.files ?? []).map((file) => ({ ...file, path: uploadPath(file, now) }));
+  const sent = files.length
+    ? `${input.text ? `${input.text}\n\n` : ""}[They sent ${files.length === 1 ? "a file" : `${files.length} files`}, now in this project: ${files
+        .map((file) => `${file.path.replace("/data/repo/", "")}${file.caption ? ` (caption: "${file.caption}")` : ""}`)
+        .join("; ")}. Use them for what they ask; when they only sent them, say in your own words what you can do with them.]`
+    : input.text;
   const result = await runInProjectChat(admin, {
     userId: business.userId,
     taskId: business.taskId,
     cloudChatId: business.chatId,
-    prompt: ownerPrompt({ business: business.name, ...input }),
+    prompt: ownerPrompt({ business: business.name, text: sent, justLinked: input.justLinked, name: input.name }),
+    files: files.map((file) => ({ path: file.path, bytes: file.bytes })),
     // Busy in the app: a WhatsApp message waits a little, then says so.
     busyWaitMs: 3 * 60_000,
   });

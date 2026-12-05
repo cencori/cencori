@@ -465,6 +465,8 @@ export interface InboundMessage {
     text: string | null;
     /** A voice note or audio file, transcribed before the agent answers. */
     audio: { id: string; mimeType: string | null } | null;
+    /** A picture or a document (with its caption): what a business's owner sends lands in Tensor's project. */
+    media?: { id: string; mimeType: string | null; kind: 'image' | 'document'; caption: string | null; filename: string | null } | null;
     type: string;
     phoneNumberId: string;
 }
@@ -479,7 +481,17 @@ export function parseInbound(payload: unknown): InboundMessage[] {
             const value = change.value as {
                 metadata?: { phone_number_id?: string };
                 contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>;
-                messages?: Array<{ id?: string; from?: string; type?: string; text?: { body?: string }; button?: { text?: string }; interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } }; audio?: { id?: string; mime_type?: string } }>;
+                messages?: Array<{
+                    id?: string;
+                    from?: string;
+                    type?: string;
+                    text?: { body?: string };
+                    button?: { text?: string };
+                    interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
+                    audio?: { id?: string; mime_type?: string };
+                    image?: { id?: string; mime_type?: string; caption?: string };
+                    document?: { id?: string; mime_type?: string; caption?: string; filename?: string };
+                }>;
             };
             for (const message of value.messages ?? []) {
                 if (!message.id || !message.from) continue;
@@ -493,6 +505,11 @@ export function parseInbound(payload: unknown): InboundMessage[] {
                     name: value.contacts?.find((c) => c.wa_id === message.from)?.profile?.name ?? null,
                     text: text?.trim() ? text.trim().slice(0, 4000) : null,
                     audio: message.type === 'audio' && message.audio?.id ? { id: message.audio.id, mimeType: message.audio.mime_type ?? null } : null,
+                    media: message.type === 'image' && message.image?.id
+                        ? { id: message.image.id, mimeType: message.image.mime_type ?? null, kind: 'image' as const, caption: message.image.caption?.trim().slice(0, 1000) || null, filename: null }
+                        : message.type === 'document' && message.document?.id
+                            ? { id: message.document.id, mimeType: message.document.mime_type ?? null, kind: 'document' as const, caption: message.document.caption?.trim().slice(0, 1000) || null, filename: message.document.filename?.slice(0, 120) ?? null }
+                            : null,
                     type: message.type ?? 'unknown',
                     phoneNumberId: value.metadata?.phone_number_id ?? '',
                 });
@@ -573,22 +590,22 @@ export const MAX_VOICE_NOTE_BYTES = 8 * 1024 * 1024;
  * A media file a customer sent: Meta gives a short-lived URL for the media id,
  * which is fetched with the same token.
  */
-export async function downloadMedia(channel: WhatsAppChannel, accessToken: string, mediaId: string): Promise<{ bytes: ArrayBuffer; mimeType: string }> {
+export async function downloadMedia(channel: WhatsAppChannel, accessToken: string, mediaId: string, fallbackType = 'audio/ogg'): Promise<{ bytes: ArrayBuffer; mimeType: string }> {
     const via = viaOf(channel);
     // Kapso needs the number that owns the file, and hands back its own signed download link.
     const query = via === 'kapso' ? `?phone_number_id=${encodeURIComponent(channel.metadata.phone_number_id)}` : '';
     const info = await graph<{ url?: string; download_url?: string; mime_type?: string; file_size?: number | string }>('GET', `/${encodeURIComponent(mediaId)}${query}`, accessToken, undefined, via);
     const address = via === 'kapso' ? info.download_url : info.url;
     if (!address) throw new Error('WhatsApp gave no address for that file');
-    if (Number(info.file_size ?? 0) > MAX_VOICE_NOTE_BYTES) throw Object.assign(new Error('Voice note too long'), { code: 'too_large' });
+    if (Number(info.file_size ?? 0) > MAX_VOICE_NOTE_BYTES) throw Object.assign(new Error('That file is too large'), { code: 'too_large' });
     const response = await safeOutboundFetch(address, {
         ...(via === 'kapso' ? {} : { headers: { Authorization: `Bearer ${accessToken}` } }),
         signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`Couldn't download the file (${response.status})`);
     const bytes = await response.arrayBuffer();
-    if (bytes.byteLength > MAX_VOICE_NOTE_BYTES) throw Object.assign(new Error('Voice note too long'), { code: 'too_large' });
-    return { bytes, mimeType: (info.mime_type ?? 'audio/ogg').split(';')[0].trim() };
+    if (bytes.byteLength > MAX_VOICE_NOTE_BYTES) throw Object.assign(new Error('That file is too large'), { code: 'too_large' });
+    return { bytes, mimeType: (info.mime_type ?? fallbackType).split(';')[0].trim() };
 }
 
 /** Mark the customer's message read and show "typing…" while the agent works (best-effort). */
