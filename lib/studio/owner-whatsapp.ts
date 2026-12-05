@@ -240,7 +240,8 @@ async function linkFor(db: Admin, channel: WhatsAppChannel, from: string): Promi
 
 /** "Link 4831": the code from the app, sent from the owner's WhatsApp. Returns the link it completed. */
 async function completeLink(db: Admin, channel: WhatsAppChannel, from: string, text: string): Promise<OwnerLink | null> {
-    const code = /^\s*link\s*(\d{4})\s*$/i.exec(text)?.[1];
+    // "Link 4831", or Tensor's "Hi! Link 4831" (lib/tensor-business-whatsapp.ts).
+    const code = /^\s*(?:(?:hi|hello|hey)[\s!,.]*)?link\s*(\d{4})\s*$/i.exec(text)?.[1];
     if (!code) return null;
     let done: OwnerLink | null = null;
     const now = Date.now();

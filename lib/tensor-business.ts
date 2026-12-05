@@ -111,7 +111,8 @@ export async function setUpBusiness(
   const undo = () => admin.from("organizations").delete().eq("id", organizationId);
 
   try {
-    const employeeName = text(args.employee_name, 60) || "Assistant";
+    // What customers call it: the name the owner gives, or Tensor.
+    const employeeName = text(args.employee_name, 60) || "Tensor";
     const answers = { name, offer, address, hours: hoursText, phone };
     const employee = await createEmployee(admin, {
       organizationId,
@@ -203,6 +204,7 @@ export const BUSINESS_ACTIONS = [
   "owner_whatsapp",
   "text_owner",
   "confirm_owner",
+  "rename",
 ];
 
 export async function runBusinessAction(
@@ -241,6 +243,23 @@ export async function runBusinessAction(
     });
     const error = result && typeof result === "object" && "error" in result ? String((result as { error: unknown }).error) : null;
     return error ? failed(error) : done(result);
+  }
+
+  if (action === "rename") {
+    const name = text(args.name, 60);
+    if (!name) return failed("Say the name.");
+    if (!business.agent_id) return failed("The business has no customer side to name yet.");
+    const helper = await import("@/lib/tensor-business-assistant");
+    const live = (await helper.assistantStatus(admin, business))?.live ?? false;
+    if (live) {
+      // Live: what customers are told is written again with the name, and goes live in a minute or two.
+      const started = await helper.startReadyAssistant(admin, business, { userId: input.userId, name });
+      if (!started.ok) return failed(started.message);
+    } else {
+      const { error } = await admin.from("agents").update({ name }).eq("id", business.agent_id).eq("project_id", projectId);
+      if (error) return failed("The name could not be changed just now.");
+    }
+    return done({ name, customers_see_it: live ? "within a minute or two" : "once I'm answering customers" }, `Customers will know me as ${name}`);
   }
 
   if (action === "owner_whatsapp" || action === "text_owner" || action === "confirm_owner") {
@@ -306,10 +325,15 @@ export async function runBusinessAction(
     const code = text(args.code, 12);
     const finished = await wa.finishWhatsapp(admin, business, { userId: input.userId, ...(code ? { code } : {}) });
     if (!finished.ok) return failed(finished.message);
+    // Their first test is also what links their own phone: one tap, nothing to type.
+    const tap = await wa.ownerTapLink(admin, business, input.userId).catch(() => null);
     return done(
       {
         ...finished.status,
-        next: `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Tell them so in the first person and invite them to try it from another phone. Then offer to text them on their own WhatsApp so they can reach you there too (text_owner): "What's your own WhatsApp number? I'll text you."`,
+        ...(tap?.ok ? { tap_to_text_me: tap.url } : {}),
+        next: tap?.ok
+          ? `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Say so in the first person, and give them the tap_to_text_me link as the way to try it: it opens WhatsApp to you with a message ready, and sending it also links their WhatsApp, so they can text you there about the business from then on (you will answer them as their colleague, not as a customer would see it; the chat link shows the customer side). Do not ask for their number or send another code.`
+          : `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Say so in the first person.${tap && !tap.ok ? ` Their own WhatsApp cannot be linked through this number (${tap.message}); mention it only if they ask to text you there.` : ""}`,
       },
       `Live on WhatsApp${finished.status.number ? ` at ${finished.status.number}` : ""}`,
     );
@@ -457,11 +481,16 @@ export async function runBusinessAction(
 export async function businessInstructions(admin: Admin, taskId: string): Promise<string> {
   const business = await readProjectBusiness(admin, taskId).catch(() => null);
   if (!business) return "";
-  const briefing = await businessBriefing(admin, business.project_id).catch(() => "");
+  const [briefing, agent] = await Promise.all([
+    businessBriefing(admin, business.project_id).catch(() => ""),
+    business.agent_id ? admin.from("agents").select("name").eq("id", business.agent_id).maybeSingle().then(({ data }) => data) : Promise.resolve(null),
+  ]);
+  const known = (agent?.name as string | undefined)?.trim();
   const kind = BUSINESS_KINDS.find((item) => item.id === KINDS[business.kind]?.kind)?.noun ?? business.kind;
   return [
     `This project is the business "${business.name}" (${business.kind === "school" ? "a school" : `a ${kind}`}), which Tensor runs for them. For its appointment book, bookings, clients, money, orders and customer chats, use the business tool: never guess them, and never make up a booking, a customer or a figure.`,
     "Change things (book, move, cancel, update the book or the details) when they ask; moving or cancelling tells the customer unless they say not to. Its morning brief can come here every day as a scheduled task.",
+    `With its customers you go by ${known && known !== "Assistant" ? known : "Tensor"}; if they want another name, rename.`,
     "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it: \"I'll answer your customers on WhatsApp\", \"send me the number you want me on\", \"Tolu asked me about bridal packages\". Never speak of \"the assistant\" or \"your employee\" as someone else: it is you.",
     briefing,
   ]
@@ -499,7 +528,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
           description: 'By day name (monday...sunday): {"open":"09:00","close":"18:00"}, or null when closed. Used for booking.',
           additionalProperties: true,
         },
-        employee_name: { type: "string", description: "What its assistant is called, if they said." },
+        employee_name: { type: "string", description: "What you are called with its customers, if they named you (\"call yourself Amanda\"); Tensor otherwise." },
       },
       required: ["name", "kind"],
       additionalProperties: false,
@@ -518,6 +547,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, tell_customer}; cancel / done / no_show {id, tell_customer}.",
       "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number (\"What's your WhatsApp number? I'll text you\"); confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked.",
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
+      "- rename {name}: what customers call you (\"call yourself Amanda\").",
       "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
     ].join("\n"),
     inputSchema: {

@@ -144,3 +144,17 @@ export async function confirmOwner(admin: Admin, business: ProjectBusiness, inpu
   const done = await confirmOwnerCode(admin, { projectId: business.project_id, userId: input.userId, agentId: business.agent_id, code: input.code });
   return done.ok ? { ok: true, phone: done.phone } : { ok: false, message: done.message };
 }
+
+/**
+ * The owner's one tap after the number goes live: it opens WhatsApp to the business's number with
+ * "Hi! Link 4831" typed in, and sending it is both their first test and what links their phone
+ * (Studio's linking, completeLink). Null with a reason when it cannot be done that way.
+ */
+export async function ownerTapLink(admin: Admin, business: ProjectBusiness, userId: string): Promise<{ ok: true; url: string; number: string } | { ok: false; message: string }> {
+  if (!business.agent_id) return { ok: false, message: "The business has nothing on WhatsApp yet." };
+  const { startOwnerLink } = await import("@/lib/studio/owner-whatsapp");
+  const started = await startOwnerLink(admin, { projectId: business.project_id, userId, agentId: business.agent_id });
+  if (!started.ok) return { ok: false, message: started.message };
+  const digits = started.number.replace(/\D/g, "");
+  return { ok: true, number: started.number, url: `https://wa.me/${digits}?text=${encodeURIComponent(`Hi! Link ${started.code}`)}` };
+}
