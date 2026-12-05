@@ -241,6 +241,10 @@ export const BUSINESS_ACTIONS = [
   "remind_owed",
   "send",
   "sends",
+  "spent",
+  "expenses",
+  "remove_expense",
+  "month",
 ];
 
 export async function runBusinessAction(
@@ -448,6 +452,41 @@ export async function runBusinessAction(
       },
       `Asked ${due.person_name} for ${started.amount}`,
     );
+  }
+
+  if (action === "spent" || action === "expenses" || action === "remove_expense" || action === "month") {
+    const expenses = await import("@/lib/studio/expenses");
+    const [{ businessTimeZone }, { localDate }] = await Promise.all([import("@/lib/studio/business-zone"), import("@/lib/studio/time")]);
+    const zone = await businessTimeZone(admin, projectId);
+    const today = localDate(zone, new Date());
+    const todayText = `${today.year}-${String(today.month).padStart(2, "0")}-${String(today.day).padStart(2, "0")}`;
+    const thisMonth = todayText.slice(0, 7);
+    if (action === "spent") {
+      const added = await expenses.addExpense(admin, {
+        projectId,
+        amount: Number(args.amount),
+        title: text(args.for, 200),
+        category: args.category,
+        spentOn: text(args.on, 10) || null,
+        via: args.via,
+        note: text(args.note, 500) || null,
+        createdBy: input.userId,
+        today: todayText,
+      });
+      if (!added.ok) return failed(added.message);
+      return done({ kept: added.expense }, `Spent ${added.expense.currency} ${added.expense.amount.toLocaleString("en-NG")} on ${added.expense.title}`);
+    }
+    if (action === "remove_expense") {
+      return (await expenses.removeExpense(admin, projectId, text(args.id, 64))) ? done({ removed: true }, "Took off an expense") : failed("No expense has that id; look with expenses.");
+    }
+    const month = text(args.month, 7) || thisMonth;
+    if (action === "expenses") {
+      const range = expenses.monthRange(month);
+      if (!range) return failed('Give the month as "2026-12".');
+      return done({ month, expenses: await expenses.listExpenses(admin, projectId, range.from, range.to), categories: expenses.EXPENSE_CATEGORIES });
+    }
+    const picture = await expenses.monthPicture(admin, projectId, month);
+    return picture ? done({ ...picture, ...(month === thisMonth ? { so_far: `to ${todayText}` } : {}) }) : failed('Give the month as "2026-12".');
   }
 
   if (["people", "group", "message_people", "remind_owed", "send", "sends"].includes(action)) {
@@ -811,6 +850,7 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
     "Money: customers can pay by transfer straight into the owner's own account (set_bank_account); nobody else holds it. A customer saying they paid, or sending a screenshot or receipt, is a claim, never a payment: you cannot see the account, so a transfer is paid only when the owner tells you it is in their account (then confirm_transfer). When a customer says they paid, ask the owner to check, in your own words; until then their booking or order waits. Never tell a customer their money arrived before the owner confirms it.",
     "When they want a site that sells, takes bookings or sells tickets, build it in this project on the business's own connection (site_connection), so its orders, bookings and payments land in the business, with pictures they sent you (in uploads/whatsapp); publish it when they say. Keep what it sells in products.",
     "Writing to many people at once (news, offers, reminders of what they owe) is always the owner's decision: preview it, tell them how many and how, and send only when they say yes. Never send news to anyone who replied STOP.",
+    "When they mention money going out (\"bought stock for 40k\", \"paid rent\"), keep it (spent), so the month's picture is true.",
     "What people owe is kept as invoices, and jobs are priced with quotes (owe, quote), whatever the trade: a carpenter's quote and deposit, a school's fees, a bill, credit. Each has a link to its document. When asked who owes what, look (dues); a payment is recorded only on the owner's word.",
     "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it, in your own words: never speak of an assistant or an employee as someone else, since it is you.",
     briefing,
@@ -883,6 +923,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
       "- Money owed and quotes, for any trade (a carpenter's quote, school fees, a bill, credit): owe {name, phone, for, items: [{name, quantity, unit_price}] or total, due_on, notes} makes an invoice; quote {...} makes a quote. dues {status: owed|quote|paid, person}: what is owed and by whom, with balances and each document's link. accept_quote / decline_quote / cancel_due {number}. record_payment {number, amount, via: cash|transfer|other, note}: ONLY on the owner's word that they received it. ask_payment {number, amount}: ask for all or part (a deposit) by transfer, with a reference that lands on it when the owner confirms.",
       "- People and groups: people {group, search} lists who the business deals with (from WhatsApp, its sites, bookings, invoices), their groups, and whether you can write to them now. group {group, people: [numbers or names], remove}. message_people {say, group | people | everyone: true}: news or an offer to many, each written for them; it only previews, with a code. remind_owed {say, numbers}: a reminder to everyone with a balance (or those invoices), each of their own; it only previews. send {code}: ONLY after the owner said yes to that preview. sends: how recent sends went.",
+      "- Money going out: spent {amount, for, category: stock|rent|wages|transport|utilities|data and airtime|equipment|marketing|fees|tax|other, on: YYYY-MM-DD, via: cash|transfer|card|other, note}; expenses {month: YYYY-MM}; remove_expense {id}. month {month}: the month's picture (in, out, what is left, what is still owed), for \"how did we do this month?\" and a month-end report.",
       "- What it sells: products (the list, with ids, prices, options and stock); set_products {products: [{id?, name, price, description, options, stock, available}], currency}: the whole list (read it first, keep ids). Event tickets are products too.",
       "- Sites for the business: site_connection gives the address its sites use to show products and services, take orders and bookings and payment by transfer, and how to build on it. Build any site that sells or books for the business on it, never with payments of its own.",
       "- Money by bank transfer: bank_account; set_bank_account {bank, account_number, account_name} (the owner's own account; customers pay straight into it). transfers {status: awaiting|claimed|paid}. confirm_transfer {reference}: ONLY when the owner tells you the money is in their account, never on a customer's word, a screenshot or a receipt. reject_transfer {reference, message}: the owner checked and it has not arrived; message is what to tell the customer, in your words. message_customer {chat_id, message}: write to a customer's chat yourself.",
