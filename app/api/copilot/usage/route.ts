@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
     const missingTable = eventsResult.error?.code === "42P01";
     if (eventsResult.error && !missingTable) {
         console.error("[Copilot] Usage read failed:", eventsResult.error.message);
-        return NextResponse.json({ error: "We could not load Copilot usage." }, { status: 500 });
+        return NextResponse.json({ error: "We could not load Tensor usage." }, { status: 500 });
     }
     const events = (missingTable ? [] : eventsResult.data ?? []) as EventRow[];
 

@@ -26,7 +26,7 @@ function findByText(text: string): HTMLElement | null {
     let best: HTMLElement | null = null;
     let bestRank = Infinity;
     for (const node of Array.from(document.querySelectorAll<HTMLElement>(TEXT_CANDIDATES))) {
-        if (node.closest('aside[aria-label="Cencori copilot"], [data-copilot-spotlight]') || !visible(node)) continue;
+        if (node.closest('aside[aria-label="Tensor"], [data-copilot-spotlight]') || !visible(node)) continue;
         const own = normalize(node.textContent ?? "");
         if (!own || own.length > want.length + 40) continue;
         const match = own === want ? 0 : own.startsWith(want) ? 1 : own.includes(want) ? 2 : -1;

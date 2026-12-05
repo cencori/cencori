@@ -23,7 +23,7 @@ export const COPILOT_PAGES = {
     memories: { path: "/memory/memories", label: "Memories" },
     memory_graph: { path: "/memory/graph", label: "Memory graph" },
     memory_controls: { path: "/memory/controls", label: "Memory controls" },
-    copilot_usage: { path: "/copilot/usage", label: "Copilot usage" },
+    copilot_usage: { path: "/copilot/usage", label: "Tensor usage" },
     project_settings: { path: "/settings", label: "Project settings" },
     budget: { path: "/settings?tab=budget", label: "Budget settings" },
     failover: { path: "/settings?tab=providers", label: "Provider and failover settings" },
@@ -117,7 +117,7 @@ export const NAVIGATE_TOOL: ChatCompletionFunctionTool = {
     type: "function",
     function: {
         name: "navigate",
-        description: "Take the user to a page of the dashboard, in the same tab; Copilot stays open beside it. Use when they ask to go somewhere, be shown something or have something opened ('take me to…', 'show me…', 'open…'), or when a page shows the answer better than words (a chart, the full log). For an agent, page='agent' with agent (id or name from list_agents) and optionally agent_page. To point at one part of a page ('where do I set…', 'where is…'), pass highlight: it opens that part's page (page is then ignored; agent spots still need agent) and outlines it on screen. For anything else on a page, pass highlight_text: the exact visible text of a heading, setting name, tab or button there (e.g. 'Connect', 'CostGraph', 'Rate limiting'), and it's outlined once the page shows it. page='current' points at something on the page they're on without moving. Don't use it for plain questions you can answer in the chat, or to open pages they never asked to see.",
+        description: "Take the user to a page of the dashboard, in the same tab; Tensor stays open beside it. Use when they ask to go somewhere, be shown something or have something opened ('take me to…', 'show me…', 'open…'), or when a page shows the answer better than words (a chart, the full log). For an agent, page='agent' with agent (id or name from list_agents) and optionally agent_page. To point at one part of a page ('where do I set…', 'where is…'), pass highlight: it opens that part's page (page is then ignored; agent spots still need agent) and outlines it on screen. For anything else on a page, pass highlight_text: the exact visible text of a heading, setting name, tab or button there (e.g. 'Connect', 'CostGraph', 'Rate limiting'), and it's outlined once the page shows it. page='current' points at something on the page they're on without moving. Don't use it for plain questions you can answer in the chat, or to open pages they never asked to see.",
         parameters: {
             type: "object",
             properties: {

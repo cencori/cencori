@@ -29,7 +29,7 @@ import { Book, ArrowUpRight, HelpCircle, Wrench, Activity, Mail, FileText, Chevr
 import DashboardCircleIcon from "@hugeicons/core-free-icons/DashboardCircleIcon";
 import DiscoverSquareIcon from "@hugeicons/core-free-icons/DiscoverSquareIcon";
 import BrainIcon from "@hugeicons/core-free-icons/BrainIcon";
-import AirdropIcon from "@hugeicons/core-free-icons/AirdropIcon";
+import { TensorMark } from "@/components/tensor-mark";
 import { CopilotRecentChats } from "@/components/copilot/CopilotRecentChats";
 import { AgentSubnav } from "@/components/agents/AgentSubnav";
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
@@ -843,8 +843,8 @@ function OrganizationLayoutShell({
                                 }}
                                 onMouseEnter={() => prefetchRoute(copilotHref)}
                             >
-                                <HugeiconsIcon icon={AirdropIcon} className="!h-5 !w-5" />
-                                <span className="text-sm">Copilot</span>
+                                <span className="flex !h-5 !w-5 shrink-0 items-center justify-center"><TensorMark className="h-4 w-auto" /></span>
+                                <span className="text-sm">Tensor</span>
                                 <ChevronRight className="!h-3 !w-3 ml-auto text-muted-foreground/50" />
                             </Link>
                         </SidebarMenuButton>

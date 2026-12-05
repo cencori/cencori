@@ -191,7 +191,7 @@ function getSurfaceLabel(pathname: string, section: string | null) {
     if (/\/agents\/[^/]+/.test(pathname)) return "Agents / Agent";
     if (pathname.includes("/agents")) return "Agents";
     if (pathname.includes("/memory")) return "Memory";
-    if (pathname.includes("/copilot")) return "Copilot";
+    if (pathname.includes("/copilot")) return "Tensor";
     if (pathname.startsWith("/account/")) return "Account";
     if (pathname.includes("/observability")) {
         const label = section && section !== "overview" ? section : "overview";
@@ -855,7 +855,7 @@ export function CencoriAgentSidebar({
         <DropdownMenu>
             <DropdownMenuTrigger
                 className="flex min-w-0 max-w-[340px] items-center gap-1.5 rounded-md py-1 text-sm font-medium text-foreground/85 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label="Copilot history"
+                aria-label="Tensor history"
             >
                 {/* The open conversation's title, or "New chat" for a fresh one. */}
                 {(() => {
@@ -959,7 +959,7 @@ export function CencoriAgentSidebar({
         // shifts over instead of being covered. Below lg there's no room to
         // shift, so it takes the full screen.
         <aside
-            aria-label="Cencori copilot"
+            aria-label="Tensor"
             aria-hidden={!open}
             inert={!open}
             className={cn(
@@ -1010,8 +1010,8 @@ export function CencoriAgentSidebar({
                             </h2>
                             <p className="mt-3 text-sm leading-6 text-muted-foreground">
                                 {isBusiness
-                                    ? <>I&apos;m Copilot. Tell me about your business: what you do, where you are, and what your customers usually ask. I&apos;ll build an agent that answers them for you.</>
-                                    : <>I&apos;m Copilot. I&apos;ll help you manage your projects across Cencori&apos;s AI infrastructure. Let me know what you need.</>}
+                                    ? <>I&apos;m Tensor. Tell me about your business: what you do, where you are, and what your customers usually ask. I&apos;ll build an agent that answers them for you.</>
+                                    : <>I&apos;m Tensor. I&apos;ll help you manage your projects across Cencori&apos;s AI infrastructure. Let me know what you need.</>}
                             </p>
                         </div>
 

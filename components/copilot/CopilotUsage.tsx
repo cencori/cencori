@@ -49,7 +49,7 @@ export function CopilotUsage({ organizationId }: { organizationId: string }) {
             const response = await fetch(`/api/copilot/usage?${params}`);
             if (!response.ok) {
                 const body = await response.json().catch(() => null);
-                throw new Error(body?.error || 'We could not load Copilot usage.');
+                throw new Error(body?.error || 'We could not load Tensor usage.');
             }
             return response.json();
         },
@@ -79,7 +79,7 @@ export function CopilotUsage({ organizationId }: { organizationId: string }) {
     if (error) {
         return (
             <p className="py-16 text-center text-xs text-muted-foreground">
-                {error instanceof Error ? error.message : 'Could not load Copilot usage.'}
+                {error instanceof Error ? error.message : 'Could not load Tensor usage.'}
             </p>
         );
     }

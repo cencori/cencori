@@ -31,7 +31,7 @@ type ChatMessage = {
 /** Copilot questions a day for a business account; its plan covers them. */
 const BUSINESS_COPILOT_DAILY_LIMIT = 100;
 
-const SYSTEM_PROMPT = `You are Cencori Copilot, a conversational AI partner embedded throughout the Cencori application.
+const SYSTEM_PROMPT = `You are Tensor, Cencori's conversational AI partner embedded throughout the Cencori application.
 
 Your job is to help the user understand, debug, and improve their AI workload while feeling like a continuous conversation—not a report generator.
 
@@ -143,7 +143,7 @@ async function recordCopilotUsage(usage: {
     if (error) console.error("[Cencori Agent] Usage not recorded:", error.message);
     if (!usage.billed || !(costUsd > 0)) return;
     // The event id makes the charge traceable; without it, still charge.
-    const charged = await deductCredits(usage.organizationId, costUsd, "Usage charge: Copilot", event?.id);
+    const charged = await deductCredits(usage.organizationId, costUsd, "Usage charge: Tensor", event?.id);
     if (!charged) console.error(`[Cencori Agent] Credit deduction failed. org=${usage.organizationId} amount=${costUsd}`);
 }
 
@@ -291,7 +291,7 @@ export async function POST(request: NextRequest) {
                 const canPay = organization ? !isCreditBalanceExhausted(await getCreditsBalance(organization.id)) : false;
                 if (!canPay) {
                     return NextResponse.json({
-                        error: `You've used today's ${limit} free Copilot questions on the ${PLAN_NAMES[tier]} plan. Add credits to keep going, or wait for the reset at midnight UTC.`,
+                        error: `You've used today's ${limit} free Tensor questions on the ${PLAN_NAMES[tier]} plan. Add credits to keep going, or wait for the reset at midnight UTC.`,
                         code: "copilot_daily_limit",
                     }, { status: 429 });
                 }

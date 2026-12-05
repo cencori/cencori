@@ -22,7 +22,7 @@ import BadgeDollarSignIcon from "@hugeicons/core-free-icons/BadgeDollarSignIcon"
 import ThreeDRotateIcon from "@hugeicons/core-free-icons/ThreeDRotateIcon";
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
 import BrainIcon from "@hugeicons/core-free-icons/BrainIcon";
-import AirdropIcon from "@hugeicons/core-free-icons/AirdropIcon";
+import { TensorMark } from "@/components/tensor-mark";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import UserMultipleIcon from "@hugeicons/core-free-icons/UserMultipleIcon";
 import DollarCircleIcon from "@hugeicons/core-free-icons/DollarCircleIcon";
@@ -415,10 +415,10 @@ export function CommandPalette({
           },
           {
             id: "copilot",
-            label: "Copilot",
-            icon: navIcon(AirdropIcon),
+            label: "Tensor",
+            icon: <span className="flex h-3.5 w-3.5 items-center justify-center"><TensorMark className="h-3 w-auto" /></span>,
             action: () => navigate(consoleMode ? "/copilot" : `/${orgSlug}/${projectSlug}/copilot`),
-            keywords: ["assistant", "ask", "chat", "ai"],
+            keywords: ["copilot", "assistant", "ask", "chat", "ai"],
           },
           {
             id: "pii-protection",
