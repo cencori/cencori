@@ -77,7 +77,7 @@ export function MobileTabBar({ onCopilot, onSearch, onMenu, menuOpen = false, po
                     className={circle}
                     aria-label="Open Tensor"
                 >
-                    <TensorMark className="h-3.5 w-auto" />
+                    <TensorMark className="w-[18px]" />
                 </button>
             )}
             {position === "header" ? (

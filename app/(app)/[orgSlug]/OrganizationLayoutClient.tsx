@@ -843,7 +843,7 @@ function OrganizationLayoutShell({
                                 }}
                                 onMouseEnter={() => prefetchRoute(copilotHref)}
                             >
-                                <span className="flex !h-5 !w-5 shrink-0 items-center justify-center"><TensorMark className="h-4 w-auto" /></span>
+                                <span className="flex !h-5 !w-5 shrink-0 items-center justify-center"><TensorMark className="w-5" /></span>
                                 <span className="text-sm">Tensor</span>
                                 <ChevronRight className="!h-3 !w-3 ml-auto text-muted-foreground/50" />
                             </Link>

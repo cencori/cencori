@@ -524,7 +524,7 @@ function LayoutContent({ user, avatar, name, children, initialAgentOpen, initial
                   className="hidden h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border/60 bg-background text-foreground transition-[background-color,border-color,transform] hover:border-border hover:bg-secondary/70 active:scale-[0.98] lg:flex"
                   aria-label="Open Tensor"
                 >
-                  <TensorMark className="h-3 w-auto" />
+                  <TensorMark className="w-4" />
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom">Tensor</TooltipContent>
