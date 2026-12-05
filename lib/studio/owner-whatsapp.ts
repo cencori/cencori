@@ -390,9 +390,10 @@ export async function answerOwnerOnWhatsApp(db: Admin, channel: WhatsAppChannel,
     if (tensor?.business) {
         if (!justLinked) await patchLink(db, channel.projectId, link, { last_inbound_at: new Date().toISOString(), pending_action: null });
         const answer = await tensor.helper.answerOwnerThroughTensor(db, tensor.business, { text, justLinked, name: userName }).catch(() => null);
+        // Tensor's own words, always; only when it could not answer at all, a plain system notice says so.
         await reply(answer || (justLinked
-            ? `Hi${userName ? ` ${userName}` : ""}! We're connected. Text me here anytime about ${tensor.business.name}.`
-            : "Sorry, I couldn't get to that just now. Try again in a minute, or ask me in Tensor."));
+            ? "[Linked to Tensor. It couldn't reply just now: text again in a minute.]"
+            : "[Tensor couldn't answer just now: try again in a minute, or in the Tensor app.]"));
         return true;
     }
     const ask = (body: string, hidden = false) => ownerSession(link!.user_id, (session) => askEmployee(session, { projectId: channel.projectId, organizationId, agentId: link!.agent_id, userName, text: body, hidden }));

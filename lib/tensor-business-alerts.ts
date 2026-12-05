@@ -27,7 +27,7 @@ export function isUrgent(tag: string | undefined): boolean {
 export function alertPrompt(input: { business: string; title: string; body: string }): string {
   return [
     `[Tensor: business alert "${input.title.replace(/"/g, "'")}" from ${input.business}: ${input.body}`,
-    "Nobody asked you this: it just happened in their business. Tell them in a line or two, in the first person as the one running it with them (\"Tolu has asked to speak to you about a refund\"), what happened and what they can do. Look into it with the business tool when that helps (the customer's chat, the transfer, the booking). Do not act on it unless it is plainly yours to do.]",
+    "Nobody asked you this: it just happened in their business. Tell them, in your own words and in the first person, as the one running it with them, what happened and what they can do, in a line or two. Look into it with the business tool when that helps (the customer's chat, the transfer, the booking). Do not act on it unless it is plainly yours to do.]",
   ].join("\n");
 }
 

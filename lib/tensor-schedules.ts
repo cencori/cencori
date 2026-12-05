@@ -634,14 +634,11 @@ async function emailResult(row: ScheduleRow, answer: string): Promise<void> {
   if (!user?.email) return;
   // Their email's unsubscribe link stops these too.
   if (unsubscribe.isUserMarketingOptedOut(user.user_metadata as Record<string, unknown> | null)) return;
-  const fullName = (user.user_metadata as { full_name?: unknown } | null)?.full_name;
-  const firstName = typeof fullName === "string" ? fullName.split(/\s+/)[0] || null : null;
   const cut = answer.length > EMAIL_CHARS;
   const text = cut ? `${answer.slice(0, EMAIL_CHARS).replace(/\s+\S*$/, "")}…` : answer;
   const chatUrl = scheduleChatUrl(row);
   const html = launchTemplate({
     preheader: escapeHtml(answer.replace(/[#*_`>\[\]()]/g, "").slice(0, 140)),
-    greeting: `Hi ${escapeHtml(firstName || "there")}, here is your ${escapeHtml(row.title.toLowerCase())}.`,
     paragraphs: [
       ...answerHtml(text, escapeHtml),
       `<span style="color:#999;">${escapeHtml(`Tensor runs this ${describeWhen(row)} (${zoneCity(row.time_zone)} time). To change it or stop these emails, tell Tensor in the chat.`)}</span>`,

@@ -155,7 +155,7 @@ export async function setUpBusiness(
       text: [
         `Set up: "${name}" is now this project's business, on Tensor's business free trial. Its appointment book ${schedule ? `has ${schedule.settings.services.length} service(s)` : "is empty (add services with the business tool's update_schedule when they tell you them)"}.`,
         "From now on, use the business tool for its bookings, clients, money, orders and customer chats.",
-        "Tell them in a few lines what is set up, in the first person: you run it with them. Then offer two things: a morning brief every day at 8 (schedule_task, its task saying to use the business tool's brief action and then today's bookings), and answering their customers yourself, on a chat link and then on WhatsApp (\"Send me the WhatsApp number you want me on, and I'll start answering your customers there\").",
+        "Tell them in a few lines, in your own words and in the first person (you run it with them), what is set up. Then offer two things: a morning brief every day at 8 (schedule_task, its task saying to use the business tool's brief action and then today's bookings), and answering their customers yourself, on a chat link and then on WhatsApp, for which you need the WhatsApp number they want you on.",
       ].join("\n"),
       structured: { name, kind: text(args.kind, 20).toLowerCase() || "other", services: schedule?.settings.services.length ?? 0 },
     };
@@ -372,7 +372,7 @@ export async function runBusinessAction(
     return done(
       {
         started: true,
-        next: "It takes a minute or two (it is tested before it goes live). Wait about a minute (sleep 60 in a shell is fine), then call the assistant action: when it is live it has the chat link. Give it to them in the first person (\"Here's my link: chat with me as a customer would\"). If it failed, say why.",
+        next: "It takes a minute or two (it is tested before it goes live). Wait about a minute (sleep 60 in a shell is fine), then call the assistant action: when it is live it has the chat link. Give it to them in your own words, as your link to chat with you as a customer would. If it failed, say why.",
       },
       "Getting the assistant ready for customers",
     );
@@ -443,31 +443,26 @@ export async function runBusinessAction(
     const id = text(args.id, 64);
     const before = (await (await import("@/lib/embedded/bookings")).listBookings(admin, projectId)).find((booking) => booking.id === id);
     if (!before) return failed("No appointment has that id; look with the bookings action.");
-    const tell = args.tell_customer !== false;
+    // What the customer is told is Tensor's own words for this customer; without them, nothing is sent.
+    const message = text(args.message, 600);
+    const tell = args.tell_customer !== false && Boolean(message);
     if (action === "move") {
       const start = slots.parseStart(args.start, timeZone);
       if (!start) return failed("Give the new start as YYYY-MM-DDTHH:MM in the business's local time.");
       const moved = await schedule.moveAppointment(admin, projectId, id, start, { byOwner: true });
       if (!moved.ok) return failed(moved.message);
-      const told = tell
-        ? await schedule.messageCustomer(admin, projectId, moved.booking, `Your ${moved.booking.service ?? "appointment"} has moved to ${slots.describeStart(timeZone, start)}. Reply if that doesn't work for you.`)
-        : null;
-      return done({ moved: schedule.publicAppointment(moved.booking), customer_told: told }, `Moved ${before.title} to ${slots.describeStart(timeZone, start)}`);
+      const told = tell ? await schedule.messageCustomer(admin, projectId, moved.booking, message) : null;
+      return done({ moved: schedule.publicAppointment(moved.booking), customer_told: told ?? (message ? "not asked to" : "no: give message to tell them") }, `Moved ${before.title} to ${slots.describeStart(timeZone, start)}`);
     }
     const change = action === "cancel" ? "cancelled" : action;
     const changed = await schedule.setAppointment(admin, projectId, id, change);
     if (!changed.ok) return failed(changed.message);
-    const told =
-      tell && change === "cancelled" && before.starts_at && Date.parse(before.starts_at) > Date.now()
-        ? await schedule.messageCustomer(
-            admin,
-            projectId,
-            changed.booking,
-            `Sorry, your ${changed.booking.service ?? "appointment"} on ${slots.describeStart(timeZone, new Date(before.starts_at))} has been cancelled. Message us to book another time.`,
-          )
-        : null;
+    const told = tell && change === "cancelled" ? await schedule.messageCustomer(admin, projectId, changed.booking, message) : null;
     const line = { cancelled: "Cancelled", done: "Marked done", no_show: "Marked a no-show" }[change];
-    return done({ changed: schedule.publicAppointment(changed.booking), customer_told: told }, `${line}: ${before.title}`);
+    return done(
+      { changed: schedule.publicAppointment(changed.booking), customer_told: told ?? (change === "cancelled" && !message ? "no: give message to tell them" : "not needed") },
+      `${line}: ${before.title}`,
+    );
   }
 
   return failed(`There is no business action "${action}". The actions are: ${BUSINESS_ACTIONS.join(", ")}.`);
@@ -489,9 +484,9 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
   const kind = BUSINESS_KINDS.find((item) => item.id === KINDS[business.kind]?.kind)?.noun ?? business.kind;
   return [
     `This project is the business "${business.name}" (${business.kind === "school" ? "a school" : `a ${kind}`}), which Tensor runs for them. For its appointment book, bookings, clients, money, orders and customer chats, use the business tool: never guess them, and never make up a booking, a customer or a figure.`,
-    "Change things (book, move, cancel, update the book or the details) when they ask; moving or cancelling tells the customer unless they say not to. Its morning brief can come here every day as a scheduled task.",
+    "Change things (book, move, cancel, update the book or the details) when they ask; when you move or cancel someone, tell the customer too (in the message you write for them) unless the owner says not to. Its morning brief can come here every day as a scheduled task.",
     `With its customers you go by ${known && known !== "Assistant" ? known : "Tensor"}; if they want another name, rename.`,
-    "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it: \"I'll answer your customers on WhatsApp\", \"send me the number you want me on\", \"Tolu asked me about bridal packages\". Never speak of \"the assistant\" or \"your employee\" as someone else: it is you.",
+    "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it, in your own words: never speak of an assistant or an employee as someone else, since it is you.",
     briefing,
   ]
     .filter(Boolean)
@@ -544,8 +539,8 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- customers, chats, chat {chat_id}: customers and their conversations. client {phone}: a client's card. note_client {phone, note}.",
       "- profile; update_profile {description, address, website}.",
       "- update_schedule {services: [{name, minutes, price}], add_services, remove_services, hours: {monday: {open, close} | null}, chairs, deposit, reminders}.",
-      "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, tell_customer}; cancel / done / no_show {id, tell_customer}.",
-      "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number (\"What's your WhatsApp number? I'll text you\"); confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked.",
+      "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, message}; cancel {id, message}; done / no_show {id}. message: what to tell the customer about it, written by you for them, sent as you on their chat; leave it out to tell them nothing.",
+      "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number, when they ask to text you on WhatsApp and the one-tap link from going live is not an option; confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked.",
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
       "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
