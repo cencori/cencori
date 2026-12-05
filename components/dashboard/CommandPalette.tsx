@@ -417,7 +417,7 @@ export function CommandPalette({
             id: "copilot",
             label: "Tensor",
             icon: <span className="flex h-3.5 w-3.5 items-center justify-center"><TensorMark className="w-3.5" /></span>,
-            action: () => navigate(consoleMode ? "/copilot" : `/${orgSlug}/${projectSlug}/copilot`),
+            action: () => navigate(consoleMode ? "/tensor" : `/${orgSlug}/${projectSlug}/tensor`),
             keywords: ["copilot", "assistant", "ask", "chat", "ai"],
           },
           {

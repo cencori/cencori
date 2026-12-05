@@ -134,7 +134,7 @@ function isAgentPath(pathname: string): boolean {
 const NAV_SHEET_SNAPS = [0.7, 1] as const;
 
 function isCopilotPath(pathname: string): boolean {
-    return /\/copilot(\/|$)/.test(pathname);
+    return /\/tensor(\/|$)/.test(pathname);
 }
 
 function isObservabilityPath(pathname: string): boolean {
@@ -248,7 +248,7 @@ function OrganizationLayoutShell({
     // One agent's pages are a full-height workspace with their own sub-menu.
     const isAgentWorkspace = isAgentPath(pathname);
     const isMemoryGraph = /\/memory\/graph\/?$/.test(pathname);
-    const isCopilotPage = /\/copilot\/?$/.test(pathname);
+    const isCopilotPage = /\/tensor\/?$/.test(pathname);
     // A session's trace (/observability/<id>) fills the height, like the memory graph.
     // Observability's Sessions list and a session's trace fill the workspace edge to edge.
     const isSessionTrace = /\/observability\/(traces|request-logs)(\/[^/]+)?\/?$/.test(pathname);
@@ -340,7 +340,7 @@ function OrganizationLayoutShell({
     const observabilityBase = scopeProjectSlug && observabilityEnabled ? scopedProjectHref("observability") : null;
     const observabilityHref = observabilityBase ? `${observabilityBase}/traces` : null;
     // Copilot's pages live under the selected project's address, like Memory.
-    const copilotHref = scopeProjectSlug ? scopedProjectHref("copilot") : null;
+    const copilotHref = scopeProjectSlug ? scopedProjectHref("tensor") : null;
     // The sidebar Settings entry has one stable meaning: settings for the
     // selected project. Organization settings are entered deliberately from
     // the user menu instead of changing this destination based on the page the

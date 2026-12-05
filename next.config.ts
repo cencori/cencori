@@ -18,6 +18,7 @@ const portableRedirects = onVercel ? [] : vercelConfig.redirects;
 
 // admin.cencori.com and admin.localhost (lib/admin/routing.ts), with or without a port.
 const adminHost = { type: "host" as const, value: "admin\\.(?:cencori\\.com|localhost)(?::\\d+)?" };
+const consoleHost = { type: "host" as const, value: "console\\.(?:cencori\\.com|localhost)(?::\\d+)?" };
 
 const nextConfig: NextConfig = {
   // Exercise local subdomains with the same host-based routing as production.
@@ -124,6 +125,9 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       ...portableRedirects,
+      // The console copilot became Tensor on 2026-12-04; old links and bookmarks follow it.
+      { source: "/copilot/:path*", has: [consoleHost], destination: "/tensor/:path*", permanent: false },
+      { source: "/:org/:project/copilot/:path*", destination: "/:org/:project/tensor/:path*", permanent: false },
       // Arcie was retired on 2026-11-29: agents are built with the Agents SDK on Agent Infrastructure.
       { source: "/arcie", destination: "/agents", permanent: true },
       { source: "/arcie/docs", destination: "/docs/agents-sdk/overview", permanent: true },
@@ -135,13 +139,13 @@ const nextConfig: NextConfig = {
       {
         source: "/tensor",
         has: [{ type: "query", key: "billing_return" }],
-        missing: [adminHost],
+        missing: [adminHost, consoleHost],
         destination: "https://www.tensorade.app/billing",
         permanent: false,
       },
       {
         source: "/tensor",
-        missing: [adminHost],
+        missing: [adminHost, consoleHost],
         destination: "https://www.tensorade.app",
         permanent: true,
       },

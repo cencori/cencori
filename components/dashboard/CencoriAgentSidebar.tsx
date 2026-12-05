@@ -191,7 +191,7 @@ function getSurfaceLabel(pathname: string, section: string | null) {
     if (/\/agents\/[^/]+/.test(pathname)) return "Agents / Agent";
     if (pathname.includes("/agents")) return "Agents";
     if (pathname.includes("/memory")) return "Memory";
-    if (pathname.includes("/copilot")) return "Tensor";
+    if (/\/tensor(\/|$)/.test(pathname)) return "Tensor";
     if (pathname.startsWith("/account/")) return "Account";
     if (pathname.includes("/observability")) {
         const label = section && section !== "overview" ? section : "overview";
@@ -942,7 +942,7 @@ export function CencoriAgentSidebar({
                     <button
                         type="button"
                         onClick={() => onOpenChange(false)}
-                        aria-label="Close copilot"
+                        aria-label="Close Tensor"
                         title="Close"
                         className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                     >

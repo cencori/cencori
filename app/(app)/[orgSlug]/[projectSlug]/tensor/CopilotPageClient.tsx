@@ -24,7 +24,7 @@ export function CopilotPageClient({ initialConversationId }: { initialConversati
                 // Docked as a panel again: on the page Copilot is taking the
                 // user to, else back to the overview.
                 copilot.setOpen(to ? to.openPanel : true);
-                const base = copilot.fullPageHref?.replace(/\/copilot$/, '');
+                const base = copilot.fullPageHref?.replace(/\/tensor$/, '');
                 router.push(to?.href ?? (base || '/home'));
             }}
             {...copilot.agent}

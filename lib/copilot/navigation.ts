@@ -23,7 +23,7 @@ export const COPILOT_PAGES = {
     memories: { path: "/memory/memories", label: "Memories" },
     memory_graph: { path: "/memory/graph", label: "Memory graph" },
     memory_controls: { path: "/memory/controls", label: "Memory controls" },
-    copilot_usage: { path: "/copilot/usage", label: "Tensor usage" },
+    copilot_usage: { path: "/tensor/usage", label: "Tensor usage" },
     project_settings: { path: "/settings", label: "Project settings" },
     budget: { path: "/settings?tab=budget", label: "Budget settings" },
     failover: { path: "/settings?tab=providers", label: "Provider and failover settings" },

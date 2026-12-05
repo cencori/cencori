@@ -300,7 +300,7 @@ function LayoutContent({ user, avatar, name, children, initialAgentOpen, initial
   );
   const isPlayground = pathname.includes("/playground");
   // The full-screen Copilot page replaces the docked panel while it's open.
-  const isCopilotPage = /\/copilot\/?$/.test(pathname);
+  const isCopilotPage = /\/tensor\/?$/.test(pathname);
   // One agent's pages (/agents/<id>/…) are a full-height workspace with a docked test panel.
   const isAgentWorkspace = /\/agents\/(?!new(?:\/|$))[^/]+/.test(pathname);
   // The memory graph is a canvas: it fills the workspace edge to edge.
@@ -413,8 +413,8 @@ function LayoutContent({ user, avatar, name, children, initialAgentOpen, initial
     userName: name,
   };
   const copilotFullPageHref = isCanonicalConsoleRoute
-    ? "/copilot"
-    : orgSlug && projectSlug ? `/${orgSlug}/${projectSlug}/copilot` : null;
+    ? "/tensor"
+    : orgSlug && projectSlug ? `/${orgSlug}/${projectSlug}/tensor` : null;
   const copilotContext = {
     open: agentOpen,
     setOpen: setAgentOpen,

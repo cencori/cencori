@@ -35,6 +35,7 @@ const PROJECT_ROOTS = new Set([
   "revenue",
   "agents",
   "copilot",
+  "tensor",
   "webhooks",
   "settings",
 ]);

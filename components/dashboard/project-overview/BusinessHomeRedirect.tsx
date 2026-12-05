@@ -34,7 +34,7 @@ export function useBusinessHome(orgSlug: string, projectSlug: string, projectId:
     useEffect(() => {
         if (!isBusiness || agents.isPending) return;
         const base = getConsoleRoute(pathname) ? "" : `/${orgSlug}/${projectSlug}`;
-        router.replace(agents.data === 0 ? `${base}/copilot` : `${base}/agents`);
+        router.replace(agents.data === 0 ? `${base}/tensor` : `${base}/agents`);
     }, [agents.data, agents.isPending, isBusiness, orgSlug, pathname, projectSlug, router]);
 
     // Hold the overview back until we know whose home this is.
