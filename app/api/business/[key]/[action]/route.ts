@@ -140,6 +140,7 @@ export async function POST(req: NextRequest, context: Context) {
             },
         );
         if (!placed.ok) return reply({ error: placed.message }, 409);
+        await import('@/lib/studio/people').then(({ notePerson }) => notePerson(db, business.projectId, { phone, name, source: 'site' })).catch(() => undefined);
         return reply({
             order: placed.order.id,
             total: placed.order.total,
@@ -160,6 +161,7 @@ export async function POST(req: NextRequest, context: Context) {
             { service: body.service, start, name, phone, note: text(body.note, 500) || null },
         );
         if (!booked.ok) return reply({ error: booked.message }, 409);
+        await import('@/lib/studio/people').then(({ notePerson }) => notePerson(db, business.projectId, { phone, name, source: 'booking' })).catch(() => undefined);
         return reply({
             booking: booked.booking.id,
             status: booked.booking.status,

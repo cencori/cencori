@@ -131,7 +131,15 @@ export async function createDue(
       })
       .select("*")
       .single();
-    if (!error && data) return { ok: true, due: readRow(data) };
+    if (!error && data) {
+      const due = readRow(data);
+      if (due.person_phone) {
+        await import("@/lib/studio/people")
+          .then(({ notePerson }) => notePerson(db, input.projectId, { phone: due.person_phone, name: due.person_name, source: "invoice" }))
+          .catch(() => undefined);
+      }
+      return { ok: true, due };
+    }
     // Two made at once took the same number: the next one is free.
     if (error?.code !== "23505") return { ok: false, message: "It could not be saved just now." };
   }

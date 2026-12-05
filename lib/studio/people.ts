@@ -1,0 +1,119 @@
+import "server-only";
+
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/*
+ * The people a business deals with, by WhatsApp number (studio_people): whoever wrote to it, bought
+ * from its sites, was booked or invoiced. The owner groups them ("VIP buyers", "JSS2 parents"),
+ * and Tensor writes to a group (lib/studio/broadcast.ts). When each last wrote decides how: within
+ * 24 hours a message of the business's own words; after that only an approved WhatsApp template.
+ */
+
+const TABLE = "studio_people";
+/** WhatsApp's free-form window is 24 hours from the person's last message; a little margin. */
+export const FREE_WINDOW_MS = 23.5 * 3_600_000;
+const TAG_MAX = 40;
+
+export type Person = {
+  id: string;
+  project_id: string;
+  phone: string;
+  name: string | null;
+  tags: string[];
+  sources: string[];
+  last_wrote_at: string | null;
+  opted_out_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PersonSource = "whatsapp" | "site" | "booking" | "invoice";
+
+export const cleanTag = (value: unknown) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().toLowerCase().slice(0, TAG_MAX) : "");
+
+/** Whether the business can write to them now in its own words (they wrote within 24 hours). */
+export function canWriteFreely(person: Pick<Person, "last_wrote_at">, now = Date.now()): boolean {
+  return Boolean(person.last_wrote_at && now - Date.parse(person.last_wrote_at) < FREE_WINDOW_MS);
+}
+
+/** Keeps a person the business dealt with: their name when it is new, where they came from, when they wrote. */
+export async function notePerson(
+  db: Admin,
+  projectId: string,
+  input: { phone: string | null | undefined; name?: string | null; source: PersonSource; wrote?: boolean },
+): Promise<void> {
+  const phone = (input.phone ?? "").replace(/\D/g, "");
+  if (phone.length < 8 || phone.length > 15) return;
+  const now = new Date().toISOString();
+  const name = input.name?.replace(/\s+/g, " ").trim().slice(0, 120) || null;
+  const { data: existing } = await db.from(TABLE).select("id, name, sources").eq("project_id", projectId).eq("phone", phone).maybeSingle();
+  if (!existing) {
+    const { error } = await db.from(TABLE).insert({
+      project_id: projectId,
+      phone,
+      name,
+      sources: [input.source],
+      ...(input.wrote ? { last_wrote_at: now } : {}),
+    });
+    // Written at the same moment by another request: carry on as an update.
+    if (!error || error.code !== "23505") return;
+  }
+  const sources = new Set<string>((existing?.sources as string[] | undefined) ?? []);
+  sources.add(input.source);
+  await db
+    .from(TABLE)
+    .update({
+      ...(name && !existing?.name ? { name } : {}),
+      sources: [...sources],
+      ...(input.wrote ? { last_wrote_at: now } : {}),
+      updated_at: now,
+    })
+    .eq("project_id", projectId)
+    .eq("phone", phone);
+}
+
+export async function listPeople(db: Admin, projectId: string, filter: { tag?: string; search?: string; phones?: string[]; limit?: number } = {}): Promise<Person[]> {
+  let query = db.from(TABLE).select("*").eq("project_id", projectId).order("updated_at", { ascending: false }).limit(Math.min(filter.limit ?? 500, 2000));
+  const tag = cleanTag(filter.tag);
+  if (tag) query = query.contains("tags", [tag]);
+  if (filter.phones?.length) query = query.in("phone", filter.phones.map((phone) => phone.replace(/\D/g, "")));
+  const { data } = await query;
+  const people = (data ?? []) as Person[];
+  const search = filter.search?.trim().toLowerCase();
+  if (!search) return people;
+  const digits = search.replace(/\D/g, "");
+  return people.filter((person) => (person.name ?? "").toLowerCase().includes(search) || (digits.length >= 4 && person.phone.includes(digits)));
+}
+
+/** Puts people in a group, or takes them out. */
+export async function tagPeople(db: Admin, projectId: string, phones: string[], tagInput: string, remove = false): Promise<number> {
+  const tag = cleanTag(tagInput);
+  if (!tag) return 0;
+  const people = await listPeople(db, projectId, { phones });
+  let changed = 0;
+  for (const person of people) {
+    const has = person.tags.includes(tag);
+    if (has !== remove) continue;
+    const tags = remove ? person.tags.filter((item) => item !== tag) : [...person.tags, tag].slice(-30);
+    const { error } = await db.from(TABLE).update({ tags, updated_at: new Date().toISOString() }).eq("id", person.id);
+    if (!error) changed += 1;
+  }
+  return changed;
+}
+
+/** "STOP": they get no more news from the business (replies to what they ask are not news). */
+export async function setOptedOut(db: Admin, projectId: string, phoneInput: string, out: boolean): Promise<void> {
+  const phone = phoneInput.replace(/\D/g, "");
+  await notePerson(db, projectId, { phone, source: "whatsapp", wrote: true });
+  await db.from(TABLE).update({ opted_out_at: out ? new Date().toISOString() : null }).eq("project_id", projectId).eq("phone", phone);
+}
+
+/** The groups a business has, with how many are in each. */
+export async function groupsOf(db: Admin, projectId: string): Promise<Array<{ group: string; people: number }>> {
+  const people = await listPeople(db, projectId, { limit: 2000 });
+  const counts = new Map<string, number>();
+  for (const person of people) for (const tag of person.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([group, count]) => ({ group, people: count }));
+}

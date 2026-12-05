@@ -189,6 +189,21 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
             return;
         }
     }
+    // A customer of the business: kept with when they last wrote (WhatsApp's 24 hours run from it).
+    // "STOP" ends news from the business (lib/studio/broadcast.ts); "START" brings it back.
+    await import('@/lib/studio/people')
+        .then(async ({ notePerson, setOptedOut }) => {
+            await notePerson(db, channel.projectId, { phone: customer, name, source: 'whatsapp', wrote: true });
+            const said = texts.join(' ').trim().toLowerCase();
+            if (said === 'stop' || said === 'unsubscribe') {
+                await setOptedOut(db, channel.projectId, customer, true);
+                texts.splice(0, texts.length, '[They replied STOP: they will get no more news or offers from the business; it is done. Confirm it in your own words, in a line.]');
+            } else if (said === 'start') {
+                await setOptedOut(db, channel.projectId, customer, false);
+                texts.splice(0, texts.length, '[They replied START: they will get the business\'s news again; it is done. Confirm it in your own words, in a line.]');
+            }
+        })
+        .catch((error) => console.error('[whatsapp] noting the person failed', error instanceof Error ? error.message : error));
     // A customer's picture or document: the assistant cannot see it, but it hears that it came and what its caption said.
     for (const item of media) {
         texts.push(`[They sent ${item.kind === 'image' ? 'a picture' : `a document${item.filename ? ` (${item.filename})` : ''}`}${item.caption ? ` with the caption: "${item.caption}"` : ''}. You can't see it: say so in your own words if it matters, and ask them to tell you what it shows.]`);
