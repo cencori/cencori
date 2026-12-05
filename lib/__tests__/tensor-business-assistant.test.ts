@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tensorBlock, withTensorBlock } from "@/lib/tensor-business-assistant";
 import { alertPrompt, isUrgent } from "@/lib/tensor-business-alerts";
+import { ownerPrompt, toWhatsApp } from "@/lib/tensor-business-owner";
 
 const notes = [{ text: "We close at 4pm on Fridays.", at: "2026-12-05T00:00:00Z" }];
 
@@ -45,5 +46,21 @@ describe("business alerts in the project's chat", () => {
     // The web (task-item.tsx) reads the title from here.
     expect(prompt.startsWith("[Tensor: business alert \"Tolu 'needs' you\" from Lekki Glow:")).toBe(true);
     expect(prompt).toContain("Wants a refund for Saturday.");
+  });
+});
+
+describe("the owner on WhatsApp", () => {
+  it("gets Tensor's Markdown as WhatsApp shows it", () => {
+    expect(toWhatsApp("## Today\n**3 bookings**, see [the book](https://tensorade.app/x)\n- Tolu 10:00\n- Ada 12:30")).toBe(
+      "*Today*\n*3 bookings*, see the book (https://tensorade.app/x)\n• Tolu 10:00\n• Ada 12:30",
+    );
+  });
+
+  it("is sent to Tensor as a note the chat can draw as their WhatsApp message", () => {
+    const prompt = ownerPrompt({ business: "Lekki Glow", text: "who's booked tomorrow?", justLinked: false, name: "Bola" });
+    // The web (task-item.tsx) shows what follows the note as their message, marked as from WhatsApp.
+    expect(prompt.startsWith("[Tensor: WhatsApp from the owner of Lekki Glow (Bola).")).toBe(true);
+    expect(prompt.endsWith("]\n\nwho's booked tomorrow?")).toBe(true);
+    expect(ownerPrompt({ business: "Lekki Glow", text: "", justLinked: true, name: null }).startsWith("[Tensor: WhatsApp linked:")).toBe(true);
   });
 });

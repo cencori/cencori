@@ -549,9 +549,22 @@ async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
       if (error) console.error(`[Tensor Schedules] Keeping how ${row.id} ran failed`, error);
     });
   console.info("[Tensor Schedules] Ran", { schedule: row.id, ok: result.ok, error: result.ok ? null : result.error, ms: finished.getTime() - started.getTime() });
+  // A business's owner who texts Tensor on WhatsApp gets what ran in its project there too (the brief).
+  if (result.ok && row.task_id && result.message.content.trim()) {
+    await sendToOwnerWhatsApp(admin, row.task_id, row.title, result.message.content).catch((error) =>
+      console.error(`[Tensor Schedules] WhatsApp for ${row.id} failed`, error),
+    );
+  }
   if (result.ok && row.email && result.message.content.trim()) {
     await emailResult(row, result.message.content).catch((error) => console.error(`[Tensor Schedules] Emailing ${row.id} failed`, error));
   }
+}
+
+async function sendToOwnerWhatsApp(admin: SupabaseClient, taskId: string, title: string, content: string): Promise<void> {
+  const { data: link } = await admin.from("tensor_project_businesses").select("project_id").eq("task_id", taskId).maybeSingle();
+  if (!link) return;
+  const [{ tellOwnersOnWhatsApp }, { toWhatsApp }] = await Promise.all([import("@/lib/studio/owner-whatsapp"), import("@/lib/tensor-business-owner")]);
+  await tellOwnersOnWhatsApp(admin, link.project_id as string, { title: `*${title}*`, body: toWhatsApp(content).slice(0, 3500) });
 }
 
 /** Runs what is due. Called once a minute on every server; a schedule is only ever taken by one. */

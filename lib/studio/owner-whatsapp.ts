@@ -381,6 +381,19 @@ export async function answerOwnerOnWhatsApp(db: Admin, channel: WhatsAppChannel,
     const meta = (found?.user?.user_metadata ?? {}) as Record<string, string | undefined>;
     const userName = meta.first_name || meta.full_name?.split(" ")[0] || null;
     const reply = (message: string) => sendText(channel, token, from, message).catch((error) => console.error("[owner-whatsapp] send failed", error instanceof Error ? error.message : error));
+
+    // A business Tensor runs: Tensor answers its owner, in the business's chat (lib/tensor-business-owner.ts).
+    const tensor = await import("@/lib/tensor-business-owner")
+        .then(async (helper) => ({ helper, business: await helper.tensorBusinessOf(db, channel.projectId) }))
+        .catch(() => null);
+    if (tensor?.business) {
+        if (!justLinked) await patchLink(db, channel.projectId, link, { last_inbound_at: new Date().toISOString(), pending_action: null });
+        const answer = await tensor.helper.answerOwnerThroughTensor(db, tensor.business, { text, justLinked, name: userName }).catch(() => null);
+        await reply(answer || (justLinked
+            ? `Hi${userName ? ` ${userName}` : ""}! We're connected. Text me here anytime about ${tensor.business.name}.`
+            : "Sorry, I couldn't get to that just now. Try again in a minute, or ask me in Tensor."));
+        return true;
+    }
     const ask = (body: string, hidden = false) => ownerSession(link!.user_id, (session) => askEmployee(session, { projectId: channel.projectId, organizationId, agentId: link!.agent_id, userName, text: body, hidden }));
 
     try {

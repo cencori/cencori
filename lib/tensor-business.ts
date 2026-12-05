@@ -200,6 +200,9 @@ export const BUSINESS_ACTIONS = [
   "whatsapp",
   "connect_whatsapp",
   "confirm_whatsapp",
+  "owner_whatsapp",
+  "text_owner",
+  "confirm_owner",
 ];
 
 export async function runBusinessAction(
@@ -240,6 +243,41 @@ export async function runBusinessAction(
     return error ? failed(error) : done(result);
   }
 
+  if (action === "owner_whatsapp" || action === "text_owner" || action === "confirm_owner") {
+    const wa = await import("@/lib/tensor-business-whatsapp");
+    if (action === "owner_whatsapp") return done(await wa.ownerWhatsappStatus(admin, business, input.userId));
+    if (action === "text_owner") {
+      const phone = text(args.phone, 40);
+      if (!phone) return failed("Ask for their own WhatsApp number (not the business's).");
+      const started = await wa.textOwner(admin, business, { userId: input.userId, phone });
+      if (!started.ok) return failed(started.message);
+      if (started.sent) {
+        return done(
+          { code_sent_to: started.to, next: "I texted them a code on WhatsApp from the business's number. Ask them for it, then confirm_owner with it." },
+          `Texted a code to ${started.to}`,
+        );
+      }
+      return done(
+        {
+          link: started.link,
+          next: `${started.message} Give them this link: it opens WhatsApp to the business's number with a message typed in, and sending it links them. Then they can text you there.`,
+        },
+        "Made a link to connect their WhatsApp",
+      );
+    }
+    const code = text(args.code, 12);
+    if (!code) return failed("Ask them for the code I texted them.");
+    const linked = await wa.confirmOwner(admin, business, { userId: input.userId, code });
+    if (!linked.ok) return failed(linked.message);
+    return done(
+      {
+        phone: linked.phone,
+        next: "Linked. From now on they can text you on WhatsApp at the business's number and you answer there, and what needs them (and their morning brief) comes there too. Tell them so in the first person.",
+      },
+      `Linked your WhatsApp ${linked.phone}`,
+    );
+  }
+
   if (action === "whatsapp" || action === "connect_whatsapp" || action === "confirm_whatsapp") {
     const wa = await import("@/lib/tensor-business-whatsapp");
     if (action === "whatsapp") return done(await wa.whatsappStatus(admin, business));
@@ -271,7 +309,7 @@ export async function runBusinessAction(
     return done(
       {
         ...finished.status,
-        next: `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Tell them so in the first person and invite them to try it from another phone.`,
+        next: `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Tell them so in the first person and invite them to try it from another phone. Then offer to text them on their own WhatsApp so they can reach you there too (text_owner): "What's your own WhatsApp number? I'll text you."`,
       },
       `Live on WhatsApp${finished.status.number ? ` at ${finished.status.number}` : ""}`,
     );
@@ -478,6 +516,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- profile; update_profile {description, address, website}.",
       "- update_schedule {services: [{name, minutes, price}], add_services, remove_services, hours: {monday: {open, close} | null}, chairs, deposit, reminders}.",
       "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, tell_customer}; cancel / done / no_show {id, tell_customer}.",
+      "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number (\"What's your WhatsApp number? I'll text you\"); confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked.",
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
     ].join("\n"),

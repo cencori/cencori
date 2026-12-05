@@ -105,3 +105,42 @@ export async function finishWhatsapp(
   }
   return { ok: true, status: await whatsappStatus(admin, business) };
 }
+
+/* ---------------------------------------------------------------------------
+   The owner on WhatsApp
+   --------------------------------------------------------------------------- */
+
+/** Whether the owner can text Tensor on WhatsApp (through the business's number), and from which number. */
+export async function ownerWhatsappStatus(admin: Admin, business: ProjectBusiness, userId: string): Promise<{ linked: boolean; phone: string | null }> {
+  if (!business.agent_id) return { linked: false, phone: null };
+  const { ownerLinkStatus } = await import("@/lib/studio/owner-whatsapp");
+  return ownerLinkStatus(admin, business.project_id, userId, business.agent_id);
+}
+
+/**
+ * "What's your WhatsApp number? I'll text you": a code to their WhatsApp from the business's
+ * number, which they say back here. Until WhatsApp approves the message that carries the code,
+ * a link that opens WhatsApp with "Link 1234" typed in does it instead.
+ */
+export async function textOwner(
+  admin: Admin,
+  business: ProjectBusiness,
+  input: { userId: string; phone: string },
+): Promise<{ ok: true; sent: boolean; to: string; link?: string; message?: string } | { ok: false; message: string }> {
+  if (!business.agent_id) return { ok: false, message: "The business has nothing on WhatsApp yet." };
+  const status = await whatsappStatus(admin, business);
+  if (!status.connected) return { ok: false, message: "The business isn't on WhatsApp yet: connect its number first (connect_whatsapp), then I can text the owner from it." };
+  const { textOwnerCode } = await import("@/lib/studio/owner-whatsapp");
+  const started = await textOwnerCode(admin, { projectId: business.project_id, userId: input.userId, agentId: business.agent_id, phone: input.phone });
+  if (!started.ok) return { ok: false, message: started.message };
+  return started.sent
+    ? { ok: true, sent: true, to: started.to }
+    : { ok: true, sent: false, to: started.to, link: started.link, message: started.message };
+}
+
+export async function confirmOwner(admin: Admin, business: ProjectBusiness, input: { userId: string; code: string }): Promise<{ ok: true; phone: string } | { ok: false; message: string }> {
+  if (!business.agent_id) return { ok: false, message: "The business has nothing on WhatsApp yet." };
+  const { confirmOwnerCode } = await import("@/lib/studio/owner-whatsapp");
+  const done = await confirmOwnerCode(admin, { projectId: business.project_id, userId: input.userId, agentId: business.agent_id, code: input.code });
+  return done.ok ? { ok: true, phone: done.phone } : { ok: false, message: done.message };
+}
