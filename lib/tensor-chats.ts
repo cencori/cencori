@@ -350,7 +350,10 @@ export type ChatAction =
   | "read_chat"
   | "deep_research"
   | "ask_questions"
-  | "research_report";
+  | "research_report"
+  | "schedule_task"
+  | "manage_schedule"
+  | "scheduled_run";
 
 export type TracePart =
   | { type: "text"; text: string }
@@ -408,6 +411,12 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         }
         return `asked them ${asked.length === 1 ? "a question" : `${asked.length || "some"} questions`} in a card${asked.length ? ` (${asked.map((item) => `"${item.question}"`).join(", ")})` : ""}; their message below is their answers, so carry on with what you were doing`;
       }
+      case "schedule_task":
+        return `set up the schedule "${action.input.title ?? "a task"}" (${action.input.when ?? ""}), shown as a line under your answer`;
+      case "manage_schedule":
+        return `changed the schedule "${action.input.title ?? ""}" (${(action.input.action ?? "").replace("_", " ")})`;
+      case "scheduled_run":
+        return `ran their scheduled task "${action.input.title ?? ""}" on its own (they were not there; this answer was posted and emailed to them)`;
       case "research_report":
         return `posted the deep research report on "${action.input.question ?? "their question"}" (with its sources and BibTeX to download)`;
       default:

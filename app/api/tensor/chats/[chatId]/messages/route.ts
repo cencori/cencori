@@ -34,6 +34,23 @@ import { getTensorBillingSnapshot } from "@/lib/tensor-billing";
 import { readPage, searchTheWeb } from "@/lib/tensor-chat-web";
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
+import { createAdminClient } from "@/lib/supabaseAdmin";
+import { readTensorCloudConfig, verifyScheduleToken } from "@/lib/tensor-cloud";
+import { safeTimeZone } from "@/lib/studio/time";
+import {
+  changeSchedule,
+  createSchedule,
+  describeWhen,
+  listSchedules,
+  localTime,
+  readSchedule,
+  readScheduleInput,
+  SCHEDULE_TOOLS,
+  scheduledPrompt,
+  scheduleInstructions,
+  type ScheduleChange,
+  type ScheduleRow,
+} from "@/lib/tensor-schedules";
 
 
 /** The model a plain chat answers with: the one the web's project chats use, open to every plan. */
@@ -266,6 +283,12 @@ const TOOLS = [
 /** Pages one message may read, and how much of each Tensor is given. */
 const MAX_READS = 3;
 
+/** What a chat may do: everything, with scheduling. */
+const CHAT_TOOLS = [...TOOLS, ...SCHEDULE_TOOLS];
+/** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
+const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research"]);
+const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
+
 export const maxDuration = 300;
 
 type Context = { params: Promise<{ chatId: string }> };
@@ -287,7 +310,12 @@ function json(body: unknown, status = 200) {
  */
 export async function POST(request: NextRequest, context: Context) {
   const authorization = request.headers.get("authorization");
-  const session = await authenticateTensorDataRequest(authorization);
+  // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
+  const cloudConfig = authorization?.startsWith("Bearer tsr_") ? readTensorCloudConfig() : null;
+  const scheduledRun = cloudConfig ? verifyScheduleToken(authorization, cloudConfig.taskTokenSecret) : null;
+  const session = scheduledRun
+    ? { admin: createAdminClient(), user: { id: scheduledRun.userId } }
+    : await authenticateTensorDataRequest(authorization);
   if (!session || !authorization) return json({ error: "Your Cencori session is invalid." }, 401);
 
   let text = "";
@@ -295,9 +323,12 @@ export async function POST(request: NextRequest, context: Context) {
   let images: string[] = [];
   /** The model that answers: the one picked, or the chat's own. */
   let model = CHAT_MODEL;
+  /** Their clock, as their browser says (for schedules and the time); Lagos when it does not. */
+  let timeZone = safeTimeZone(null);
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown };
     text = typeof body.content === "string" ? body.content.trim() : "";
+    if (typeof body.timeZone === "string" && body.timeZone.length < 64) timeZone = safeTimeZone(body.timeZone);
     if (typeof body.model === "string" && PICKABLE_MODELS.has(body.model)) model = body.model;
     images = Array.isArray(body.images)
       ? body.images.filter((image): image is string => typeof image === "string" && IMAGE_DATA_URL.test(image))
@@ -307,6 +338,8 @@ export async function POST(request: NextRequest, context: Context) {
   }
   if (images.length > MAX_IMAGES) return json({ error: `Send at most ${MAX_IMAGES} images with a message.` }, 413);
   if (images.some((image) => image.length > MAX_IMAGE_CHARS)) return json({ error: "One of the images is too large. Keep each under 5 MB." }, 413);
+  // A scheduled run's words are its task, read once its schedule is.
+  if (scheduledRun) text = "(scheduled)";
   // A picture alone is a message too.
   if (!text && images.length) text = images.length === 1 ? "(Sent an image.)" : `(Sent ${images.length} images.)`;
   if (!text) return json({ error: "Write a message first." }, 400);
@@ -317,6 +350,17 @@ export async function POST(request: NextRequest, context: Context) {
   const { admin, user } = session;
   const chat = await readPlainChat(admin, user.id, (await context.params).chatId).catch(() => null);
   if (!chat) return json({ error: "That chat does not exist." }, 404);
+  let schedule: ScheduleRow | null = null;
+  if (scheduledRun) {
+    schedule = scheduledRun.chatId === chat.id ? await readSchedule(admin, scheduledRun.scheduleId).catch(() => null) : null;
+    if (!schedule || schedule.user_id !== user.id || schedule.chat_id !== chat.id || schedule.status === "paused") {
+      return json({ error: "That schedule is not running." }, 404);
+    }
+    text = scheduledPrompt(schedule);
+    timeZone = schedule.time_zone;
+    images = [];
+    model = CHAT_MODEL;
+  }
 
   // The turn first: a message that cannot be answered is not kept.
   const turnKey = randomUUID();
@@ -355,18 +399,29 @@ export async function POST(request: NextRequest, context: Context) {
   };
 
   let history: Awaited<ReturnType<typeof readPlainMessages>>;
-  let saved: Awaited<ReturnType<typeof addPlainMessage>>;
+  /** Their message as kept; a scheduled run's task is not kept as one (the answer says what ran). */
+  let saved: Awaited<ReturnType<typeof addPlainMessage>> | null = null;
   let projects: ProjectSummary[];
   let traces: Map<string, TracePart[]>;
+  let schedules: Awaited<ReturnType<typeof listSchedules>> = [];
   try {
-    [history, projects, traces] = await Promise.all([
+    [history, projects, traces, schedules] = await Promise.all([
       readPlainMessages(admin, chat.id),
       readProjects(admin, user.id),
       // Best effort: without them the model still has the conversation's words.
       readTraces(admin, chat.id).catch(() => new Map<string, TracePart[]>()),
+      listSchedules(admin, user.id).catch((error: unknown) => {
+        console.error("[Tensor Chats] Reading schedules failed", error);
+        return [];
+      }),
     ]);
-    saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
-    await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
+    if (!schedule) {
+      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
+      await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
+    } else {
+      // A scheduled run brings its chat to the top of their list, as a message from them would.
+      await updatePlainChat(admin, chat.id, { touch: true });
+    }
   } catch (error) {
     console.error("[Tensor Chats] Saving a message failed", error);
     await finish();
@@ -386,7 +441,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: schedule ? SCHEDULED_TOOLS : CHAT_TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -418,12 +473,17 @@ export async function POST(request: NextRequest, context: Context) {
   // must be deep_research. Left to itself, a model has answered such a request by narrating a
   // run and a made-up quota without calling the tool.
   const academicAsk =
+    !schedule &&
     ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
+  /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
+  const systemPrompt = (state: typeof research) =>
+    plainChatInstructions(projects, new Date(), memory.context, state, finished) +
+    (schedule ? "" : `\n\n${scheduleInstructions(schedules, chat.id, timeZone)}`);
   const conversation: ChatMessage[] = [
-    { role: "system", content: plainChatInstructions(projects, new Date(), memory.context, research, finished) },
+    { role: "system", content: systemPrompt(research) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
     // it, so the model knows the cards under its answers are there.
-    ...contextMessages(withActionNotes([...history, saved], traces, Boolean(chat.project_task_id))),
+    ...contextMessages(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id))),
   ];
   /**
    * Once a run has started in this answer, the instructions say so: written for the state before
@@ -431,10 +491,7 @@ export async function POST(request: NextRequest, context: Context) {
    * academic version), and the model blended that with "it started" into a made-up quota.
    */
   const nowRunning = (question: string) => {
-    conversation[0] = {
-      role: "system",
-      content: plainChatInstructions(projects, new Date(), memory.context, { kind: "running", question }, finished),
-    };
+    conversation[0] = { role: "system", content: systemPrompt({ kind: "running", question }) };
   };
   // This message's pictures are looked at by the vision model first, as the desktop app does, and
   // what it sees goes into the message as words: so the answer can use them whatever model writes
@@ -463,11 +520,20 @@ export async function POST(request: NextRequest, context: Context) {
       const onAbort = () => upstreamAbort.abort();
       request.signal.addEventListener("abort", onAbort);
 
-      send({ type: "message", message: plainMessageJson(saved) });
+      if (saved) send({ type: "message", message: plainMessageJson(saved) });
 
       let answer = "";
       /** How the answer unfolds: its text, and each search between, in order. */
       const parts: TracePart[] = [];
+      // A scheduled run's answer says which schedule it is, above what it found.
+      if (schedule) {
+        parts.push({
+          type: "action",
+          name: "scheduled_run",
+          status: "done",
+          input: { scheduleId: schedule.id, title: schedule.title, when: describeWhen(schedule) },
+        });
+      }
       const emit = (text: string) => {
         answer += text;
         const last = parts.at(-1);
@@ -597,7 +663,7 @@ export async function POST(request: NextRequest, context: Context) {
             if (!action) {
               // A call that could not be read is said back exactly, so the model can fix it and
               // try again rather than invent a reason it could not do it.
-              const known = TOOLS.find((tool) => tool.function.name === call.function.name);
+              const known = CHAT_TOOLS.find((tool) => tool.function.name === call.function.name);
               const raw = call.function.arguments ?? "";
               const parsed = readArguments(raw) !== null;
               console.warn(`[Tensor Chats] Unreadable ${call.function.name} call`, {
@@ -688,6 +754,38 @@ export async function POST(request: NextRequest, context: Context) {
                   shown: "The person sees your questions in a card above their message box and answers them there; their answers come as their next message. Stop here: write nothing more in this answer.",
                 };
               }
+            } else if (schedule && (UNATTENDED.has(action.name) || action.name === "schedule_task" || action.name === "manage_schedule")) {
+              step = { type: "action", ...action, status: "failed", error: "Not in a scheduled run." };
+              result = { error: "This is a scheduled run with nobody here: do the task and answer, without asking, offering or changing anything." };
+            } else if (action.name === "schedule_task") {
+              const read = readScheduleInput(action.input, timeZone);
+              const made = "error" in read ? read : await createSchedule(admin, { userId: user.id, chatId: chat.id, schedule: read });
+              if ("error" in made) {
+                step = { type: "action", ...action, status: "failed", error: made.error };
+                result = { error: made.error };
+              } else {
+                const when = `${describeWhen(made.row)}`;
+                const first = made.row.next_run_at ? localTime(new Date(made.row.next_run_at), made.row.time_zone) : "";
+                step = {
+                  type: "action",
+                  name: "schedule_task",
+                  status: "done",
+                  input: { title: made.row.title, task: made.row.task, when, first, timeZone: made.row.time_zone, scheduleId: made.row.id },
+                };
+                result = {
+                  scheduled: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${first}. The person sees this as a line under your answer. Say in one line what will happen and when; do not do the task now unless they asked.`,
+                };
+                schedules = [...schedules, { ...made.row, chat_title: chat.title }];
+              }
+            } else if (action.name === "manage_schedule") {
+              const changed = await changeSchedule(admin, user.id, action.input.schedule_id, action.input.action as ScheduleChange);
+              if (!changed.ok) {
+                step = { type: "action", ...action, status: "failed", error: changed.error };
+                result = { error: changed.error };
+              } else {
+                step = { type: "action", ...action, input: { ...action.input, title: changed.title }, status: "done" };
+                result = { done: `${action.input.action.replace("_", " ")}: "${changed.title}". Say so in one short line.` };
+              }
             } else if (action.name === "deep_research" && startedHere) {
               step = { type: "action", ...action, status: "failed", error: "Already started in this answer." };
               result = { error: "The academic version is already started in this answer; its card shows it. Do not start another." };
@@ -749,10 +847,12 @@ export async function POST(request: NextRequest, context: Context) {
           );
           // Kept for other chats to find, and read for anything worth remembering, after the answer.
           if (status === "complete" && answer.trim()) {
-            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey: `plain:${saved.id}`, prompt: text, answer };
+            const turnKey = saved ? `plain:${saved.id}` : `schedule:${schedule?.id}:${message.id}`;
+            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : text, answer };
+            // A scheduled run is recorded for other chats to find; there is nothing from them in it to learn.
             waitUntil(
               recordTurn(admin, turn).then((kept) =>
-                kept ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: text, answer, source: "plain-chat" }) : undefined,
+                kept && !schedule ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: text, answer, source: "plain-chat" }) : undefined,
               ),
             );
           }
@@ -875,6 +975,22 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "read_chat") {
     const chatId = text("chat_id", 64);
     return chatId ? { name: "read_chat", input: { chat_id: chatId } } : null;
+  }
+  if (call.function.name === "schedule_task") {
+    const input: Record<string, string> = { title: text("title", 80), task: text("task", 4000), repeat: text("repeat", 20), time: text("time", 10) };
+    const days = Array.isArray(args.days) ? args.days.filter((day) => typeof day === "string").join(",") : text("days", 60);
+    if (days) input.days = days;
+    if (typeof args.day_of_month === "number" || typeof args.day_of_month === "string") input.day_of_month = String(args.day_of_month);
+    const date = text("date", 20);
+    if (date) input.date = date;
+    return input.title && input.task ? { name: "schedule_task", input } : null;
+  }
+  if (call.function.name === "manage_schedule") {
+    const id = text("schedule_id", 64);
+    const change = text("action", 20);
+    return isUuid(id) && ["pause", "resume", "delete", "email_off", "email_on"].includes(change)
+      ? { name: "manage_schedule", input: { schedule_id: id, action: change } }
+      : null;
   }
   if (call.function.name === "continue_in_project") {
     const project = text("project", 100);

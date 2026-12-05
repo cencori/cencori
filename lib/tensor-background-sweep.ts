@@ -6,10 +6,12 @@ import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { adoptOrphanedResearch } from "@/lib/tensor-research";
 import { runAdoptedDayroomTurn, sweepDayroomInbox } from "@/lib/tensor-dayroom-inbox";
 import { runAdoptedTurn, sweepQualityInbox } from "@/lib/tensor-quality-inbox";
+import { runDueSchedules } from "@/lib/tensor-schedules";
 
 /**
  * Once a minute, on every server (started from instrumentation.ts): turns and comments that the
- * server holding them dropped (a deploy, a restart) are taken up again. Turns are claimed one by
+ * server holding them dropped (a deploy, a restart) are taken up again, and scheduled tasks that
+ * are due are started. Turns are claimed one by
  * one, so servers running side by side during a deploy never take the same one.
  */
 
@@ -37,6 +39,13 @@ export function startBackgroundSweep(): void {
       await sweepDayroomInbox(admin, cloud);
     } catch (error) {
       console.error("[Tensor Background] Sweep failed", error);
+    }
+    // Apart, so neither holds the other up when it fails.
+    try {
+      const ran = await runDueSchedules(admin);
+      if (ran) console.info(`[Tensor Schedules] Started ${ran} scheduled task(s)`);
+    } catch (error) {
+      console.error("[Tensor Schedules] Sweep failed", error);
     }
   };
   setTimeout(() => {

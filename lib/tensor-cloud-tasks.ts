@@ -17,6 +17,8 @@ import {
   type TensorCloudAccess,
   type TensorCloudConfig,
   type TensorCloudVariable,
+  SCHEDULE_TOKEN_PREFIX,
+  verifyScheduleToken,
   verifyTaskToken,
 } from "@/lib/tensor-cloud";
 
@@ -1411,6 +1413,10 @@ export async function authenticateTensorInferenceRequest(
   authorization: string | null,
 ): Promise<{ admin: Admin; user: { id: string }; taskId?: string } | null> {
   const bearer = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  // A scheduled task's turn, run inside this server for the person who set it up (lib/tensor-schedules.ts).
+  const config = bearer.startsWith(SCHEDULE_TOKEN_PREFIX) ? readTensorCloudConfig() : null;
+  const scheduled = config ? verifyScheduleToken(authorization, config.taskTokenSecret) : null;
+  if (scheduled) return { admin: createAdminClient(), user: { id: scheduled.userId } };
   if (!isTaskToken(bearer)) return authenticateTensorDataRequest(authorization);
 
   const admin = createAdminClient();

@@ -645,6 +645,47 @@ export function verifyTaskToken(
   return { userId: sub, taskId: task, expiresAt: exp };
 }
 
+export const SCHEDULE_TOKEN_PREFIX = "tsr_";
+const SCHEDULE_TOKEN_AUDIENCE = "tensor-scheduled-run";
+const SCHEDULE_TOKEN_TTL_SECONDS = 20 * 60;
+
+export type ScheduleTokenClaims = { userId: string; scheduleId: string; chatId: string };
+
+/**
+ * What a scheduled task's turn runs as (lib/tensor-schedules.ts): the person who set it up, in the
+ * chat it was set up in, for that one schedule and a few minutes. Made and used inside this server
+ * only (the turn is called in-process), never sent anywhere.
+ */
+export function signScheduleToken(
+  input: ScheduleTokenClaims,
+  secret: string,
+  now: number = Math.floor(Date.now() / 1000),
+): string {
+  return (
+    SCHEDULE_TOKEN_PREFIX +
+    signJwt(
+      { aud: SCHEDULE_TOKEN_AUDIENCE, sub: input.userId, schedule: input.scheduleId, chat: input.chatId, iat: now, exp: now + SCHEDULE_TOKEN_TTL_SECONDS },
+      secret,
+    )
+  );
+}
+
+/** A bearer's claims when it is a schedule token this app signed and it has not expired; otherwise null. */
+export function verifyScheduleToken(
+  authorization: string | null,
+  secret: string,
+  now: number = Math.floor(Date.now() / 1000),
+): ScheduleTokenClaims | null {
+  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!token.startsWith(SCHEDULE_TOKEN_PREFIX) || token.split(".").length !== 3 || token.length > 2048) return null;
+  const claims = verifyJwt(token.slice(SCHEDULE_TOKEN_PREFIX.length), secret);
+  if (!claims || claims.aud !== SCHEDULE_TOKEN_AUDIENCE) return null;
+  const { sub, schedule, chat, exp } = claims;
+  if (typeof sub !== "string" || !sub || typeof schedule !== "string" || !schedule || typeof chat !== "string" || !chat) return null;
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
+  return { userId: sub, scheduleId: schedule, chatId: chat };
+}
+
 /* ---------------------------------------------------------------------------
    Who may use it
    --------------------------------------------------------------------------- */

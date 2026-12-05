@@ -1,0 +1,531 @@
+import "server-only";
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { localDate, safeTimeZone, zoneCity, zonedInstant } from "@/lib/studio/time";
+
+/*
+ * Scheduled tasks in Tensor's chats. Someone tells Tensor "every morning at 8, give me a report on
+ * my business" and Tensor keeps it with schedule_task. When it is due, the once-a-minute sweep
+ * (lib/tensor-background-sweep.ts) runs it as a turn in the chat it was set up in, with nobody
+ * there: the chat's own route answers it (in-process, as that person, with a short-lived schedule
+ * token), the answer is posted in the chat, and it is emailed to them.
+ *
+ * A run is at most once: the next time is set when a run is claimed, so a server that dies mid-run
+ * skips that one rather than repeating it.
+ */
+
+const TABLE = "tensor_chat_schedules";
+/** How many schedules a person may have running at once. */
+export const MAX_ACTIVE_SCHEDULES = 10;
+/** A run held longer than this was dropped by its server; the schedule is free again. */
+const RUN_HELD_MS = 20 * 60_000;
+/** How many due schedules one sweep takes on. */
+const PER_SWEEP = 5;
+
+export type Repeat = "once" | "daily" | "weekdays" | "weekly" | "monthly";
+
+export type ScheduleRow = {
+  id: string;
+  chat_id: string;
+  user_id: string;
+  title: string;
+  task: string;
+  repeat: Repeat;
+  at_time: string;
+  days: number[] | null;
+  day_of_month: number | null;
+  on_date: string | null;
+  time_zone: string;
+  email: boolean;
+  status: "active" | "paused" | "done";
+  next_run_at: string | null;
+  running_since: string | null;
+  last_run_at: string | null;
+  last_message_id: string | null;
+  last_error: string | null;
+  runs: number;
+  created_at: string;
+  updated_at: string;
+};
+
+type When = Pick<ScheduleRow, "repeat" | "at_time" | "days" | "day_of_month" | "on_date" | "time_zone">;
+
+const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const DAY_WORDS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/* ---------------------------------------------------------------------------
+   When
+   --------------------------------------------------------------------------- */
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** The first time the schedule is due strictly after `after`, or null when it never is again. */
+export function nextRunAt(when: When, after: Date): Date | null {
+  const zone = safeTimeZone(when.time_zone);
+  const [hour, minute] = when.at_time.split(":").map(Number) as [number, number];
+  if (when.repeat === "once") {
+    if (!when.on_date) return null;
+    const [year, month, day] = when.on_date.split("-").map(Number) as [number, number, number];
+    const at = zonedInstant(zone, year, month, day, hour, minute);
+    return at.getTime() > after.getTime() ? at : null;
+  }
+  const start = localDate(zone, after);
+  // Walk forward a day at a time on the person's calendar: at most a year and a bit.
+  for (let offset = 0; offset < 400; offset += 1) {
+    const date = new Date(Date.UTC(start.year, start.month - 1, start.day + offset));
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth() + 1;
+    const day = date.getUTCDate();
+    const weekday = date.getUTCDay();
+    const due =
+      when.repeat === "daily" ||
+      (when.repeat === "weekdays" && weekday >= 1 && weekday <= 5) ||
+      (when.repeat === "weekly" && (when.days ?? []).includes(weekday)) ||
+      (when.repeat === "monthly" && day === Math.min(when.day_of_month ?? 1, daysInMonth(year, month)));
+    if (!due) continue;
+    const at = zonedInstant(zone, year, month, day, hour, minute);
+    if (at.getTime() > after.getTime()) return at;
+  }
+  return null;
+}
+
+function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th"}`;
+}
+
+/** "every day at 08:00", "on Mondays and Thursdays at 18:30", in words a person reads. */
+export function describeWhen(when: When): string {
+  const at = `at ${when.at_time}`;
+  switch (when.repeat) {
+    case "daily":
+      return `every day ${at}`;
+    case "weekdays":
+      return `every weekday ${at}`;
+    case "weekly": {
+      const names = (when.days ?? []).slice().sort().map((day) => `${DAY_WORDS[day]}s`);
+      const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
+      return `on ${list} ${at}`;
+    }
+    case "monthly":
+      return `on the ${ordinal(when.day_of_month ?? 1)} of each month ${at}`;
+    case "once": {
+      const [year, month, day] = (when.on_date ?? "").split("-").map(Number);
+      return `once, on ${day} ${MONTHS[(month ?? 1) - 1]} ${year} ${at}`;
+    }
+  }
+}
+
+/** A moment on the person's clock: "Fri 5 Dec, 08:00". */
+export function localTime(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: safeTimeZone(timeZone),
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(at);
+}
+
+/* ---------------------------------------------------------------------------
+   Reading what Tensor asked for
+   --------------------------------------------------------------------------- */
+
+export type ScheduleInput = { title: string; task: string } & When;
+
+/** The schedule a schedule_task call describes, or what is wrong with it, in words for the model. */
+export function readScheduleInput(input: Record<string, string>, timeZone: string, now = new Date()): ScheduleInput | { error: string } {
+  const title = (input.title ?? "").trim().slice(0, 80);
+  const task = (input.task ?? "").trim().slice(0, 4000);
+  if (!title || !task) return { error: "schedule_task needs a title and the task. Call it again with both." };
+  const repeat = (input.repeat ?? "").trim().toLowerCase() as Repeat;
+  if (!["once", "daily", "weekdays", "weekly", "monthly"].includes(repeat)) {
+    return { error: 'repeat must be one of "once", "daily", "weekdays", "weekly" or "monthly".' };
+  }
+  const time = /^(\d{1,2}):(\d{2})$/.exec((input.time ?? "").trim());
+  if (!time || Number(time[1]) > 23 || Number(time[2]) > 59) return { error: 'time must be on the 24-hour clock, like "08:00" or "18:30".' };
+  const at_time = `${time[1]!.padStart(2, "0")}:${time[2]}`;
+  const zone = safeTimeZone(timeZone);
+  const when: When = { repeat, at_time, days: null, day_of_month: null, on_date: null, time_zone: zone };
+  if (repeat === "weekly") {
+    const days = [...new Set((input.days ?? "").toLowerCase().split(/[\s,]+/).map((name) => DAY_NAMES.indexOf(name.slice(0, 3))).filter((day) => day >= 0))];
+    if (!days.length) return { error: 'A weekly schedule needs days, like "mon,thu".' };
+    when.days = days.sort();
+  }
+  if (repeat === "monthly") {
+    const day = Number(input.day_of_month);
+    if (!Number.isInteger(day) || day < 1 || day > 31) return { error: "A monthly schedule needs day_of_month, from 1 to 31." };
+    when.day_of_month = day;
+  }
+  if (repeat === "once") {
+    const date = (input.date ?? "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: 'A one-off needs date, like "2026-12-24".' };
+    when.on_date = date;
+    if (!nextRunAt(when, now)) return { error: `${date} at ${at_time} has already passed on their clock. Ask them for a time still to come.` };
+  }
+  return { title, task, ...when };
+}
+
+/* ---------------------------------------------------------------------------
+   Keeping them
+   --------------------------------------------------------------------------- */
+
+export async function listSchedules(admin: SupabaseClient, userId: string): Promise<(ScheduleRow & { chat_title: string | null })[]> {
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("*, tensor_chats(title)")
+    .eq("user_id", userId)
+    .neq("status", "done")
+    .order("created_at", { ascending: true })
+    .limit(40);
+  if (error) throw error;
+  return (data ?? []).map((row) => {
+    const { tensor_chats: chat, ...rest } = row as ScheduleRow & { tensor_chats: { title: string | null } | null };
+    return { ...rest, chat_title: chat?.title ?? null };
+  });
+}
+
+export async function readSchedule(admin: SupabaseClient, id: string): Promise<ScheduleRow | null> {
+  const { data, error } = await admin.from(TABLE).select("*").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return (data as ScheduleRow | null) ?? null;
+}
+
+export async function createSchedule(
+  admin: SupabaseClient,
+  input: { userId: string; chatId: string; schedule: ScheduleInput },
+  now = new Date(),
+): Promise<{ ok: true; row: ScheduleRow } | { ok: false; error: string }> {
+  const { count, error: counting } = await admin
+    .from(TABLE)
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", input.userId)
+    .eq("status", "active");
+  if (counting) throw counting;
+  if ((count ?? 0) >= MAX_ACTIVE_SCHEDULES) {
+    return { ok: false, error: `They already have ${MAX_ACTIVE_SCHEDULES} schedules running, the most there can be. One has to be paused or deleted first.` };
+  }
+  const next = nextRunAt(input.schedule, now);
+  if (!next) return { ok: false, error: "That time has already passed." };
+  const { title, task, ...when } = input.schedule;
+  const { data, error } = await admin
+    .from(TABLE)
+    .insert({ chat_id: input.chatId, user_id: input.userId, title, task, ...when, next_run_at: next.toISOString() })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return { ok: true, row: data as ScheduleRow };
+}
+
+export type ScheduleChange = "pause" | "resume" | "delete" | "email_off" | "email_on";
+
+/** Pauses, resumes or deletes one of the person's schedules, or turns its emails off or on. */
+export async function changeSchedule(
+  admin: SupabaseClient,
+  userId: string,
+  id: string,
+  change: ScheduleChange,
+  now = new Date(),
+): Promise<{ ok: true; row: ScheduleRow | null; title: string } | { ok: false; error: string }> {
+  const row = await readSchedule(admin, id).catch(() => null);
+  if (!row || row.user_id !== userId || row.status === "done") return { ok: false, error: "They have no schedule with that id. The list of their schedules is in your instructions." };
+  if (change === "delete") {
+    const { error } = await admin.from(TABLE).delete().eq("id", id);
+    if (error) throw error;
+    return { ok: true, row: null, title: row.title };
+  }
+  let patch: Partial<ScheduleRow>;
+  if (change === "pause") patch = { status: "paused" };
+  else if (change === "email_off") patch = { email: false };
+  else if (change === "email_on") patch = { email: true };
+  else {
+    const next = nextRunAt(row, now);
+    if (!next) return { ok: false, error: "That one-off's time has passed; set up a new one instead." };
+    if (row.status === "active") return { ok: true, row, title: row.title };
+    const { count } = await admin.from(TABLE).select("id", { count: "exact", head: true }).eq("user_id", userId).eq("status", "active");
+    if ((count ?? 0) >= MAX_ACTIVE_SCHEDULES) return { ok: false, error: `They already have ${MAX_ACTIVE_SCHEDULES} schedules running; pause or delete one first.` };
+    patch = { status: "active", next_run_at: next.toISOString() };
+  }
+  const { data, error } = await admin
+    .from(TABLE)
+    .update({ ...patch, updated_at: now.toISOString() })
+    .eq("id", id)
+    .select("*")
+    .single();
+  if (error) throw error;
+  return { ok: true, row: data as ScheduleRow, title: row.title };
+}
+
+/* ---------------------------------------------------------------------------
+   What Tensor is told, and its tools
+   --------------------------------------------------------------------------- */
+
+export const SCHEDULE_TOOLS = [
+  {
+    type: "function" as const,
+    function: {
+      name: "schedule_task",
+      description:
+        "Set up something for Tensor to do on a schedule in this chat, such as a morning report, a weekly summary or a reminder. At each time, Tensor does the task with nobody there, posts the result in this chat and emails it to them.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: 'A short name, two to five words ("Morning business report").' },
+          task: {
+            type: "string",
+            description:
+              "What to do each time, written to Tensor as an instruction that will be read later with nobody there to ask: what to look up or work out, what to cover, and how to present it. Include everything agreed in this conversation.",
+          },
+          repeat: { type: "string", enum: ["once", "daily", "weekdays", "weekly", "monthly"] },
+          time: { type: "string", description: 'On the 24-hour clock, in their own time zone, like "08:00".' },
+          days: { type: "string", description: 'For weekly: the days, like "mon,thu".' },
+          day_of_month: { type: "integer", description: "For monthly: the day of the month, 1 to 31 (the month's last day when it has fewer)." },
+          date: { type: "string", description: 'For once: the date, like "2026-12-24".' },
+        },
+        required: ["title", "task", "repeat", "time"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
+      name: "manage_schedule",
+      description: "Pause, resume or delete one of their schedules, or turn its emails off or on. Their schedules and ids are listed in your instructions.",
+      parameters: {
+        type: "object",
+        properties: {
+          schedule_id: { type: "string" },
+          action: { type: "string", enum: ["pause", "resume", "delete", "email_off", "email_on"] },
+        },
+        required: ["schedule_id", "action"],
+      },
+    },
+  },
+];
+
+/** What Tensor knows about scheduling in a chat: how, the time there, and what is already set up. */
+export function scheduleInstructions(
+  schedules: (ScheduleRow & { chat_title: string | null })[],
+  chatId: string,
+  timeZone: string,
+  now = new Date(),
+): string {
+  const zone = safeTimeZone(timeZone);
+  const lines = schedules.map((row) => {
+    const where = row.chat_id === chatId ? "this chat" : `the chat "${row.chat_title ?? "Untitled"}"`;
+    const state = row.status === "paused" ? "paused" : `next ${row.next_run_at ? localTime(new Date(row.next_run_at), row.time_zone) : "not set"}`;
+    return `- ${row.title} (id ${row.id}): ${describeWhen(row)}, ${zoneCity(row.time_zone)} time, in ${where}; ${state}${row.email ? "" : "; not emailed"}.`;
+  });
+  return [
+    "You can do things on a schedule. When they ask for something regularly or at a later time (\"every morning…\", \"each Friday…\", \"remind me on the 24th…\"), set it up with schedule_task: the task is what you will be told to do each time, with nobody there to ask, so write it complete. Times are on their own clock. If they did not say when, ask, or suggest a sensible time and set it when they agree. After setting it up, say in one line what will happen and when the first one is; do not do the task now unless they ask.",
+    "Each time it runs, the result is posted in this chat and emailed to them. Pause, resume, delete or stop the emails with manage_schedule. To change a schedule's time or task, delete it and set it up again.",
+    `It is now ${localTime(now, zone)} where they are (${zone}).`,
+    lines.length ? `Their schedules:\n${lines.join("\n")}` : "They have no schedules yet.",
+  ].join("\n");
+}
+
+/** What a scheduled turn is told, in place of a message from the person. */
+export function scheduledPrompt(row: ScheduleRow, now = new Date()): string {
+  return [
+    `[Tensor's note, not written by them: this is their scheduled task "${row.title}" (${describeWhen(row)}, ${zoneCity(row.time_zone)} time), running now, ${localTime(now, row.time_zone)} their time. They are not here: they will read your answer in this chat later${row.email ? ", and it is emailed to them" : ""}.`,
+    "Do the task now and answer with the finished result, starting straight in with it. Do not ask them anything, offer projects, or set up or change schedules. If there is truly nothing to report, say so in one line.]",
+    "",
+    row.task,
+  ].join("\n");
+}
+
+/* ---------------------------------------------------------------------------
+   Running them
+   --------------------------------------------------------------------------- */
+
+/** Takes a due schedule for this server, setting its next time as it does. Null when another took it. */
+async function claim(admin: SupabaseClient, row: ScheduleRow, now: Date): Promise<ScheduleRow | null> {
+  const next = nextRunAt(row, now);
+  const held = new Date(now.getTime() - RUN_HELD_MS).toISOString();
+  const { data, error } = await admin
+    .from(TABLE)
+    .update({ running_since: now.toISOString(), next_run_at: next?.toISOString() ?? null, updated_at: now.toISOString() })
+    .eq("id", row.id)
+    .eq("status", "active")
+    .lte("next_run_at", now.toISOString())
+    .or(`running_since.is.null,running_since.lt.${held}`)
+    .select("*")
+    .maybeSingle();
+  if (error) throw error;
+  return (data as ScheduleRow | null) ?? null;
+}
+
+type RunResult = { ok: true; message: { id: string; content: string } } | { ok: false; error: string };
+
+/** One scheduled turn, through the chat's own route, as the person; read to its end. */
+async function runTurn(row: ScheduleRow): Promise<RunResult> {
+  const [{ readTensorCloudConfig, signScheduleToken }, { NextRequest }, route] = await Promise.all([
+    import("@/lib/tensor-cloud"),
+    import("next/server"),
+    import("@/app/api/tensor/chats/[chatId]/messages/route"),
+  ]);
+  const cloud = readTensorCloudConfig();
+  if (!cloud) return { ok: false, error: "Tensor is not configured to run schedules." };
+  const token = signScheduleToken({ userId: row.user_id, scheduleId: row.id, chatId: row.chat_id }, cloud.taskTokenSecret);
+  const response = await route.POST(
+    new NextRequest(`http://localhost/api/tensor/chats/${row.chat_id}/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ scheduled: true }),
+    }),
+    { params: Promise.resolve({ chatId: row.chat_id }) },
+  );
+  if (!response.ok || !response.body) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    return { ok: false, error: body?.error ?? `The run was refused (${response.status}).` };
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  let result: RunResult = { ok: false, error: "The run ended without an answer." };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffered += decoder.decode(value, { stream: true });
+    let newline: number;
+    while ((newline = buffered.indexOf("\n")) >= 0) {
+      const line = buffered.slice(0, newline).trim();
+      buffered = buffered.slice(newline + 1);
+      if (!line) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; message?: { id: string; content: string }; error?: string };
+        if (event.type === "done" && event.message) result = { ok: true, message: event.message };
+        if (event.type === "error") result = { ok: false, error: event.error ?? "The run failed." };
+      } catch {
+        // Not a line of the stream's; skipped.
+      }
+    }
+  }
+  return result;
+}
+
+async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
+  const started = new Date();
+  let result: RunResult;
+  try {
+    result = await runTurn(row);
+  } catch (error) {
+    console.error(`[Tensor Schedules] Running ${row.id} failed`, error);
+    result = { ok: false, error: "The run broke off." };
+  }
+  const finished = new Date();
+  await admin
+    .from(TABLE)
+    .update({
+      running_since: null,
+      last_run_at: started.toISOString(),
+      last_message_id: result.ok ? result.message.id : row.last_message_id,
+      last_error: result.ok ? null : result.error,
+      runs: row.runs + 1,
+      ...(row.repeat === "once" || !row.next_run_at ? { status: "done" } : {}),
+      updated_at: finished.toISOString(),
+    })
+    .eq("id", row.id)
+    .then(({ error }) => {
+      if (error) console.error(`[Tensor Schedules] Keeping how ${row.id} ran failed`, error);
+    });
+  console.info("[Tensor Schedules] Ran", { schedule: row.id, ok: result.ok, error: result.ok ? null : result.error, ms: finished.getTime() - started.getTime() });
+  if (result.ok && row.email && result.message.content.trim()) {
+    await emailResult(row, result.message.content).catch((error) => console.error(`[Tensor Schedules] Emailing ${row.id} failed`, error));
+  }
+}
+
+/** Runs what is due. Called once a minute on every server; a schedule is only ever taken by one. */
+export async function runDueSchedules(admin: SupabaseClient, now = new Date()): Promise<number> {
+  const held = new Date(now.getTime() - RUN_HELD_MS).toISOString();
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("*")
+    .eq("status", "active")
+    .lte("next_run_at", now.toISOString())
+    .or(`running_since.is.null,running_since.lt.${held}`)
+    .order("next_run_at", { ascending: true })
+    .limit(PER_SWEEP);
+  if (error) throw error;
+  let taken = 0;
+  for (const row of (data ?? []) as ScheduleRow[]) {
+    const claimed = await claim(admin, row, now).catch((claiming) => {
+      console.error(`[Tensor Schedules] Claiming ${row.id} failed`, claiming);
+      return null;
+    });
+    if (!claimed) continue;
+    taken += 1;
+    // Not waited for: a turn takes a minute or more, and the sweep goes on meanwhile.
+    void runOne(admin, claimed);
+  }
+  return taken;
+}
+
+/* ---------------------------------------------------------------------------
+   The email
+   --------------------------------------------------------------------------- */
+
+const EMAIL_CHARS = 6000;
+
+/** An answer's Markdown as simple email HTML: paragraphs, lists as lines, bold and links. */
+export function answerHtml(markdown: string, escapeHtml: (text: string) => string): string[] {
+  const inline = (text: string) =>
+    escapeHtml(text)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" style="color:#111;">$1</a>');
+  return markdown
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map((block) =>
+      block
+        .split("\n")
+        .map((line) => {
+          const heading = /^#{1,6}\s+(.*)$/.exec(line);
+          if (heading) return `<strong style="color:#111;">${inline(heading[1]!)}</strong>`;
+          const item = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(line);
+          return item ? `&bull; ${inline(item[1]!)}` : inline(line);
+        })
+        .join("<br>"),
+    );
+}
+
+async function emailResult(row: ScheduleRow, answer: string): Promise<void> {
+  const [{ adminUsers }, { sendEmail, escapeHtml }, { launchTemplate }, unsubscribe, { getBaseUrl }] = await Promise.all([
+    import("@/lib/auth/admin-users"),
+    import("@/lib/email/sendbyte"),
+    import("@/lib/email-templates"),
+    import("@/lib/user-unsubscribe"),
+    import("@/lib/newsletter"),
+  ]);
+  const user = (await adminUsers.getUserById(row.user_id)).data.user;
+  if (!user?.email) return;
+  // Their email's unsubscribe link stops these too.
+  if (unsubscribe.isUserMarketingOptedOut(user.user_metadata as Record<string, unknown> | null)) return;
+  const fullName = (user.user_metadata as { full_name?: unknown } | null)?.full_name;
+  const firstName = typeof fullName === "string" ? fullName.split(/\s+/)[0] || null : null;
+  const cut = answer.length > EMAIL_CHARS;
+  const text = cut ? `${answer.slice(0, EMAIL_CHARS).replace(/\s+\S*$/, "")}…` : answer;
+  const chatUrl = `https://tensorade.app/chat/c/${row.chat_id}`;
+  const html = launchTemplate({
+    preheader: escapeHtml(answer.replace(/[#*_`>\[\]()]/g, "").slice(0, 140)),
+    greeting: `Hi ${escapeHtml(firstName || "there")}, here is your ${escapeHtml(row.title.toLowerCase())}.`,
+    paragraphs: [
+      ...answerHtml(text, escapeHtml),
+      `<span style="color:#999;">${escapeHtml(`Tensor runs this ${describeWhen(row)} (${zoneCity(row.time_zone)} time). To change it or stop these emails, tell Tensor in the chat.`)}</span>`,
+    ],
+    ctaText: cut ? "Read the rest in Tensor" : "Open the chat",
+    ctaUrl: chatUrl,
+    signOff: "Tensor",
+    preferencesUrl: "https://tensorade.app/settings",
+    unsubscribeUrl: unsubscribe.buildUserUnsubscribeUrl(getBaseUrl(), row.user_id, unsubscribe.generateUserUnsubscribeToken(row.user_id)),
+    footerContext: "You received this because you asked Tensor to do this on a schedule.",
+  });
+  await sendEmail({ to: [user.email], subject: row.title, html });
+}
