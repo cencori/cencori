@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { adminUsers } from "@/lib/auth/admin-users";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import {
@@ -78,4 +79,30 @@ export async function PATCH(request: NextRequest) {
     { profile: profileJson(row, session.user) },
     { headers: noStoreHeaders() },
   );
+}
+
+/**
+ * Deleting the account, from the phone (App Store guideline 5.1.1(v): an app that makes accounts
+ * must let them be deleted in the app). The same as /api/user/profile's DELETE, which the web's
+ * profile page calls, but through the bearer token Tensor holds instead of a cookie.
+ */
+export async function DELETE(request: NextRequest) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session) {
+    return NextResponse.json(
+      { error: "Your Cencori session is invalid." },
+      { headers: noStoreHeaders(), status: 401 },
+    );
+  }
+
+  await session.admin.from("user_profiles").delete().eq("id", session.user.id);
+  const { error } = await adminUsers.deleteUser(session.user.id);
+  if (error) {
+    console.error("Error deleting user:", error);
+    return NextResponse.json(
+      { error: "Your account couldn't be deleted. Try again." },
+      { headers: noStoreHeaders(), status: 500 },
+    );
+  }
+  return NextResponse.json({ success: true }, { headers: noStoreHeaders() });
 }
