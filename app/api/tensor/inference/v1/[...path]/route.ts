@@ -72,6 +72,8 @@ const ROUTES: Record<
     maxBodyBytes?: number;
     /** The gateway path it forwards to, when that is not its own name. */
     upstreamPath?: string;
+    /** In this server, the route's real path, when the gateway serves it elsewhere than /api/v1/<name>: its billing rules know it by that path. */
+    inProcessPath?: string;
   }
 > = {
   "chat/completions": {
@@ -108,6 +110,14 @@ const ROUTES: Record<
     generates: true,
     methods: ["POST"],
     handler: async () => (await import("@/app/api/v1/responses/route")).POST,
+  },
+  // Pictures Tensor makes for what it builds (a flyer, a banner), during a turn: billed like the turn.
+  "images/generations": {
+    generates: true,
+    methods: ["POST"],
+    handler: async () => (await import("@/app/api/ai/images/generate/route")).POST,
+    maxBodyBytes: 64 * 1024,
+    inProcessPath: "/api/ai/images/generate",
   },
 };
 
@@ -300,7 +310,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
       const value = req.headers.get(name);
       if (value) headers[name] = value;
     }
-    const gatewayRequest = new NextRequest(`${new URL(req.url).origin}/api/v1/${upstreamPath}`, {
+    const gatewayRequest = new NextRequest(`${new URL(req.url).origin}${route.inProcessPath ?? `/api/v1/${upstreamPath}`}`, {
       method: req.method,
       headers,
       signal: req.signal,

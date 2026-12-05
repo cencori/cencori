@@ -107,6 +107,29 @@ PROJECT_TOOLS.push(
 // Running a business this project is (lib/tensor-business.ts): its set-up, and one tool for the rest.
 PROJECT_TOOLS.push(...BUSINESS_TOOLS);
 
+// Pictures made for what is built here (lib/tensor-image-make.ts): a flyer, a banner, a product shot.
+PROJECT_TOOLS.push(
+  {
+    name: "make_image",
+    description:
+      "Make a picture for what you are building (a flyer, a banner, a hero image, a product shot) when stock photos will not do. It is made in the background and takes up to a minute or two: wait (sleep 45 in a shell), then call image_ready with its id, and fetch it into the project with curl (public/ or uploads/, as the project keeps pictures). Write everything it must show, exactly: the words on it (spelled as they must appear), the layout, colours, style and mood. Counts against the plan like the rest of the work.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "The picture, in full: subject, every word to appear on it exactly, layout, colours, style." },
+        shape: { type: "string", enum: ["square", "portrait", "landscape"], description: "portrait for a flyer or a phone screen; landscape for a site banner." },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "image_ready",
+    description: "Whether a picture make_image started is made: its address to fetch when it is, or why it failed.",
+    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+  },
+);
+
 /** Who is asking: the chat's person (a teammate's chat is theirs), its project and its chat. */
 export type ProjectCaller = { admin: Admin; userId: string; taskId: string; threadId: string | null };
 
@@ -223,6 +246,20 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
       text: "The research has started. A card in this chat shows its progress and opens the report when it is done. Say so in one short line and end your turn; do not write the report yourself.",
       structured: { runId: begun.runId, question },
     };
+  }
+  if (tool === "make_image" || tool === "image_ready") {
+    const images = await import("@/lib/tensor-image-make");
+    if (tool === "image_ready") {
+      const found = await images.imageStatus(caller.admin, caller.taskId, typeof input.id === "string" ? input.id : "");
+      if (!found) return { isError: true, text: "No picture with that id here." };
+      if (found.status === "making") return { text: "Still being made. Wait a little longer (sleep 30), then ask again.", structured: { status: "making" } };
+      if (found.status === "failed") return { isError: true, text: `It failed: ${found.error ?? "unknown"}.`, structured: { status: "failed", error: found.error } };
+      return { text: `Made. Fetch it into the project: curl -sSfL -o <path> "${found.url}"`, structured: { status: "ready", url: found.url } };
+    }
+    const shape = input.shape === "portrait" || input.shape === "landscape" ? input.shape : "square";
+    const started = await images.startImage(caller.admin, { userId: caller.userId, taskId: caller.taskId, prompt: typeof input.prompt === "string" ? input.prompt : "", shape });
+    if (!started.ok) return { isError: true, text: started.message, structured: { error: started.message } };
+    return { text: `Started (id ${started.id}). Wait about 45 seconds (sleep 45), then image_ready with this id.`, structured: { id: started.id, status: "making" } };
   }
   if (tool === "set_up_business") {
     if (turn) return { isError: true, text: "A business is set up from one of the project's Tensor chats, not here." };

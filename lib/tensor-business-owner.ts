@@ -39,6 +39,19 @@ export async function tensorBusinessOf(admin: Admin, projectId: string): Promise
   return { taskId: link.task_id as string, userId: link.user_id as string, chatId, name: (Array.isArray(org) ? org[0]?.name : org?.name) ?? "the business" };
 }
 
+/** Pictures Tensor made (lib/tensor-image-make.ts) named in its answer: sent as pictures, taken out of the words. */
+const MADE_PICTURE = /https?:\/\/[^\s)\]]+\/api\/files\/tensor-images\/[^\s)\]]+/g;
+
+export function picturesIn(answer: string): { text: string; pictures: string[] } {
+  const pictures = [...new Set(answer.match(MADE_PICTURE) ?? [])];
+  const text = answer
+    .replace(/!?\[[^\]]*\]\((https?:\/\/[^)\s]+\/api\/files\/tensor-images\/[^)\s]+)\)/g, "")
+    .replace(MADE_PICTURE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { text, pictures };
+}
+
 /** Markdown as WhatsApp shows it: *bold*, headings as bold lines, links as text with the address. */
 export function toWhatsApp(markdown: string): string {
   return markdown
@@ -58,7 +71,7 @@ export function ownerPrompt(input: { business: string; text: string; justLinked:
     return `[Tensor: WhatsApp linked: ${input.name ?? "the owner"} just linked their WhatsApp, so from now on they can text you there about ${input.business}, and what needs them comes there too. Greet them in one or two short sentences${input.name ? `, by name` : ""}, in the first person, and say they can ask you anything about the business there. Your answer is sent to them on WhatsApp: short and plain.]`;
   }
   return [
-    `[Tensor: WhatsApp from the owner of ${input.business}${input.name ? ` (${input.name})` : ""}. Answer as you would here, in the first person, with the business tool and anything else you need. Your answer is sent to them on WhatsApp: short, plain, no tables, at most a few short lines unless they asked for more. If something needs their yes before you do it, ask, and do it when they reply yes.]`,
+    `[Tensor: WhatsApp from the owner of ${input.business}${input.name ? ` (${input.name})` : ""}. Answer as you would here, in the first person, with the business tool and anything else you need. Your answer is sent to them on WhatsApp: short, plain, no tables, at most a few short lines unless they asked for more. If something needs their yes before you do it, ask, and do it when they reply yes. To send them a picture you made with make_image, put its address in your answer: it reaches them as the picture itself.]`,
     "",
     input.text,
   ].join("\n");

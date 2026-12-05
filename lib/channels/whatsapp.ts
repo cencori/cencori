@@ -618,6 +618,17 @@ export async function markReadAndTyping(channel: WhatsAppChannel, accessToken: s
     }, viaOf(channel)).catch(() => undefined);
 }
 
+/** A picture, by its public address, with an optional caption. */
+export async function sendImage(channel: WhatsAppChannel, accessToken: string, to: string, link: string, caption?: string): Promise<void> {
+    await graph('POST', `/${encodeURIComponent(channel.metadata.phone_number_id)}/messages`, accessToken, {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to,
+        type: 'image',
+        image: { link, ...(caption ? { caption: caption.slice(0, 1000) } : {}) },
+    }, viaOf(channel));
+}
+
 export async function sendText(channel: WhatsAppChannel, accessToken: string, to: string, text: string, replyTo?: string): Promise<void> {
     const parts = splitForWhatsApp(toWhatsAppText(text));
     for (const [index, body] of parts.entries()) {

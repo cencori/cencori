@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tensorBlock, withTensorBlock } from "@/lib/tensor-business-assistant";
 import { alertPrompt, isUrgent } from "@/lib/tensor-business-alerts";
-import { ownerPrompt, toWhatsApp, uploadPath } from "@/lib/tensor-business-owner";
+import { ownerPrompt, picturesIn, toWhatsApp, uploadPath } from "@/lib/tensor-business-owner";
 
 const notes = [{ text: "We close at 4pm on Fridays.", at: "2026-12-05T00:00:00Z" }];
 
@@ -79,5 +79,15 @@ describe("files the owner sends on WhatsApp", () => {
     const path = uploadPath({ mimeType: "application/octet-stream", kind: "document", filename: "../../etc/passwd", index: 0 }, at);
     expect(path.startsWith("/data/repo/uploads/whatsapp/")).toBe(true);
     expect(path).not.toContain("..");
+  });
+});
+
+
+describe("pictures Tensor made, sent to the owner on WhatsApp", () => {
+  it("go as pictures, taken out of the words", () => {
+    const url = "https://cencori.com/api/files/tensor-images/t1/i1.png";
+    expect(picturesIn(`Here's the flyer:\n\n![flyer](${url})\n\nWant changes?`)).toEqual({ text: "Here's the flyer:\n\nWant changes?", pictures: [url] });
+    expect(picturesIn(`Done: ${url}`)).toEqual({ text: "Done:", pictures: [url] });
+    expect(picturesIn("No pictures here: https://example.com/a.png")).toEqual({ text: "No pictures here: https://example.com/a.png", pictures: [] });
   });
 });

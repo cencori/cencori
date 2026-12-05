@@ -7,6 +7,7 @@ import { decryptApiKey } from "@/lib/encryption";
 import {
     channelAccessToken,
     downloadMedia,
+    sendImage,
     ensureCodeTemplate,
     ensureTemplate,
     sendCodeTemplate,
@@ -410,6 +411,15 @@ export async function answerOwnerOnWhatsApp(
             }
         }
         const answer = await tensor.helper.answerOwnerThroughTensor(db, tensor.business, { text, justLinked, name: userName, files }).catch(() => null);
+        // Pictures Tensor made and named in its answer go as pictures, after its words.
+        const { text: words, pictures } = answer ? tensor.helper.picturesIn(answer) : { text: "", pictures: [] as string[] };
+        if (pictures.length) {
+            if (words) await reply(words);
+            for (const link of pictures.slice(0, 5)) {
+                await sendImage(channel, token, from, link).catch((error) => console.error("[owner-whatsapp] picture failed", error instanceof Error ? error.message : error));
+            }
+            return true;
+        }
         // Tensor's own words, always; only when it could not answer at all, a plain system notice says so.
         await reply(answer || (justLinked
             ? "[Linked to Tensor. It couldn't reply just now: text again in a minute.]"
