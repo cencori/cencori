@@ -1,5 +1,6 @@
 import "server-only";
 
+import { wordsForCustomer } from "@/lib/studio/customer-words";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { decryptApiKey } from "@/lib/encryption";
 import { changeBookings, listBookings, updateBooking, type Booking } from "@/lib/embedded/bookings";
@@ -260,7 +261,12 @@ export async function markAppointmentPaid(db: Admin, projectId: string, referenc
     const timeZone = await businessTimeZone(db, projectId);
     const when = updated.result.starts_at ? describeStart(timeZone, new Date(updated.result.starts_at)) : "";
     await Promise.allSettled([
-        messageCustomer(db, projectId, updated.result, `You're booked: ${updated.result.service ?? "your appointment"}, ${when}. See you then!`),
+        wordsForCustomer(db, {
+            projectId,
+            say: "tell them their deposit came in and they are booked",
+            facts: { name: updated.result.customer_name ?? null, service: updated.result.service ?? "appointment", when },
+            fallback: `You're booked: ${updated.result.service ?? "your appointment"}, ${when}. See you then!`,
+        }).then((text) => messageCustomer(db, projectId, updated.result, text)),
         tellOwnerBooked({ db, projectId, agentId: updated.result.agent_id, surface: "conversation", conversationId: updated.result.conversation_id }, updated.result, timeZone),
         tooManyAfterPayment(db, projectId, updated.result, timeZone),
     ]);
@@ -467,7 +473,13 @@ export async function sweepSchedules(db: Admin, now = Date.now()): Promise<{ rel
                 if (!let_go.ok) continue;
                 released++;
                 const when = booking.starts_at ? describeStart(timeZone, new Date(booking.starts_at)) : "your appointment";
-                await messageCustomer(db, projectId, booking, `I've let go of the ${booking.service ?? "appointment"} slot for ${when} because the deposit didn't come through. Message me if you'd still like to book.`);
+                const text = await wordsForCustomer(db, {
+                    projectId,
+                    say: "tell them the slot they held has been let go because the deposit did not come through, and that they can message to book again",
+                    facts: { name: booking.customer_name ?? null, service: booking.service ?? "appointment", when },
+                    fallback: `I've let go of the ${booking.service ?? "appointment"} slot for ${when} because the deposit didn't come through. Message me if you'd still like to book.`,
+                });
+                await messageCustomer(db, projectId, booking, text);
             }
             if (!schedule.settings.reminders) continue;
             const due = book.map((booking) => ({ booking, which: reminderDue(booking, now) })).filter((item) => item.which);
@@ -480,9 +492,17 @@ export async function sweepSchedules(db: Admin, now = Date.now()): Promise<{ rel
                 const when = describeStart(timeZone, new Date(booking.starts_at!));
                 const first = booking.customer_name?.split(/\s+/)[0] ?? "there";
                 const service = booking.service ?? "appointment";
-                const text = which === "day_before"
-                    ? `Hi ${first}, a reminder of your ${service} appointment at ${business} tomorrow, ${when}. Reply 1 to confirm, or 2 if you need another time.`
-                    : `Hi ${first}, see you soon: your ${service} appointment at ${business} is at ${when}. Reply 1 to confirm, or 2 if you need another time.`;
+                // Inside WhatsApp's 24 hours the reminder is the assistant's own words; outside it, Meta's approved template (the values below).
+                const text = await wordsForCustomer(db, {
+                    projectId,
+                    say: which === "day_before"
+                        ? "remind them of their appointment tomorrow, and ask them to reply 1 to confirm or 2 if they need another time"
+                        : "remind them their appointment is in about two hours, and ask them to reply 1 to confirm or 2 if they need another time",
+                    facts: { name: first, service, business, when },
+                    fallback: which === "day_before"
+                        ? `Hi ${first}, a reminder of your ${service} appointment at ${business} tomorrow, ${when}. Reply 1 to confirm, or 2 if you need another time.`
+                        : `Hi ${first}, see you soon: your ${service} appointment at ${business} is at ${when}. Reply 1 to confirm, or 2 if you need another time.`,
+                });
                 const outcome = await messageCustomer(db, projectId, booking, text, { values: [first, service, business, when] });
                 const at = new Date().toISOString();
                 await updateBooking(db, projectId, booking.id, (current) => ({

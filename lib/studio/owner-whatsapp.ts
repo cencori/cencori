@@ -454,7 +454,7 @@ export async function tellOwnersOnWhatsApp(db: Admin, projectId: string, message
             if (!channel || !channel.metadata.enabled) continue;
             const token = await tokenFor(db, channel);
             if (!token) continue;
-            const text = `${message.title}${message.body ? `\n${message.body}` : ""}`;
+            const text = [message.title, message.body].filter(Boolean).join("\n");
             const open = !!link.last_inbound_at && Date.now() - Date.parse(link.last_inbound_at) < WINDOW_MS;
             if (open) {
                 await sendText(channel, token, link.phone, text);
@@ -465,7 +465,7 @@ export async function tellOwnersOnWhatsApp(db: Admin, projectId: string, message
             const { data: found } = await adminUsers.getUserById(link.user_id);
             const meta = (found?.user?.user_metadata ?? {}) as Record<string, string | undefined>;
             const { data: agent } = await db.from("agents").select("name").eq("id", link.agent_id).maybeSingle();
-            const summary = `${message.title}${message.body ? `: ${message.body}` : ""}`.replace(/\s+/g, " ").slice(0, 400);
+            const summary = [message.title, message.body].filter(Boolean).join(": ").replace(/\s+/g, " ").slice(0, 400);
             await sendTemplate(channel, token, link.phone, UPDATE_TEMPLATE, [meta.first_name || meta.full_name?.split(" ")[0] || "there", (agent?.name as string | undefined) ?? "your employee", summary.endsWith(".") ? summary : `${summary}.`]);
         } catch (error) {
             console.error("[owner-whatsapp] tell failed", error instanceof Error ? error.message : error);

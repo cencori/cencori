@@ -127,14 +127,14 @@ export async function setUpBusiness(
       await undo();
       return { isError: true, text: employee.message };
     }
-    // The business's clock, and where its alerts go: the owner's email, as Studio's setup does.
-    const [{ saveOwnerAlerts }, { adminUsers }] = await Promise.all([import("@/lib/embedded/owner-alerts"), import("@/lib/auth/admin-users")]);
-    const email = (await adminUsers.getUserById(input.userId)).data.user?.email ?? null;
+    // The business's clock. No alert emails: Studio's are fixed lines, and Tensor tells the owner
+    // itself, in its own words, in the chat and on WhatsApp (lib/tensor-business-alerts.ts).
+    const { saveOwnerAlerts } = await import("@/lib/embedded/owner-alerts");
     await saveOwnerAlerts(admin, {
       projectId,
       agentId: employee.agentId,
       existing: null,
-      emails: email ? [email] : [],
+      emails: [],
       timeZone: input.timeZone,
       timeZoneSource: "owner",
     });

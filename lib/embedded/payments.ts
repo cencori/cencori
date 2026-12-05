@@ -300,7 +300,15 @@ async function tellCustomer(db: Admin, payment: PaymentEntry): Promise<void> {
         }
     });
     if (!token) return;
-    await sendText(channel, token, meta.customer_number, `Payment received: ${formatMoney(payment.amount, payment.currency)} for ${payment.description}. Thank you!`);
+    const { wordsForCustomer } = await import('@/lib/studio/customer-words');
+    const fallback = `Payment received: ${formatMoney(payment.amount, payment.currency)} for ${payment.description}. Thank you!`;
+    const text = await wordsForCustomer(db, {
+        projectId: channel.projectId,
+        say: 'tell them their payment came in, what it was for, and thank them',
+        facts: { amount: formatMoney(payment.amount, payment.currency), for: payment.description },
+        fallback,
+    });
+    await sendText(channel, token, meta.customer_number, text);
 }
 
 async function tellOwner(db: Admin, projectId: string, payment: PaymentEntry): Promise<void> {

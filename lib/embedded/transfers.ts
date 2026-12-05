@@ -359,5 +359,13 @@ async function thankCustomer(db: Admin, transfer: TransferEntry): Promise<void> 
         }
     });
     if (!token) return;
-    await sendText(channel, token, meta.customer_number, `Payment received: ${formatMoney(transfer.amount, transfer.currency)} for ${transfer.description}. Thank you!`);
+    const { wordsForCustomer } = await import('@/lib/studio/customer-words');
+    const fallback = `Payment received: ${formatMoney(transfer.amount, transfer.currency)} for ${transfer.description}. Thank you!`;
+    const text = await wordsForCustomer(db, {
+        projectId: channel.projectId,
+        say: 'tell them their bank transfer arrived, what it was for, and thank them',
+        facts: { amount: formatMoney(transfer.amount, transfer.currency), for: transfer.description },
+        fallback,
+    });
+    await sendText(channel, token, meta.customer_number, text);
 }

@@ -39,13 +39,12 @@ const TURN_TIMEOUT_MS = 90_000;
 const CONVERSATION_MAX_TURNS = 40;
 /** A chat quiet this long starts over (Meta's own customer-service window is 24 hours). */
 const CONVERSATION_IDLE_MS = 24 * 60 * 60_000;
+/** Sent only when the conversation itself failed, so there are no words of its own to send. */
 const FALLBACK_REPLY = 'Sorry, I couldn\'t answer that just now. Please try again in a moment.';
-const UNSUPPORTED_REPLY = 'Sorry, I can only read text and voice notes for now. Could you type that out?';
 /** When the business's plan has no conversations left (or isn't active). */
 const PLAN_CLOSED_REPLY = 'Sorry, we can\'t chat here right now. Please call or visit us directly.';
 class PlanClosedError extends Error {}
 
-const UNHEARD_REPLY = 'Sorry, I couldn\'t catch that voice note. Could you send it again or type it?';
 /** Voice-note transcription models, in the order tried. */
 const VOICE_MODELS = ['nova-3', 'whisper-1'];
 const VOICE_ATTEMPT_TIMEOUT_MS = 15_000;
@@ -195,10 +194,8 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
         await Promise.all(billing);
         return;
     }
-    if (texts.length === 0) {
-        await Promise.all([sendText(channel, token, customer, unheard ? UNHEARD_REPLY : UNSUPPORTED_REPLY, quoteOf()).catch(() => undefined), ...billing]);
-        return;
-    }
+    // Something it could not read: the conversation answers it in its own words, knowing what was said before.
+    if (texts.length === 0) texts.push(unheard ? "[They sent a voice note that couldn't be heard. Ask them, in your own words, to send it again or type it.]" : "[They sent something you can't read, like a picture or a file. Say so in your own words and ask them to type what they need.]");
 
     let reply: string;
     try {

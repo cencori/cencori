@@ -147,15 +147,20 @@ export async function sendExpo(devices: ExpoPushDevice[], message: PushMessage, 
 
 /** Tell everyone on the project who turned notifications on. Never throws. */
 export async function pushToOwners(db: Admin, projectId: string, message: PushMessage): Promise<void> {
+    // A business Tensor runs hears from Tensor, in its own words, not Studio's fixed lines: what needs
+    // the owner becomes a turn in its project's chat, and that answer goes to their WhatsApp
+    // (lib/tensor-business-alerts.ts). The rest waits for Tensor's morning brief.
+    const { data: tensor } = await db.from("tensor_project_businesses").select("task_id").eq("project_id", projectId).maybeSingle();
+    if (tensor) {
+        void import("@/lib/tensor-business-alerts")
+            .then(({ tellTensorOwner }) => tellTensorOwner(db, projectId, message))
+            .catch((error) => console.error("[studio-push] tensor failed", error instanceof Error ? error.message : error));
+        return;
+    }
     // Owners who text their employee on WhatsApp hear it there too (lib/studio/owner-whatsapp.ts).
     const onWhatsApp = import("@/lib/studio/owner-whatsapp")
         .then(({ tellOwnersOnWhatsApp }) => tellOwnersOnWhatsApp(db, projectId, message))
         .catch((error) => console.error("[studio-push] whatsapp failed", error instanceof Error ? error.message : error));
-    // A business Tensor runs hears what needs it in its project's chat too (lib/tensor-business-alerts.ts).
-    // Not waited for: Tensor's turn can take minutes.
-    void import("@/lib/tensor-business-alerts")
-        .then(({ tellTensorOwner }) => tellTensorOwner(db, projectId, message))
-        .catch((error) => console.error("[studio-push] tensor failed", error instanceof Error ? error.message : error));
     try {
         await pushToDevices(db, projectId, message);
     } finally {

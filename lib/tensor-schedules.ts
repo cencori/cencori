@@ -641,14 +641,13 @@ async function emailResult(row: ScheduleRow, answer: string): Promise<void> {
     preheader: escapeHtml(answer.replace(/[#*_`>\[\]()]/g, "").slice(0, 140)),
     paragraphs: [
       ...answerHtml(text, escapeHtml),
-      `<span style="color:#999;">${escapeHtml(`Tensor runs this ${describeWhen(row)} (${zoneCity(row.time_zone)} time). To change it or stop these emails, tell Tensor in the chat.`)}</span>`,
     ],
     ctaText: cut ? "Read the rest in Tensor" : "Open the chat",
     ctaUrl: chatUrl,
     signOff: "Tensor",
     preferencesUrl: "https://tensorade.app/settings",
     unsubscribeUrl: unsubscribe.buildUserUnsubscribeUrl(getBaseUrl(), row.user_id, unsubscribe.generateUserUnsubscribeToken(row.user_id)),
-    footerContext: "You received this because you asked Tensor to do this on a schedule.",
+    footerContext: escapeHtml(`You received this because you asked Tensor to do this ${describeWhen(row)} (${zoneCity(row.time_zone)} time). To change it or stop these emails, tell Tensor in the chat.`),
     brand: "tensor",
   });
   await sendEmail({ from: "Tensor <system@send.cencori.com>", to: [user.email], subject: row.title, html });

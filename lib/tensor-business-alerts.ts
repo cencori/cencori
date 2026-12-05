@@ -69,4 +69,11 @@ export async function tellTensorOwner(admin: Admin, projectId: string, message: 
     busyWaitMs: 30 * 60_000,
   });
   console.info("[Tensor Business] Alert told", { project: projectId, tag: message.tag, ok: result.ok, error: result.ok ? null : result.error });
+  // What Tensor said reaches the owner on WhatsApp too, when they text it there: its words, not Studio's line.
+  if (result.ok && result.message.content.trim()) {
+    const [{ tellOwnersOnWhatsApp }, { toWhatsApp }] = await Promise.all([import("@/lib/studio/owner-whatsapp"), import("@/lib/tensor-business-owner")]);
+    await tellOwnersOnWhatsApp(admin, projectId, { title: "", body: toWhatsApp(result.message.content).slice(0, 3500) }).catch((error) =>
+      console.error("[Tensor Business] Alert to WhatsApp failed", error),
+    );
+  }
 }

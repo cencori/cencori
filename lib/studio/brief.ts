@@ -264,6 +264,9 @@ export async function sendMorningBriefs(db: Admin, now = new Date()): Promise<{ 
     for (const agent of (agents ?? []) as unknown as Array<{ project_id: string; projects: { name: string; organizations: { name: string } } }>) {
         projects.set(agent.project_id, { business: agent.projects.organizations?.name ?? agent.projects.name });
     }
+    // A business Tensor runs has Tensor's own brief, in its words, as a scheduled task in its chat.
+    const { data: tensorRun } = await db.from("tensor_project_businesses").select("project_id").limit(10_000);
+    for (const row of (tensorRun ?? []) as Array<{ project_id: string }>) projects.delete(row.project_id);
     if (projects.size === 0) return { sent: 0, quiet: 0 };
 
     const [{ data: alertRows }, { data: briefRows }] = await Promise.all([
