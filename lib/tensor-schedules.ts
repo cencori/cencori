@@ -628,6 +628,7 @@ async function emailResult(row: ScheduleRow, answer: string): Promise<void> {
     preferencesUrl: "https://tensorade.app/settings",
     unsubscribeUrl: unsubscribe.buildUserUnsubscribeUrl(getBaseUrl(), row.user_id, unsubscribe.generateUserUnsubscribeToken(row.user_id)),
     footerContext: "You received this because you asked Tensor to do this on a schedule.",
+    brand: "tensor",
   });
-  await sendEmail({ to: [user.email], subject: row.title, html });
+  await sendEmail({ from: "Tensor <system@send.cencori.com>", to: [user.email], subject: row.title, html });
 }

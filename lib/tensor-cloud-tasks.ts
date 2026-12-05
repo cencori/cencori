@@ -1084,7 +1084,7 @@ async function warnOfDeletion(deployment: PublishedRow, domain: string): Promise
     preferencesUrl: "https://tensorade.app/settings",
     unsubscribeUrl: unsubscribe.buildUserUnsubscribeUrl(baseUrl, deployment.user_id, unsubscribe.generateUserUnsubscribeToken(deployment.user_id)),
   });
-  return sendEmail({ to: [user.email], subject: email.subject, html: email.html });
+  return sendEmail({ from: "Tensor <system@send.cencori.com>", to: [user.email], subject: email.subject, html: email.html });
 }
 
 /**

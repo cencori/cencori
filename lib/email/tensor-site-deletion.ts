@@ -37,6 +37,7 @@ export function tensorSiteDeletionEmail(input: {
       preferencesUrl: input.preferencesUrl,
       unsubscribeUrl: input.unsubscribeUrl,
       footerContext: "You received this because you published an app with Tensor.",
+      brand: "tensor",
     }),
   };
 }

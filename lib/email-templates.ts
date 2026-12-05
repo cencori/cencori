@@ -271,6 +271,8 @@ export interface LaunchTemplateOptions {
   unsubscribeUrl: string;
   /** One-line footer explaining why the recipient got the email. */
   footerContext?: string;
+  /** Whose email it is: Cencori's (the default), or Tensor's, with Tensor's footer. */
+  brand?: 'cencori' | 'tensor';
 }
 
 const LAUNCH_SOCIAL_ICONS_URL = 'https://cencori.com/social';
@@ -309,7 +311,15 @@ export function launchTemplate(options: LaunchTemplateOptions): string {
     preferencesUrl,
     unsubscribeUrl,
     footerContext = 'You received this because you signed up for Cencori.',
+    brand = 'cencori',
   } = options;
+  const brandFooter =
+    brand === 'tensor'
+      ? `<p style="margin:0 0 12px;font-size:12px;color:#999;text-align:center;"><a href="https://tensorade.app" style="color:#888;text-decoration:underline;">tensorade.app</a></p>
+<p style="margin:0 0 12px;font-size:12px;color:#999;text-align:center;line-height:1.5;">Tensor, secured by Cencori.</p>`
+      : `<p style="margin:0 0 12px;font-size:12px;color:#999;text-align:center;"><a href="https://cencori.com/docs" style="color:#888;text-decoration:underline;">Docs</a> &nbsp;&middot;&nbsp; <a href="https://cencori.com/newsroom" style="color:#888;text-decoration:underline;">Newsroom</a></p>
+<p style="margin:0 0 8px;font-size:12px;color:#999;text-align:center;">${launchIconRow()}</p>
+<p style="margin:0 0 12px;font-size:12px;color:#999;text-align:center;line-height:1.5;">Making AI infrastructure accessible &mdash; so builders can build and scale with confidence.</p>`;
 
   const paragraph = (text: string) =>
     `<p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#555;">${text}</p>`;
@@ -355,9 +365,7 @@ ${linksBlock}
 ${ctaBlock}
 ${signOffBlock}
 <div style="margin-top:32px;padding-top:24px;border-top:1px solid #eee;">
-<p style="margin:0 0 12px;font-size:12px;color:#999;text-align:center;"><a href="https://cencori.com/docs" style="color:#888;text-decoration:underline;">Docs</a> &nbsp;&middot;&nbsp; <a href="https://cencori.com/newsroom" style="color:#888;text-decoration:underline;">Newsroom</a></p>
-<p style="margin:0 0 8px;font-size:12px;color:#999;text-align:center;">${launchIconRow()}</p>
-<p style="margin:0 0 12px;font-size:12px;color:#999;text-align:center;line-height:1.5;">Making AI infrastructure accessible &mdash; so builders can build and scale with confidence.</p>
+${brandFooter}
 <p style="margin:0 0 12px;font-size:11px;color:#aaa;text-align:center;line-height:1.5;">${footerContext}</p>
 <p style="margin:0 0 4px;font-size:11px;color:#aaa;text-align:center;"><a href="${preferencesUrl}" style="color:#888;text-decoration:underline;">Manage preferences</a> &nbsp;&middot;&nbsp; <a href="${unsubscribeUrl}" style="color:#888;text-decoration:underline;">Unsubscribe</a></p>
 <p style="margin:0;font-size:11px;color:#aaa;text-align:center;">Cencori, Inc. &middot; San Francisco, CA</p>
