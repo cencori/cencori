@@ -215,6 +215,7 @@ export const BUSINESS_ACTIONS = [
   "connect_whatsapp",
   "confirm_whatsapp",
   "owner_whatsapp",
+  "owner_link",
   "text_owner",
   "confirm_owner",
   "rename",
@@ -618,12 +619,29 @@ export async function runBusinessAction(
     return done({ name, customers_see_it: live ? "within a minute or two" : "once I'm answering customers" }, `Customers will know me as ${name}`);
   }
 
-  if (action === "owner_whatsapp" || action === "text_owner" || action === "confirm_owner") {
+  if (action === "owner_whatsapp" || action === "owner_link" || action === "text_owner" || action === "confirm_owner") {
     const wa = await import("@/lib/tensor-business-whatsapp");
     if (action === "owner_whatsapp") return done(await wa.ownerWhatsappStatus(admin, business, input.userId));
+    if (action === "owner_link") {
+      // No number needed: whichever phone sends the typed message becomes theirs.
+      const tap = await wa.ownerTapLink(admin, business, input.userId);
+      if (!tap.ok) return failed(tap.message);
+      return done(
+        {
+          link: tap.url,
+          next: `Put this exact link in your reply, written out in full: they see only what you write. They open it on their own phone (not the business's), and send the message it types in unchanged; that links that phone, and from then on they can text you at ${tap.number}.`,
+        },
+        "Made a link to connect their WhatsApp",
+        { link: tap.url },
+      );
+    }
     if (action === "text_owner") {
       const phone = text(args.phone, 40);
-      if (!phone) return failed("Ask for their own WhatsApp number (not the business's).");
+      if (!phone) return failed("Ask for their own WhatsApp number (not the business's), or use owner_link, which needs no number.");
+      const own = (await wa.whatsappStatus(admin, business)).number?.replace(/\D/g, "");
+      if (own && phone.replace(/\D/g, "").replace(/^0(\d{10})$/, "234$1") === own) {
+        return failed("That is the business's own number. Ask for their personal WhatsApp number, or use owner_link, which needs no number.");
+      }
       const started = await wa.textOwner(admin, business, { userId: input.userId, phone });
       if (!started.ok) return failed(started.message);
       if (started.sent) {
@@ -919,7 +937,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- profile; update_profile {description, address, website}.",
       "- update_schedule {services: [{name, minutes, price}], add_services, remove_services, hours: {monday: {open, close} | null}, chairs, deposit, reminders}.",
       "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, message}; cancel {id, message}; done / no_show {id}. message: what to tell the customer about it, written by you for them, sent as you on their chat; leave it out to tell them nothing.",
-      "- The owner on WhatsApp (after the business's number is connected): text_owner {phone: their own number} texts them a code from the business's number, when they ask to text you on WhatsApp and the one-tap link from going live is not an option; confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked. Only a code links them (the link's typed message, or the code said back here): a plain 'hi' from their phone does not, so never tell them it does. A link you made earlier is in that call's result in this chat; paste it again when asked, or make a new one.",
+      "- The owner on WhatsApp (after the business's number is connected): owner_link gives a link for them to open on their own phone, for \"give me a link\" or \"can you text me?\" when you do not have their personal number: use it first. text_owner {phone: their own personal number, never the business's} texts them a code from the business's number; confirm_owner {code}. Then they text you there and you answer. owner_whatsapp: whether they are linked. Only a code links them (the link's typed message, or the code said back here): a plain 'hi' from their phone does not, so never tell them it does. A link you made earlier is in that call's result in this chat; paste it again when asked, or make a new one.",
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
       "- Money owed and quotes, for any trade (a carpenter's quote, school fees, a bill, credit): owe {name, phone, for, items: [{name, quantity, unit_price}] or total, due_on, notes} makes an invoice; quote {...} makes a quote. dues {status: owed|quote|paid, person}: what is owed and by whom, with balances and each document's link. accept_quote / decline_quote / cancel_due {number}. record_payment {number, amount, via: cash|transfer|other, note}: ONLY on the owner's word that they received it. ask_payment {number, amount}: ask for all or part (a deposit) by transfer, with a reference that lands on it when the owner confirms.",
