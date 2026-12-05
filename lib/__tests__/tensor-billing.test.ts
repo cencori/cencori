@@ -12,6 +12,7 @@ import {
   resolveTensorCheckoutOrigin,
   tensorCheckoutReturnUrl,
   TENSOR_WEB_BILLING_URL,
+  usageMeters,
 } from "@/lib/tensor-billing";
 
 describe("Tensor billing contracts", () => {
@@ -221,5 +222,66 @@ describe("Tensor billing contracts", () => {
     });
     expect(readAllowancePeriod(null)).toBeNull();
     expect(readAllowancePeriod({ ends_at: "2026-11-17T00:00:00+00:00" })).toBeNull();
+  });
+});
+
+describe("the usage meters", () => {
+  // A week's share of 1,000,000 micro-dollars.
+  const week = 1_000_000;
+
+  it("shows the plan alone until credits are bought", () => {
+    expect(usageMeters({ costUsedMicrousd: 400_000, budgetMicrousd: week, creditAtStartMicrousd: 0, lastTopUp: null })).toEqual({
+      planPercentageUsed: 40,
+      creditPercentageUsed: null,
+      creditLeftMicrousd: 0,
+    });
+  });
+
+  it("starts the credit meter at 0 on a top-up, and keeps the plan's meter full", () => {
+    // The share used up, then 1,380,000 bought: the plan stays at 100, the credits start at 0.
+    const bought = 1_380_000;
+    expect(
+      usageMeters({ costUsedMicrousd: week, budgetMicrousd: week + bought, creditAtStartMicrousd: bought, lastTopUp: { creditMicrousd: bought, poolMicrousd: bought } }),
+    ).toEqual({ planPercentageUsed: 100, creditPercentageUsed: 0, creditLeftMicrousd: bought });
+  });
+
+  it("starts again on the next top-up, against what there was to spend then", () => {
+    // 1,380,000 bought and all spent, then 2,070,000 more: a fresh meter, as long as the new top-up.
+    const first = 1_380_000;
+    const second = 2_070_000;
+    const meters = usageMeters({
+      costUsedMicrousd: week + first + 1_035_000,
+      budgetMicrousd: week + first + second,
+      creditAtStartMicrousd: first + second,
+      lastTopUp: { creditMicrousd: second, poolMicrousd: second },
+    });
+    expect(meters.planPercentageUsed).toBe(100);
+    expect(meters.creditPercentageUsed).toBe(50);
+  });
+
+  it("counts what was left into the new meter when a top-up comes before the last one ran out", () => {
+    const meters = usageMeters({
+      costUsedMicrousd: week + 500_000,
+      budgetMicrousd: week + 2_000_000,
+      creditAtStartMicrousd: 2_000_000,
+      lastTopUp: { creditMicrousd: 1_000_000, poolMicrousd: 1_500_000 },
+    });
+    expect(meters.creditPercentageUsed).toBe(0);
+    expect(meters.creditLeftMicrousd).toBe(1_500_000);
+  });
+
+  it("reads a top-up from before the pool was recorded by what it bought", () => {
+    const meters = usageMeters({
+      costUsedMicrousd: week + 250_000,
+      budgetMicrousd: week + 1_000_000,
+      creditAtStartMicrousd: 1_000_000,
+      lastTopUp: { creditMicrousd: 1_000_000, poolMicrousd: null },
+    });
+    expect(meters.creditPercentageUsed).toBe(25);
+  });
+
+  it("hides old credits that are spent while the plan still has some left", () => {
+    const meters = usageMeters({ costUsedMicrousd: 100_000, budgetMicrousd: week, creditAtStartMicrousd: 0, lastTopUp: { creditMicrousd: 1_000_000, poolMicrousd: 1_000_000 } });
+    expect(meters).toEqual({ planPercentageUsed: 10, creditPercentageUsed: null, creditLeftMicrousd: 0 });
   });
 });

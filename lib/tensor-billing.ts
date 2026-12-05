@@ -327,6 +327,38 @@ export function readTensorSubscription(value: unknown): {
   };
 }
 
+/**
+ * The meters a person sees, worked out from the period and the account's credits.
+ *
+ * - `planPercentageUsed`: the period's own share of the plan, and nothing else. Credits never
+ *   make it go down: what the plan gives is used up or it is not.
+ * - `creditPercentageUsed`: the credits, measured from the last top-up. Each top-up starts it
+ *   again at 0, against everything there was to spend at that moment (what was left, and what was
+ *   bought), so a larger top-up is a longer meter. Null when there is nothing to show: no credits
+ *   ever, or old ones spent while the plan still has some left.
+ *
+ * `pool` is what there was to spend right after the last top-up (tensor_refills.pool_microusd);
+ * for a top-up from before that was recorded, what it bought, or what is left if that is more.
+ */
+export function usageMeters(input: {
+  costUsedMicrousd: number;
+  budgetMicrousd: number | null;
+  /** The credit balance as the period began (tensor_credit_balance). */
+  creditAtStartMicrousd: number;
+  lastTopUp: { creditMicrousd: number; poolMicrousd: number | null } | null;
+}): { planPercentageUsed: number; creditPercentageUsed: number | null; creditLeftMicrousd: number } {
+  const { costUsedMicrousd: cost, budgetMicrousd: budget, creditAtStartMicrousd: atStart, lastTopUp } = input;
+  const share = (budget ?? 0) - atStart;
+  const creditLeftMicrousd = Math.max(atStart - Math.max(cost - share, 0), 0);
+  const planPercentageUsed = budget === null ? 0 : share <= 0 ? 100 : percentageOf(Math.min(cost, share), share);
+  if (!lastTopUp || (creditLeftMicrousd <= 0 && planPercentageUsed < 100)) {
+    return { planPercentageUsed, creditPercentageUsed: null, creditLeftMicrousd };
+  }
+  const pool = Math.max(lastTopUp.poolMicrousd ?? lastTopUp.creditMicrousd, creditLeftMicrousd);
+  const creditPercentageUsed = pool > 0 ? percentageOf(pool - creditLeftMicrousd, pool) : 100;
+  return { planPercentageUsed, creditPercentageUsed, creditLeftMicrousd };
+}
+
 /** How much of an allowance is gone, as a whole percentage. */
 function percentageOf(used: number, limit: number | null): number {
   if (!limit || limit <= 0) return 0;
@@ -362,8 +394,28 @@ export async function getTensorBillingSnapshot(admin: Admin, userId: string) {
   });
   if (balanceError) console.error("[Tensor Billing] Credit balance failed", balanceError);
   const atStart = Number(balanceRow ?? 0) || 0;
-  const share = (allowance.budgetMicrousd ?? 0) - atStart;
-  const creditMicrousd = Math.max(atStart - Math.max(allowance.costUsedMicrousd - share, 0), 0);
+  // The last top-up, which the credit meter is measured from.
+  const { data: lastTopUpRow, error: lastTopUpError } = await admin
+    .from("tensor_refills")
+    .select("credit_microusd, pool_microusd")
+    .eq("account_id", account.id)
+    .eq("status", "paid")
+    .order("paid_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (lastTopUpError) console.error("[Tensor Billing] Last top-up lookup failed", lastTopUpError);
+  const meters = usageMeters({
+    costUsedMicrousd: allowance.costUsedMicrousd,
+    budgetMicrousd: allowance.budgetMicrousd,
+    creditAtStartMicrousd: atStart,
+    lastTopUp: lastTopUpRow
+      ? {
+          creditMicrousd: Number(lastTopUpRow.credit_microusd) || 0,
+          poolMicrousd: lastTopUpRow.pool_microusd === null ? null : Number(lastTopUpRow.pool_microusd) || 0,
+        }
+      : null,
+  });
+  const creditMicrousd = meters.creditLeftMicrousd;
   const credits =
     creditMicrousd > 0
       ? { ngnMinor: creditValueMinor(plan, creditMicrousd, "NGN"), usdMinor: creditValueMinor(plan, creditMicrousd, "USD") }
@@ -421,7 +473,12 @@ export async function getTensorBillingSnapshot(admin: Admin, userId: string) {
     refill,
     credits,
     usage: {
+      // The plan and its credits as one: 100 means nothing at all is left. Released desktop builds
+      // read this, and the app stops a turn by it, so it keeps this meaning.
       percentageUsed,
+      // What is shown: the plan's own share, and the credits from the last top-up (usageMeters).
+      planPercentageUsed: meters.planPercentageUsed,
+      creditPercentageUsed: meters.creditPercentageUsed,
       resetsAt,
       ...(tokens ? { tokens } : {}),
     },

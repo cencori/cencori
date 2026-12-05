@@ -125,7 +125,7 @@ export async function applyRefillPayment(
   const credit = refillCreditMicrousd(plan as PlanForRefill, payment.amountMinor, payment.currency);
   if (!credit) throw new Error("The refill has no rate in the payment's currency.");
 
-  const { error } = await admin.rpc("tensor_apply_refill", {
+  const { data: applied, error } = await admin.rpc("tensor_apply_refill", {
     p_refill_id: refill.id,
     p_transaction_id: payment.charge.charge_id,
     p_amount_minor: payment.amountMinor,
@@ -133,4 +133,33 @@ export async function applyRefillPayment(
     p_credit_microusd: credit,
   });
   if (error) throw new Error(`Could not apply the refill: ${error.message}`);
+  if ((applied as { applied?: boolean } | null)?.applied) await notePool(admin, refill.account_id, refill.id);
+}
+
+/**
+ * What there is to spend now that a top-up is in: what was left, and what it bought. The credit
+ * meter starts again from here (usageMeters). Without it the meter falls back to what the top-up
+ * bought, so a failure here is logged and nothing more.
+ */
+async function notePool(admin: Admin, accountId: string, refillId: string): Promise<void> {
+  try {
+    const { data: period, error: periodError } = await admin
+      .rpc("basecode_allowance_period", { p_account_id: accountId })
+      .single();
+    if (periodError || !period) throw periodError ?? new Error("No allowance period.");
+    const row = period as { starts_at: string; budget_microusd: number | string | null; cost_used_microusd: number | string | null };
+    const { data: balance, error: balanceError } = await admin.rpc("tensor_credit_balance", {
+      p_account_id: accountId,
+      p_before: row.starts_at,
+    });
+    if (balanceError) throw balanceError;
+    const atStart = Number(balance ?? 0) || 0;
+    const budget = row.budget_microusd === null ? 0 : Number(row.budget_microusd) || 0;
+    const cost = Number(row.cost_used_microusd ?? 0) || 0;
+    const pool = Math.max(atStart - Math.max(cost - (budget - atStart), 0), 0);
+    const { error: updateError } = await admin.from("tensor_refills").update({ pool_microusd: pool }).eq("id", refillId);
+    if (updateError) throw updateError;
+  } catch (error) {
+    console.error("[Tensor Refills] Recording what there is to spend failed", error);
+  }
 }
