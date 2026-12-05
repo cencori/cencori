@@ -107,12 +107,28 @@ export async function tagPeople(db: Admin, projectId: string, phones: string[], 
   if (!tag) return 0;
   const people = await listPeople(db, projectId, { phones });
   let changed = 0;
-  for (const person of people) {
-    const has = person.tags.includes(tag);
-    if (has !== remove) continue;
-    const tags = remove ? person.tags.filter((item) => item !== tag) : [...person.tags, tag].slice(-30);
-    const { error } = await db.from(TABLE).update({ tags, updated_at: new Date().toISOString() }).eq("id", person.id);
-    if (!error) changed += 1;
+  for (const found of people) {
+    let person: Person | null = found;
+    // Written only if nobody changed them since they were read (updated_at is their version): two
+    // groups changed at once both land, rather than one writing over the other.
+    for (let attempt = 0; person && attempt < 4; attempt += 1) {
+      const has = person.tags.includes(tag);
+      if (has !== remove) break;
+      const tags = remove ? person.tags.filter((item) => item !== tag) : [...person.tags, tag].slice(-30);
+      const { data, error } = await db
+        .from(TABLE)
+        .update({ tags, updated_at: new Date().toISOString() })
+        .eq("id", person.id)
+        .eq("updated_at", person.updated_at)
+        .select("id");
+      if (error) break;
+      if (data?.length) {
+        changed += 1;
+        break;
+      }
+      const reread: { data: unknown } = await db.from(TABLE).select("*").eq("id", person.id).maybeSingle();
+      person = (reread.data as Person | null) ?? null;
+    }
   }
   return changed;
 }
