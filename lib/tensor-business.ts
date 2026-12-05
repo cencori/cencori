@@ -152,7 +152,7 @@ export async function setUpBusiness(
       text: [
         `Set up: "${name}" is now this project's business, on Tensor's business free trial. Its appointment book ${schedule ? `has ${schedule.settings.services.length} service(s)` : "is empty (add services with the business tool's update_schedule when they tell you them)"}.`,
         "From now on, use the business tool for its bookings, clients, money, orders and customer chats.",
-        "Tell them in a few lines what is set up. Then offer a morning brief: every day at 8, what happened yesterday and what needs them today (schedule_task, its task saying to use the business tool's brief action and then bookings for today). Customers cannot message the business yet: that comes when its WhatsApp is connected, which Tensor does not do yet; say so only if they ask.",
+        "Tell them in a few lines what is set up. Then offer a morning brief: every day at 8, what happened yesterday and what needs them today (schedule_task, its task saying to use the business tool's brief action and then bookings for today). Customers are answered by Tensor too, as the business's assistant: offer to get that side ready (the business tool's ready_assistant, which gives a link to chat with it as a customer would). WhatsApp comes after that.",
       ].join("\n"),
       structured: { name, kind: text(args.kind, 20).toLowerCase() || "other", services: schedule?.settings.services.length ?? 0 },
     };
@@ -180,7 +180,22 @@ const READS: Record<string, string> = {
   chat: "read_chat",
 };
 
-export const BUSINESS_ACTIONS = [...Object.keys(READS), "brief", "profile", "update_profile", "update_schedule", "book", "move", "cancel", "done", "no_show"];
+export const BUSINESS_ACTIONS = [
+  ...Object.keys(READS),
+  "brief",
+  "profile",
+  "update_profile",
+  "update_schedule",
+  "book",
+  "move",
+  "cancel",
+  "done",
+  "no_show",
+  "assistant",
+  "ready_assistant",
+  "teach",
+  "forget",
+];
 
 export async function runBusinessAction(
   admin: Admin,
@@ -218,6 +233,43 @@ export async function runBusinessAction(
     });
     const error = result && typeof result === "object" && "error" in result ? String((result as { error: unknown }).error) : null;
     return error ? failed(error) : done(result);
+  }
+
+  if (action === "assistant" || action === "ready_assistant" || action === "teach" || action === "forget") {
+    const helper = await import("@/lib/tensor-business-assistant");
+    const [before, readying] = await Promise.all([helper.assistantStatus(admin, business), helper.readyState(admin, projectId)]);
+    if (action === "assistant") {
+      const notes = await helper.customerNotes(admin, projectId);
+      return done({
+        ...(before ?? { live: false }),
+        ...(readying ? { getting_ready: readying } : {}),
+        told_customers: notes.map((note) => note.text),
+      });
+    }
+    if (action === "teach" || action === "forget") {
+      const said = text(args.note, 500);
+      if (!said) return failed(`Say the note to ${action === "teach" ? "add" : "take off"}.`);
+      const changed = await helper.changeCustomerNotes(admin, projectId, action === "teach" ? { add: said } : { forget: said });
+      if (!changed.ok) return failed(changed.message);
+      // Live already: customers are told from a minute from now (the update runs on its own).
+      const updating = before?.live ? await helper.startReadyAssistant(admin, business, { userId: input.userId }) : null;
+      return done(
+        {
+          notes: changed.notes.map((note) => note.text),
+          customers_told: before?.live ? (updating?.ok ? "within a minute or two" : "after the update already under way") : "once the assistant is made ready",
+        },
+        action === "teach" ? "Noted it for customers" : "Took it off what customers are told",
+      );
+    }
+    const started = await helper.startReadyAssistant(admin, business, { userId: input.userId, name: text(args.name, 60) || undefined });
+    if (!started.ok) return failed(started.message);
+    return done(
+      {
+        started: true,
+        next: "It takes a minute or two (Studio tests it before it goes live). Wait about a minute (sleep 60 in a shell is fine), then call the assistant action: when it is live it has the chat link to give them. If it failed, say why.",
+      },
+      "Getting the assistant ready for customers",
+    );
   }
 
   const { businessTimeZone } = await import("@/lib/studio/business-zone");
@@ -381,6 +433,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- profile; update_profile {description, address, website}.",
       "- update_schedule {services: [{name, minutes, price}], add_services, remove_services, hours: {monday: {open, close} | null}, chairs, deposit, reminders}.",
       "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, tell_customer}; cancel / done / no_show {id, tell_customer}.",
+      "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
     ].join("\n"),
     inputSchema: {
       type: "object",

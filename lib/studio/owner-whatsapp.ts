@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomInt } from "crypto";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import { getMainSiteUrl } from "@/lib/main-site-url";
+import { asOwner, studioOrigin } from "@/lib/studio/as-owner";
 import { decryptApiKey } from "@/lib/encryption";
 import {
     channelAccessToken,
@@ -262,18 +262,8 @@ async function patchLink(db: Admin, projectId: string, link: OwnerLink, patch: P
 }
 
 /** A short-lived session for the owner, so the employee chat and actions run as them. */
-async function ownerSession<T>(userId: string, run: (token: string) => Promise<T>): Promise<T> {
-    const { auth } = await import("@/lib/auth/better-auth");
-    const ctx = await auth.$context;
-    const session = await ctx.internalAdapter.createSession(userId, true);
-    try {
-        return await run(session.token);
-    } finally {
-        await ctx.internalAdapter.deleteSession(session.token).catch(() => undefined);
-    }
-}
-
-const origin = () => (process.env.STUDIO_INTERNAL_ORIGIN || getMainSiteUrl("/")).replace(/\/$/, "");
+const ownerSession = asOwner;
+const origin = studioOrigin;
 
 /** Ask the owner's employee chat, as the owner: the reply, and any change it proposes. */
 async function askEmployee(token: string, opts: { projectId: string; organizationId: string; agentId: string; userName: string | null; text: string; hidden?: boolean }): Promise<{ content: string; actions: Array<Omit<PendingAction, "asked_at">> }> {
