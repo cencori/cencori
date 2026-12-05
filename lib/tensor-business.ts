@@ -48,6 +48,19 @@ export async function readProjectBusiness(admin: Admin, taskId: string): Promise
   return { ...link, name: org?.name ?? "the business", slug: org?.slug ?? "" };
 }
 
+/** The business's site key (app/api/business/[key]/[action]), made the first time it is needed. */
+export async function siteKeyOf(admin: Admin, taskId: string): Promise<string | null> {
+  const { data } = await admin.from(LINKS).select("site_key").eq("task_id", taskId).maybeSingle();
+  if (!data) return null;
+  if (data.site_key) return data.site_key as string;
+  const { randomBytes } = await import("crypto");
+  const key = `bk_${randomBytes(18).toString("base64url")}`;
+  const { error } = await admin.from(LINKS).update({ site_key: key }).eq("task_id", taskId).is("site_key", null);
+  if (error) return null;
+  const { data: again } = await admin.from(LINKS).select("site_key").eq("task_id", taskId).maybeSingle();
+  return (again?.site_key as string | null) ?? null;
+}
+
 /** Whether this person may run the business: its owner, or a member of it. */
 async function memberOf(admin: Admin, organizationId: string, userId: string): Promise<boolean> {
   const { data } = await admin.from("organization_members").select("role").eq("organization_id", organizationId).eq("user_id", userId).maybeSingle();
@@ -219,6 +232,9 @@ export const BUSINESS_ACTIONS = [
   "cancel_due",
   "record_payment",
   "ask_payment",
+  "products",
+  "set_products",
+  "site_connection",
 ];
 
 export async function runBusinessAction(
@@ -426,6 +442,27 @@ export async function runBusinessAction(
       },
       `Asked ${due.person_name} for ${started.amount}`,
     );
+  }
+
+  if (action === "products" || action === "set_products" || action === "site_connection") {
+    if (!business.agent_id) return failed("The business has nothing set up to sell with yet.");
+    const catalog = await import("@/lib/embedded/catalog");
+    if (action === "products") {
+      const found = await catalog.getCatalog(admin, projectId, business.agent_id);
+      return done({ currency: found?.metadata.currency ?? "NGN", products: found?.metadata.products ?? [] });
+    }
+    if (action === "set_products") {
+      const saved = await catalog.saveProducts(admin, projectId, business.agent_id, { products: args.products, ...(args.currency ? { currency: args.currency } : {}) });
+      if (!saved.ok) return failed(saved.message);
+      return done(
+        { currency: saved.catalog.metadata.currency, products: saved.catalog.metadata.products },
+        `Saved ${saved.catalog.metadata.products.length} product${saved.catalog.metadata.products.length === 1 ? "" : "s"}`,
+      );
+    }
+    const key = await siteKeyOf(admin, input.taskId);
+    if (!key) return failed("The site connection could not be made just now.");
+    const { getMainSiteUrl } = await import("@/lib/main-site-url");
+    return done({ api: `${new URL(getMainSiteUrl("/")).origin}/api/business/${key}`, how: SITE_GUIDE });
   }
 
   if (action === "rename") {
@@ -673,6 +710,7 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
     "Change things (book, move, cancel, update the book or the details) when they ask; when you move or cancel someone, tell the customer too (in the message you write for them) unless the owner says not to. Its morning brief can come here every day as a scheduled task.",
     `With its customers you go by ${known && known !== "Assistant" ? known : "Tensor"}; if they want another name, rename.`,
     "Money: customers can pay by transfer straight into the owner's own account (set_bank_account); nobody else holds it. A customer saying they paid, or sending a screenshot or receipt, is a claim, never a payment: you cannot see the account, so a transfer is paid only when the owner tells you it is in their account (then confirm_transfer). When a customer says they paid, ask the owner to check, in your own words; until then their booking or order waits. Never tell a customer their money arrived before the owner confirms it.",
+    "When they want a site that sells, takes bookings or sells tickets, build it in this project on the business's own connection (site_connection), so its orders, bookings and payments land in the business, with pictures they sent you (in uploads/whatsapp); publish it when they say. Keep what it sells in products.",
     "What people owe is kept as invoices, and jobs are priced with quotes (owe, quote), whatever the trade: a carpenter's quote and deposit, a school's fees, a bill, credit. Each has a link to its document. When asked who owes what, look (dues); a payment is recorded only on the owner's word.",
     "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it, in your own words: never speak of an assistant or an employee as someone else, since it is you.",
     briefing,
@@ -680,6 +718,18 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
     .filter(Boolean)
     .join("\n");
 }
+
+/** How a site Tensor builds for the business works with it (the site_connection action). */
+const SITE_GUIDE = [
+  "Call these from the site's pages (CORS is open) at the api address; everything is JSON.",
+  "GET {api}/info: name, currency, products [{id, name, price, description, options, sold_out}], services [{id, name, minutes, price}]. Show these; never write prices into the site.",
+  "GET {api}/slots?service=<id or name>&day=YYYY-MM-DD: free start times that day, as local YYYY-MM-DDTHH:MM.",
+  "POST {api}/order {items: [{product_id, quantity, option}], name, phone, email?, delivery?, note?}: returns order, total, status and pay {by: transfer, instructions, reference}. Show the instructions plainly: the account, the amount, and the reference to put in the narration.",
+  "POST {api}/book {service, start: YYYY-MM-DDTHH:MM, name, phone, note?}: returns booking, status and, when a deposit holds the slot, deposit {amount, instructions, reference, held_minutes}.",
+  "POST {api}/paid {reference}: the buyer's \"I've sent it\" button. It only tells the owner to check; it does not make it paid.",
+  "GET {api}/status?order=<id> or ?booking=<id>: whether it is paid. Show \"waiting for the business to confirm\" until it is; check again every 30 seconds or so while they wait, and keep the order or booking id in the page's address so they can come back to it.",
+  "Ask for the buyer's name and WhatsApp number. Prices, stock, slots and payment come only from these calls: a site never takes money any other way, and never says paid before status does. Errors come back as {error} with words to show.",
+].join("\n");
 
 type McpTool = { name: string; description: string; inputSchema: Record<string, unknown> };
 
@@ -732,6 +782,8 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- rename {name}: what customers call you (\"call yourself Amanda\").",
       "- Money owed and quotes, for any trade (a carpenter's quote, school fees, a bill, credit): owe {name, phone, for, items: [{name, quantity, unit_price}] or total, due_on, notes} makes an invoice; quote {...} makes a quote. dues {status: owed|quote|paid, person}: what is owed and by whom, with balances and each document's link. accept_quote / decline_quote / cancel_due {number}. record_payment {number, amount, via: cash|transfer|other, note}: ONLY on the owner's word that they received it. ask_payment {number, amount}: ask for all or part (a deposit) by transfer, with a reference that lands on it when the owner confirms.",
+      "- What it sells: products (the list, with ids, prices, options and stock); set_products {products: [{id?, name, price, description, options, stock, available}], currency}: the whole list (read it first, keep ids). Event tickets are products too.",
+      "- Sites for the business: site_connection gives the address its sites use to show products and services, take orders and bookings and payment by transfer, and how to build on it. Build any site that sells or books for the business on it, never with payments of its own.",
       "- Money by bank transfer: bank_account; set_bank_account {bank, account_number, account_name} (the owner's own account; customers pay straight into it). transfers {status: awaiting|claimed|paid}. confirm_transfer {reference}: ONLY when the owner tells you the money is in their account, never on a customer's word, a screenshot or a receipt. reject_transfer {reference, message}: the owner checked and it has not arrived; message is what to tell the customer, in your words. message_customer {chat_id, message}: write to a customer's chat yourself.",
       "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
     ].join("\n"),
