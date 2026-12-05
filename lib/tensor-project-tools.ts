@@ -5,6 +5,7 @@ import { ASK_INSTRUCTIONS, readQuestions, researchInstructions } from "@/lib/ten
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 import { backgroundTurnOf, elsewhereFor } from "@/lib/tensor-research-elsewhere";
+import { BUSINESS_TOOLS, businessInstructions, runBusinessAction, setUpBusiness } from "@/lib/tensor-business";
 import {
   changeSchedule,
   createSchedule,
@@ -103,6 +104,9 @@ PROJECT_TOOLS.push(
   })),
 );
 
+// Running a business this project is (lib/tensor-business.ts): its set-up, and one tool for the rest.
+PROJECT_TOOLS.push(...BUSINESS_TOOLS);
+
 /** Who is asking: the chat's person (a teammate's chat is theirs), its project and its chat. */
 export type ProjectCaller = { admin: Admin; userId: string; taskId: string; threadId: string | null };
 
@@ -133,12 +137,11 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
     ref ? finishedResearch(caller.admin, ref).catch(() => []) : Promise.resolve([]),
   ]);
   const place: SchedulePlace | null = chat ? { kind: "project", taskId: caller.taskId, cloudChatId: chat } : null;
-  const [schedules, timeZone] = place
-    ? await Promise.all([
-        listSchedules(caller.admin, caller.userId).catch(() => []),
-        readUserTimeZone(caller.admin, caller.userId).catch(() => "Africa/Lagos"),
-      ])
-    : [[], "Africa/Lagos"];
+  const [business, schedules, timeZone] = await Promise.all([
+    businessInstructions(caller.admin, caller.taskId).catch(() => ""),
+    place ? listSchedules(caller.admin, caller.userId).catch(() => []) : Promise.resolve([]),
+    place ? readUserTimeZone(caller.admin, caller.userId).catch(() => "Africa/Lagos") : Promise.resolve("Africa/Lagos"),
+  ]);
   if (first) {
     return [
       "Research in this project works as in Tensor's plain chats: you start it with the deep_research tool (on the tensor server), and a card in this chat shows it and opens its report beside the chat. Do not run a full research run yourself with the scholarly tools: they are for a quick lookup or a single reference. When something you would otherwise guess changes the result, ask with ask_questions (also on the tensor server).",
@@ -153,6 +156,7 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
             "In this project, a scheduled task runs here, on this project's computer, so it can use the project's files and tools.",
           ]
         : []),
+      ...(business ? ["", business] : []),
     ].join("\n");
   }
   const notes: string[] = [];
@@ -165,6 +169,8 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
       `Their schedules: ${schedules.map((row) => `${row.title} (id ${row.id}, ${describeWhen(row)}${row.status === "paused" ? ", paused" : ""})`).join("; ")}.`,
     );
   }
+  // The business in a line: its whole description came with the chat's first message.
+  if (business) notes.push(business.split("\n")[0]!);
   if (finished.length) notes.push(`Research finished in this chat: ${finished.map((done) => `"${done.question}" (run ${done.runId})`).join("; ")}.`);
   return notes.join("\n");
 }
@@ -217,6 +223,18 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
       text: "The research has started. A card in this chat shows its progress and opens the report when it is done. Say so in one short line and end your turn; do not write the report yourself.",
       structured: { runId: begun.runId, question },
     };
+  }
+  if (tool === "set_up_business") {
+    if (turn) return { isError: true, text: "A business is set up from one of the project's Tensor chats, not here." };
+    const timeZone = await readUserTimeZone(caller.admin, caller.userId);
+    const result = await setUpBusiness(caller.admin, { userId: caller.userId, taskId: caller.taskId, timeZone, args: input });
+    // A refusal says so on the page too: the runtime may not mark the call as failed.
+    return result.isError ? { ...result, structured: { error: result.text } } : result;
+  }
+  if (tool === "business") {
+    const action = typeof input.action === "string" ? input.action : "";
+    const args = input.args && typeof input.args === "object" && !Array.isArray(input.args) ? (input.args as Record<string, unknown>) : {};
+    return runBusinessAction(caller.admin, { userId: caller.userId, taskId: caller.taskId, action, args });
   }
   if (tool === "schedule_task" || tool === "manage_schedule") {
     const chat = turn ? null : await projectChat(caller);

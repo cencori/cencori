@@ -331,50 +331,15 @@ export async function prepareBusinessAction(name: string, args: Record<string, u
         }
 
         case "update_schedule": {
-            const [{ getSchedule }, slots] = await Promise.all([import("@/lib/studio/schedule"), import("@/lib/studio/schedule-slots")]);
+            const [{ getSchedule }, slots, { applyScheduleChanges }] = await Promise.all([
+                import("@/lib/studio/schedule"),
+                import("@/lib/studio/schedule-slots"),
+                import("@/lib/studio/schedule-change"),
+            ]);
             const current = (await getSchedule(db, project.id))?.settings ?? slots.DEFAULT_SETTINGS;
-            const next = { ...current, services: [...current.services], hours: [...current.hours] };
-            const changes: Array<{ label: string; value: string }> = [];
-            if (Array.isArray(args.services)) {
-                const cleaned = args.services.map((item) => (item && typeof item === "object" ? slots.cleanService(item as Record<string, unknown>) : null));
-                const bad = cleaned.find((result) => !result?.ok);
-                if (bad && !bad.ok) return { error: bad.message };
-                const services = cleaned.flatMap((result) => (result?.ok ? [result.service] : []));
-                if (args.add_services === true) {
-                    for (const service of services) {
-                        const index = next.services.findIndex((item) => item.name.toLowerCase() === service.name.toLowerCase());
-                        if (index >= 0) next.services[index] = { ...service, id: next.services[index].id };
-                        else next.services.push(service);
-                    }
-                } else next.services = services;
-                changes.push({ label: args.add_services === true ? "Services added" : "Services", value: services.map((service) => `${service.name} (${slots.describeMinutes(service.minutes)}${service.price !== null ? `, ${money(service.price, "NGN")}` : ""})`).join("; ") });
-            }
-            if (Array.isArray(args.remove_services) && args.remove_services.length) {
-                const names = args.remove_services.map((item) => String(item).toLowerCase());
-                next.services = next.services.filter((service) => !names.includes(service.name.toLowerCase()));
-                changes.push({ label: "Services removed", value: args.remove_services.join(", ") });
-            }
-            if (args.hours && typeof args.hours === "object") {
-                const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-                for (const [key, value] of Object.entries(args.hours as Record<string, unknown>)) {
-                    const index = days.indexOf(key.toLowerCase());
-                    if (index < 0) continue;
-                    const day = value as { open?: unknown; close?: unknown } | null;
-                    next.hours[index] = day && typeof day.open === "string" && typeof day.close === "string" ? { open: day.open, close: day.close } : null;
-                }
-                changes.push({ label: "Hours", value: slots.describeHours(slots.readSettings(next).hours) });
-            }
-            if (typeof args.chairs === "number") { next.chairs = args.chairs; changes.push({ label: "At once", value: `${Math.round(args.chairs)}` }); }
-            if (args.deposit && typeof args.deposit === "object") {
-                next.deposit = args.deposit as typeof next.deposit;
-                const rule = slots.readSettings(next).deposit;
-                changes.push({ label: "Deposit", value: rule.kind === "fixed" ? money(rule.amount, "NGN") : rule.kind === "percent" ? `${rule.percent}% of the price` : "None" });
-            }
-            if (typeof args.hold_minutes === "number") { next.hold_minutes = args.hold_minutes; changes.push({ label: "Hold for deposit", value: slots.describeMinutes(Math.round(args.hold_minutes)) }); }
-            if (typeof args.reminders === "boolean") { next.reminders = args.reminders; changes.push({ label: "Reminders", value: args.reminders ? "On" : "Off" }); }
-            if (!changes.length) return { error: "Nothing to change. Say what to set." };
-            const settings = slots.readSettings(next);
-            if (!settings.services.length) return { error: "The book needs at least one service (name and how long it takes)." };
+            const applied = applyScheduleChanges(current, args);
+            if (!applied.ok) return { error: applied.error };
+            const { settings, changes } = applied;
             return {
                 proposal: {
                     id, kind: name, tier: "normal",

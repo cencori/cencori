@@ -19,23 +19,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth/get-auth-user';
 import { createServerClient } from '@/lib/supabaseServer';
-import { randomBytes } from 'crypto';
 import { createAdminClient } from '@/lib/supabaseAdmin';
-import { startBusinessTrial } from '@/lib/business/plans';
-import { grantTrialCredit } from '@/lib/business/trial-credit';
+import { createBusiness } from '@/lib/studio/create-business';
 import { requireProjectAccess } from '@/lib/require-project-access';
 import { BUSINESS_CATEGORIES, getBusinessProfile, saveBusinessProfile } from '@/lib/studio/business-profile';
 
 const fail = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
 
-/** How many business accounts one person may own: each comes with a free trial. */
-const MAX_BUSINESSES = 5;
-
 function cleanName(value: unknown): string {
     return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 }
-
-const randomSlug = () => Array.from(randomBytes(20), (byte) => 'abcdefghijklmnopqrstuvwxyz0123456789'[byte % 36]).join('');
 
 export async function POST(req: NextRequest) {
     const { data: { user } } = await getAuthUser(await createServerClient());
@@ -46,37 +39,10 @@ export async function POST(req: NextRequest) {
     if (name.length > 48) return fail('Keep it to 48 characters or fewer.');
 
     const db = createAdminClient();
-    const { count } = await db.from('organizations').select('id', { count: 'exact', head: true }).eq('owner_id', user.id).eq('account_type', 'business');
-    if ((count ?? 0) >= MAX_BUSINESSES) return fail(`You can have up to ${MAX_BUSINESSES} businesses. Delete one you don't use to add another.`, 409);
-
-    const { data: organization, error } = await db.from('organizations').insert({
-        name, slug: randomSlug(), subscription_tier: 'free', subscription_status: 'active', monthly_requests_used: 0, owner_id: user.id,
-    }).select('id').single();
-    if (error || !organization) return fail('Couldn\'t create the business. Try again.', 502);
-    const organizationId = organization.id as string;
-    const undo = () => db.from('organizations').delete().eq('id', organizationId);
-
-    const { error: memberError } = await db.from('organization_members').insert({ organization_id: organizationId, user_id: user.id, role: 'owner' });
-    if (memberError) {
-        await undo();
-        return fail('Couldn\'t create the business. Try again.', 502);
-    }
-    try {
-        if (await startBusinessTrial(db as never, organizationId)) {
-            await grantTrialCredit(organizationId);
-        }
-    } catch {
-        await undo();
-        return fail('Couldn\'t start the free trial. Try again.', 502);
-    }
-    const { data: project, error: projectError } = await db.from('projects').insert({ name, slug: 'main', organization_id: organizationId, visibility: 'private', region: 'europe' }).select('id').single();
-    if (projectError || !project) {
-        await undo();
-        return fail('Couldn\'t create the business. Try again.', 502);
-    }
-    // The profile is a bonus: the business exists without it, and it can be filled in later.
-    if (body?.profile) await saveBusinessProfile(db, project.id as string, body.profile).catch(() => null);
-    return NextResponse.json({ organization_id: organizationId, project_id: project.id, name }, { status: 201 });
+    const created = await createBusiness(db, { ownerId: user.id, name, profile: body?.profile });
+    if (!created.ok) return fail(created.message, created.status);
+    const { organizationId, projectId } = created.business;
+    return NextResponse.json({ organization_id: organizationId, project_id: projectId, name }, { status: 201 });
 }
 
 export async function GET(req: NextRequest) {

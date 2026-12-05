@@ -1,0 +1,395 @@
+import "server-only";
+
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+import { createBusiness, createEmployee } from "@/lib/studio/create-business";
+import { BUSINESS_KINDS, setupInstructions, type BusinessKind } from "@/lib/studio/setup";
+import { businessBriefing, getBusinessProfile, saveBusinessProfile, type BusinessProfile } from "@/lib/studio/business-profile";
+import { applyScheduleChanges } from "@/lib/studio/schedule-change";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/*
+ * Tensor running a business, as a capability of a project, not new pages (decided 2026-12-04):
+ * someone who runs a salon, a clinic, a school or a shop tells Tensor about it in a project's chat,
+ * Tensor sets it up (set_up_business), and from then on that project is the business. Tensor reads
+ * and changes its appointment book, clients, money, orders and customer chats with one tool
+ * (business), and its morning brief comes as a scheduled task in the chat.
+ *
+ * The engine is Studio's: a business organization with its project and employee
+ * (lib/studio/create-business.ts), the same book, clients and money Studio's screens show. This
+ * file only joins a Tensor project to it and gives Tensor words and tools for it.
+ */
+
+const LINKS = "tensor_project_businesses";
+
+export type ProjectBusiness = {
+  task_id: string;
+  organization_id: string;
+  project_id: string;
+  agent_id: string | null;
+  user_id: string;
+  kind: string;
+  name: string;
+  slug: string;
+};
+
+/** The business a Tensor project is, or null when it is not one. */
+export async function readProjectBusiness(admin: Admin, taskId: string): Promise<ProjectBusiness | null> {
+  const { data, error } = await admin
+    .from(LINKS)
+    .select("task_id, organization_id, project_id, agent_id, user_id, kind, organizations(name, slug)")
+    .eq("task_id", taskId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  type Org = { name: string; slug: string };
+  const { organizations, ...link } = data as unknown as Omit<ProjectBusiness, "name" | "slug"> & { organizations: Org | Org[] | null };
+  const org = Array.isArray(organizations) ? organizations[0] : organizations;
+  return { ...link, name: org?.name ?? "the business", slug: org?.slug ?? "" };
+}
+
+/** Whether this person may run the business: its owner, or a member of it. */
+async function memberOf(admin: Admin, organizationId: string, userId: string): Promise<boolean> {
+  const { data } = await admin.from("organization_members").select("role").eq("organization_id", organizationId).eq("user_id", userId).maybeSingle();
+  return Boolean(data);
+}
+
+/* ---------------------------------------------------------------------------
+   Setting it up
+   --------------------------------------------------------------------------- */
+
+/** The kinds Tensor sets up, as Studio's setup knows them, and the profile category each starts in. */
+const KINDS: Record<string, { kind: BusinessKind; category: string }> = {
+  salon: { kind: "salon", category: "Beauty, hair & salon" },
+  clinic: { kind: "clinic", category: "Medical & clinic" },
+  school: { kind: "services", category: "Education" },
+  shop: { kind: "shop", category: "Shopping & retail" },
+  restaurant: { kind: "restaurant", category: "Restaurant & food" },
+  services: { kind: "services", category: "Professional services" },
+  other: { kind: "other", category: "Other business" },
+};
+
+const text = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+export type BusinessResult = { text: string; isError?: boolean; structured?: Record<string, unknown> };
+
+export async function setUpBusiness(
+  admin: Admin,
+  input: { userId: string; taskId: string; timeZone: string; args: Record<string, unknown> },
+): Promise<BusinessResult> {
+  const existing = await readProjectBusiness(admin, input.taskId);
+  if (existing) return { isError: true, text: `This project is already the business "${existing.name}". Use the business tool for it.` };
+  const { args } = input;
+  const name = text(args.name, 48);
+  const chosen = KINDS[text(args.kind, 20).toLowerCase()] ?? KINDS.other!;
+  if (!name) return { isError: true, text: "set_up_business needs the business's name." };
+  const offer = text(args.offer, 400);
+  const address = text(args.address, 300);
+  const phone = text(args.phone, 40);
+  const hoursText = text(args.hours_text, 200);
+
+  // The schedule is checked before anything is made, so a bad service is said back to fix.
+  const [{ getSchedule, saveSchedule }, slots] = await Promise.all([import("@/lib/studio/schedule"), import("@/lib/studio/schedule-slots")]);
+  const wantsBook = Array.isArray(args.services) && args.services.length > 0;
+  const book = wantsBook ? applyScheduleChanges(slots.DEFAULT_SETTINGS, { services: args.services, ...(args.opening_hours ? { hours: args.opening_hours } : {}) }) : null;
+  if (book && !book.ok) return { isError: true, text: book.error };
+
+  const created = await createBusiness(admin, {
+    ownerId: input.userId,
+    name,
+    profile: {
+      categories: [chosen.category],
+      hours: { mode: "selected", days: [] },
+      address: address || null,
+      no_location: !address,
+      website: null,
+      description: offer || null,
+    },
+  });
+  if (!created.ok) return { isError: true, text: created.message };
+  const { organizationId, projectId } = created.business;
+  const undo = () => admin.from("organizations").delete().eq("id", organizationId);
+
+  try {
+    const employeeName = text(args.employee_name, 60) || "Assistant";
+    const answers = { name, offer, address, hours: hoursText, phone };
+    const employee = await createEmployee(admin, {
+      organizationId,
+      projectId,
+      createdBy: input.userId,
+      name: employeeName,
+      description: `${name}'s assistant`,
+      instructions: setupInstructions(chosen.kind, answers, input.timeZone),
+      template: chosen.kind === "restaurant" ? "restaurant" : undefined,
+    });
+    if (!employee.ok) {
+      await undo();
+      return { isError: true, text: employee.message };
+    }
+    // The business's clock, and where its alerts go: the owner's email, as Studio's setup does.
+    const [{ saveOwnerAlerts }, { adminUsers }] = await Promise.all([import("@/lib/embedded/owner-alerts"), import("@/lib/auth/admin-users")]);
+    const email = (await adminUsers.getUserById(input.userId)).data.user?.email ?? null;
+    await saveOwnerAlerts(admin, {
+      projectId,
+      agentId: employee.agentId,
+      existing: null,
+      emails: email ? [email] : [],
+      timeZone: input.timeZone,
+      timeZoneSource: "owner",
+    });
+    if (book?.ok) await saveSchedule(admin, projectId, book.settings);
+    const { error } = await admin.from(LINKS).insert({
+      task_id: input.taskId,
+      organization_id: organizationId,
+      project_id: projectId,
+      agent_id: employee.agentId,
+      user_id: input.userId,
+      kind: text(args.kind, 20).toLowerCase() || "other",
+    });
+    if (error) throw error;
+    const schedule = book?.ok ? await getSchedule(admin, projectId) : null;
+    return {
+      text: [
+        `Set up: "${name}" is now this project's business, on Tensor's business free trial. Its appointment book ${schedule ? `has ${schedule.settings.services.length} service(s)` : "is empty (add services with the business tool's update_schedule when they tell you them)"}.`,
+        "From now on, use the business tool for its bookings, clients, money, orders and customer chats.",
+        "Tell them in a few lines what is set up. Then offer a morning brief: every day at 8, what happened yesterday and what needs them today (schedule_task, its task saying to use the business tool's brief action and then bookings for today). Customers cannot message the business yet: that comes when its WhatsApp is connected, which Tensor does not do yet; say so only if they ask.",
+      ].join("\n"),
+      structured: { name, kind: text(args.kind, 20).toLowerCase() || "other", services: schedule?.settings.services.length ?? 0 },
+    };
+  } catch (error) {
+    console.error("[Tensor Business] Setting up a business failed", error);
+    await undo();
+    return { isError: true, text: "Setting up the business failed just now. Try again in a moment." };
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Running it
+   --------------------------------------------------------------------------- */
+
+/** What the business tool does, each by its name; the reads are Copilot's own (lib/copilot/business-tools.ts). */
+const READS: Record<string, string> = {
+  money: "get_money",
+  orders: "list_orders",
+  bookings: "list_bookings",
+  schedule: "get_schedule",
+  client: "client_card",
+  note_client: "note_client",
+  customers: "list_customers",
+  chats: "list_chats",
+  chat: "read_chat",
+};
+
+export const BUSINESS_ACTIONS = [...Object.keys(READS), "brief", "profile", "update_profile", "update_schedule", "book", "move", "cancel", "done", "no_show"];
+
+export async function runBusinessAction(
+  admin: Admin,
+  input: { userId: string; taskId: string; action: string; args: Record<string, unknown> },
+): Promise<BusinessResult> {
+  const business = await readProjectBusiness(admin, input.taskId);
+  if (!business) {
+    return {
+      isError: true,
+      text: "This project is not a business. If they run one and want Tensor to run its bookings, clients and money, set it up with set_up_business; otherwise there is nothing here for this tool.",
+    };
+  }
+  if (!(await memberOf(admin, business.organization_id, input.userId))) {
+    return { isError: true, text: `Only the people of "${business.name}" can see or change it.` };
+  }
+  const { action, args } = input;
+  const done = (result: unknown, line?: string): BusinessResult => ({
+    text: JSON.stringify(result),
+    structured: { action, ...(line ? { line } : {}) },
+  });
+  const failed = (message: string): BusinessResult => ({ isError: true, text: message, structured: { action, error: message } });
+  const projectId = business.project_id;
+
+  const read = READS[action];
+  if (read) {
+    const { runBusinessTool } = await import("@/lib/copilot/business-tools");
+    const { data: project } = await admin.from("projects").select("id, name, slug").eq("id", projectId).maybeSingle();
+    const result = await runBusinessTool(read, args, {
+      admin,
+      organization: { id: business.organization_id, name: business.name, slug: business.slug },
+      project: project ? { id: project.id as string, name: project.name as string, slug: project.slug as string } : null,
+      userId: input.userId,
+      business: true,
+      ...(business.agent_id ? { employeeId: business.agent_id } : {}),
+    });
+    const error = result && typeof result === "object" && "error" in result ? String((result as { error: unknown }).error) : null;
+    return error ? failed(error) : done(result);
+  }
+
+  const { businessTimeZone } = await import("@/lib/studio/business-zone");
+  const timeZone = await businessTimeZone(admin, projectId);
+
+  if (action === "brief") {
+    const { briefFacts, plainBrief } = await import("@/lib/studio/brief");
+    const facts = await briefFacts(admin, projectId, business.name, timeZone);
+    return done({ yesterday: facts, plain: plainBrief(facts), time_zone: timeZone });
+  }
+
+  if (action === "profile") {
+    const [found, briefing] = await Promise.all([getBusinessProfile(admin, projectId), businessBriefing(admin, projectId)]);
+    return done({ name: business.name, kind: business.kind, profile: found?.profile ?? null, as_staff_are_told: briefing, time_zone: timeZone });
+  }
+
+  if (action === "update_profile") {
+    const current: BusinessProfile = (await getBusinessProfile(admin, projectId))?.profile ?? {
+      categories: [],
+      hours: { mode: "selected", days: [] },
+      address: null,
+      no_location: false,
+      website: null,
+      description: null,
+    };
+    const next = { ...current };
+    if (typeof args.description === "string") next.description = args.description;
+    if (typeof args.address === "string") {
+      next.address = args.address;
+      next.no_location = !args.address.trim();
+    }
+    if (typeof args.website === "string") next.website = args.website;
+    if (Array.isArray(args.categories)) next.categories = args.categories as string[];
+    const saved = await saveBusinessProfile(admin, projectId, next);
+    return saved ? done({ saved: true, profile: saved }, "Updated the business's details") : failed("The profile could not be saved.");
+  }
+
+  const [schedule, slots] = await Promise.all([import("@/lib/studio/schedule"), import("@/lib/studio/schedule-slots")]);
+
+  if (action === "update_schedule") {
+    const current = (await schedule.getSchedule(admin, projectId))?.settings ?? slots.DEFAULT_SETTINGS;
+    const applied = applyScheduleChanges(current, args);
+    if (!applied.ok) return failed(applied.error);
+    await schedule.saveSchedule(admin, projectId, applied.settings);
+    return done({ saved: true, changes: applied.changes }, current.services.length ? "Updated the appointment book" : "Set up the appointment book");
+  }
+
+  if (action === "book") {
+    const { studioStaff } = await import("@/lib/studio/owner-chat");
+    const [employee] = await studioStaff(admin, projectId);
+    if (!employee) return failed("The business has no employee yet.");
+    const start = slots.parseStart(args.start, timeZone);
+    if (!start) return failed("Give the start as YYYY-MM-DDTHH:MM in the business's local time.");
+    const name = text(args.name, 100);
+    if (!name) return failed("Who is it for?");
+    const result = await schedule.bookAppointment(
+      { db: admin, projectId, agentId: employee.id, agentName: employee.name, surface: "owner" },
+      { service: args.service, start, name, phone: schedule.phoneDigits(args.phone), note: text(args.note, 500) || null },
+    );
+    if (!result.ok) return failed(result.message);
+    return done({ booked: schedule.publicAppointment(result.booking) }, `Booked ${name}, ${slots.describeStart(timeZone, start)}`);
+  }
+
+  if (action === "move" || action === "cancel" || action === "done" || action === "no_show") {
+    const id = text(args.id, 64);
+    const before = (await (await import("@/lib/embedded/bookings")).listBookings(admin, projectId)).find((booking) => booking.id === id);
+    if (!before) return failed("No appointment has that id; look with the bookings action.");
+    const tell = args.tell_customer !== false;
+    if (action === "move") {
+      const start = slots.parseStart(args.start, timeZone);
+      if (!start) return failed("Give the new start as YYYY-MM-DDTHH:MM in the business's local time.");
+      const moved = await schedule.moveAppointment(admin, projectId, id, start, { byOwner: true });
+      if (!moved.ok) return failed(moved.message);
+      const told = tell
+        ? await schedule.messageCustomer(admin, projectId, moved.booking, `Your ${moved.booking.service ?? "appointment"} has moved to ${slots.describeStart(timeZone, start)}. Reply if that doesn't work for you.`)
+        : null;
+      return done({ moved: schedule.publicAppointment(moved.booking), customer_told: told }, `Moved ${before.title} to ${slots.describeStart(timeZone, start)}`);
+    }
+    const change = action === "cancel" ? "cancelled" : action;
+    const changed = await schedule.setAppointment(admin, projectId, id, change);
+    if (!changed.ok) return failed(changed.message);
+    const told =
+      tell && change === "cancelled" && before.starts_at && Date.parse(before.starts_at) > Date.now()
+        ? await schedule.messageCustomer(
+            admin,
+            projectId,
+            changed.booking,
+            `Sorry, your ${changed.booking.service ?? "appointment"} on ${slots.describeStart(timeZone, new Date(before.starts_at))} has been cancelled. Message us to book another time.`,
+          )
+        : null;
+    const line = { cancelled: "Cancelled", done: "Marked done", no_show: "Marked a no-show" }[change];
+    return done({ changed: schedule.publicAppointment(changed.booking), customer_told: told }, `${line}: ${before.title}`);
+  }
+
+  return failed(`There is no business action "${action}". The actions are: ${BUSINESS_ACTIONS.join(", ")}.`);
+}
+
+/* ---------------------------------------------------------------------------
+   What Tensor is told, and its tools
+   --------------------------------------------------------------------------- */
+
+/** In a project that is a business: which, and how to work with it. Empty when it is not one. */
+export async function businessInstructions(admin: Admin, taskId: string): Promise<string> {
+  const business = await readProjectBusiness(admin, taskId).catch(() => null);
+  if (!business) return "";
+  const briefing = await businessBriefing(admin, business.project_id).catch(() => "");
+  const kind = BUSINESS_KINDS.find((item) => item.id === KINDS[business.kind]?.kind)?.noun ?? business.kind;
+  return [
+    `This project is the business "${business.name}" (${business.kind === "school" ? "a school" : `a ${kind}`}), which Tensor runs for them. For its appointment book, bookings, clients, money, orders and customer chats, use the business tool: never guess them, and never make up a booking, a customer or a figure.`,
+    "Change things (book, move, cancel, update the book or the details) when they ask; moving or cancelling tells the customer unless they say not to. Its morning brief can come here every day as a scheduled task.",
+    briefing,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+type McpTool = { name: string; description: string; inputSchema: Record<string, unknown> };
+
+export const BUSINESS_TOOLS: McpTool[] = [
+  {
+    name: "set_up_business",
+    description:
+      "Make this project a business Tensor runs: a salon, clinic, school, shop, restaurant or other small business whose owner wants Tensor to keep its appointment book, clients and money and send a morning brief. Only when they say they run one and want that; ask for what you do not know (with ask_questions) before calling. One business per project.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "The business's name." },
+        kind: { type: "string", enum: ["salon", "clinic", "school", "shop", "restaurant", "services", "other"] },
+        offer: { type: "string", description: "In a sentence, what it sells or does." },
+        address: { type: "string", description: "Where it is; leave out when it has no premises." },
+        phone: { type: "string", description: "The number customers call." },
+        hours_text: { type: "string", description: 'Opening hours as they said them ("Tue-Sun, 9am-7pm").' },
+        services: {
+          type: "array",
+          description: "For a business that books people in: each service with how long it takes and its price.",
+          items: {
+            type: "object",
+            properties: { name: { type: "string" }, minutes: { type: "number" }, price: { type: "number" } },
+            required: ["name", "minutes"],
+          },
+        },
+        opening_hours: {
+          type: "object",
+          description: 'By day name (monday...sunday): {"open":"09:00","close":"18:00"}, or null when closed. Used for booking.',
+          additionalProperties: true,
+        },
+        employee_name: { type: "string", description: "What its assistant is called, if they said." },
+      },
+      required: ["name", "kind"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "business",
+    description: [
+      "Read or change the business this project is (after set_up_business). action, with args:",
+      "- brief: yesterday's figures and what customers wrote, for a morning brief.",
+      "- bookings {when: upcoming|past|all}: appointments and bookings, with ids. schedule: the appointment book (services, hours, free slots).",
+      "- money {period: week|month|year}: what it earned and how. orders {status, search}.",
+      "- customers, chats, chat {chat_id}: customers and their conversations. client {phone}: a client's card. note_client {phone, note}.",
+      "- profile; update_profile {description, address, website}.",
+      "- update_schedule {services: [{name, minutes, price}], add_services, remove_services, hours: {monday: {open, close} | null}, chairs, deposit, reminders}.",
+      "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, tell_customer}; cancel / done / no_show {id, tell_customer}.",
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: BUSINESS_ACTIONS },
+        args: { type: "object", description: "The action's arguments, as listed.", additionalProperties: true },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+];

@@ -250,55 +250,13 @@ export async function POST(request: Request, ctx: Context) {
             // Studio picks the id up front (its avatar is drawn from it while the owner names it). Sending
             // it again after a dropped reply hands back the same agent instead of making a second one.
             const chosenId = typeof body.agent_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.agent_id) ? body.agent_id.toLowerCase() : null;
-            if (chosenId) {
-                const { data: existing } = await db.from('agents').select('id, project_id').eq('id', chosenId).maybeSingle();
-                if (existing && existing.project_id !== projectId) return fail('Pick another id.', 409);
-                if (existing) {
-                    const { data: draft } = await db.from('agent_versions').select('id').eq('agent_id', chosenId).eq('project_id', projectId).order('created_at', { ascending: false }).limit(1).maybeSingle();
-                    if (draft) return NextResponse.json({ agent_id: chosenId, version_id: draft.id }, { status: 200 });
-                }
-            }
-            const { BUSINESS_DEFAULT_MODEL, getOrganizationPlan, modelAllowed } = await import('@/lib/business/plans');
-            const plan = await getOrganizationPlan(db as never, access.organizationId);
-            if (plan.accountType === 'business') {
-                // A trial whose welcome credit never landed gets it now, at setup.
-                await import('@/lib/business/trial-credit').then(({ ensureTrialCredit }) => ensureTrialCredit(db as never, access.organizationId)).catch(() => undefined);
-                const limit = plan.plan?.agents ?? 0;
-                const { data: orgProjects } = await db.from('projects').select('id').eq('organization_id', access.organizationId);
-                const { count } = await db.from('agents').select('id', { count: 'exact', head: true }).in('project_id', (orgProjects ?? []).map((p) => p.id as string));
-                if ((count ?? 0) >= limit) return fail(`Your plan includes ${limit} agent${limit === 1 ? '' : 's'}. Upgrade to add another.`, 402);
-            } else {
-                // Developer plans: agents per organization (Free 1).
-                const { checkAgentCap } = await import('@/lib/embedded/limits');
-                const cap = await checkAgentCap(db as never, projectId);
-                if (!cap.ok) return fail(cap.message, 402);
-            }
-            // Every new agent starts on the default model; below Business it's the only one.
-            const requested = cleanText(body.model, 200);
-            const model = requested && modelAllowed(plan, requested) ? requested : BUSINESS_DEFAULT_MODEL;
-            const config: AgentVersionConfig = { model, instructions };
-            // A business template marks the agent (for its setup checklist and app
-            // tools) and lets it close finished conversations.
-            if (isBusinessTemplate(body.template)) {
-                config.template = body.template;
-                config.system_tools = { end_conversation: {}, request_callback: {}, take_payments: {} };
-            }
-            const { data: agent, error: agentError } = await db.from('agents').insert({
-                ...(chosenId ? { id: chosenId } : {}),
-                project_id: projectId, name, description: description || null,
-                blueprint: 'custom', is_active: true, shadow_mode: true,
-            }).select('id').single();
-            if (agentError || !agent) return fail('Could not create the agent. Try again.', 502);
-            const { data: version, error: versionError } = await db.from('agent_versions').insert({
-                agent_id: agent.id, project_id: projectId, version: '1.0.0', status: 'draft',
-                config_json: config, requirements_json: {}, visibility: 'private',
-                checksum: checksumConfig(config), created_by: access.userId,
-            }).select('id').single();
-            if (versionError || !version) {
-                await db.from('agents').delete().eq('project_id', projectId).eq('id', agent.id);
-                return fail('Could not create the agent draft. Try again.', 502);
-            }
-            return NextResponse.json({ agent_id: agent.id, version_id: version.id }, { status: 201 });
+            const { createEmployee } = await import('@/lib/studio/create-business');
+            const created = await createEmployee(db, {
+                organizationId: access.organizationId, projectId, createdBy: access.userId,
+                name, description, instructions, template: body.template, model: cleanText(body.model, 200), chosenId,
+            });
+            if (!created.ok) return fail(created.message, created.status);
+            return NextResponse.json({ agent_id: created.agentId, version_id: created.versionId }, { status: created.existed ? 200 : 201 });
         }
 
         // Deleting cascades to versions, customer installs and runs; gateway
