@@ -139,16 +139,38 @@ export function withTensorBlock(instructions: string, block: string): string {
 
 export type AssistantStatus = { live: boolean; name: string; link: string | null };
 
-async function studioCall<T>(token: string, path: string, method: string, body?: unknown): Promise<T> {
-  const { studioOrigin } = await import("@/lib/studio/as-owner");
+/** Studio refused a step: its words, and its reason when it gave one ("on_whatsapp"). */
+export class StudioRefusal extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly reason: string | null,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * One of Studio's own signed-in routes, called as the owner with a session from asOwner. It is
+ * told the public site's host, so links it makes for people (Kapso's return page) point there and
+ * not at the address this server reaches itself on.
+ */
+export async function studioCall<T>(token: string, path: string, method: string, body?: unknown): Promise<T> {
+  const [{ studioOrigin }, { getMainSiteUrl }] = await Promise.all([import("@/lib/studio/as-owner"), import("@/lib/main-site-url")]);
+  const site = new URL(getMainSiteUrl("/"));
   const response = await fetch(`${studioOrigin()}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "x-forwarded-host": site.host,
+      "x-forwarded-proto": site.protocol.replace(":", ""),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(120_000),
   });
-  const payload = (await response.json().catch(() => null)) as ({ error?: string } & T) | null;
-  if (!response.ok || !payload) throw new Error(payload?.error || `Studio refused it (${response.status}).`);
+  const payload = (await response.json().catch(() => null)) as ({ error?: string; reason?: string } & T) | null;
+  if (!response.ok || !payload) throw new StudioRefusal(payload?.error || `Studio refused it (${response.status}).`, response.status, payload?.reason ?? null);
   return payload;
 }
 

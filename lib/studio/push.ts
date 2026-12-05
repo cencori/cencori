@@ -151,6 +151,11 @@ export async function pushToOwners(db: Admin, projectId: string, message: PushMe
     const onWhatsApp = import("@/lib/studio/owner-whatsapp")
         .then(({ tellOwnersOnWhatsApp }) => tellOwnersOnWhatsApp(db, projectId, message))
         .catch((error) => console.error("[studio-push] whatsapp failed", error instanceof Error ? error.message : error));
+    // A business Tensor runs hears what needs it in its project's chat too (lib/tensor-business-alerts.ts).
+    // Not waited for: Tensor's turn can take minutes.
+    void import("@/lib/tensor-business-alerts")
+        .then(({ tellTensorOwner }) => tellTensorOwner(db, projectId, message))
+        .catch((error) => console.error("[studio-push] tensor failed", error instanceof Error ? error.message : error));
     try {
         await pushToDevices(db, projectId, message);
     } finally {

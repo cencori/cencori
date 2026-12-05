@@ -417,7 +417,7 @@ async function claim(admin: SupabaseClient, row: ScheduleRow, now: Date): Promis
 }
 
 /** How a run went: Tensor's answer (with its message, in a plain chat), or why there is none. */
-type RunResult = { ok: true; message: { id: string | null; content: string } } | { ok: false; error: string };
+export type RunResult = { ok: true; message: { id: string | null; content: string } } | { ok: false; error: string };
 
 /** One scheduled turn in a plain chat, through the chat's own route, as the person; read to its end. */
 async function runPlainTurn(row: ScheduleRow & { chat_id: string }): Promise<RunResult> {
@@ -476,7 +476,16 @@ const WEB_ORIGIN = (process.env.TENSOR_WEB_ORIGIN?.trim() || "https://tensorade.
  * conversation, as the background turns for Dayroom and Quality run. Someone with the chat open
  * watches it happen; otherwise it is there when they come back.
  */
-async function runProjectTurn(admin: SupabaseClient, row: ScheduleRow & { task_id: string; cloud_chat_id: string }): Promise<RunResult> {
+/**
+ * A turn in one of a project's chats with nobody there: on the project's own computer, in that
+ * chat's conversation, as the background turns for Dayroom and Quality run. Someone with the chat
+ * open watches it happen; otherwise it is there when they come back. Used for scheduled tasks and
+ * for a business telling its owner what needs them (lib/tensor-business-alerts.ts).
+ */
+export async function runInProjectChat(
+  admin: SupabaseClient,
+  input: { userId: string; taskId: string; cloudChatId: string; prompt: string; busyWaitMs?: number },
+): Promise<RunResult> {
   const [{ readTensorCloudConfig }, { driveBackgroundTurn }, { connectSandbox }, { noteTurnEnded }, { RuntimeClient }, turns] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("@/lib/tensor-background-turn"),
@@ -486,22 +495,22 @@ async function runProjectTurn(admin: SupabaseClient, row: ScheduleRow & { task_i
     import("@/lib/tensor-turn-reservation"),
   ]);
   const cloud = readTensorCloudConfig();
-  if (!cloud) return { ok: false, error: "Tensor is not configured to run schedules." };
-  const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", row.cloud_chat_id).maybeSingle();
+  if (!cloud) return { ok: false, error: "Tensor is not configured to run here." };
+  const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", input.cloudChatId).maybeSingle();
   const threadId = (chat as { thread_id: string | null } | null)?.thread_id ?? null;
   if (!threadId) return { ok: false, error: "That chat has no conversation yet." };
   const deps = {
-    connect: () => connectSandbox(admin, cloud, row.user_id, row.task_id),
+    connect: () => connectSandbox(admin, cloud, input.userId, input.taskId),
     open: (url: string) => new RuntimeClient(url, WEB_ORIGIN),
-    reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, row.user_id, key, model),
-    finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, row.user_id, key, turnId),
-    turnEnded: () => noteTurnEnded(admin, row.task_id),
+    reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, input.userId, key, model),
+    finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, input.userId, key, turnId),
+    turnEnded: () => noteTurnEnded(admin, input.taskId),
   };
-  const giveUpAt = Date.now() + BUSY_WAIT_MS;
+  const giveUpAt = Date.now() + (input.busyWaitMs ?? BUSY_WAIT_MS);
   for (;;) {
-    const result = await driveBackgroundTurn({ userId: row.user_id, taskId: row.task_id, prompt: projectScheduledPrompt(row), threadId }, deps);
+    const result = await driveBackgroundTurn({ userId: input.userId, taskId: input.taskId, prompt: input.prompt, threadId }, deps);
     if (result.status === "busy") {
-      if (Date.now() > giveUpAt) return { ok: false, error: "Tensor stayed busy in this project for two hours, so this one was skipped." };
+      if (Date.now() > giveUpAt) return { ok: false, error: "Tensor stayed busy in this project too long, so this one was skipped." };
       await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS));
       continue;
     }
@@ -514,7 +523,9 @@ async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
   const started = new Date();
   let result: RunResult;
   try {
-    if (row.task_id && row.cloud_chat_id) result = await runProjectTurn(admin, { ...row, task_id: row.task_id, cloud_chat_id: row.cloud_chat_id });
+    if (row.task_id && row.cloud_chat_id) {
+      result = await runInProjectChat(admin, { userId: row.user_id, taskId: row.task_id, cloudChatId: row.cloud_chat_id, prompt: projectScheduledPrompt(row) });
+    }
     else if (row.chat_id) result = await runPlainTurn({ ...row, chat_id: row.chat_id });
     else result = { ok: false, error: "The schedule has no chat." };
   } catch (error) {

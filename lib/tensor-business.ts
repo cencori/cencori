@@ -75,7 +75,7 @@ export type BusinessResult = { text: string; isError?: boolean; structured?: Rec
 
 export async function setUpBusiness(
   admin: Admin,
-  input: { userId: string; taskId: string; timeZone: string; args: Record<string, unknown> },
+  input: { userId: string; taskId: string; timeZone: string; args: Record<string, unknown>; cloudChatId?: string | null },
 ): Promise<BusinessResult> {
   const existing = await readProjectBusiness(admin, input.taskId);
   if (existing) return { isError: true, text: `This project is already the business "${existing.name}". Use the business tool for it.` };
@@ -145,6 +145,8 @@ export async function setUpBusiness(
       agent_id: employee.agentId,
       user_id: input.userId,
       kind: text(args.kind, 20).toLowerCase() || "other",
+      // Where what needs the owner is said as it happens (lib/tensor-business-alerts.ts).
+      ...(input.cloudChatId ? { home_chat_id: input.cloudChatId } : {}),
     });
     if (error) throw error;
     const schedule = book?.ok ? await getSchedule(admin, projectId) : null;
@@ -152,7 +154,7 @@ export async function setUpBusiness(
       text: [
         `Set up: "${name}" is now this project's business, on Tensor's business free trial. Its appointment book ${schedule ? `has ${schedule.settings.services.length} service(s)` : "is empty (add services with the business tool's update_schedule when they tell you them)"}.`,
         "From now on, use the business tool for its bookings, clients, money, orders and customer chats.",
-        "Tell them in a few lines what is set up. Then offer a morning brief: every day at 8, what happened yesterday and what needs them today (schedule_task, its task saying to use the business tool's brief action and then bookings for today). Customers are answered by Tensor too, as the business's assistant: offer to get that side ready (the business tool's ready_assistant, which gives a link to chat with it as a customer would). WhatsApp comes after that.",
+        "Tell them in a few lines what is set up, in the first person: you run it with them. Then offer two things: a morning brief every day at 8 (schedule_task, its task saying to use the business tool's brief action and then today's bookings), and answering their customers yourself, on a chat link and then on WhatsApp (\"Send me the WhatsApp number you want me on, and I'll start answering your customers there\").",
       ].join("\n"),
       structured: { name, kind: text(args.kind, 20).toLowerCase() || "other", services: schedule?.settings.services.length ?? 0 },
     };
@@ -195,6 +197,9 @@ export const BUSINESS_ACTIONS = [
   "ready_assistant",
   "teach",
   "forget",
+  "whatsapp",
+  "connect_whatsapp",
+  "confirm_whatsapp",
 ];
 
 export async function runBusinessAction(
@@ -235,14 +240,53 @@ export async function runBusinessAction(
     return error ? failed(error) : done(result);
   }
 
+  if (action === "whatsapp" || action === "connect_whatsapp" || action === "confirm_whatsapp") {
+    const wa = await import("@/lib/tensor-business-whatsapp");
+    if (action === "whatsapp") return done(await wa.whatsappStatus(admin, business));
+    if (action === "connect_whatsapp") {
+      const phone = text(args.phone, 40);
+      if (!phone) return failed("Ask them for the WhatsApp number to use.");
+      const step = await wa.connectWhatsapp(admin, business, { userId: input.userId, phone, voice: args.voice === true });
+      if (step.step === "failed") return failed(step.message);
+      if (step.step === "code") {
+        return done(
+          {
+            code_sent_to: step.phone,
+            next: "WhatsApp is texting that number a 6-digit code (or call again with voice true to have it read out). Ask them for it, then confirm_whatsapp with the code. The code lasts 30 minutes.",
+          },
+          `Asked WhatsApp for a code for ${step.phone}`,
+        );
+      }
+      return done(
+        {
+          sign_in_link: step.url,
+          next: "That number is already on the WhatsApp app, so Meta will not text a code. Give them this link: they sign in with Meta and pick the number, and they keep using their WhatsApp Business app on it as before. When they say they are done, call confirm_whatsapp with no code. A number on personal WhatsApp (not the Business app) cannot be connected this way: it has to move to the WhatsApp Business app first, or they use another number.",
+        },
+        "Made a link to connect the number with Meta",
+      );
+    }
+    const code = text(args.code, 12);
+    const finished = await wa.finishWhatsapp(admin, business, { userId: input.userId, ...(code ? { code } : {}) });
+    if (!finished.ok) return failed(finished.message);
+    return done(
+      {
+        ...finished.status,
+        next: `Live: customers who text ${finished.status.number ?? "the number"} on WhatsApp are answered by you now. Tell them so in the first person and invite them to try it from another phone.`,
+      },
+      `Live on WhatsApp${finished.status.number ? ` at ${finished.status.number}` : ""}`,
+    );
+  }
+
   if (action === "assistant" || action === "ready_assistant" || action === "teach" || action === "forget") {
     const helper = await import("@/lib/tensor-business-assistant");
     const [before, readying] = await Promise.all([helper.assistantStatus(admin, business), helper.readyState(admin, projectId)]);
     if (action === "assistant") {
       const notes = await helper.customerNotes(admin, projectId);
+      const { whatsappStatus } = await import("@/lib/tensor-business-whatsapp");
       return done({
         ...(before ?? { live: false }),
         ...(readying ? { getting_ready: readying } : {}),
+        whatsapp: await whatsappStatus(admin, business),
         told_customers: notes.map((note) => note.text),
       });
     }
@@ -266,7 +310,7 @@ export async function runBusinessAction(
     return done(
       {
         started: true,
-        next: "It takes a minute or two (Studio tests it before it goes live). Wait about a minute (sleep 60 in a shell is fine), then call the assistant action: when it is live it has the chat link to give them. If it failed, say why.",
+        next: "It takes a minute or two (it is tested before it goes live). Wait about a minute (sleep 60 in a shell is fine), then call the assistant action: when it is live it has the chat link. Give it to them in the first person (\"Here's my link: chat with me as a customer would\"). If it failed, say why.",
       },
       "Getting the assistant ready for customers",
     );
@@ -380,6 +424,7 @@ export async function businessInstructions(admin: Admin, taskId: string): Promis
   return [
     `This project is the business "${business.name}" (${business.kind === "school" ? "a school" : `a ${kind}`}), which Tensor runs for them. For its appointment book, bookings, clients, money, orders and customer chats, use the business tool: never guess them, and never make up a booking, a customer or a figure.`,
     "Change things (book, move, cancel, update the book or the details) when they ask; moving or cancelling tells the customer unless they say not to. Its morning brief can come here every day as a scheduled task.",
+    "You also answer its customers, on its chat link and on WhatsApp once connected. Talk about that in the first person, as the colleague who does it: \"I'll answer your customers on WhatsApp\", \"send me the number you want me on\", \"Tolu asked me about bridal packages\". Never speak of \"the assistant\" or \"your employee\" as someone else: it is you.",
     briefing,
   ]
     .filter(Boolean)
@@ -433,6 +478,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
       "- profile; update_profile {description, address, website}.",
       "- update_schedule {services: [{name, minutes, price}], add_services, remove_services, hours: {monday: {open, close} | null}, chairs, deposit, reminders}.",
       "- book {service, start: YYYY-MM-DDTHH:MM local, name, phone, note}; move {id, start, tell_customer}; cancel / done / no_show {id, tell_customer}.",
+      "- WhatsApp: whatsapp (its number, if connected). connect_whatsapp {phone, voice}: start with the number they give; then confirm_whatsapp {code} with the code Meta sent, or with no code after they signed in with Meta through the link it gave.",
       "- Customers are answered by you too, as the business's assistant, through Studio's customer engine. assistant: whether that side is live, its name and its chat link, and what customers are told. ready_assistant {name}: write it from the business and make it live (runs on its own for a minute or two; then assistant gives the link to chat with it as a customer would). teach {note} / forget {note}: what customers should or should no longer be told; updated at once when live.",
     ].join("\n"),
     inputSchema: {

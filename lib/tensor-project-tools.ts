@@ -227,7 +227,7 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
   if (tool === "set_up_business") {
     if (turn) return { isError: true, text: "A business is set up from one of the project's Tensor chats, not here." };
     const timeZone = await readUserTimeZone(caller.admin, caller.userId);
-    const result = await setUpBusiness(caller.admin, { userId: caller.userId, taskId: caller.taskId, timeZone, args: input });
+    const result = await setUpBusiness(caller.admin, { userId: caller.userId, taskId: caller.taskId, timeZone, args: input, cloudChatId: await projectChat(caller) });
     // A refusal says so on the page too: the runtime may not mark the call as failed.
     return result.isError ? { ...result, structured: { error: result.text } } : result;
   }
