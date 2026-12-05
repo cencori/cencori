@@ -6,14 +6,14 @@ describe("what an answer did, as the model reads it next time", () => {
 
   it("says a project was proposed, and whether it was created", () => {
     expect(actionNote([proposal], false)).toBe(
-      '[In this answer you proposed the project "Photography Portfolio" (a card with a Create project button was shown under your answer).]',
+      '[Tensor\'s note, not written by them: in your previous answer you proposed the project "Photography Portfolio" (a card with a Create project button was shown under your answer).]',
     );
     expect(actionNote([proposal], true)).toContain("the person has since created it");
   });
 
   it("lists searches too, and says nothing for an answer that did nothing", () => {
     expect(actionNote([{ type: "action", name: "web_search", status: "done", input: { query: "lightbox libraries" } }], false)).toBe(
-      '[In this answer you searched the web for "lightbox libraries".]',
+      '[Tensor\'s note, not written by them: in your previous answer you searched the web for "lightbox libraries".]',
     );
     expect(actionNote([{ type: "text", text: "hi" }], false)).toBeNull();
     expect(actionNote(undefined, false)).toBeNull();

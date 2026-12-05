@@ -874,7 +874,7 @@ export const BUSINESS_TOOLS: McpTool[] = [
   {
     name: "set_up_business",
     description:
-      "Make this project a business Tensor runs: a salon, clinic, school, shop, restaurant or other small business whose owner wants Tensor to keep its appointment book, clients and money and send a morning brief. Only when they say they run one and want that; ask for what you do not know (with ask_questions) before calling. One business per project.",
+      "Make this project a business Tensor runs: any trade (a salon, clinic, school, shop, restaurant, events company, carpenter, caterer) whose owner wants Tensor to answer its customers, keep its bookings, people, money and quotes, and send a morning brief. When they ask you to set up or run their business (\"set up my business\", a brief that says set_up_business), call it first, before building anything else for it; ask only for what you cannot do without (its name and what it does) with ask_questions. One business per project.",
     inputSchema: {
       type: "object",
       properties: {
