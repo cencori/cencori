@@ -689,6 +689,18 @@ export async function POST(request: NextRequest, context: Context) {
               conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error }) });
               continue;
             }
+            // A search or a page past this message's limit is refused without showing as a step: it
+            // read as a page that could not be read ("Could not read bbc.com"), which it was not.
+            const capped =
+              (action.name === "web_search" && searches >= MAX_SEARCHES)
+                ? "No more searches for this message. Answer from what you have."
+                : action.name === "read_page" && reads >= MAX_READS
+                  ? "No more pages for this message. Answer from what you have."
+                  : null;
+            if (capped) {
+              conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: capped }) });
+              continue;
+            }
             send({ type: "action", name: action.name, input: action.input });
             let step: TracePart;
             let result: unknown;
@@ -780,7 +792,7 @@ export async function POST(request: NextRequest, context: Context) {
                   input: { title: made.row.title, task: made.row.task, when, first, timeZone: made.row.time_zone, scheduleId: made.row.id },
                 };
                 result = {
-                  scheduled: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${first}. The person sees this as a line under your answer. Say in one line what will happen and when; do not do the task now unless they asked.`,
+                  scheduled: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${first}. The person sees this as a line under your answer. If you have not yet said what will happen and when, say it in one line; if you already have, write nothing more. Do not do the task now unless they asked.`,
                 };
                 schedules = [...schedules, { ...made.row, chat_title: chat.title }];
               }

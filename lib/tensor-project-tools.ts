@@ -239,7 +239,7 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
     const when = describeWhen(made.row);
     const firstAt = made.row.next_run_at ? localTime(new Date(made.row.next_run_at), made.row.time_zone) : "";
     return {
-      text: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${firstAt}. Each time, it runs in this chat, on this project's computer, and the result is emailed to them. Say in one line what will happen and when; do not do the task now unless they asked.`,
+      text: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${firstAt}. Each time, it runs in this chat, on this project's computer, and the result is emailed to them. If you have not yet said what will happen and when, say it in one line; if you already have, write nothing more. Do not do the task now unless they asked.`,
       structured: { title: made.row.title, when, first: firstAt, timeZone: made.row.time_zone, scheduleId: made.row.id },
     };
   }
