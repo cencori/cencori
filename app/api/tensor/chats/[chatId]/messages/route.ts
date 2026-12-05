@@ -41,6 +41,7 @@ import {
   changeSchedule,
   createSchedule,
   describeWhen,
+  keepUserTimeZone,
   listSchedules,
   localTime,
   readSchedule,
@@ -325,10 +326,14 @@ export async function POST(request: NextRequest, context: Context) {
   let model = CHAT_MODEL;
   /** Their clock, as their browser says (for schedules and the time); Lagos when it does not. */
   let timeZone = safeTimeZone(null);
+  let toldTimeZone = false;
   try {
     const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown };
     text = typeof body.content === "string" ? body.content.trim() : "";
-    if (typeof body.timeZone === "string" && body.timeZone.length < 64) timeZone = safeTimeZone(body.timeZone);
+    if (typeof body.timeZone === "string" && body.timeZone.length < 64) {
+      timeZone = safeTimeZone(body.timeZone);
+      toldTimeZone = timeZone === body.timeZone;
+    }
     if (typeof body.model === "string" && PICKABLE_MODELS.has(body.model)) model = body.model;
     images = Array.isArray(body.images)
       ? body.images.filter((image): image is string => typeof image === "string" && IMAGE_DATA_URL.test(image))
@@ -350,6 +355,8 @@ export async function POST(request: NextRequest, context: Context) {
   const { admin, user } = session;
   const chat = await readPlainChat(admin, user.id, (await context.params).chatId).catch(() => null);
   if (!chat) return json({ error: "That chat does not exist." }, 404);
+  // Kept for times set where no browser says it: a project's chats.
+  if (toldTimeZone && !scheduledRun) waitUntil(keepUserTimeZone(admin, user.id, timeZone));
   let schedule: ScheduleRow | null = null;
   if (scheduledRun) {
     schedule = scheduledRun.chatId === chat.id ? await readSchedule(admin, scheduledRun.scheduleId).catch(() => null) : null;
@@ -478,7 +485,7 @@ export async function POST(request: NextRequest, context: Context) {
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
   const systemPrompt = (state: typeof research) =>
     plainChatInstructions(projects, new Date(), memory.context, state, finished) +
-    (schedule ? "" : `\n\n${scheduleInstructions(schedules, chat.id, timeZone)}`);
+    (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [
     { role: "system", content: systemPrompt(research) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
@@ -759,7 +766,7 @@ export async function POST(request: NextRequest, context: Context) {
               result = { error: "This is a scheduled run with nobody here: do the task and answer, without asking, offering or changing anything." };
             } else if (action.name === "schedule_task") {
               const read = readScheduleInput(action.input, timeZone);
-              const made = "error" in read ? read : await createSchedule(admin, { userId: user.id, chatId: chat.id, schedule: read });
+              const made = "error" in read ? read : await createSchedule(admin, { userId: user.id, place: { kind: "plain", chatId: chat.id }, schedule: read });
               if ("error" in made) {
                 step = { type: "action", ...action, status: "failed", error: made.error };
                 result = { error: made.error };

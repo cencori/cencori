@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerHtml, describeWhen, nextRunAt, readScheduleInput } from "@/lib/tensor-schedules";
+import { answerHtml, describeWhen, nextRunAt, projectScheduledPrompt, readScheduleInput, type ScheduleRow } from "@/lib/tensor-schedules";
 import { signScheduleToken, verifyScheduleToken } from "@/lib/tensor-cloud";
 
 const lagos = { days: null, day_of_month: null, on_date: null, time_zone: "Africa/Lagos" };
@@ -98,5 +98,15 @@ describe("schedule tokens", () => {
     expect(verifyScheduleToken(`Bearer ${token}`, "other", now)).toBeNull();
     expect(verifyScheduleToken(`Bearer ${token.slice(0, -2)}xx`, "secret", now)).toBeNull();
     expect(verifyScheduleToken(`Bearer tct_${token.slice(4)}`, "secret", now)).toBeNull();
+  });
+});
+
+describe("projectScheduledPrompt", () => {
+  it("begins as Tensor's notes do, so a project's chat draws no message from the person, and names the schedule", () => {
+    const row = { ...lagos, title: "Morning report", task: "Summarise yesterday's orders.", repeat: "daily", at_time: "08:00", email: true } as ScheduleRow;
+    const prompt = projectScheduledPrompt(row, new Date("2026-12-05T07:00:00Z"));
+    // The web (task-item.tsx) hides a message starting "[Tensor: " and reads the title from here.
+    expect(prompt.startsWith('[Tensor: scheduled task "Morning report"')).toBe(true);
+    expect(prompt).toContain("Summarise yesterday's orders.");
   });
 });

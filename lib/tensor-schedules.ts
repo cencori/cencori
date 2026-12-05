@@ -26,7 +26,10 @@ export type Repeat = "once" | "daily" | "weekdays" | "weekly" | "monthly";
 
 export type ScheduleRow = {
   id: string;
-  chat_id: string;
+  /** A plain chat's; or, for a project's chat, the project and that chat. */
+  chat_id: string | null;
+  task_id: string | null;
+  cloud_chat_id: string | null;
   user_id: string;
   title: string;
   task: string;
@@ -47,6 +50,18 @@ export type ScheduleRow = {
   created_at: string;
   updated_at: string;
 };
+
+/** Where a schedule lives and runs: a plain chat, or one of a project's chats. */
+export type SchedulePlace = { kind: "plain"; chatId: string } | { kind: "project"; taskId: string; cloudChatId: string };
+
+function inPlace(row: Pick<ScheduleRow, "chat_id" | "cloud_chat_id">, place: SchedulePlace): boolean {
+  return place.kind === "plain" ? row.chat_id === place.chatId : row.cloud_chat_id === place.cloudChatId;
+}
+
+/** Where its result is read: the chat's page on Tensor. */
+export function scheduleChatUrl(row: Pick<ScheduleRow, "chat_id" | "cloud_chat_id">): string {
+  return row.cloud_chat_id ? `https://tensorade.app/chat/${row.cloud_chat_id}` : `https://tensorade.app/chat/c/${row.chat_id}`;
+}
 
 type When = Pick<ScheduleRow, "repeat" | "at_time" | "days" | "day_of_month" | "on_date" | "time_zone">;
 
@@ -176,19 +191,22 @@ export function readScheduleInput(input: Record<string, string>, timeZone: strin
    Keeping them
    --------------------------------------------------------------------------- */
 
-export async function listSchedules(admin: SupabaseClient, userId: string): Promise<(ScheduleRow & { chat_title: string | null })[]> {
+export type ListedSchedule = ScheduleRow & { chat_title: string | null };
+
+export async function listSchedules(admin: SupabaseClient, userId: string): Promise<ListedSchedule[]> {
   const { data, error } = await admin
     .from(TABLE)
-    .select("*, tensor_chats(title)")
+    .select("*, tensor_chats(title), tensor_cloud_chats(title)")
     .eq("user_id", userId)
     .neq("status", "done")
     .order("created_at", { ascending: true })
     .limit(40);
   if (error) throw error;
-  return (data ?? []).map((row) => {
-    const { tensor_chats: chat, ...rest } = row as ScheduleRow & { tensor_chats: { title: string | null } | null };
-    return { ...rest, chat_title: chat?.title ?? null };
-  });
+  type Joined = ScheduleRow & { tensor_chats: { title: string | null } | null; tensor_cloud_chats: { title: string | null } | null };
+  return ((data ?? []) as Joined[]).map(({ tensor_chats: plain, tensor_cloud_chats: project, ...rest }) => ({
+    ...rest,
+    chat_title: plain?.title ?? project?.title ?? null,
+  }));
 }
 
 export async function readSchedule(admin: SupabaseClient, id: string): Promise<ScheduleRow | null> {
@@ -199,7 +217,7 @@ export async function readSchedule(admin: SupabaseClient, id: string): Promise<S
 
 export async function createSchedule(
   admin: SupabaseClient,
-  input: { userId: string; chatId: string; schedule: ScheduleInput },
+  input: { userId: string; place: SchedulePlace; schedule: ScheduleInput },
   now = new Date(),
 ): Promise<{ ok: true; row: ScheduleRow } | { ok: false; error: string }> {
   const { count, error: counting } = await admin
@@ -216,7 +234,16 @@ export async function createSchedule(
   const { title, task, ...when } = input.schedule;
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ chat_id: input.chatId, user_id: input.userId, title, task, ...when, next_run_at: next.toISOString() })
+    .insert({
+      ...(input.place.kind === "plain"
+        ? { chat_id: input.place.chatId }
+        : { task_id: input.place.taskId, cloud_chat_id: input.place.cloudChatId }),
+      user_id: input.userId,
+      title,
+      task,
+      ...when,
+      next_run_at: next.toISOString(),
+    })
     .select("*")
     .single();
   if (error) throw error;
@@ -310,15 +337,10 @@ export const SCHEDULE_TOOLS = [
 ];
 
 /** What Tensor knows about scheduling in a chat: how, the time there, and what is already set up. */
-export function scheduleInstructions(
-  schedules: (ScheduleRow & { chat_title: string | null })[],
-  chatId: string,
-  timeZone: string,
-  now = new Date(),
-): string {
+export function scheduleInstructions(schedules: ListedSchedule[], place: SchedulePlace, timeZone: string, now = new Date()): string {
   const zone = safeTimeZone(timeZone);
   const lines = schedules.map((row) => {
-    const where = row.chat_id === chatId ? "this chat" : `the chat "${row.chat_title ?? "Untitled"}"`;
+    const where = inPlace(row, place) ? "this chat" : `the chat "${row.chat_title ?? "Untitled"}"`;
     const state = row.status === "paused" ? "paused" : `next ${row.next_run_at ? localTime(new Date(row.next_run_at), row.time_zone) : "not set"}`;
     return `- ${row.title} (id ${row.id}): ${describeWhen(row)}, ${zoneCity(row.time_zone)} time, in ${where}; ${state}${row.email ? "" : "; not emailed"}.`;
   });
@@ -338,6 +360,39 @@ export function scheduledPrompt(row: ScheduleRow, now = new Date()): string {
     "",
     row.task,
   ].join("\n");
+}
+
+/**
+ * What a scheduled turn in a project's chat is sent. It begins as every note from Tensor does
+ * ("[Tensor: "), so the chat draws no message from the person, only a line naming the schedule
+ * and then the answer (task-item.tsx on the web).
+ */
+export function projectScheduledPrompt(row: ScheduleRow, now = new Date()): string {
+  return [
+    `[Tensor: scheduled task "${row.title}" (${describeWhen(row)}, ${zoneCity(row.time_zone)} time), running now, ${localTime(now, row.time_zone)} their time. Nobody is here: they will read your answer in this chat later${row.email ? ", and it is emailed to them" : ""}.`,
+    "Do the task now, in this project, and end with the finished result as your last message, starting straight in with it. Do not ask them anything, start research, publish, push, change variables, or set up or change schedules. If there is truly nothing to report, say so in one line.",
+    "",
+    "The task:",
+    `${row.task}]`,
+  ].join("\n");
+}
+
+/* ---------------------------------------------------------------------------
+   Each person's clock
+   --------------------------------------------------------------------------- */
+
+const ZONES = "tensor_user_time_zones";
+
+/** Their time zone as their browser last said it; Lagos when it never has. */
+export async function readUserTimeZone(admin: SupabaseClient, userId: string): Promise<string> {
+  const { data } = await admin.from(ZONES).select("time_zone").eq("user_id", userId).maybeSingle();
+  return safeTimeZone((data as { time_zone: string } | null)?.time_zone);
+}
+
+/** Keeps their browser's time zone, for times set where no browser says it. Best effort. */
+export async function keepUserTimeZone(admin: SupabaseClient, userId: string, timeZone: string): Promise<void> {
+  const { error } = await admin.from(ZONES).upsert({ user_id: userId, time_zone: timeZone, updated_at: new Date().toISOString() });
+  if (error) console.error("[Tensor Schedules] Keeping a time zone failed", error);
 }
 
 /* ---------------------------------------------------------------------------
@@ -361,10 +416,11 @@ async function claim(admin: SupabaseClient, row: ScheduleRow, now: Date): Promis
   return (data as ScheduleRow | null) ?? null;
 }
 
-type RunResult = { ok: true; message: { id: string; content: string } } | { ok: false; error: string };
+/** How a run went: Tensor's answer (with its message, in a plain chat), or why there is none. */
+type RunResult = { ok: true; message: { id: string | null; content: string } } | { ok: false; error: string };
 
-/** One scheduled turn, through the chat's own route, as the person; read to its end. */
-async function runTurn(row: ScheduleRow): Promise<RunResult> {
+/** One scheduled turn in a plain chat, through the chat's own route, as the person; read to its end. */
+async function runPlainTurn(row: ScheduleRow & { chat_id: string }): Promise<RunResult> {
   const [{ readTensorCloudConfig, signScheduleToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("next/server"),
@@ -410,11 +466,57 @@ async function runTurn(row: ScheduleRow): Promise<RunResult> {
   return result;
 }
 
+/** How long a project's scheduled run waits for Tensor to be free there, and how often it asks. */
+const BUSY_WAIT_MS = 2 * 60 * 60_000;
+const BUSY_RETRY_MS = 30_000;
+const WEB_ORIGIN = (process.env.TENSOR_WEB_ORIGIN?.trim() || "https://tensorade.app").replace(/\/+$/, "");
+
+/**
+ * One scheduled turn in a project's chat: on the project's own computer, in that chat's
+ * conversation, as the background turns for Dayroom and Quality run. Someone with the chat open
+ * watches it happen; otherwise it is there when they come back.
+ */
+async function runProjectTurn(admin: SupabaseClient, row: ScheduleRow & { task_id: string; cloud_chat_id: string }): Promise<RunResult> {
+  const [{ readTensorCloudConfig }, { driveBackgroundTurn }, { connectSandbox }, { noteTurnEnded }, { RuntimeClient }, turns] = await Promise.all([
+    import("@/lib/tensor-cloud"),
+    import("@/lib/tensor-background-turn"),
+    import("@/lib/tensor-cloud-connect"),
+    import("@/lib/tensor-cloud-tasks"),
+    import("@/lib/tensor-runtime-client"),
+    import("@/lib/tensor-turn-reservation"),
+  ]);
+  const cloud = readTensorCloudConfig();
+  if (!cloud) return { ok: false, error: "Tensor is not configured to run schedules." };
+  const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", row.cloud_chat_id).maybeSingle();
+  const threadId = (chat as { thread_id: string | null } | null)?.thread_id ?? null;
+  if (!threadId) return { ok: false, error: "That chat has no conversation yet." };
+  const deps = {
+    connect: () => connectSandbox(admin, cloud, row.user_id, row.task_id),
+    open: (url: string) => new RuntimeClient(url, WEB_ORIGIN),
+    reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, row.user_id, key, model),
+    finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, row.user_id, key, turnId),
+    turnEnded: () => noteTurnEnded(admin, row.task_id),
+  };
+  const giveUpAt = Date.now() + BUSY_WAIT_MS;
+  for (;;) {
+    const result = await driveBackgroundTurn({ userId: row.user_id, taskId: row.task_id, prompt: projectScheduledPrompt(row), threadId }, deps);
+    if (result.status === "busy") {
+      if (Date.now() > giveUpAt) return { ok: false, error: "Tensor stayed busy in this project for two hours, so this one was skipped." };
+      await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS));
+      continue;
+    }
+    if (result.status === "completed" && result.reply?.trim()) return { ok: true, message: { id: null, content: result.reply } };
+    return { ok: false, error: result.error ?? "The run did not finish." };
+  }
+}
+
 async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
   const started = new Date();
   let result: RunResult;
   try {
-    result = await runTurn(row);
+    if (row.task_id && row.cloud_chat_id) result = await runProjectTurn(admin, { ...row, task_id: row.task_id, cloud_chat_id: row.cloud_chat_id });
+    else if (row.chat_id) result = await runPlainTurn({ ...row, chat_id: row.chat_id });
+    else result = { ok: false, error: "The schedule has no chat." };
   } catch (error) {
     console.error(`[Tensor Schedules] Running ${row.id} failed`, error);
     result = { ok: false, error: "The run broke off." };
@@ -425,7 +527,7 @@ async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
     .update({
       running_since: null,
       last_run_at: started.toISOString(),
-      last_message_id: result.ok ? result.message.id : row.last_message_id,
+      last_message_id: result.ok && result.message.id ? result.message.id : row.last_message_id,
       last_error: result.ok ? null : result.error,
       runs: row.runs + 1,
       ...(row.repeat === "once" || !row.next_run_at ? { status: "done" } : {}),
@@ -512,7 +614,7 @@ async function emailResult(row: ScheduleRow, answer: string): Promise<void> {
   const firstName = typeof fullName === "string" ? fullName.split(/\s+/)[0] || null : null;
   const cut = answer.length > EMAIL_CHARS;
   const text = cut ? `${answer.slice(0, EMAIL_CHARS).replace(/\s+\S*$/, "")}…` : answer;
-  const chatUrl = `https://tensorade.app/chat/c/${row.chat_id}`;
+  const chatUrl = scheduleChatUrl(row);
   const html = launchTemplate({
     preheader: escapeHtml(answer.replace(/[#*_`>\[\]()]/g, "").slice(0, 140)),
     greeting: `Hi ${escapeHtml(firstName || "there")}, here is your ${escapeHtml(row.title.toLowerCase())}.`,

@@ -1,13 +1,17 @@
 -- Scheduled tasks in Tensor's chats (lib/tensor-schedules.ts). Someone asks Tensor to do something
 -- on a schedule ("every morning at 8, tell me what happened in my business"); Tensor keeps it here.
 -- When it is due, Cencori's once-a-minute sweep runs it as a turn in the chat it was set up in, with
--- nobody there: Tensor's answer is posted in that chat and emailed to them.
+-- nobody there: Tensor's answer is posted in that chat and emailed to them. The chat is a plain
+-- chat (chat_id) or one of a project's chats (task_id and cloud_chat_id), where the turn runs on the
+-- project's own computer, in that chat's conversation.
 --
 -- Applied once by scripts/brimble-apply-sql.mjs before a deploy starts.
 
 create table if not exists public.tensor_chat_schedules (
   id uuid primary key default gen_random_uuid(),
-  chat_id uuid not null references public.tensor_chats(id) on delete cascade,
+  chat_id uuid references public.tensor_chats(id) on delete cascade,
+  task_id uuid references public.tensor_cloud_tasks(id) on delete cascade,
+  cloud_chat_id uuid references public.tensor_cloud_chats(id) on delete cascade,
   user_id uuid not null,
   -- A short name ("Morning report") and what to do each time, written to be read with nobody there.
   title text not null,
@@ -32,7 +36,11 @@ create table if not exists public.tensor_chat_schedules (
   last_error text,
   runs integer not null default 0,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint tensor_chat_schedules_place_check check (
+    (chat_id is not null and task_id is null and cloud_chat_id is null)
+    or (chat_id is null and task_id is not null and cloud_chat_id is not null)
+  )
 );
 
 create index if not exists tensor_chat_schedules_due_idx
@@ -48,3 +56,15 @@ grant all on table public.tensor_chat_schedules to service_role;
 
 comment on table public.tensor_chat_schedules is
   'Tasks Tensor runs on a schedule in a chat, posting each answer there and emailing it.';
+
+-- Each person's clock, as their browser last said it, for times set where no browser says it (a
+-- project's chat, whose turns run on the project's computer).
+create table if not exists public.tensor_user_time_zones (
+  user_id uuid primary key,
+  time_zone text not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.tensor_user_time_zones enable row level security;
+revoke all on table public.tensor_user_time_zones from anon, authenticated;
+grant all on table public.tensor_user_time_zones to service_role;

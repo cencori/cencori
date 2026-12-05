@@ -5,6 +5,19 @@ import { ASK_INSTRUCTIONS, readQuestions, researchInstructions } from "@/lib/ten
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 import { backgroundTurnOf, elsewhereFor } from "@/lib/tensor-research-elsewhere";
+import {
+  changeSchedule,
+  createSchedule,
+  describeWhen,
+  listSchedules,
+  localTime,
+  readScheduleInput,
+  readUserTimeZone,
+  SCHEDULE_TOOLS,
+  scheduleInstructions,
+  type ScheduleChange,
+  type SchedulePlace,
+} from "@/lib/tensor-schedules";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -81,6 +94,15 @@ export const PROJECT_TOOLS: McpTool[] = [
   },
 ];
 
+// Scheduling, as in a plain chat: the same tools, run on the project's computer when due.
+PROJECT_TOOLS.push(
+  ...SCHEDULE_TOOLS.map(({ function: tool }) => ({
+    name: tool.name,
+    description: tool.description,
+    inputSchema: { ...tool.parameters, additionalProperties: false } as Record<string, unknown>,
+  })),
+);
+
 /** Who is asking: the chat's person (a teammate's chat is theirs), its project and its chat. */
 export type ProjectCaller = { admin: Admin; userId: string; taskId: string; threadId: string | null };
 
@@ -110,6 +132,13 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
     ref ? researchState(caller.admin, caller.userId, ref) : Promise.resolve({ kind: "available" as const }),
     ref ? finishedResearch(caller.admin, ref).catch(() => []) : Promise.resolve([]),
   ]);
+  const place: SchedulePlace | null = chat ? { kind: "project", taskId: caller.taskId, cloudChatId: chat } : null;
+  const [schedules, timeZone] = place
+    ? await Promise.all([
+        listSchedules(caller.admin, caller.userId).catch(() => []),
+        readUserTimeZone(caller.admin, caller.userId).catch(() => "Africa/Lagos"),
+      ])
+    : [[], "Africa/Lagos"];
   if (first) {
     return [
       "Research in this project works as in Tensor's plain chats: you start it with the deep_research tool (on the tensor server), and a card in this chat shows it and opens its report beside the chat. Do not run a full research run yourself with the scholarly tools: they are for a quick lookup or a single reference. When something you would otherwise guess changes the result, ask with ask_questions (also on the tensor server).",
@@ -117,11 +146,25 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
       researchInstructions(state, finished),
       "",
       ASK_INSTRUCTIONS,
+      ...(place
+        ? [
+            "",
+            scheduleInstructions(schedules, place, timeZone),
+            "In this project, a scheduled task runs here, on this project's computer, so it can use the project's files and tools.",
+          ]
+        : []),
     ].join("\n");
   }
   const notes: string[] = [];
   if (state.kind === "running") notes.push(`Deep research on "${state.question}" is running in this chat; do not start another.`);
   if (state.kind === "used_up") notes.push("This month's deep research runs are used; do not offer research or call deep_research (an academic version of research done here is still possible).");
+  // Chats begun before scheduling existed were never told of it on their first message.
+  if (place) notes.push(`Scheduling: schedule_task sets up something to run here on a schedule (times on their clock; it is now ${localTime(new Date(), timeZone)} there).`);
+  if (schedules.length) {
+    notes.push(
+      `Their schedules: ${schedules.map((row) => `${row.title} (id ${row.id}, ${describeWhen(row)}${row.status === "paused" ? ", paused" : ""})`).join("; ")}.`,
+    );
+  }
   if (finished.length) notes.push(`Research finished in this chat: ${finished.map((done) => `"${done.question}" (run ${done.runId})`).join("; ")}.`);
   return notes.join("\n");
 }
@@ -173,6 +216,31 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
     return {
       text: "The research has started. A card in this chat shows its progress and opens the report when it is done. Say so in one short line and end your turn; do not write the report yourself.",
       structured: { runId: begun.runId, question },
+    };
+  }
+  if (tool === "schedule_task" || tool === "manage_schedule") {
+    const chat = turn ? null : await projectChat(caller);
+    if (!chat) return { isError: true, text: "Schedules are set up in one of Tensor's chats, not here." };
+    const strings = Object.fromEntries(
+      Object.entries(input).map(([key, value]) => [key, Array.isArray(value) ? value.join(",") : typeof value === "string" || typeof value === "number" ? String(value) : ""]),
+    );
+    if (tool === "manage_schedule") {
+      const change = strings.action as ScheduleChange;
+      if (!["pause", "resume", "delete", "email_off", "email_on"].includes(change)) return { isError: true, text: "action must be pause, resume, delete, email_off or email_on." };
+      const changed = await changeSchedule(caller.admin, caller.userId, strings.schedule_id ?? "", change);
+      if (!changed.ok) return { isError: true, text: changed.error };
+      return { text: `${change.replace("_", " ")}: "${changed.title}". Say so in one short line.`, structured: { action: change, title: changed.title } };
+    }
+    const timeZone = await readUserTimeZone(caller.admin, caller.userId);
+    const read = readScheduleInput(strings, timeZone);
+    if ("error" in read) return { isError: true, text: read.error };
+    const made = await createSchedule(caller.admin, { userId: caller.userId, place: { kind: "project", taskId: caller.taskId, cloudChatId: chat }, schedule: read });
+    if (!made.ok) return { isError: true, text: made.error };
+    const when = describeWhen(made.row);
+    const firstAt = made.row.next_run_at ? localTime(new Date(made.row.next_run_at), made.row.time_zone) : "";
+    return {
+      text: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${firstAt}. Each time, it runs in this chat, on this project's computer, and the result is emailed to them. Say in one line what will happen and when; do not do the task now unless they asked.`,
+      structured: { title: made.row.title, when, first: firstAt, timeZone: made.row.time_zone, scheduleId: made.row.id },
     };
   }
   return { isError: true, text: `There is no tool called ${tool}.` };
