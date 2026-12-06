@@ -1,5 +1,14 @@
 /* The personal assistant card: a short chat between Tensor and its owner. */
 
+/* The whole panel: a pink and violet sunset sky behind the chat. */
+.sky {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: #b98ad8 url("/brand/assistant-sky.jpg") center 62% / cover no-repeat;
+}
+
 .chat {
   display: flex;
   flex-direction: column;
@@ -9,7 +18,6 @@
   height: 100%;
   box-sizing: border-box;
   padding: 22px 20px;
-  background: #ffffff;
   font-size: 13px;
   line-height: 1.42;
   color: #16141f;
