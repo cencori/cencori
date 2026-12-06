@@ -12,7 +12,7 @@ import { NextRequest } from 'next/server';
  * credit_balance_exhausted. That shipped on /v1/chat/completions.
  */
 const ROUTES = [
-    // /v1/chat/completions and /v1/responses share one handler.
+    // /v1/chat/completions, /v1/responses and /api/ai/chat share one handler.
     'lib/gateway/handler.ts',
     'app/api/v1/sessions/route.ts',
     'app/api/v1/sessions/[id]/turns/route.ts',
@@ -20,7 +20,6 @@ const ROUTES = [
     'app/api/ai/embeddings/route.ts',
     'app/api/ai/images/generate/route.ts',
     'app/api/ai/audio/speech/route.ts',
-    'lib/gateway/ai-chat-handler.ts',
 ];
 
 describe('routes leave the body readable for validation', () => {

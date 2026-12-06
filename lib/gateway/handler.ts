@@ -54,6 +54,8 @@ import {
 } from "@/lib/gateway/chat-post-success";
 import { recordResponseTurnEvents, toolResultsIn } from "@/lib/gateway/agentic-events";
 import { upgradeModelForVision } from "@/lib/gateway/chat-vision-router";
+import { buildCencoriChatResponse } from "@/lib/gateway/ai-chat-support";
+import { getGatewayFeatureFlags, mapProviderErrorToHttpResponse } from "@/lib/gateway-reliability";
 import { ChatContentError, chatToUnifiedMessages, type ChatMessage } from "@/lib/gateway/chat-content";
 import { detectProviderFromModel } from "@/lib/providers/config";
 import { waitUntil } from "@vercel/functions";
@@ -107,8 +109,12 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
 type SupabaseAdminClient = ReturnType<typeof createAdminClient>;
 
-/** Which endpoint a request came in by, and so which shape it is read in and answered in. */
-export type GatewayDoor = "responses" | "chat";
+/**
+ * Which endpoint a request came in by, and so which shape it is read in and answered in:
+ * `/v1/responses`, `/v1/chat/completions`, or `/api/ai/chat` (the legacy Cencori shape every
+ * deployed SDK parses: flat errors, camelCase aliases, the superset response body).
+ */
+export type GatewayDoor = "responses" | "chat" | "cencori";
 
 /** Cencori's additions, accepted on both endpoints. */
 type CencoriExtensions = {
@@ -336,6 +342,28 @@ const createDispatchedAction = async (
     }
 };
 
+/** The engine's nested error body in the legacy door's flat shape, as the deployed SDKs read it. */
+function legacyFailureBody(status: number, body: Record<string, unknown>): Record<string, unknown> {
+    const nested = body.error as { message?: string; code?: string } | undefined;
+    const reasons = body.reasons as string[] | undefined;
+    if (nested?.code === "output_security_violation" || reasons) {
+        return {
+            error: "Security violation detected",
+            message: "Response blocked as it contains sensitive data.",
+            ...(reasons ? { reasons } : {}),
+        };
+    }
+    return {
+        error: nested?.code || "provider_error",
+        // Never a bare "Provider request failed": without the status and code the caller
+        // can't tell a bad request from an outage.
+        message: nested?.message || `Provider request failed (HTTP ${status}, code ${nested?.code ?? "provider_error"})`,
+        code: nested?.code || "provider_error",
+        status,
+        ...(body.retry_after != null ? { retry_after: body.retry_after } : {}),
+    };
+}
+
 /** Replace every system turn with one, at the front. How an agent's or a saved prompt's instructions take over. */
 function withSystemPrompt(messages: UnifiedMessage[], content: string): UnifiedMessage[] {
     return [{ role: "system", content }, ...messages.filter((m) => m.role !== "system")];
@@ -343,7 +371,8 @@ function withSystemPrompt(messages: UnifiedMessage[], content: string): UnifiedM
 
 export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor): Promise<NextResponse> {
     const isResponses = door === "responses";
-    const endpoint = isResponses ? "/v1/responses" : "/v1/chat/completions";
+    const isCencori = door === "cencori";
+    const endpoint = isResponses ? "/v1/responses" : isCencori ? "/api/ai/chat" : "/v1/chat/completions";
     const startedAt = Date.now();
     const performance = new GatewayPerformanceTracker(startedAt);
     const callerIdentity = extractGatewayCallerIdentity(req.headers);
@@ -435,11 +464,14 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
     ) => {
         return respond(
             NextResponse.json(
-                {
-                    error: { message, type: "invalid_request_error", code },
-                    // The Responses shape says so in the body too; the chat shape never has.
-                    ...(isResponses ? { status: "failed" } : {}),
-                },
+                isCencori
+                    // The legacy shape is flat: the SDKs read `error` and `message` at the top.
+                    ? { error: code, message }
+                    : {
+                        error: { message, type: "invalid_request_error", code },
+                        // The Responses shape says so in the body too; the chat shape never has.
+                        ...(isResponses ? { status: "failed" } : {}),
+                    },
                 { status, headers }
             ),
             code,
@@ -510,7 +542,14 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             agentConfig = agentResult.agent.agentConfig;
             gatewayCtx = agentResult.agent.gatewayCtx;
         } else if (agentResult.errorCode === "agent_not_found") {
-            // No agent — allowed for API key requests
+            // No agent — allowed for API key requests. Except on the legacy door, which has
+            // always refused an agent key whose agent is gone rather than run it as a plain key.
+            if (isCencori && (gatewayCtx?.keyType === "agent" || providedApiKey?.startsWith("cake_"))) {
+                return respond(
+                    NextResponse.json({ error: "Invalid Agent Key: No agent associated with this key" }, { status: 401 }),
+                    "invalid_agent_key"
+                );
+            }
         } else if (agentResult.response) {
             return respond(agentResult.response, agentResult.errorCode, agentResult.errorMessage);
         }
@@ -526,7 +565,9 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
         if (!rawBody || typeof rawBody !== "object") {
             return respondError(400, "Request body must be a JSON object.", "invalid_request");
         }
-        const extensions = rawBody as CencoriExtensions;
+        const extensions = (isCencori
+            ? { ...(rawBody as Record<string, unknown>), knowledge_bases: (rawBody as Record<string, unknown>).knowledgeBases ?? (rawBody as Record<string, unknown>).knowledge_bases }
+            : rawBody) as CencoriExtensions;
         const controls = parseRequestControls(extensions);
         if ("error" in controls) {
             return respondError(400, controls.error, "invalid_request_controls");
@@ -580,11 +621,27 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             temperature = body.temperature;
             maxTokens = body.max_output_tokens;
         } else {
-            const body = rawBody as ChatRequestBody;
+            const raw = rawBody as ChatRequestBody & Record<string, unknown>;
+            // The legacy door takes camelCase spellings beside the OpenAI ones, and streams
+            // only when asked to.
+            const body: ChatRequestBody = isCencori
+                ? {
+                    ...raw,
+                    max_tokens: typeof raw.maxTokens === "number" ? raw.maxTokens : raw.max_tokens,
+                    user: (typeof raw.userId === "string" && raw.userId) || raw.user,
+                    tool_choice: (raw.toolChoice ?? raw.tool_choice) as ChatRequestBody["tool_choice"],
+                    frequency_penalty: typeof raw.frequencyPenalty === "number" ? raw.frequencyPenalty : raw.frequency_penalty,
+                    presence_penalty: typeof raw.presencePenalty === "number" ? raw.presencePenalty : raw.presence_penalty,
+                    stream: raw.stream === true,
+                    knowledge_bases: raw.knowledgeBases ?? raw.knowledge_bases,
+                }
+                : raw;
             chatBody = body;
             const chatMessages = body.messages ?? [];
-            if (chatMessages.length === 0) {
-                return respondError(400, "Missing messages", "missing_messages");
+            if (!Array.isArray(chatMessages) || chatMessages.length === 0) {
+                return isCencori
+                    ? respond(NextResponse.json({ error: "Invalid request: messages array is required" }, { status: 400 }), "missing_messages")
+                    : respondError(400, "Missing messages", "missing_messages");
             }
             try {
                 messages = chatToUnifiedMessages(chatMessages);
@@ -599,7 +656,9 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                 messages = withSystemPrompt(messages, agentConfig.system_prompt);
             }
             shouldStream = typeof body.stream === "boolean" ? body.stream : Boolean(agentConfig);
-            configuredModel = agentConfig?.model || body.model || gatewayCtx?.defaultModel;
+            configuredModel = agentConfig?.model || body.model || gatewayCtx?.defaultModel
+                // The legacy door never refused a request for naming no model.
+                || (isCencori ? "gemini-2.5-flash" : undefined);
             temperature = body.temperature;
             maxTokens = body.max_tokens ?? body.max_completion_tokens;
         }
@@ -897,8 +956,16 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             } catch {
                 // Logging must never break the error response.
             }
+            const blockBody = isCencori
+                ? {
+                    error: inputPipeline.message,
+                    ...(inputPipeline.assistantMessage ? { message: inputPipeline.assistantMessage } : {}),
+                    ...(inputPipeline.reasons ? { reasons: inputPipeline.reasons } : {}),
+                    ...(inputPipeline.matched_rules ? { matched_rules: inputPipeline.matched_rules } : {}),
+                }
+                : errorBody;
             return respond(
-                NextResponse.json(errorBody, { status: inputPipeline.status }),
+                NextResponse.json(blockBody, { status: inputPipeline.status }),
                 inputPipeline.code,
                 inputPipeline.message
             );
@@ -994,7 +1061,9 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             && !fastLane
             && !isAutoRouterModel(model)
             && !responsesBody?.previous_response_id
-            && !responsesBody?.response_format;
+            && !responsesBody?.response_format
+            // The legacy stream shape has no cached form.
+            && !(isCencori && shouldStream);
         if (cacheable) {
             try {
                 // Try cache first - use cached config if available
@@ -1032,6 +1101,8 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
 
                         promptTextForCache = normalizedMsgs.map(m => `${m.role}: ${m.content}`).join("\n");
 
+                                // The reliability kill switch can turn semantic matching off everywhere.
+                        const semanticAllowed = cacheConfig.semanticMatchEnabled && getGatewayFeatureFlags().semanticCacheEnabled;
                         cacheResult = await performance.timed("cache_lookup", lookupCache({
                             projectId: gatewayCtx.projectId,
                             environment: gatewayCtx.environment,
@@ -1042,9 +1113,7 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                             // Streaming stays on the exact Redis path. A
                             // semantic miss would add an embedding request to
                             // the most latency-sensitive request mode.
-                            config: shouldStream
-                                ? { ...cacheConfig, semanticMatchEnabled: false }
-                                : cacheConfig,
+                            config: { ...cacheConfig, semanticMatchEnabled: semanticAllowed && !shouldStream },
                         }));
 
                         if (cacheResult.hit && cacheResult.response) {
@@ -1113,6 +1182,21 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                                     await storeResponse(adminClient, gatewayCtx.projectId, gatewayCtx.organizationId, cached.response);
                                 }
                                 cachedResponse = cached.http;
+                            } else if (isCencori) {
+                                const cached = cacheResult.response as JsonBody;
+                                cachedResponse = NextResponse.json(buildCencoriChatResponse({
+                                    content: extractCachedResponseText(cached),
+                                    actualModel: typeof cached.model === "string" ? cached.model : model,
+                                    actualProvider: typeof cached.provider === "string" ? cached.provider : "cache",
+                                    usage: {
+                                        promptTokens: cached.usage?.prompt_tokens ?? 0,
+                                        completionTokens: cached.usage?.completion_tokens ?? 0,
+                                        totalTokens: cached.usage?.total_tokens ?? 0,
+                                    },
+                                    costUsd: 0,
+                                    finishReason: cached.choices?.[0]?.finish_reason ?? cached.finish_reason ?? "stop",
+                                    cacheHit: { type: cacheResult.hitType === "semantic" ? "semantic" : "exact" },
+                                }));
                             } else {
                                 cachedResponse = shouldStream
                                     ? buildCachedOpenAiStreamResponse(cacheResult.response as JsonBody)
@@ -1377,11 +1461,20 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                 builtInTools: builtInAgentTools.length > 0 ? builtInAgentTools : undefined,
                 toolChoice: chatBody!.tool_choice,
                 reasoningEffort: parseReasoningEffort(chatBody!.reasoning_effort),
+                ...(isCencori ? { wireFormat: "cencori" as const, enforceMaxTokens: true } : {}),
                 timeoutMs: controls.timeoutMs,
                 maxCostUsd: controls.maxCostUsd,
             });
 
         if (!execResult.ok) {
+            if (isCencori) {
+                const flat = legacyFailureBody(execResult.status, execResult.body);
+                return respond(
+                    NextResponse.json(flat, { status: execResult.status }),
+                    String(flat.code ?? flat.error),
+                    String(flat.message ?? "")
+                );
+            }
             return respond(
                 NextResponse.json(execResult.body, { status: execResult.status }),
                 "provider_execution_failed",
@@ -1419,6 +1512,10 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             // The Responses body keeps its published shape, so there the verdict rides in headers.
             if (!isResponses) responseJson.safety = safety;
             const response = NextResponse.json(responseJson);
+            if (isCencori && cacheKey) {
+                response.headers.set("X-Cencori-Cache", "MISS");
+                response.headers.set("X-Cache", "MISS");
+            }
             if (isResponses) {
                 for (const [header, value] of Object.entries(safetyHeaders(safety))) {
                     response.headers.set(header, value);
@@ -1446,6 +1543,11 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
     } catch (error: unknown) {
         console.error(`[Gateway] ${endpoint} error:`, error);
         const message = error instanceof Error ? error.message : "Internal server error";
+        if (isCencori) {
+            // The legacy door has always answered an unexpected failure as the provider error it maps to.
+            const failure = mapProviderErrorToHttpResponse(error, undefined, undefined);
+            return NextResponse.json({ error: failure.error, message: failure.message }, { status: failure.status });
+        }
         // Outer failures (agent resolution, unexpected throws) must still write an
         // ai_requests row when there is a context to write it under.
         try {

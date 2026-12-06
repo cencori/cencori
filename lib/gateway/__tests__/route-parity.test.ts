@@ -39,6 +39,8 @@ const routeMocks = vi.hoisted(() => ({
     getProjectCacheConfig: vi.fn(),
     lookupCache: vi.fn(),
     loadAgentKeyContext: vi.fn(),
+    // Set by a test that needs a resolved agent; otherwise the real resolver runs.
+    agentContextOverride: null as null | ((...args: any[]) => unknown),
     runGatewayOutputGuard: vi.fn(),
 }));
 
@@ -103,7 +105,9 @@ vi.mock('@/lib/gateway/agent-context', async (importOriginal) => {
     const actual = await importOriginal() as Record<string, unknown>;
     return {
         loadAgentKeyContext: (...args: any[]) => routeMocks.loadAgentKeyContext(...args),
-        resolveAgentContext: actual.resolveAgentContext,
+        resolveAgentContext: (...args: any[]) => routeMocks.agentContextOverride
+            ? routeMocks.agentContextOverride(...args)
+            : (actual.resolveAgentContext as (...a: any[]) => unknown)(...args),
     };
 });
 
@@ -236,6 +240,7 @@ function resetRouteMocks() {
 }
 
 function setupDefaultRouteMocks(overrides?: { gatewayCtx?: GatewayContext }) {
+    routeMocks.agentContextOverride = null;
     const gatewayCtx = overrides?.gatewayCtx ?? defaultGatewayContext();
     routeMocks.validateGatewayRequest.mockResolvedValue({ success: true, context: gatewayCtx });
     routeMocks.loadAgentKeyContext.mockResolvedValue({
@@ -551,10 +556,15 @@ describe('Gateway route parity (/v1/chat/completions vs /api/ai/chat)', () => {
         setupDefaultRouteMocks({
             gatewayCtx: createMockGatewayContext({ defaultModel: 'gpt-4o' }),
         });
-        routeMocks.loadAgentKeyContext.mockResolvedValue({
-            agentId: 'agent-1',
-            agentConfigModel: 'claude-sonnet-4',
-            agentName: 'Support Bot',
+        // All three doors resolve the agent the same way now (lib/gateway/agent-context.ts).
+        routeMocks.agentContextOverride = async (params: { gatewayCtx: GatewayContext }) => ({
+            ok: true,
+            agent: {
+                agentId: 'agent-1',
+                shadowMode: false,
+                agentConfig: { model: 'claude-sonnet-4', system_prompt: null, tools: null },
+                gatewayCtx: params.gatewayCtx,
+            },
         });
 
         const messages = toUnifiedMessages([{ role: 'user', content: 'Hello agent' }]);
