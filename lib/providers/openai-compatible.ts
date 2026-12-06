@@ -385,13 +385,18 @@ export class OpenAICompatibleProvider extends AIProvider {
             // is what turned every follow-up turn into a 400.
             const reasoningContent = readReasoningText(message);
             const toolCalls: ToolCall[] | undefined = message?.tool_calls?.map(tc => {
-                if (tc.type === 'function') {
+                // A call is read by its function, not its `type`. Some OpenAI-compatible
+                // upstreams (Maximo among them) leave `type` off; requiring it turned every
+                // non-streaming call from them into `unknown` with no arguments. The stream
+                // reader never checked `type`, which is why streamed calls were fine.
+                const fn = (tc as { function?: { name?: string; arguments?: string } }).function;
+                if (fn?.name) {
                     return {
                         id: tc.id,
                         type: 'function' as const,
                         function: {
-                            name: tc.function.name,
-                            arguments: tc.function.arguments,
+                            name: fn.name,
+                            arguments: fn.arguments ?? '{}',
                         },
                     };
                 }
