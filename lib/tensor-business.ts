@@ -622,26 +622,25 @@ export async function runBusinessAction(
   if (action === "owner_whatsapp" || action === "owner_link" || action === "text_owner" || action === "confirm_owner") {
     const wa = await import("@/lib/tensor-business-whatsapp");
     if (action === "owner_whatsapp") return done(await wa.ownerWhatsappStatus(admin, business, input.userId));
-    if (action === "owner_link") {
-      // No number needed: whichever phone sends the typed message becomes theirs.
+    // No number needed: whichever phone sends the typed message becomes theirs.
+    const ownerLink = async (): Promise<BusinessResult> => {
       const tap = await wa.ownerTapLink(admin, business, input.userId);
       if (!tap.ok) return failed(tap.message);
       return done(
         {
           link: tap.url,
-          next: `Put this exact link in your reply, written out in full: they see only what you write. They open it on their own phone (not the business's), and send the message it types in unchanged; that links that phone, and from then on they can text you at ${tap.number}.`,
+          next: `Put this exact link in your reply, written out in full: they see only what you write. Tell them to open it on their own phone, the one they will text you from (not the business's ${tap.number}), and send the message it types in without changing it; that links their phone, and from then on they can text you at ${tap.number}.`,
         },
         "Made a link to connect their WhatsApp",
         { link: tap.url },
       );
-    }
+    };
+    if (action === "owner_link") return ownerLink();
     if (action === "text_owner") {
+      // Without their personal number (none given, or the business's own), the link that needs none.
       const phone = text(args.phone, 40);
-      if (!phone) return failed("Ask for their own WhatsApp number (not the business's), or use owner_link, which needs no number.");
       const own = (await wa.whatsappStatus(admin, business)).number?.replace(/\D/g, "");
-      if (own && phone.replace(/\D/g, "").replace(/^0(\d{10})$/, "234$1") === own) {
-        return failed("That is the business's own number. Ask for their personal WhatsApp number, or use owner_link, which needs no number.");
-      }
+      if (!phone || (own && phone.replace(/\D/g, "").replace(/^0(\d{10})$/, "234$1") === own)) return ownerLink();
       const started = await wa.textOwner(admin, business, { userId: input.userId, phone });
       if (!started.ok) return failed(started.message);
       if (started.sent) {
@@ -653,7 +652,7 @@ export async function runBusinessAction(
       return done(
         {
           link: started.link,
-          next: `${started.message} Put this exact link in your reply, written out in full: they see only what you write, not this result. It opens WhatsApp to the business's number with "Link" and a code typed in, and sending that message unchanged links them; a message without the code (a plain "hi") does not. Then they can text you there.`,
+          next: `${started.message} Put this exact link in your reply, written out in full: they see only what you write, not this result. Tell them to open it on the phone with ${started.to}, their own (not the business's). It opens WhatsApp to the business's number with "Link" and a code typed in, and sending that message unchanged links them; a message without the code (a plain "hi") does not. Then they can text you there.`,
         },
         "Made a link to connect their WhatsApp",
         { link: started.link },
