@@ -40,11 +40,8 @@ import {
 import { runGatewayInputPipeline } from '@/lib/gateway/input-guard';
 import { buildPassthroughInputPipeline, isFastLaneRequest } from '@/lib/gateway/fast-lane';
 import { warmGatewayProjectConfig } from '@/lib/gateway/request-config';
-import {
-    hasImageInMessages,
-    runVisionChat,
-    toVisionGuardMessages,
-} from '@/lib/gateway/chat-vision-router';
+import { hasImageInMessages, upgradeModelForVision } from '@/lib/gateway/chat-vision-router';
+import { ChatContentError, chatToUnifiedMessages } from '@/lib/gateway/chat-content';
 import { loadAgentKeyContext } from '@/lib/gateway/agent-context';
 import { runV1ProviderExecution } from '@/lib/gateway/v1-execute';
 import { parseRequestControls } from '@/lib/gateway/request-controls';
@@ -206,18 +203,6 @@ export async function POST(req: NextRequest) {
 
         let messages = rawMessages as Array<{ role: string; content: unknown }>;
         const isVisionRequest = hasImageInMessages(messages);
-        if (isVisionRequest && tools && tools.length > 0) {
-            return wrap(
-                NextResponse.json(
-                    {
-                        error: 'vision_tools_unsupported',
-                        message: 'Tool calling is not supported for image chat requests.',
-                    },
-                    { status: 400 }
-                ),
-                ctx
-            );
-        }
 
         // ── End-user billing quota (legacy flat shapes) ──
         let endUserQuota: QuotaCheckResult | null = null;
@@ -345,16 +330,20 @@ export async function POST(req: NextRequest) {
             messages = messages.filter((m) => m.role !== 'system');
             messages = [{ role: 'system', content: resolvedPromptData.content }, ...messages];
         }
-        const visionSourceMessages = isVisionRequest ? [...messages] : null;
-
-        let unifiedMessages: UnifiedMessage[] = isVisionRequest
-            ? toVisionGuardMessages(messages)
-            : messages.map((msg) => ({
-                  role: msg.role as UnifiedMessage['role'],
-                  content: typeof msg.content === 'string'
-                      ? msg.content
-                      : JSON.stringify(msg.content ?? ''),
-              }));
+        // The same translation as /v1/chat/completions and /v1/responses: tool turns keep their
+        // call ids, and images and PDFs ride beside the text for the engine to send.
+        let unifiedMessages: UnifiedMessage[];
+        try {
+            unifiedMessages = chatToUnifiedMessages(messages);
+        } catch (contentError) {
+            if (contentError instanceof ChatContentError) {
+                return wrap(
+                    NextResponse.json({ error: contentError.code, message: contentError.message }, { status: 400 }),
+                    ctx
+                );
+            }
+            throw contentError;
+        }
 
         // ── Memory (API opt-in — same engine feature as /v1) ──
         let memoryDirective: MemoryDirective | null = null;
@@ -539,6 +528,11 @@ export async function POST(req: NextRequest) {
             requestedModel = await getFallbackModel(requestedModel, inputPipeline.route.provider);
         }
 
+        // A model that can't see is switched to one that can, as on /v1; `auto` picks one itself.
+        if (isVisionRequest && !isAutoModel(requestedModel)) {
+            requestedModel = upgradeModelForVision(requestedModel).model;
+        }
+
         // ── Prompt cache (skip both directions when memory retrieval or
         // knowledge grounding is active) ──
         const cacheEligible =
@@ -713,85 +707,6 @@ export async function POST(req: NextRequest) {
                 );
             }
         };
-
-        if (isVisionRequest && visionSourceMessages) {
-            const guardedPrompt = unifiedMessages
-                .map((message) => `${message.role}: ${message.content}`)
-                .join('\n');
-            try {
-                // Auto-router + vision: resolve `auto` to a concrete BYOK
-                // vision model first — the vision analyzer only knows real
-                // model ids. BYOK gate (402) surfaces here when no key exists.
-                let visionModel = requestedModel;
-                if (requestedIsAuto) {
-                    const { resolveGatewayProvider } = await import('@/lib/gateway/providers-setup');
-                    try {
-                        const autoResolved = await resolveGatewayProvider({
-                            supabase,
-                            projectId: ctx.projectId,
-                            organizationId: ctx.organizationId,
-                            requestedModel,
-                            allowedModels: ctx.allowedModels,
-                            sponsoredModels: ctx.sponsoredModels,
-                            autoRouterInput: {
-                                text: guardedPrompt,
-                                tools: (tools as unknown[] | null) ?? null,
-                                hasImage: true,
-                            },
-                        });
-                        visionModel = autoResolved.model;
-                    } catch (autoError) {
-                        const { mapProviderErrorToHttpResponse } = await import('@/lib/gateway-reliability');
-                        const failure = mapProviderErrorToHttpResponse(autoError, undefined, requestedModel);
-                        return wrap(NextResponse.json({ error: failure.message, code: failure.error }, { status: failure.status }), ctx);
-                    }
-                }
-                const response = await runVisionChat({
-                    ctx,
-                    rawMessages: visionSourceMessages,
-                    requestedModel: visionModel,
-                    maxTokens,
-                    temperature,
-                    stream: isStreaming,
-                    guardedPrompt,
-                    inputText: inputPipeline.inputText,
-                    inputSecurity: inputPipeline.inputSecurity,
-                    conversationHistory: unifiedMessages,
-                    tokenMap: inputPipeline.tokenMap,
-                    endUserId,
-                    wireFormat: 'cencori',
-                    recordEndUserUsage: maybeRecordEndUserUsage,
-                    onCompletion: (assistantText) => {
-                        scheduleMemoryWriteback(assistantText);
-                        if (resolvedPromptData) {
-                            void logPromptUsage({
-                                projectId: ctx.projectId,
-                                promptId: resolvedPromptData.promptId,
-                                versionId: resolvedPromptData.versionId,
-                                model: requestedModel,
-                                apiKeyId: ctx.apiKeyId ?? undefined,
-                                requestId: ctx.requestId,
-                                variablesUsed: body.prompt?.variables || null,
-                                latencyMs: Date.now() - startTime,
-                            });
-                        }
-                    },
-                });
-                if (memoryDirective) {
-                    response.headers.set(
-                        'X-Cencori-Memory-Retrieved',
-                        String(retrievedMemories.length)
-                    );
-                }
-                if (knowledgeBaseIds.length > 0) {
-                    response.headers.set(KNOWLEDGE_CITATIONS_HEADER, knowledgeHeaderValue);
-                }
-                return wrap(response as NextResponse, ctx);
-            } catch (err) {
-                const message = err instanceof Error ? err.message : 'vision_route_failed';
-                return wrap(NextResponse.json({ error: message }, { status: 400 }), ctx);
-            }
-        }
 
         // ── Unified engine, legacy wire format ──
         const execResult = await runV1ProviderExecution({

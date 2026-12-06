@@ -27,7 +27,7 @@ import {
 } from "@/lib/gateway-middleware";
 import { extractCencoriApiKeyFromHeaders } from "@/lib/api-keys";
 import { checkEndUserQuota, recordEndUserUsage, type QuotaCheckResult } from "@/lib/end-user-billing";
-import type { Tool, ToolCall, UnifiedChatRequest, UnifiedMessage } from "@/lib/providers/base";
+import type { Tool, UnifiedChatRequest, UnifiedMessage } from "@/lib/providers/base";
 import {
     computeExactCacheKey,
     getProjectCacheConfig,
@@ -54,7 +54,7 @@ import {
 } from "@/lib/gateway/chat-post-success";
 import { recordResponseTurnEvents, toolResultsIn } from "@/lib/gateway/agentic-events";
 import { upgradeModelForVision } from "@/lib/gateway/chat-vision-router";
-import { ChatContentError, parseChatContent } from "@/lib/gateway/chat-content";
+import { ChatContentError, chatToUnifiedMessages, type ChatMessage } from "@/lib/gateway/chat-content";
 import { detectProviderFromModel } from "@/lib/providers/config";
 import { waitUntil } from "@vercel/functions";
 import { promptPayload } from "@/lib/gateway/log-payload";
@@ -125,18 +125,6 @@ type CencoriExtensions = {
     timeout_ms?: unknown;
     /** Per-request cost budget (USD). */
     max_cost_usd?: unknown;
-};
-
-type ChatMessage = {
-    role: "system" | "user" | "assistant" | "tool" | string;
-    content: unknown;
-    // Tool-use turns (OpenAI wire format). Must survive to the provider: a
-    // `tool` result without its `tool_call_id`, or one whose preceding
-    // assistant turn lost `tool_calls`, is rejected upstream with a 400.
-    tool_call_id?: string;
-    tool_calls?: ToolCall[];
-    // DeepSeek thinking mode needs its own trace echoed back on later turns.
-    reasoning_content?: string;
 };
 
 type ChatRequestBody = CencoriExtensions & {
@@ -347,28 +335,6 @@ const createDispatchedAction = async (
         console.error("Failed to log action", e);
     }
 };
-
-/** Chat Completions messages in the engine's terms. Part lists join their text; images and PDFs ride beside it. */
-function chatToUnifiedMessages(items: ChatMessage[]): UnifiedMessage[] {
-    return items.map((m) => {
-        const role = (m.role === "system" || m.role === "assistant" || m.role === "tool") ? m.role : "user";
-        // An assistant turn that only calls tools has `content: null`.
-        const parsed = parseChatContent(m.content);
-        return {
-            role,
-            content: parsed.text,
-            ...(role === "user" && parsed.images.length > 0 ? { images: parsed.images } : {}),
-            ...(role === "user" && parsed.files.length > 0 ? { files: parsed.files } : {}),
-            ...(m.role === "tool" && typeof m.tool_call_id === "string" ? { toolCallId: m.tool_call_id } : {}),
-            ...(m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length > 0
-                ? { tool_calls: m.tool_calls }
-                : {}),
-            ...(m.role === "assistant" && typeof m.reasoning_content === "string" && m.reasoning_content
-                ? { reasoningContent: m.reasoning_content }
-                : {}),
-        } as UnifiedMessage;
-    });
-}
 
 /** Replace every system turn with one, at the front. How an agent's or a saved prompt's instructions take over. */
 function withSystemPrompt(messages: UnifiedMessage[], content: string): UnifiedMessage[] {
