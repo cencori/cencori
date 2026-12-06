@@ -1,0 +1,106 @@
+/* The personal assistant card: a short chat between Tensor and its owner. */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 400px;
+  height: 100%;
+  padding: 22px 20px;
+  background: #ffffff;
+  font-size: 13px;
+  line-height: 1.42;
+  color: #16141f;
+}
+
+.attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  align-self: flex-start;
+  padding: 7px 14px 7px 7px;
+  border-radius: 16px;
+  background: #f2f2f3;
+}
+
+.attachmentIcon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #2f6fe4;
+}
+
+.attachmentTitle {
+  display: block;
+  font-weight: 500;
+}
+
+.attachmentMeta {
+  display: block;
+  font-size: 11.5px;
+  color: rgba(22, 20, 31, 0.5);
+}
+
+.bubble {
+  margin: 0;
+  align-self: flex-start;
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: #f2f2f3;
+}
+
+.bubble strong {
+  font-weight: 600;
+}
+
+.reply {
+  margin: 0;
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: #16141f;
+  color: #ffffff;
+}
+
+/* Messages arrive one after another once the card is in view. */
+.step1,
+.step2,
+.step3 {
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.4s ease,
+    transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.shown .step1,
+.shown .step2,
+.shown .step3 {
+  opacity: 1;
+  transform: none;
+}
+
+.shown .step2 {
+  transition-delay: 0.5s;
+}
+
+.shown .step3 {
+  transition-delay: 1.6s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step1,
+  .step2,
+  .step3 {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}

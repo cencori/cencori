@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import styles from "./AgentsFeatures.module.css";
-import { AssistantStar } from "./AssistantStar";
+import { AssistantChat } from "./AssistantChat";
 import { FrontDeskChat } from "./FrontDeskChat";
 import { WebsiteWidgetMock } from "./WebsiteWidgetMock";
 import { WhatsAppMock } from "./WhatsAppMock";
@@ -25,7 +25,7 @@ const USE_CASES: UseCase[] = [
   {
     title: "Build a personal assistant",
     body: "Handles your email, calendar and errands, and remembers how you like things done.",
-    visual: { node: <AssistantStar />, panel: "items-stretch justify-center p-0" },
+    visual: { node: <AssistantChat />, panel: "items-stretch justify-center p-0" },
   },
   {
     title: "Build a data analyst",
