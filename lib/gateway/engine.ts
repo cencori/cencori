@@ -468,8 +468,16 @@ export function buildResponsesJson(params: {
     };
 }
 
-function providerFailureResult(error: unknown, model: string | undefined, wire: GatewayWire): GatewayEngineResult {
-    const failure = mapProviderErrorToHttpResponse(error, undefined, model);
+function providerFailureResult(
+    error: unknown,
+    model: string | undefined,
+    wire: GatewayWire,
+    providerHint?: string,
+): GatewayEngineResult {
+    // The provider that was tried lets a plain failover error ("All providers exhausted",
+    // an open circuit) be classified and scrubbed; without it the caller got a 500 that
+    // named every provider the gateway tried.
+    const failure = mapProviderErrorToHttpResponse(error, providerHint, model);
     const body: Record<string, unknown> = {
         error: {
             message: failure.message,
@@ -612,6 +620,8 @@ export async function runGatewayEngine(
     const effectiveTokenMap = new Map(tokenMap ?? []);
     // One id for this execution, so the response, its failure bodies and the request log all agree.
     const responseId = generateId('resp');
+    // Which provider the request was resolved to, once it is known, for classifying failures.
+    let providerHint: string | undefined;
     const fail = (status: number, payload: Record<string, unknown>): GatewayEngineResult => ({
         ok: false,
         status,
@@ -651,6 +661,7 @@ export async function runGatewayEngine(
                 hasImage: turnHasMedia,
             },
         });
+        providerHint = resolved.providerName;
 
         // Separate function tools from built-in tools
         // Custom tools (Codex's apply_patch) become function tools every provider can call.
@@ -1945,7 +1956,7 @@ export async function runGatewayEngine(
                     // The message is carried to the client: without it every mid-stream provider
                     // failure read as a bare "upstream response failed", and the real cause (rate
                     // limits, an exhausted provider, a retired model) stayed in the gateway.
-                    const message = error instanceof Error ? error.message : 'Stream failed';
+                    const message = mapProviderErrorToHttpResponse(error, resolved.providerName, resolved.model).message;
                     // Don't double-log when settlement already wrote a row and a
                     // post-log step (storeResponse, enqueue) threw afterwards.
                     if (!successLogged) {
@@ -2065,7 +2076,7 @@ export async function runGatewayEngine(
         } catch {
             // Logging must never break the error response.
         }
-        return providerFailureResult(error, params.model, wire);
+        return providerFailureResult(error, params.model, wire, providerHint);
     }
 }
 

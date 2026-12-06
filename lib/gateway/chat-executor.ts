@@ -12,6 +12,7 @@ import {
     type CircuitBreakerConfig,
 } from '@/lib/providers/circuit-breaker';
 import { getFallbackChain, getFallbackModel, isNonRetryableError } from '@/lib/providers/failover';
+import { ServiceUnavailableError } from '@/lib/providers/errors';
 import { triggerFallbackWebhook } from '@/lib/webhooks';
 import { hasFeature, type SubscriptionTier } from '@/lib/entitlements';
 import {
@@ -273,7 +274,9 @@ export async function executeGatewayChat(params: {
     // so one retired model cannot speak for everything else the provider serves.
     const primaryCircuit = circuitKey(providerName, model);
     if (failoverAllowed && (await isCircuitOpen(primaryCircuit, cbConfig))) {
-        lastError = new Error('Cencori circuit is open');
+        // Short-circuited after repeated failures: a 503 the caller can retry, not an
+        // internal error, and not the breaker's own name for it.
+        lastError = new ServiceUnavailableError(providerName, 'circuit_open');
     } else {
         const maxRetries = params.singleProviderAttempt ? 1 : failoverAllowed ? settings.maxRetries : 1;
         for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -635,7 +638,9 @@ export async function* streamGatewayChat(params: {
         }
         await recordFailure(primaryCircuit, cbConfig);
     } else {
-        lastError = new Error('Cencori circuit is open');
+        // Short-circuited after repeated failures: a 503 the caller can retry, not an
+        // internal error, and not the breaker's own name for it.
+        lastError = new ServiceUnavailableError(providerName, 'circuit_open');
     }
 
     if (params.singleProviderAttempt || !failoverAllowed || !settings.enableFallback || !lastError) {

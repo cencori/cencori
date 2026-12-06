@@ -100,6 +100,9 @@ export async function resolveMessageImages(messages: UnifiedMessage[]): Promise<
 
 export class GeminiProvider extends AIProvider {
     readonly providerName = 'google';
+    // Function calling is implemented (gemini-tools.ts); left at the base default, the
+    // gateway refused every tool request to Gemini as unsupported.
+    readonly supportsTools = true;
     private client: GoogleGenerativeAI;
     private readonly transport?: ProviderTransportOptions;
 
