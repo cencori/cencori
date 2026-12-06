@@ -2,8 +2,9 @@
 
 import { useEffect, useRef } from "react";
 
-/* The personal assistant card: a faceted 3D star whose eyes follow the cursor
-   anywhere on the page. Drawn on a canvas; pauses when off screen. */
+/* The personal assistant card: a small faceted 3D star whose eyes follow the
+   cursor anywhere on the page, above a liquid-glass pill that says Tensor.
+   The star is drawn on a canvas and pauses when off screen. */
 
 type Vec = { x: number; y: number; z: number };
 
@@ -105,9 +106,10 @@ export function AssistantStar() {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
 
-        const scale = Math.min(width, height) * 0.36;
+        const scale = Math.min(width, height) * 0.24;
         const centerX = width / 2;
-        const centerY = height / 2 + (reduced ? 0 : Math.sin(time) * 4);
+        // Sits above the middle so the Tensor pill fits underneath.
+        const centerY = height * 0.42 + (reduced ? 0 : Math.sin(time) * 4);
         const rotY = lookX * 0.28 + (reduced ? 0 : Math.sin(time * 0.6) * 0.06);
         const rotX = -lookY * 0.22;
 
@@ -125,12 +127,6 @@ export function AssistantStar() {
           })
           .filter((f) => f.nz > -0.05)
           .sort((a, b) => a.avgZ - b.avgZ);
-
-        // Soft shadow under the star.
-        ctx.fillStyle = "rgba(0, 0, 0, 0.06)";
-        ctx.beginPath();
-        ctx.ellipse(centerX, height / 2 + scale * 1.12, scale * 0.55, scale * 0.1, 0, 0, Math.PI * 2);
-        ctx.fill();
 
         for (const f of projected) {
           const shade = Math.round(28 + f.diff * 52);
@@ -197,6 +193,10 @@ export function AssistantStar() {
       role="img"
     >
       <canvas className="block h-full w-full" ref={canvasRef} />
+      {/* Liquid glass: a translucent body, a bright top rim, a soft inner glow and a drop shadow. */}
+      <div className="absolute top-[68%] left-1/2 -translate-x-1/2 rounded-full border border-white/70 bg-gradient-to-b from-white/80 to-black/[0.04] px-6 py-2.5 text-[15px] font-medium tracking-tight text-black/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_2px_rgba(0,0,0,0.06),inset_0_0_12px_rgba(255,255,255,0.6),0_1px_2px_rgba(0,0,0,0.06),0_8px_24px_-6px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.06] backdrop-blur-xl backdrop-saturate-150">
+        Tensor
+      </div>
     </div>
   );
 }
