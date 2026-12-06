@@ -304,6 +304,21 @@ export async function validateManifest(
         if ((conn.status as string) !== 'active') {
             errors.push(`connection '${ref.connection_id}' is ${(conn.status as string) ?? 'not active'}; connector tools against it can never execute`);
         }
+        // A managed connection's tools come from its app, read live, not from an import.
+        const { managedStateOf, managedOperations } = await import('./managed-connectors');
+        const managed = managedStateOf(conn.metadata);
+        if (managed) {
+            try {
+                const { operations } = await managedOperations(managed.toolkit);
+                const names = new Set(operations.map((op) => op.name));
+                for (const op of ref.operations ?? []) {
+                    if (!names.has(op)) errors.push(`connector tool '${op}' is not one of the tools of '${ref.connection_id}'`);
+                }
+            } catch {
+                warnings.push(`the tools of '${ref.connection_id}' could not be read just now; its grants were not checked`);
+            }
+            continue;
+        }
         const imported = ((conn.metadata ?? {}) as { operations?: Array<{ name: string }> }).operations ?? [];
         if (imported.length === 0) {
             errors.push(`connection '${ref.connection_id}' has no imported operations; run the OpenAPI import first`);

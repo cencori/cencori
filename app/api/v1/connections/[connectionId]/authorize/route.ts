@@ -21,10 +21,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connection
     const { data: conn } = await supabase.from('tool_connections').select('*').eq('project_id', validation.context.projectId).eq('id', dePrefixId(connectionId)).maybeSingle();
     if (!conn) return addGatewayHeaders(embeddedError(404, 'invalid_request_error', 'Connection not found', { requestId }), { requestId });
     const slug = (conn.connector_slug as string) ?? 'gmail';
-    const { data: connector } = await supabase.from('connectors').select('oauth_config, default_scopes, auth_type, managed_auth').eq('slug', slug).maybeSingle();
-    if (!connector || (connector.auth_type as string) !== 'oauth2') {
-        return addGatewayHeaders(embeddedError(400, 'invalid_request_error', `Connector ${slug} does not use OAuth`, { requestId }), { requestId });
-    }
+    const { data: connector } = await supabase.from('connectors').select('slug, name, oauth_config, default_scopes, auth_type, managed_auth, source, composio_toolkit, composio_auth, composio_scheme').eq('slug', slug).maybeSingle();
 
     let body: { redirect_uri?: string; return_url?: string; scopes?: string[]; client_id?: string; client_secret?: string; discovery_url?: string } = {};
     try {
@@ -34,6 +31,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connection
     }
     if (body.return_url !== undefined && !isAllowedReturnUrl(body.return_url)) {
         return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'return_url must be an https URL (http is allowed on localhost)', { requestId }), { requestId });
+    }
+
+    // Managed sign-in (Cencori runs it, no OAuth app of the customer's): always for a managed-only
+    // connector, and for a curated one only when neither Cencori nor the caller has an OAuth app
+    // for it, so the flows that work today (Gmail on Cencori's own app) are unchanged.
+    const { isManagedConnector } = await import('@/lib/embedded/managed-connectors');
+    const { composioConfigured } = await import('@/lib/integrations/composio');
+    if (connector && isManagedConnector(connector) && composioConfigured()) {
+        const managedOnly = (connector.source as string | null) === 'composio';
+        const ownApp = !managedOnly && !body.client_id && Boolean(oauthClientConfig(slug, (connector.oauth_config ?? {}) as Record<string, unknown>, {}).clientId);
+        if (managedOnly || (!body.client_id && !ownApp)) {
+            return authorizeManaged(supabase, conn as Record<string, unknown>, connector as never, body, requestId);
+        }
+    }
+
+    if (!connector || (connector.auth_type as string) !== 'oauth2') {
+        return addGatewayHeaders(embeddedError(400, 'invalid_request_error', `Connector ${slug} does not use OAuth`, { requestId }), { requestId });
     }
     if (body.return_url && body.redirect_uri) {
         return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'Pass return_url (Cencori receives the code, then sends the browser to you) or redirect_uri (you receive the code and call /exchange), not both', { requestId }), { requestId });
@@ -101,5 +115,39 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connection
         return addGatewayHeaders(NextResponse.json({ authorize_url: url, state, redirect_uri: redirectUri, scopes, expires_in: 900 }), { requestId });
     } catch (e) {
         return addGatewayHeaders(embeddedError(500, 'invalid_request_error', e instanceof Error ? e.message : 'Failed to create authorization URL', { requestId }), { requestId });
+    }
+}
+
+/**
+ * Managed sign-in: the owner's own hosted sign-in page for the app (OAuth, or its key entered
+ * there). The callback is bound to this attempt by a nonce kept on the connection.
+ */
+async function authorizeManaged(
+    supabase: ReturnType<typeof createAdminClient>,
+    conn: Record<string, unknown>,
+    connector: import('@/lib/embedded/managed-connectors').ManagedConnectorRow & { composio_toolkit: string },
+    body: { redirect_uri?: string; return_url?: string; client_id?: string },
+    requestId: string,
+) {
+    if (body.redirect_uri) {
+        return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'This connector signs in on a hosted page: pass return_url (where the browser goes afterwards), not redirect_uri', { requestId }), { requestId });
+    }
+    const { connectionOwner, managedApp } = await import('@/lib/embedded/managed-connectors');
+    const { createOwnerAppLink, ComposioError } = await import('@/lib/integrations/composio');
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const base = process.env.NEXT_PUBLIC_APP_URL || 'https://cencori.com';
+    const callback = `${base}/api/v1/connections/managed/callback?connection=${encodeURIComponent(conn.id as string)}&nonce=${nonce}`;
+    try {
+        const link = await createOwnerAppLink(connectionOwner(conn as { project_id: string }), managedApp(connector), callback);
+        const metadata = (conn.metadata ?? {}) as Record<string, unknown>;
+        await supabase.from('tool_connections').update({
+            status: 'pending',
+            last_error: null,
+            metadata: { ...metadata, managed: { toolkit: connector.composio_toolkit, account_id: link.accountId, return_url: body.return_url ?? null, nonce } },
+        }).eq('id', conn.id as string);
+        return addGatewayHeaders(NextResponse.json({ authorize_url: link.url, state: null, redirect_uri: null, scopes: [], expires_in: 600, managed: true }), { requestId });
+    } catch (e) {
+        const status = e instanceof ComposioError && e.status < 500 ? 400 : 502;
+        return addGatewayHeaders(embeddedError(status, 'invalid_request_error', e instanceof Error ? e.message : 'Could not start signing in', { requestId }), { requestId });
     }
 }

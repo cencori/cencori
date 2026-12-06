@@ -247,7 +247,12 @@ export async function resolveOauthEndpoints(opts: {
  * AND this deployment actually holds a client for it. The flag alone promised
  * a Gmail app that was never configured (2026-11-15).
  */
-export function withLiveManagedAuth<T extends { slug?: unknown; managed_auth?: unknown }>(connector: T): T {
+export function withLiveManagedAuth<T extends { slug?: unknown; managed_auth?: unknown; composio_toolkit?: unknown }>(connector: T): T {
+    // Managed sign-in (Cencori runs it for the app, managed-connectors.ts) counts too, when this
+    // deployment has it set up.
+    if (typeof connector.composio_toolkit === 'string' && connector.composio_toolkit && process.env.COMPOSIO_API_KEY) {
+        return { ...connector, managed_auth: true };
+    }
     if (connector.managed_auth !== true || typeof connector.slug !== 'string') return connector;
     const { clientId, clientSecret } = oauthClientConfig(connector.slug, {});
     return { ...connector, managed_auth: Boolean(clientId && clientSecret) };

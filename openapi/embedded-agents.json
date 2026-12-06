@@ -1384,7 +1384,30 @@
           },
           "managed_auth": {
             "type": "boolean",
-            "description": "Platform-managed OAuth client credentials are available — authorize without BYO client_id/secret."
+            "description": "Cencori signs in for this connector: authorize needs no client_id/secret of yours. For most of the catalog this is a hosted sign-in page, and the connection’s tools come from the app itself (GET /v1/connections/{connectionId}/tools)."
+          },
+          "slug": {
+            "type": "string",
+            "description": "What a connection names in `connector`."
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "logo_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tools_count": {
+            "type": "integer",
+            "nullable": true,
+            "description": "For a managed connector: how many tools its app offers."
           }
         },
         "required": [
@@ -4220,6 +4243,86 @@
           "connection_id",
           "status"
         ]
+      },
+      "ConnectionTool": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name to grant in connection_tools.operations; the model sees conn__<connection>__<name>."
+          },
+          "description": {
+            "type": "string"
+          },
+          "input_schema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write",
+              "destructive"
+            ],
+            "description": "read runs without asking; write and destructive wait for approval."
+          },
+          "important": {
+            "type": "boolean",
+            "description": "Offered to a grant that names no tools."
+          }
+        },
+        "required": [
+          "name",
+          "risk"
+        ]
+      },
+      "ConnectionToolList": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionTool"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "ConnectionExecuteRequest": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "description": "A tool name from GET /v1/connections/{connectionId}/tools (or its conn__ hosted name)."
+          },
+          "arguments": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "tool"
+        ]
+      },
+      "ConnectionExecuteResult": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "output": {}
+        },
+        "required": [
+          "tool"
+        ]
       }
     },
     "parameters": {
@@ -6186,7 +6289,57 @@
         "operationId": "getConnectors",
         "tags": [
           "Connections"
-        ]
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Matches the name or slug."
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "One category, as listed on the connectors."
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true: only connectors Cencori signs in for."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "description": "Page size, default 100."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The previous page’s next_cursor."
+          }
+        ],
+        "description": "The catalog, a page at a time: thousands of connectors, most of them managed (Cencori signs in and runs their tools). Requires a secret project key."
       }
     },
     "/v1/connectors/{connectorId}": {
@@ -9825,6 +9978,122 @@
                 "$ref": "#/components/schemas/ConnectionImportRequest"
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/connections/{connectionId}/tools": {
+      "get": {
+        "summary": "A managed connection’s tools",
+        "description": "The tools of a managed connection’s app: names to grant in a manifest’s connection_tools, input schemas and risk. Requires a secret project key.",
+        "operationId": "getConnectionsByConnectionIdTools",
+        "tags": [
+          "Connections"
+        ],
+        "responses": {
+          "200": {
+            "description": "Tools",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionToolList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConnectionId"
+        }
+      ]
+    },
+    "/v1/connections/{connectionId}/execute": {
+      "post": {
+        "summary": "Run a managed connection’s tool",
+        "description": "Runs one tool now on the connection owner’s account and returns its output, for callers running tools themselves (a session paused on a conn__ call). No approval step: the secret key is the authority. Charged per successful call. Requires a secret project key.",
+        "operationId": "postConnectionsByConnectionIdExecute",
+        "tags": [
+          "Connections"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionExecuteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tool’s output",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionExecuteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ConnectionId"
+        }
+      ]
+    },
+    "/v1/connections/managed/callback": {
+      "get": {
+        "summary": "Managed sign-in return (public, no key)",
+        "description": "Where a managed connector’s hosted sign-in sends the browser. Checks the account with the provider, then redirects to the return_url given at authorize (status=connected|error, connection_id), or shows a page that closes itself when none was given.",
+        "operationId": "getConnectionsManagedCallback",
+        "tags": [
+          "Connections"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "connection",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Back to return_url"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }

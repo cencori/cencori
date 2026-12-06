@@ -526,12 +526,39 @@ async function runModelLoop(
                         risk_level: classification.risk,
                         status: 'pending',
                         sanitized_arguments: args,
-                        approval_policy: { connection_id: connSnap.id, op: { name: operation.name, method: operation.method, path: operation.path } },
+                        // A managed tool is bound by its own name, so the approve route runs it, not an HTTP call.
+                        approval_policy: operation.managed
+                            ? { connection_id: connSnap.id, managed_tool: operation.managed.tool, operation: operation.name }
+                            : { connection_id: connSnap.id, op: { name: operation.name, method: operation.method, path: operation.path } },
                         expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
                         execution_key: executionKey,
                     }).select('id').single();
                     pendingApprovals.push({ action_id: (action as { id: string } | null)?.id ?? tc.id, tool: tc.function.name });
                     if (action) scheduleEmbeddedWebhook(run.project_id, 'action.required', { action_id: (action as { id: string }).id, tool: tc.function.name, tenant_id: run.tenant_id ?? null, run_id: runId, session_id: null, risk_level: classification.risk });
+                    continue;
+                }
+                if (connSnap.managed && operation.managed) {
+                    // Run by Cencori on the owner's connected account; no base URL or egress to check.
+                    const { runManagedTool } = await import('@/lib/embedded/managed-connectors');
+                    const out = await runManagedTool({
+                        organizationId,
+                        owner: connSnap.managed.owner,
+                        state: connSnap.managed.state,
+                        tool: operation.managed.tool,
+                        version: connSnap.managed.version,
+                        args,
+                        reference: `conn:${runId}:${tc.id}`.slice(0, 120),
+                    });
+                    const status = out.ok ? 'executed' : 'failed';
+                    loopMessages = [...loopMessages, {
+                        role: 'tool' as const,
+                        content: out.ok ? JSON.stringify(out.data ?? null).slice(0, 8000) : `Tool '${tc.function.name}' failed: ${out.error}`,
+                        toolCallId: tc.id,
+                    }];
+                    executedToolCalls.push({ tool: tc.function.name, status, action_id: tc.id });
+                    if (out.ok) await appendRunEvent(supabase as never, runId, 'tool_call.completed', { run_id: runId, tool: tc.function.name, action_id: tc.id, executed_by: 'host' });
+                    hooks?.onToolCompleted?.({ tool: tc.function.name, status, action_id: tc.id });
+                    progressed = true;
                     continue;
                 }
                 const connRow = ctx.runConnector.rows.get(connSnap.id.toLowerCase());

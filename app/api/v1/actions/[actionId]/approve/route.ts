@@ -22,7 +22,8 @@ async function dispatchExecution(
     const tool = action.tool_name.toLowerCase();
 
     // An imported operation (policy.op) is dispatched as itself even when its name mentions gmail.
-    const isImportedOp = Boolean(policy.op);
+    // So is a managed connector's tool (policy.managed_tool), which runs below.
+    const isImportedOp = Boolean(policy.op) || Boolean(policy.managed_tool);
     if (!isImportedOp && (tool === 'gmail.send' || tool === 'gmail/send' || (tool.includes('gmail') && connectionId))) {
         if (!connectionId) throw new Error('No connection bound to this Gmail action');
         const { data: conn } = await supabase.from('tool_connections').select('*').eq('project_id', action.project_id).eq('id', dePrefixId(connectionId)).maybeSingle();
@@ -38,6 +39,28 @@ async function dispatchExecution(
             executionKey: action.execution_key,
         });
         return { result: { message_id: out.message_id, tool: action.tool_name } };
+    }
+
+    // A managed connector's tool (policy.managed_tool): run by Cencori on the connection owner's
+    // account, charged once per action (the action id is the charge's reference).
+    const managedTool = policy.managed_tool as string | undefined;
+    if (managedTool && connectionId) {
+        const { data: conn } = await supabase.from('tool_connections').select('id, project_id, status, metadata, owner_type, tenant_id, external_user_id').eq('project_id', action.project_id).eq('id', dePrefixId(connectionId)).maybeSingle();
+        if (!conn) throw new Error('Bound connection not found in this project');
+        const { managedStateOf, connectionOwner, runManagedTool } = await import('@/lib/embedded/managed-connectors');
+        const state = managedStateOf((conn as { metadata?: unknown }).metadata);
+        if (!state) throw new Error('The bound connection is no longer a managed connection');
+        if ((conn as { status?: string }).status !== 'active') throw new Error('The bound connection is not active; sign the account in again');
+        const out = await runManagedTool({
+            organizationId,
+            owner: connectionOwner(conn as { project_id: string; owner_type?: string; tenant_id?: string | null; external_user_id?: string | null }),
+            state,
+            tool: managedTool,
+            args: action.sanitized_arguments,
+            reference: `action:${action.id}`,
+        });
+        if (!out.ok) throw new Error(out.error);
+        return { result: { tool: action.tool_name, operation: (policy.operation as string | undefined) ?? managedTool, output: out.data } };
     }
 
     // Hosted-name / MCP binding signatures are computed before dispatch so the

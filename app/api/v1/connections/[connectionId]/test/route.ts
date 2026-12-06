@@ -20,6 +20,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connection
     if (!conn) return addGatewayHeaders(embeddedError(404, 'invalid_request_error', 'Connection not found', { requestId }), { requestId });
     const c = conn as { id: string; encrypted_access_ref: string | null; encrypted_refresh_ref: string | null; expires_at: string | null };
 
+    // A managed connection holds no token here: its health is its account's, asked of the provider.
+    const { managedStateOf, syncManagedStatus } = await import('@/lib/embedded/managed-connectors');
+    if (managedStateOf((conn as { metadata?: unknown }).metadata)) {
+        const synced = await syncManagedStatus(supabase as never, conn as Record<string, unknown>);
+        await supabase.from('tool_connections').update({ last_tested_at: new Date().toISOString() }).eq('id', c.id);
+        const healthy = synced.status === 'active';
+        return addGatewayHeaders(NextResponse.json({ success: healthy, has_credential: healthy, expired: synced.status === 'expired', expires_at: null, status: synced.status }), { requestId });
+    }
+
     const hasCredential = Boolean(c.encrypted_access_ref);
     const expired = !c.expires_at || Date.parse(c.expires_at) <= Date.now();
     const healthy = hasCredential && !expired;

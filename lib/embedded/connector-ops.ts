@@ -16,6 +16,8 @@ export interface ConnectorOperation {
     description?: string;
     pathParams: string[];
     parameters: Record<string, unknown>;
+    /** A managed connector's tool (managed-connectors.ts): its full name, run by Cencori, not over HTTP. */
+    managed?: { tool: string; important: boolean };
 }
 
 export interface ConnectorSnapshot {
@@ -23,6 +25,12 @@ export interface ConnectorSnapshot {
     slug: string;
     baseUrl: string | null;
     operations: ConnectorOperation[];
+    /** Set for a managed connection: its tools run for this owner on this account. */
+    managed?: {
+        state: import('./managed-connectors').ManagedState;
+        owner: import('@/lib/integrations/composio').ConnectionOwner;
+        version: string | null;
+    };
 }
 
 export const CONNECTOR_OPS_MAX = 60;
@@ -303,7 +311,9 @@ export function connectorManifestTools(
         const snapshot = snapshots.get(dePrefixId(ref.connection_id).toLowerCase());
         if (!snapshot) continue;
         const wanted = ref.operations?.length ? new Set(ref.operations) : null;
-        for (const operation of snapshot.operations) {
+        // A managed app can have hundreds of tools: a grant naming none gets its most-used ones.
+        const offered = !wanted && snapshot.managed ? defaultManagedOps(snapshot.operations) : snapshot.operations;
+        for (const operation of offered) {
             if (wanted && !wanted.has(operation.name)) continue;
             const name = connectorHostedToolName(snapshot.id, operation.name);
             if (seen.has(name)) continue;
@@ -363,10 +373,16 @@ export function connectorOpInput(
     };
 }
 
+/** A managed grant's default tools (kept here so this module stays free of the Composio import). */
+function defaultManagedOps(operations: ConnectorOperation[]): ConnectorOperation[] {
+    const important = operations.filter((operation) => operation.managed?.important);
+    return (important.length > 0 ? important : operations).slice(0, 60);
+}
+
 /**
  * Load imported-operation snapshots for manifest connection grants. Keyed by
  * lowercase de-prefixed connection id. Only active connections with imported
- * operations are returned.
+ * operations, or managed connections (their tools read live), are returned.
  */
 export async function loadConnectorSnapshots(
     supabase: { from: (table: string) => { select: (cols: string) => { eq: (col: string, val: string) => { in: (col: string, vals: string[]) => Promise<{ data: unknown; error: unknown }> } } } },
@@ -378,13 +394,34 @@ export async function loadConnectorSnapshots(
     if (ids.length === 0) return out;
     try {
         const { data, error } = await (supabase.from('tool_connections') as ReturnType<typeof supabase.from>)
-            .select('id, connector_slug, status, metadata, expires_at')
+            .select('id, project_id, connector_slug, status, metadata, expires_at, owner_type, tenant_id, external_user_id')
             .eq('project_id', projectId)
             .in('id', ids);
         if (error || !data) return out;
         for (const row of data as Array<Record<string, unknown>>) {
             if ((row.status as string) !== 'active') continue;
             const metadata = (row.metadata ?? {}) as Record<string, unknown>;
+            const { managedStateOf, managedOperations, connectionOwner } = await import('./managed-connectors');
+            const managed = managedStateOf(metadata);
+            if (managed) {
+                try {
+                    const { operations, version } = await managedOperations(managed.toolkit);
+                    out.set((row.id as string).toLowerCase(), {
+                        id: row.id as string,
+                        slug: (row.connector_slug as string) ?? managed.toolkit,
+                        baseUrl: null,
+                        operations,
+                        managed: {
+                            state: managed,
+                            owner: connectionOwner({ project_id: (row.project_id as string) ?? projectId, owner_type: row.owner_type as string, tenant_id: row.tenant_id as string, external_user_id: row.external_user_id as string }),
+                            version,
+                        },
+                    });
+                } catch {
+                    // The app's tools could not be read just now: the grant is left out of this turn.
+                }
+                continue;
+            }
             const operations = metadata.operations;
             if (!Array.isArray(operations) || operations.length === 0) continue;
             out.set((row.id as string).toLowerCase(), {

@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
         return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'Invalid JSON body', { requestId }), { requestId });
     }
     const slug = (body.connector ?? 'gmail').toLowerCase();
-    const { data: connector } = await supabase.from('connectors').select('id, slug, auth_type').eq('slug', slug).maybeSingle();
+    const { data: connector } = await supabase.from('connectors').select('id, slug, auth_type, source, composio_toolkit, composio_auth').eq('slug', slug).maybeSingle();
     if (!connector) return addGatewayHeaders(embeddedError(404, 'invalid_request_error', 'Connector not found', { requestId }), { requestId });
 
     const owner = body.owner_type ?? (body.external_user_id ? 'user' : body.tenant_id ? 'tenant' : 'tenant');
@@ -56,9 +56,22 @@ export async function POST(req: NextRequest) {
         if (!tenant) return addGatewayHeaders(embeddedError(404, 'tenant_not_found', 'Tenant not found', { requestId }), { requestId });
         tenantId = tenant.id;
     }
-    if (owner === 'user' && (!tenantId || !body.external_user_id)) {
-        return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'User connections require tenant_id and external_user_id', { requestId }), { requestId });
+    // An end user's own connection: of one of the project's tenants, or of the project itself.
+    if (owner === 'user' && !body.external_user_id) {
+        return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'User connections require external_user_id', { requestId }), { requestId });
     }
+
+    // A managed connector (sign-in run by Cencori): connected through /authorize, its key (where it
+    // has one) entered on the hosted sign-in page, never sent here. One needing no sign-in is ready.
+    const managedOnly = (connector as { source?: string }).source === 'composio';
+    const toolkit = (connector as { composio_toolkit?: string | null }).composio_toolkit ?? null;
+    if (managedOnly && body.api_key) {
+        return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'This connector is connected through POST /v1/connections/{id}/authorize; its key is entered on the sign-in page', { requestId }), { requestId });
+    }
+    const noSignIn = managedOnly && toolkit && (connector as { composio_auth?: string | null }).composio_auth === 'none';
+    // Managed state is Cencori's to set: a caller's metadata cannot claim an account.
+    const { managed: _claimed, ...metadata } = (body.metadata ?? {}) as Record<string, unknown>;
+    void _claimed;
 
     const patch: Record<string, unknown> = {
         project_id: validation.context.projectId,
@@ -67,9 +80,9 @@ export async function POST(req: NextRequest) {
         connector_id: (connector.id as string),
         connector_slug: slug,
         owner_type: owner,
-        status: body.api_key ? 'active' : 'pending',
+        status: body.api_key || noSignIn ? 'active' : 'pending',
         scopes: body.scopes ?? [],
-        metadata: body.metadata ?? {},
+        metadata: noSignIn ? { ...metadata, managed: { toolkit, account_id: null } } : metadata,
     };
     if (body.api_key) {
         patch.encrypted_access_ref = encryptApiKey(body.api_key, validation.context.organizationId);

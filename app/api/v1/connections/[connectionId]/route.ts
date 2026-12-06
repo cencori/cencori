@@ -27,8 +27,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ connectionI
     if (!validation.success) return validation.response;
     if (validation.context.keyType !== 'secret') return addGatewayHeaders(embeddedError(403, 'secret_key_required', 'This operation requires a secret project key', { requestId }), { requestId });
     const { connectionId } = await ctx.params;
-    const row = await loadConnection(createAdminClient(), validation.context.projectId, connectionId);
+    const supabase = createAdminClient();
+    let row = await loadConnection(supabase, validation.context.projectId, connectionId);
     if (!row) return addGatewayHeaders(embeddedError(404, 'invalid_request_error', 'Connection not found', { requestId }), { requestId });
+    // A managed sign-in still pending may have finished in a browser that never came back.
+    if (row.status === 'pending') {
+        const { syncManagedStatus } = await import('@/lib/embedded/managed-connectors');
+        row = await syncManagedStatus(supabase as never, row);
+    }
     return addGatewayHeaders(NextResponse.json(serialize(row)), { requestId });
 }
 
@@ -57,7 +63,13 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ connectio
     }
     if (body.status === 'revoked' || body.status === 'disabled') patch.status = 'revoked';
     if (Array.isArray(body.scopes)) patch.scopes = body.scopes;
-    if (body.metadata && typeof body.metadata === 'object') patch.metadata = body.metadata;
+    if (body.metadata && typeof body.metadata === 'object') {
+        // A managed connection's sign-in state is Cencori's: kept whatever metadata replaces it.
+        const { managed: _claimed, ...metadata } = body.metadata;
+        void _claimed;
+        const managed = ((row.metadata ?? {}) as Record<string, unknown>).managed;
+        patch.metadata = managed ? { ...metadata, managed } : metadata;
+    }
     if (Object.keys(patch).length === 0) {
         return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'No updatable fields', { requestId }), { requestId });
     }
@@ -76,6 +88,13 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ connecti
     const row = await loadConnection(supabase, validation.context.projectId, connectionId);
     if (!row) return addGatewayHeaders(embeddedError(404, 'invalid_request_error', 'Connection not found', { requestId }), { requestId });
     // Revoke upstream where supported is connector-specific; M2 destroys local encrypted material.
+    // A managed connection's account is removed upstream too (best effort: revoked here regardless).
+    const { managedStateOf } = await import('@/lib/embedded/managed-connectors');
+    const managed = managedStateOf(row.metadata);
+    if (managed?.account_id) {
+        const { deleteComposioConnection } = await import('@/lib/integrations/composio');
+        await deleteComposioConnection(managed.account_id).catch(() => undefined);
+    }
     const { error } = await supabase.from('tool_connections').update({ status: 'revoked', encrypted_access_ref: null, encrypted_refresh_ref: null }).eq('id', row.id as string);
     if (error) return addGatewayHeaders(embeddedError(500, 'invalid_request_error', error.message, { requestId }), { requestId });
     return addGatewayHeaders(NextResponse.json({ id: withPrefix('con', row.id as string), status: 'revoked' }), { requestId });

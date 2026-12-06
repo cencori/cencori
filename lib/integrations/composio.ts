@@ -350,3 +350,96 @@ export async function executeAgentAppTool(opts: {
     });
     return { ok: result.successful !== false && !result.error, data: result.data ?? null, error: result.error ?? null };
 }
+
+
+// ── The connectors API's managed connections (/v1/connections) ────────────
+
+/**
+ * Who a /v1 connection belongs to: the whole project, one of its tenants, or one end user (of a
+ * tenant, or of the project). Each owner is a Composio user of its own, so a tool call can only
+ * ever reach the accounts that owner connected.
+ */
+export interface ConnectionOwner {
+    projectId: string;
+    tenantId?: string | null;
+    externalUserId?: string | null;
+}
+
+/** The owner's Composio user id. Stable: it is how an owner's accounts are found again. */
+export function ownerUser(owner: ConnectionOwner): string {
+    const parts = [`conn:${owner.projectId}`];
+    if (owner.tenantId) parts.push(`t:${owner.tenantId}`);
+    if (owner.externalUserId) parts.push(`u:${owner.externalUserId}`);
+    return parts.join('|');
+}
+
+/** A sign-in link for one app, for this owner alone. Comes back to `callbackUrl` when done. */
+export async function createOwnerAppLink(owner: ConnectionOwner, app: ComposioApp, callbackUrl: string): Promise<{ url: string; accountId: string }> {
+    if (app.auth === 'none') throw new ComposioError(`${app.name} doesn't need connecting.`, 400);
+    const link = await composio<{ redirect_url?: string; connected_account_id?: string }>('POST', '/connected_accounts/link', {
+        auth_config_id: await authConfigFor(app.id, app.scheme),
+        user_id: ownerUser(owner),
+        callback_url: callbackUrl,
+    });
+    if (!link.redirect_url || !link.connected_account_id) throw new ComposioError('Couldn\'t start connecting.', 502);
+    return { url: link.redirect_url, accountId: link.connected_account_id };
+}
+
+/** One connected account, if it is this owner's; null when it is gone or someone else's. */
+export async function ownerAccount(owner: ConnectionOwner, accountId: string): Promise<ComposioConnection | null> {
+    const user = ownerUser(owner);
+    let item: { id?: string; status?: string; user_id?: string; created_at?: string; toolkit?: { slug?: string } };
+    try {
+        item = await composio('GET', `/connected_accounts/${encodeURIComponent(accountId)}`);
+    } catch (error) {
+        if (error instanceof ComposioError && error.status === 404) return null;
+        throw error;
+    }
+    if (!item?.id || item.user_id !== user) return null;
+    return { connectionId: item.id, toolkit: item.toolkit?.slug ?? '', status: item.status ?? '', createdAt: item.created_at ?? '' };
+}
+
+/** Where an owner's account stands, in the connectors API's terms. */
+export function connectionStatusOf(account: ComposioConnection | null): 'pending' | 'active' | 'expired' | 'revoked' | 'error' {
+    if (!account) return 'revoked';
+    switch (account.status) {
+        case 'ACTIVE': return 'active';
+        case 'INITIALIZING':
+        case 'INITIATED': return 'pending';
+        case 'EXPIRED': return 'expired';
+        case 'INACTIVE': return 'revoked';
+        default: return 'error';
+    }
+}
+
+/**
+ * Run one of an app's tools on an owner's account. The account must be this owner's and for this
+ * app; anything else is refused before Composio runs the tool. Apps that need no sign-in run
+ * without an account.
+ */
+export async function executeOwnerTool(opts: {
+    owner: ConnectionOwner;
+    toolkit: string;
+    accountId?: string | null;
+    tool: string;
+    version?: string | null;
+    args: Record<string, unknown>;
+}): Promise<{ ok: boolean; data: unknown; error: string | null }> {
+    if (opts.accountId) {
+        const key = `${ownerUser(opts.owner)}|${opts.toolkit}|${opts.accountId}`;
+        if (!((ownership.get(key) ?? 0) > Date.now())) {
+            const account = await ownerAccount(opts.owner, opts.accountId);
+            if (!account || account.toolkit !== opts.toolkit) throw new ComposioError('signed_out', 403);
+            if (account.status !== 'ACTIVE') throw new ComposioError('signed_out', 401);
+            ownership.set(key, Date.now() + OWNERSHIP_TTL_MS);
+            if (ownership.size > 5_000) ownership.delete(ownership.keys().next().value!);
+        }
+    }
+    const result = await composio<{ data?: unknown; error?: string | null; successful?: boolean }>('POST', `/tools/execute/${encodeURIComponent(opts.tool)}`, {
+        user_id: ownerUser(opts.owner),
+        ...(opts.accountId ? { connected_account_id: opts.accountId } : {}),
+        arguments: opts.args,
+        version: opts.version || 'latest',
+    });
+    return { ok: result.successful !== false && !result.error, data: result.data ?? null, error: result.error ?? null };
+}
