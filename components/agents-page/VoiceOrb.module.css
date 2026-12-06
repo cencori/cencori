@@ -17,18 +17,18 @@
   place-items: center;
 }
 
-/* Moss green into sky blue, with a pale lime light: its own colour, apart from the
-   sunset on the assistant card and the orange on the coding card. */
+/* Sunflower yellow into honey gold, with a cream light: a colour nothing else on
+   the agents page uses (the others are orange, pink, violet, lime and blue). */
 .orb {
   position: relative;
   width: 168px;
   height: 168px;
   overflow: hidden;
   border-radius: 50%;
-  background: #7fb37a;
+  background: #f2c84b;
   box-shadow:
-    inset 0 -18px 36px rgba(20, 70, 90, 0.2),
-    0 24px 48px -24px rgba(30, 110, 140, 0.45);
+    inset 0 -18px 36px rgba(140, 90, 10, 0.2),
+    0 24px 48px -24px rgba(190, 130, 20, 0.45);
   transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -36,11 +36,11 @@
   position: absolute;
   inset: -30%;
   background:
-    radial-gradient(circle at 30% 28%, #c9e27a 0%, transparent 42%),
-    radial-gradient(circle at 75% 35%, #bfeaff 0%, transparent 40%),
-    radial-gradient(circle at 62% 78%, #2f8fd8 0%, transparent 45%),
-    radial-gradient(circle at 25% 70%, #4f8a3c 0%, transparent 45%),
-    #7fb37a;
+    radial-gradient(circle at 30% 28%, #fff6d6 0%, transparent 42%),
+    radial-gradient(circle at 75% 35%, #ffe270 0%, transparent 40%),
+    radial-gradient(circle at 62% 78%, #d99a1e 0%, transparent 45%),
+    radial-gradient(circle at 25% 70%, #f5b83d 0%, transparent 45%),
+    #f2c84b;
   filter: blur(14px);
   animation: swirl 14s linear infinite;
 }
@@ -102,7 +102,7 @@
 }
 
 .mic:focus-visible {
-  outline: 2px solid #2f8fd8;
+  outline: 2px solid #d99a1e;
   outline-offset: 2px;
 }
 
@@ -130,9 +130,9 @@
   height: 22px;
   border-radius: 50%;
   background:
-    radial-gradient(circle at 30% 30%, #c9e27a 0%, transparent 55%),
-    radial-gradient(circle at 70% 70%, #2f8fd8 0%, transparent 60%),
-    #7fb37a;
+    radial-gradient(circle at 30% 30%, #fff6d6 0%, transparent 55%),
+    radial-gradient(circle at 70% 70%, #d99a1e 0%, transparent 60%),
+    #f2c84b;
 }
 
 .modes {
