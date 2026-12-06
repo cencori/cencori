@@ -9,7 +9,7 @@ import styles from "./AssistantStar.module.css";
    canvas each frame; it pauses when off screen. */
 
 const OUTER_R = 0.72;
-const ROUND_R = 0.17;
+const ROUND_R = 0.22;
 const SPRITE = 440;
 /** The pill's top edge, measured up from the panel's bottom (bottom 46 + height 60). */
 const PILL_TOP_FROM_BOTTOM = 106;
@@ -18,7 +18,7 @@ const PILL_TOP_FROM_BOTTOM = 106;
 function starDistance(px: number, py: number): number {
   const r = OUTER_R - ROUND_R;
   const an = Math.PI / 5;
-  const en = Math.PI / 3.1;
+  const en = Math.PI / 2.7; // lower = fuller arms and softer inner corners
   const acx = Math.cos(an), acy = Math.sin(an);
   const ecx = Math.cos(en), ecy = Math.sin(en);
   const y0 = -py;
