@@ -1,0 +1,202 @@
+/**
+ * Connectors for Tensor's users: the managed catalog (lib/embedded/managed-connectors.ts), each
+ * Tensor user an end user of Tensor's own Cencori project (memoryHome), so their accounts are
+ * theirs alone. Their agent (desktop or cloud) reaches the tools through one MCP server
+ * (app/api/tensor/connectors/mcp), and each call is charged to the user's own allowance and
+ * credits, like a model call on their turn.
+ */
+
+import { randomUUID } from "crypto";
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+import { memoryHome } from "@/lib/tensor-memory";
+import type { ServedConnection, ServedTool } from "@/lib/connectors/mcp-endpoint";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/** What one tool call costs a Tensor user: the provider's cost plus the usual markup, in micro-USD. */
+export const TENSOR_CONNECTOR_CALL_MICROUSD = 5250;
+
+export type TensorConnection = {
+  id: string;
+  connector: string;
+  name: string;
+  logo_url: string | null;
+  status: string;
+  created_at: string;
+};
+
+const COLUMNS = "id, project_id, connector_slug, status, metadata, owner_type, tenant_id, external_user_id, created_at";
+
+/** Tensor's product project, which owns every Tensor user's connections. */
+async function projectOf(admin: Admin): Promise<string> {
+  const home = await memoryHome(admin);
+  if (!home) throw new Error("Connectors are not available right now.");
+  return home.projectId;
+}
+
+/** The user's connections that are not removed, newest first; pending ones re-checked. */
+export async function listTensorConnections(admin: Admin, userId: string): Promise<TensorConnection[]> {
+  const projectId = await projectOf(admin);
+  const { data } = await admin.from("tool_connections").select(COLUMNS)
+    .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
+    .neq("status", "revoked").order("created_at", { ascending: false }).limit(100);
+  const { syncManagedStatus, managedStateOf } = await import("@/lib/embedded/managed-connectors");
+  const rows = await Promise.all(((data ?? []) as Record<string, unknown>[])
+    .filter((row) => managedStateOf(row.metadata))
+    .map((row) => (row.status === "pending" ? syncManagedStatus(admin as never, row) : row)));
+  const slugs = [...new Set(rows.map((row) => row.connector_slug as string))];
+  const catalog = new Map<string, { name: string; logo_url: string | null }>();
+  if (slugs.length > 0) {
+    const { data: connectors } = await admin.from("connectors").select("slug, name, logo_url").in("slug", slugs);
+    for (const row of (connectors ?? []) as Array<{ slug: string; name: string; logo_url: string | null }>) catalog.set(row.slug, row);
+  }
+  return rows.map((row) => ({
+    id: row.id as string,
+    connector: row.connector_slug as string,
+    name: catalog.get(row.connector_slug as string)?.name ?? (row.connector_slug as string),
+    logo_url: catalog.get(row.connector_slug as string)?.logo_url ?? null,
+    status: row.status as string,
+    created_at: row.created_at as string,
+  }));
+}
+
+/**
+ * A sign-in page for one app, for this user. Reuses a pending connection to the same app rather
+ * than piling up abandoned ones. Afterwards the browser goes to `returnUrl`, or to a page that
+ * closes itself (the desktop app's browser has nowhere to go back to).
+ */
+export async function startTensorConnection(admin: Admin, userId: string, slug: string, returnUrl: string | null): Promise<{ connectionId: string; authorizeUrl: string | null; status: string }> {
+  const projectId = await projectOf(admin);
+  const { data: connector } = await admin.from("connectors")
+    .select("id, slug, name, status, composio_toolkit, composio_auth, composio_scheme").eq("slug", slug).maybeSingle();
+  const { isManagedConnector, managedApp } = await import("@/lib/embedded/managed-connectors");
+  if (!connector || (connector as { status?: string }).status !== "active" || !isManagedConnector(connector)) {
+    throw new TensorConnectorError("That app cannot be connected.", 404);
+  }
+  const toolkit = (connector as { composio_toolkit: string }).composio_toolkit;
+  const owner = { project_id: projectId, owner_type: "user", tenant_id: null, external_user_id: userId };
+
+  // An app that needs no sign-in is ready at once.
+  if ((connector as { composio_auth?: string }).composio_auth === "none") {
+    const { data, error } = await admin.from("tool_connections").insert({
+      ...owner, connector_id: (connector as { id: string }).id, connector_slug: slug, status: "active",
+      metadata: { managed: { toolkit, account_id: null } },
+    }).select("id").single();
+    if (error || !data) throw new Error(error?.message ?? "Could not connect that app.");
+    return { connectionId: (data as { id: string }).id, authorizeUrl: null, status: "active" };
+  }
+
+  const { data: pending } = await admin.from("tool_connections").select("id, metadata")
+    .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
+    .eq("connector_slug", slug).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  let connectionId = (pending as { id?: string } | null)?.id ?? null;
+  if (!connectionId) {
+    const { data, error } = await admin.from("tool_connections").insert({
+      ...owner, connector_id: (connector as { id: string }).id, connector_slug: slug, status: "pending", metadata: {},
+    }).select("id").single();
+    if (error || !data) throw new Error(error?.message ?? "Could not start connecting that app.");
+    connectionId = (data as { id: string }).id;
+  }
+
+  const { createOwnerAppLink } = await import("@/lib/integrations/composio");
+  const nonce = randomUUID().replace(/-/g, "");
+  const base = process.env.NEXT_PUBLIC_APP_URL || "https://cencori.com";
+  const callback = `${base}/api/v1/connections/managed/callback?connection=${encodeURIComponent(connectionId)}&nonce=${nonce}`;
+  const link = await createOwnerAppLink({ projectId, externalUserId: userId }, managedApp(connector as never), callback);
+  await admin.from("tool_connections").update({
+    status: "pending",
+    last_error: null,
+    metadata: { managed: { toolkit, account_id: link.accountId, return_url: returnUrl, nonce } },
+  }).eq("id", connectionId);
+  return { connectionId, authorizeUrl: link.url, status: "pending" };
+}
+
+/** Removes the user's connection, and the account at the app with it. */
+export async function removeTensorConnection(admin: Admin, userId: string, connectionId: string): Promise<boolean> {
+  const projectId = await projectOf(admin);
+  const { data: row } = await admin.from("tool_connections").select("id, metadata")
+    .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).eq("id", connectionId).maybeSingle();
+  if (!row) return false;
+  const { managedStateOf } = await import("@/lib/embedded/managed-connectors");
+  const state = managedStateOf((row as { metadata?: unknown }).metadata);
+  if (state?.account_id) {
+    const { deleteComposioConnection } = await import("@/lib/integrations/composio");
+    await deleteComposioConnection(state.account_id).catch(() => undefined);
+  }
+  await admin.from("tool_connections").update({ status: "revoked" }).eq("id", connectionId);
+  return true;
+}
+
+/** The user's active connections, with their tools, for the MCP server. */
+export async function servedTensorConnections(admin: Admin, userId: string): Promise<ServedConnection[]> {
+  const projectId = await projectOf(admin);
+  const { data } = await admin.from("tool_connections").select(COLUMNS)
+    .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
+    .eq("status", "active").limit(50);
+  const { managedStateOf, managedOperations, connectionOwner } = await import("@/lib/embedded/managed-connectors");
+  const rows = ((data ?? []) as Array<Record<string, unknown>>).flatMap((row) => {
+    const state = managedStateOf(row.metadata);
+    return state ? [{ row, state }] : [];
+  });
+  const slugs = [...new Set(rows.map(({ row }) => row.connector_slug as string))];
+  const names = new Map<string, string>();
+  if (slugs.length > 0) {
+    const { data: connectors } = await admin.from("connectors").select("slug, name").in("slug", slugs);
+    for (const row of (connectors ?? []) as Array<{ slug: string; name: string }>) names.set(row.slug, row.name);
+  }
+  const served = await Promise.all(rows.map(async ({ row, state }): Promise<ServedConnection | null> => {
+    try {
+      const { operations, version } = await managedOperations(state.toolkit);
+      const slug = row.connector_slug as string;
+      return { id: row.id as string, slug, name: names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }), state, version, operations };
+    } catch {
+      return null;
+    }
+  }));
+  return served.filter((connection): connection is ServedConnection => connection !== null);
+}
+
+/**
+ * Runs one of the user's tools, if their plan has room for it now, and charges the call to their
+ * turn (allowance first, then credits), as a model call would be. Nothing is charged for a call
+ * that fails.
+ */
+export async function runTensorTool(admin: Admin, userId: string, tool: ServedTool, args: Record<string, unknown>): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const { data: access, error: accessError } = await admin.rpc("basecode_gateway_access", { p_user_id: userId });
+  const allowed = (access as { allowed?: boolean } | null)?.allowed === true;
+  if (accessError || !allowed) {
+    const reason = (access as { reason?: string } | null)?.reason;
+    return { ok: false, error: reason === "turn_not_reserved"
+      ? "Connected apps can only be used during a task."
+      : "You have used your plan's allowance for now. Tell the person; they can add credits to keep going." };
+  }
+  const { executeOwnerTool } = await import("@/lib/integrations/composio");
+  try {
+    const result = await executeOwnerTool({
+      owner: tool.connection.owner,
+      toolkit: tool.connection.state.toolkit,
+      accountId: tool.connection.state.account_id,
+      tool: tool.operation.managed?.tool ?? tool.operation.name,
+      version: tool.connection.version,
+      args,
+    });
+    if (!result.ok) return { ok: false, error: (result.error ?? "The app did not do that.").slice(0, 500) };
+    const { error } = await admin.rpc("basecode_record_gateway_usage", {
+      p_user_id: userId,
+      p_gateway_request_id: `connector:${randomUUID()}`,
+      p_cost_microusd: TENSOR_CONNECTOR_CALL_MICROUSD,
+    });
+    if (error) console.error("[Tensor Connectors] Recording a tool call failed", error);
+    return { ok: true, data: result.data };
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status === 401 || status === 403) return { ok: false, error: `${tool.connection.name} needs signing in again. Tell the person to reconnect it in Settings.` };
+    return { ok: false, error: (error instanceof Error ? error.message : "The app did not answer.").slice(0, 300) };
+  }
+}
+
+export class TensorConnectorError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
