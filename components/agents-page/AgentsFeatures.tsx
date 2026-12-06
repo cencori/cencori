@@ -5,8 +5,9 @@ import { WebsiteWidgetMock } from "./WebsiteWidgetMock";
 import { WhatsAppMock } from "./WhatsAppMock";
 import { COLUMN_CROSSES, Cross, OUTER_CROSSES } from "./iso";
 
-/* What people build on Cencori. The first row shows three of them as working
-   mock-ups; the second row is text only. */
+/* What people build on Cencori. The first row is the agents developers build
+   for themselves, the second shows three business agents as working mock-ups,
+   and the third is text only. */
 
 type UseCase = {
   title: string;
@@ -16,6 +17,18 @@ type UseCase = {
 };
 
 const USE_CASES: UseCase[] = [
+  {
+    title: "Build a coding agent",
+    body: "Reads your repo, writes the change and runs the tests, with you approving each step.",
+  },
+  {
+    title: "Run a research agent",
+    body: "Searches the web, reads the sources and writes up what it found.",
+  },
+  {
+    title: "Build a data analyst",
+    body: "Queries your database, works out the numbers and explains what changed.",
+  },
   {
     title: "Take orders on WhatsApp",
     body: "Customers browse, order and pay in the chat they already use.",
