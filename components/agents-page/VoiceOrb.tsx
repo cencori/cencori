@@ -7,8 +7,8 @@ import styles from "./VoiceOrb.module.css";
 
 /* The voice agent card: Tensor as a soft, slowly shifting gradient orb with a mic
    button at its base. Pressing the mic makes the orb listen (it swells and moves
-   faster); pressing again stops. A small row below names the agent and shows
-   the Voice / Chat switch. Nothing is recorded: it only shows the idea. */
+   faster); pressing again stops. A small label below names the agent. Nothing
+   is recorded: it only shows the idea. */
 
 export function VoiceOrb() {
   const [listening, setListening] = useState(false);
@@ -35,10 +35,6 @@ export function VoiceOrb() {
         <span className={styles.agent}>
           <span aria-hidden="true" className={styles.dot} />
           Tensor
-        </span>
-        <span className={styles.modes}>
-          <span className={styles.modeOn}>Voice</span>
-          <span className={styles.mode}>Chat</span>
         </span>
       </div>
     </div>

@@ -1,4 +1,4 @@
-/* The voice agent card: a gradient orb with a mic button, on a warm off-white panel. */
+/* The voice agent card: a gradient orb with a mic button, over a hill at dusk. */
 
 .panel {
   display: flex;
@@ -7,7 +7,8 @@
   height: 100%;
   box-sizing: border-box;
   padding: 18px;
-  background: #f5f4f2;
+  /* The lit house sits to the right of the orb, on the ridge. */
+  background: #a98a96 url("/brand/voice-hill.webp") 16% 50% / cover no-repeat;
 }
 
 .stage {
@@ -88,7 +89,7 @@
   place-items: center;
   width: 44px;
   height: 44px;
-  border: 4px solid #f5f4f2;
+  border: 4px solid rgba(255, 255, 255, 0.85);
   border-radius: 50%;
   transform: translateX(-50%);
   background: #0a0a0a;
@@ -110,7 +111,6 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
   font-size: 13px;
   color: #16141f;
 }
@@ -135,25 +135,6 @@
     #f2c84b;
 }
 
-.modes {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.modeOn,
-.mode {
-  padding: 5px 12px;
-  border-radius: 999px;
-}
-
-.modeOn {
-  border: 1px solid rgba(22, 20, 31, 0.08);
-  background: #ffffff;
-}
-
-.mode {
-  color: rgba(22, 20, 31, 0.5);
-}
 
 @media (prefers-reduced-motion: reduce) {
   .swirl,
