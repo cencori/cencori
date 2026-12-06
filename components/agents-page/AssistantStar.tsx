@@ -1,18 +1,25 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Note01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import styles from "./AssistantStar.module.css";
 
-/* The personal assistant card: a puffy lavender star with black oval eyes that
-   follow the cursor anywhere on the page, sitting on a liquid-glass pill that
-   says Tensor. The star is shaded once into an offscreen sprite, then drawn on a
-   canvas each frame; it pauses when off screen. */
+/* The personal assistant card: a chat between Tensor and its owner. At the top,
+   Tensor is a small puffy lavender star with black oval eyes that follow the
+   cursor anywhere on the page, sitting on a liquid-glass pill with its name.
+   Below, Tensor sends the meeting rundown and Bola thanks it; the messages
+   arrive one after another when the card scrolls into view. The star is shaded
+   once into an offscreen sprite, then drawn on a canvas each frame; it pauses
+   when off screen. */
 
 const OUTER_R = 0.72;
 const ROUND_R = 0.22;
 const SPRITE = 440;
-/** The pill's top edge, measured up from the panel's bottom (bottom 46 + height 60). */
-const PILL_TOP_FROM_BOTTOM = 106;
+/** Drawn size of the star sprite, in CSS pixels (the star itself fills about two thirds of it). */
+const STAR_SIZE = 96;
+/** How far the pill rides up under the canvas; the star's lower tips sit on it. */
+const PILL_OVERLAP = 10;
 
 /** Signed distance to a rounded five-point star, top tip up (Inigo Quilez's sdStar). */
 function starDistance(px: number, py: number): number {
@@ -109,6 +116,25 @@ function buildStarSprite(size: number): HTMLCanvasElement | null {
 
 export function AssistantStar() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false);
+
+  // Play the conversation once, the first time the card scrolls into view.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          setShown(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.4 },
+    );
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -132,8 +158,8 @@ export function AssistantStar() {
 
     const resize = () => {
       const rect = parent.getBoundingClientRect();
-      width = Math.max(200, rect.width);
-      h = Math.max(200, rect.height);
+      width = rect.width;
+      h = rect.height;
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(h * dpr);
@@ -168,11 +194,11 @@ export function AssistantStar() {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, h);
 
-        const starSize = Math.min(width, h) * 0.62;
-        const centerX = width / 2 + lookX * 3.5;
-        const bob = reduced ? 0 : Math.sin(time) * 3.2;
+        const starSize = STAR_SIZE;
+        const centerX = width / 2 + lookX * 2;
+        const bob = reduced ? 0 : Math.sin(time) * 2.4;
         // Sits on the pill, its lower tips just overlapping the pill's top edge.
-        const pillTop = h - PILL_TOP_FROM_BOTTOM;
+        const pillTop = h - PILL_OVERLAP;
         const centerY = pillTop - starSize * 0.235 + bob;
         const tilt = lookX * 0.045 + (reduced ? 0 : Math.sin(time * 0.5) * 0.015);
 
@@ -183,7 +209,7 @@ export function AssistantStar() {
         shadow.addColorStop(1, "rgba(136, 118, 190, 0)");
         ctx.fillStyle = shadow;
         ctx.beginPath();
-        ctx.ellipse(centerX, pillTop + 3, starSize * 0.34, 9, 0, 0, Math.PI * 2);
+        ctx.ellipse(centerX, pillTop + 3, starSize * 0.34, 5, 0, 0, Math.PI * 2);
         ctx.fill();
 
         ctx.save();
@@ -224,14 +250,31 @@ export function AssistantStar() {
   }, []);
 
   return (
-    <div
-      aria-label="A puffy star with eyes that follow your cursor, sitting on a pill that says Tensor"
-      className={styles.panel}
-      role="img"
-    >
-      <canvas className={styles.canvas} ref={canvasRef} />
-      <div className={styles.pill}>
-        <span className={styles.label}>Tensor</span>
+    <div className={styles.panel} ref={panelRef}>
+      <div className={styles.assistant}>
+        <div aria-hidden="true" className={styles.avatar}>
+          <canvas className={styles.canvas} ref={canvasRef} />
+        </div>
+        <div className={styles.pill}>
+          <span className={styles.label}>Tensor</span>
+        </div>
+      </div>
+
+      <div className={`${styles.chat} ${shown ? styles.shown : ""}`}>
+        <div className={`${styles.attachment} ${styles.step1}`}>
+          <span className={styles.attachmentIcon}>
+            <HugeiconsIcon icon={Note01Icon} size={18} strokeWidth={1.75} />
+          </span>
+          <span>
+            <span className={styles.attachmentTitle}>Product sync notes</span>
+            <span className={styles.attachmentMeta}>Meeting summary</span>
+          </span>
+        </div>
+        <p className={`${styles.bubble} ${styles.step2}`}>
+          Hey Bola, here&apos;s the rundown of how the meeting went. Ada signed off on the <strong>launch for the 14th</strong>,
+          pricing moves to next week, and I&apos;ve put both on your calendar.
+        </p>
+        <p className={`${styles.reply} ${styles.step3}`}>Thank you, Tensor, that was helpful.</p>
       </div>
     </div>
   );
