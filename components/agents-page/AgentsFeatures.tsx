@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import styles from "./AgentsFeatures.module.css";
 import { AssistantChat } from "./AssistantChat";
+import { CodingAgentShot } from "./CodingAgentShot";
 import { FrontDeskChat } from "./FrontDeskChat";
 import { WebsiteWidgetMock } from "./WebsiteWidgetMock";
 import { WhatsAppMock } from "./WhatsAppMock";
@@ -21,6 +22,7 @@ const USE_CASES: UseCase[] = [
   {
     title: "Build a coding agent",
     body: "Reads your repo, writes the change and runs the tests, with you approving each step.",
+    visual: { node: <CodingAgentShot />, panel: "items-stretch p-0" },
   },
   {
     title: "Build a personal assistant",
