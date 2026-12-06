@@ -256,6 +256,17 @@ describe('one handler for /v1/responses and /v1/chat/completions', () => {
         expect(viaResponses.model).toBe(viaChat.model);
     });
 
+    it('a governance policy that routes to another model is obeyed on both endpoints', async () => {
+        mocks.runGatewayInputPipeline.mockImplementation(async (args: { messages: unknown[] }) => ({
+            ...createMockInputPipelineSuccess(args.messages as never),
+            route: { model: 'claude-haiku-5-5' },
+        }));
+        await responsesRequest({});
+        await chatPOST(post('/v1/chat/completions', { model: 'gpt-4o', messages: [{ role: 'user', content: 'Hi' }] }));
+        expect((mocks.runV1ResponsesExecution.mock.calls[0][0] as { model: string }).model).toBe('claude-haiku-5-5');
+        expect((mocks.runV1ProviderExecution.mock.calls[0][0] as { model: string }).model).toBe('claude-haiku-5-5');
+    });
+
     it('/v1/chat/completions keeps its own shape: safety in the body, no status field', async () => {
         const res = await chatPOST(post('/v1/chat/completions', {
             model: 'gpt-4o',

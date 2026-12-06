@@ -906,6 +906,15 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
 
         const guardedMessages = inputPipeline.messages;
 
+        // A governance policy may send this request to another model, or to the equivalent
+        // model on another provider. /api/ai/chat always obeyed it; now every endpoint does.
+        if (inputPipeline.route?.model) {
+            model = normalizeGatewayModelId(inputPipeline.route.model);
+        } else if (inputPipeline.route?.provider) {
+            const { getFallbackModel } = await import("@/lib/providers/failover");
+            model = normalizeGatewayModelId(await getFallbackModel(model, inputPipeline.route.provider));
+        }
+
         // ── Memory injection ──
         // After the input pipeline: stored facts were already redacted at
         // write time and must not be re-tokenized. Insert the facts block
