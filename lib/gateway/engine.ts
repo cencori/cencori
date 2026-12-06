@@ -328,7 +328,7 @@ function generateId(prefix: string): string {
     return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
 }
 
-function buildResponsesJson(params: {
+export function buildResponsesJson(params: {
     /**
      * The id this response is published under. Passed in rather than minted here so that every
      * body built during one execution -- the answer, and the failure bodies -- carries the same id
@@ -571,7 +571,7 @@ function buildOpenAiStreamChunk(id: string, model: string, delta: Record<string,
 
 // ── Streaming ──
 
-function buildResponsesStreamChunk(params: {
+export function buildResponsesStreamChunk(params: {
     type: 'response.in_progress' | 'response.output_text.delta' | 'response.output_text.done' | 'response.function_call_arguments.delta' | 'response.function_call_arguments.done' | 'response.web_search_call.completed' | 'response.file_search_call.completed' | 'response.code_interpreter_call.completed' | 'response.output_item.added' | 'response.output_item.done' | 'response.reasoning_text.delta' | 'response.done';
     data: Record<string, unknown>;
 }): string {

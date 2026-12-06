@@ -21,6 +21,7 @@ import type {
     GatewayPerformanceTracker,
 } from '@/lib/gateway/performance';
 import { runGatewayEngine } from '@/lib/gateway/engine';
+import type { ResponsesBuiltInTool } from '@/lib/gateway/v1-responses-tools';
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
 
@@ -36,6 +37,8 @@ export type V1ExecuteParams = {
     maxTokens?: number;
     stream: boolean;
     tools?: Tool[];
+    /** An agent's own tools (web search, file search, code interpreter), run by the gateway. */
+    builtInTools?: ResponsesBuiltInTool[];
     toolChoice?: UnifiedChatRequest['toolChoice'];
     reasoningEffort?: UnifiedChatRequest['reasoningEffort'];
     frequencyPenalty?: number;
@@ -155,7 +158,9 @@ export async function runV1ProviderExecution(
             stream: params.stream,
             temperature: params.temperature,
             max_output_tokens: params.maxTokens,
-            tools: params.tools,
+            tools: params.builtInTools?.length
+                ? [...(params.tools ?? []), ...params.builtInTools]
+                : params.tools,
             ...(params.reasoningEffort ? { reasoning: { effort: params.reasoningEffort } } : {}),
             // Chat Completions has no stored responses.
             store: false,

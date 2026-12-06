@@ -12,8 +12,8 @@ import { NextRequest } from 'next/server';
  * credit_balance_exhausted. That shipped on /v1/chat/completions.
  */
 const ROUTES = [
-    'app/api/v1/chat/completions/route.ts',
-    'app/api/v1/responses/route.ts',
+    // /v1/chat/completions and /v1/responses share one handler.
+    'lib/gateway/handler.ts',
     'app/api/v1/sessions/route.ts',
     'app/api/v1/sessions/[id]/turns/route.ts',
     'app/api/ai/completions/route.ts',
