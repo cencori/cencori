@@ -1,0 +1,147 @@
+---
+title: "Managed Connectors"
+description: "Thousands of apps your agents can use, signed in and run by Cencori: no OAuth app of your own, no API spec to import."
+section: "Embedded Agents"
+order: 7
+---
+
+Most of the connector catalog is **managed**: Cencori runs the sign-in and the app's tools for you. Connect Slack, HubSpot, Linear, Google Calendar, Notion or any of thousands of other apps for a tenant or one of your end users, then grant its tools to an agent. You don't register an OAuth app or import an API spec.
+
+## Find a connector
+
+`GET /v1/connectors` returns the catalog a page at a time:
+
+```bash
+curl "https://cencori.com/v1/connectors?q=calendar&managed=true&limit=20" \
+  -H "Authorization: Bearer sk_live_..."
+```
+
+```json
+{
+  "data": [
+    {
+      "slug": "googlecalendar",
+      "name": "Google Calendar",
+      "description": "Manage calendars and events",
+      "logo_url": "https://…",
+      "categories": ["productivity"],
+      "tools_count": 46,
+      "auth_type": "oauth2",
+      "managed_auth": true
+    }
+  ],
+  "next_cursor": "googlecalendar"
+}
+```
+
+| Parameter | |
+| --- | --- |
+| `q` | Matches the name or slug |
+| `category` | One category, as listed on the connectors |
+| `managed` | `true` for only the connectors Cencori signs in for |
+| `limit` | 1–200, default 100 |
+| `cursor` | The previous page's `next_cursor` |
+
+`managed_auth: true` means you can connect it without an OAuth app of your own. The curated connectors (Gmail, Slack, Notion and the others) keep their own OAuth path: pass your `client_id` and `client_secret` at `authorize` and they use your app, as described in [Connector Tools](/docs/embedded-agents/connector-tools).
+
+## Connect an account
+
+Create the connection for whoever it belongs to, then send that person to the sign-in page:
+
+```bash
+# 1. The connection: for the whole project, a tenant, or one end user
+curl -X POST https://cencori.com/v1/connections \
+  -H "Authorization: Bearer sk_live_..." -H "Content-Type: application/json" \
+  -d '{"connector": "linear", "owner_type": "user", "external_user_id": "u_42"}'
+
+# 2. The sign-in page
+curl -X POST https://cencori.com/v1/connections/con_9f8e7d6c5b4a1234/authorize \
+  -H "Authorization: Bearer sk_live_..." -H "Content-Type: application/json" \
+  -d '{"return_url": "https://app.acme.example/settings/integrations"}'
+```
+
+```json
+{ "authorize_url": "https://…", "state": null, "redirect_uri": null, "scopes": [], "expires_in": 600, "managed": true }
+```
+
+Open `authorize_url` for the person. Depending on the app, they sign in with OAuth or enter the app's API key on that page; the key is never sent to your server or ours in a request you make. Afterwards the browser goes to `return_url?status=connected&connection_id=con_...` (or `status=error&error=sign_in_not_finished|sign_in_failed`), and a `connection.active` webhook fires.
+
+Cencori asks the app whether the account really signed in; it never takes the URL's word for it. Treat the webhook or `GET /v1/connections/{id}` as the source of truth. A connection still `pending` is re-checked whenever you read it, so a sign-in finished in a browser that never came back is still picked up.
+
+**Owners.** `owner_type` decides who a connection belongs to, and each owner's accounts are kept apart: a tool call can only reach the accounts its own owner connected.
+
+| `owner_type` | Requires | Belongs to |
+| --- | --- | --- |
+| `platform` | — | The whole project: every tenant's agents share it |
+| `tenant` | `tenant_id` | One tenant |
+| `user` | `external_user_id` (and `tenant_id` for a tenant's user) | One end user |
+
+Apps that need no sign-in are `active` as soon as they are created. `DELETE /v1/connections/{id}` removes the account at the app as well, and `POST /v1/connections/{id}/test` asks the app whether it still works.
+
+## Give an agent the tools
+
+A managed connection's tools come from the app itself. List them:
+
+```bash
+curl https://cencori.com/v1/connections/con_9f8e7d6c5b4a1234/tools \
+  -H "Authorization: Bearer sk_live_..."
+```
+
+```json
+{
+  "connection_id": "con_9f8e7d6c5b4a1234",
+  "data": [
+    { "name": "linear_create_linear_issue", "description": "Create an issue", "input_schema": { "type": "object", "properties": { "title": { "type": "string" } } }, "risk": "write", "important": true },
+    { "name": "linear_list_linear_issues", "description": "List issues", "input_schema": { "type": "object" }, "risk": "read", "important": true }
+  ]
+}
+```
+
+Grant them in a version manifest's `connection_tools`, exactly like imported operations:
+
+```json
+{
+  "connection_tools": [
+    { "connection_id": "con_9f8e7d6c5b4a1234", "operations": ["linear_create_linear_issue", "linear_list_linear_issues"] }
+  ]
+}
+```
+
+Leave `operations` out to grant the app's most-used tools (`important: true`, at most 60). The model sees each as `conn__<connection>__<name>`.
+
+**Risk and approval.** Each tool's risk comes from the app: `read` tools run without asking; `write` and `destructive` tools create an approval action, approved with `POST /v1/actions/{actionId}/approve`, which runs the tool on the connection's account and returns its result. Approval rules in the manifest override this per tool, as for any tool.
+
+**Runs** execute managed tools on Cencori. **Sessions** hand connector calls back to you (`runs_on: "client"`); run one with:
+
+```bash
+curl -X POST https://cencori.com/v1/connections/con_9f8e7d6c5b4a1234/execute \
+  -H "Authorization: Bearer sk_live_..." -H "Content-Type: application/json" \
+  -d '{"tool": "linear_list_linear_issues", "arguments": {"first": 5}}'
+```
+
+`execute` has no approval step: your secret key is the authority. Approve in your own product before calling it when a person should decide.
+
+## Use them from any MCP client
+
+`POST /v1/connectors/mcp` serves an owner's connected apps as one MCP server (Streamable HTTP), so an IDE, a desktop agent or an agent framework can use them directly:
+
+```json
+{
+  "mcpServers": {
+    "acme-connectors": {
+      "url": "https://cencori.com/v1/connectors/mcp?user=u_42",
+      "headers": { "Authorization": "Bearer sk_live_..." }
+    }
+  }
+}
+```
+
+- The owner comes from `X-Cencori-Tenant-Id` / `X-Cencori-User-Id` headers, or `?tenant=` / `?user=`. An end user gets their own connections, their tenant's and the project's; a tenant gets its own and the project's; with no owner, only the project's.
+- Tools are named `<app>__<tool>` (`linear__linear_create_linear_issue`), with each tool's `readOnlyHint` and `destructiveHint` so the client can ask the person before acting.
+- Each app lists its most-used tools; `?tools=all` lists every tool, and any of them can be called. `?connections=con_a,con_b` narrows it to some connections.
+
+Keep the secret key on your server: give MCP clients you don't control a per-user key of their own.
+
+## Billing
+
+Each successful managed tool call costs **$0.005 plus the usual usage markup**, charged from credits like the rest of your usage, whether it runs in a run, on approval, through `execute` or over MCP. A failed call is not charged, and calls are refused while the balance is empty. Signing in and listing tools are free.

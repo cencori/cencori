@@ -21,6 +21,10 @@ Every model call, embedding, search, and tool execution records project, environ
 - **Spend budgets**: installations (`budget: { max_spend_usd, window_days }`) and tenants (`metadata.budget`) gate run creation and delegation with `402 budget_exceeded`. Session turns are metered, not gated, to protect p95 latency.
 - **Entitlements**: `embeddedAgents`, `embeddedSkillLibrary`, `embeddedSkillImport`, `embeddedRemoteMcp`, `embeddedBrowserPolicy`, `embeddedSubagents` are tier flags; count caps (`maxTenants`, `maxSkills`, …) are the enforcement mechanism.
 
+## Managed connector tool calls
+
+Each successful call to a [managed connector](/docs/embedded-agents/managed-connectors)'s tool costs $0.005 plus the usual usage markup, charged from credits wherever it runs: a run, an approved action, `POST /v1/connections/{id}/execute` or the connectors MCP endpoint. Failed calls are free, and calls are refused while the balance is empty. These charges appear in your credit transactions (reference `connectors/<app>`); they are not model usage, so they are not in `/v1/usage` totals or spend budgets.
+
 ## Billing your own users
 
 Use rate plans (`/v1/rate-plans`) and end-user administration (`/v1/end-users`) plus the usage export to build your own billing UI. Cencori is not the merchant of record for your marketplace. Tiered/volume plans graduate on real month-to-date usage, including in-batch accumulation.
