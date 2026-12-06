@@ -7,8 +7,8 @@
   height: 100%;
   box-sizing: border-box;
   padding: 18px;
-  /* The lit house sits to the right of the orb, on the ridge. */
-  background: #a98a96 url("/brand/voice-hill.webp") 16% 50% / cover no-repeat;
+  /* The lit house on the ridge sits right behind the orb, hidden. */
+  background: #a98a96 url("/brand/voice-hill.webp") 66% 50% / cover no-repeat;
 }
 
 .stage {
