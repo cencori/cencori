@@ -22,8 +22,8 @@ const USE_CASES: UseCase[] = [
     body: "Reads your repo, writes the change and runs the tests, with you approving each step.",
   },
   {
-    title: "Run a research agent",
-    body: "Searches the web, reads the sources and writes up what it found.",
+    title: "Build a personal assistant",
+    body: "Handles your email, calendar and errands, and remembers how you like things done.",
   },
   {
     title: "Build a data analyst",
