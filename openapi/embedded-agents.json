@@ -4323,6 +4323,82 @@
         "required": [
           "tool"
         ]
+      },
+      "McpMessage": {
+        "type": "object",
+        "description": "One JSON-RPC 2.0 message (or an array of them): initialize, ping, tools/list, tools/call; notifications are accepted with 202.",
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "nullable": true
+          },
+          "method": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "jsonrpc",
+          "method"
+        ]
+      },
+      "McpResponse": {
+        "type": "object",
+        "properties": {
+          "jsonrpc": {
+            "type": "string",
+            "enum": [
+              "2.0"
+            ]
+          },
+          "id": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "nullable": true
+          },
+          "result": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": true
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "jsonrpc"
+        ]
       }
     },
     "parameters": {
@@ -10088,6 +10164,84 @@
         "responses": {
           "302": {
             "description": "Back to return_url"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/connectors/mcp": {
+      "post": {
+        "summary": "Connected apps as an MCP server",
+        "description": "The owner’s managed connections as one MCP server (Streamable HTTP, stateless): point any MCP client at it. Requires a secret project key. The owner comes from X-Cencori-Tenant-Id / X-Cencori-User-Id headers (or ?tenant= / ?user=): an end user gets their own connections, their tenant’s and the project’s; a tenant its own and the project’s; no owner, the project’s. ?connections=con_a,con_b narrows it; ?tools=all lists every tool rather than each app’s most-used. Tool calls are charged like any managed tool call.",
+        "operationId": "postConnectorsMcp",
+        "tags": [
+          "Connections"
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "connections",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tools",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpMessage"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The JSON-RPC answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Notifications only: accepted"
           },
           "400": {
             "$ref": "#/components/responses/Error"
