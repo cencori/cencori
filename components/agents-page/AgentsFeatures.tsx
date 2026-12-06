@@ -30,8 +30,8 @@ const USE_CASES: UseCase[] = [
     visual: { node: <AssistantChat />, panel: "items-stretch justify-center p-0" },
   },
   {
-    title: "Build a data analyst",
-    body: "Queries your database, works out the numbers and explains what changed.",
+    title: "Build a voice agent",
+    body: "Listens to what people say and talks back, in the voice you choose.",
   },
   {
     title: "Take orders on WhatsApp",
