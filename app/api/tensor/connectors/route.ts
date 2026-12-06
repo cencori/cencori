@@ -9,7 +9,8 @@ const PAGE = 48;
 
 /**
  * GET /api/tensor/connectors — the person's connected apps, and a page of the apps they can
- * connect (`?q=` searches, `?cursor=` pages, `?category=` filters).
+ * connect (`?q=` searches, `?cursor=` pages, `?category=` filters, `?slugs=a,b` picks particular
+ * apps, `?sort=popular` puts the busiest first, `?limit=` asks for fewer than a page).
  */
 export async function GET(req: NextRequest) {
   const session = await authenticateTensorBillingRequest(req);
@@ -18,21 +19,33 @@ export async function GET(req: NextRequest) {
   const q = (params.get("q") ?? "").trim().replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 64);
   const category = (params.get("category") ?? "").trim().slice(0, 64);
   const cursor = (params.get("cursor") ?? "").trim().slice(0, 128);
+  const slugs = (params.get("slugs") ?? "").split(",").map((slug) => slug.trim().toLowerCase()).filter((slug) => /^[a-z0-9_-]{1,128}$/.test(slug)).slice(0, 60);
+  const popular = params.get("sort") === "popular";
+  const limit = Math.max(1, Math.min(PAGE, Number.parseInt(params.get("limit") ?? "", 10) || PAGE));
   try {
     let query = session.admin.from("connectors").select(CONNECTOR_COLUMNS).eq("status", "active").not("composio_toolkit", "is", null);
     if (q) query = query.or(`name.ilike.%${q}%,slug.ilike.%${q}%`);
     if (category) query = query.contains("categories", [category]);
-    if (cursor) query = query.gt("slug", cursor);
+    if (slugs.length) query = query.in("slug", slugs);
+    // By name, a page continues after the last slug; busiest first, it continues from an offset.
+    const offset = popular ? Math.max(0, Number.parseInt(cursor, 10) || 0) : 0;
+    if (cursor && !popular) query = query.gt("slug", cursor);
+    const ordered = slugs.length
+      ? query.limit(slugs.length)
+      : popular
+        ? query.order("tools_count", { ascending: false, nullsFirst: false }).order("slug").range(offset, offset + limit)
+        : query.order("slug").limit(limit + 1);
     const [catalog, connections] = await Promise.all([
-      query.order("slug").limit(PAGE + 1),
+      ordered,
       listTensorConnections(session.admin, session.user.id),
     ]);
     const rows = (catalog.data ?? []) as Record<string, unknown>[];
-    const page = rows.slice(0, PAGE);
+    const page = rows.slice(0, slugs.length || limit);
+    const more = !slugs.length && rows.length > limit;
     return json({
       connections,
       apps: page.map(publicConnector),
-      next_cursor: rows.length > PAGE ? (page[page.length - 1]?.slug as string) ?? null : null,
+      next_cursor: more ? (popular ? String(offset + limit) : (page[page.length - 1]?.slug as string) ?? null) : null,
     });
   } catch (error) {
     console.error("[Tensor Connectors] Listing failed", error);
