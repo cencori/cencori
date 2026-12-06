@@ -1,0 +1,162 @@
+/* The voice agent card: a gradient orb with a mic button, on a warm off-white panel. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 18px;
+  background: #f5f4f2;
+}
+
+.stage {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+
+/* Pink, violet, blue and peach: the same sunset as the assistant card beside it. */
+.orb {
+  position: relative;
+  width: 168px;
+  height: 168px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #c9a7ee;
+  box-shadow:
+    inset 0 -18px 36px rgba(60, 40, 120, 0.18),
+    0 24px 48px -24px rgba(90, 60, 160, 0.45);
+  transition: transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.swirl {
+  position: absolute;
+  inset: -30%;
+  background:
+    radial-gradient(circle at 30% 30%, #ff9bd2 0%, transparent 42%),
+    radial-gradient(circle at 72% 28%, #8fb8ff 0%, transparent 40%),
+    radial-gradient(circle at 60% 75%, #7b5cf0 0%, transparent 45%),
+    radial-gradient(circle at 25% 75%, #ffc6a1 0%, transparent 40%),
+    #c9a7ee;
+  filter: blur(14px);
+  animation: swirl 14s linear infinite;
+}
+
+/* A fine film grain over the colour, so the orb reads as soft rather than flat. */
+.grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.22;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.listening {
+  transform: scale(1.06);
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+.listening .swirl {
+  animation-duration: 4s;
+}
+
+@keyframes swirl {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1.04);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+}
+
+/* Sits on the orb's lower edge. */
+.mic {
+  position: absolute;
+  top: calc(50% + 84px - 22px);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 4px solid #f5f4f2;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: #0a0a0a;
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform 0.2s ease;
+}
+
+.mic:hover {
+  transform: translateX(-50%) scale(1.06);
+}
+
+.mic:focus-visible {
+  outline: 2px solid #7b5cf0;
+  outline-offset: 2px;
+}
+
+.bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: #16141f;
+}
+
+.agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid rgba(22, 20, 31, 0.08);
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+.dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 30%, #ff9bd2 0%, transparent 55%),
+    radial-gradient(circle at 70% 70%, #7b5cf0 0%, transparent 60%),
+    #8fb8ff;
+}
+
+.modes {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.modeOn,
+.mode {
+  padding: 5px 12px;
+  border-radius: 999px;
+}
+
+.modeOn {
+  border: 1px solid rgba(22, 20, 31, 0.08);
+  background: #ffffff;
+}
+
+.mode {
+  color: rgba(22, 20, 31, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swirl,
+  .listening {
+    animation: none;
+  }
+}

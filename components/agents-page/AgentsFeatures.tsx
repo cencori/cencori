@@ -3,6 +3,7 @@ import styles from "./AgentsFeatures.module.css";
 import { AssistantChat } from "./AssistantChat";
 import { CodingAgentShot } from "./CodingAgentShot";
 import { FrontDeskChat } from "./FrontDeskChat";
+import { VoiceOrb } from "./VoiceOrb";
 import { WebsiteWidgetMock } from "./WebsiteWidgetMock";
 import { WhatsAppMock } from "./WhatsAppMock";
 import { COLUMN_CROSSES, Cross, OUTER_CROSSES } from "./iso";
@@ -32,6 +33,7 @@ const USE_CASES: UseCase[] = [
   {
     title: "Build a voice agent",
     body: "Listens to what people say and talks back, in the voice you choose.",
+    visual: { node: <VoiceOrb />, panel: "items-stretch p-0" },
   },
   {
     title: "Take orders on WhatsApp",
