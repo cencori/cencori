@@ -3,16 +3,32 @@
 .chat {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 6px;
+  gap: 10px;
   width: 100%;
   max-width: 400px;
   height: 100%;
+  box-sizing: border-box;
   padding: 22px 20px;
   background: #ffffff;
   font-size: 13px;
   line-height: 1.42;
   color: #16141f;
+}
+
+/* Scrolls once visitors add messages; the first message's auto top margin
+   keeps a short conversation sitting at the bottom, above the field. */
+.messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.messages > :first-child {
+  margin-top: auto;
 }
 
 .attachment {
@@ -67,6 +83,40 @@
   border-radius: 18px;
   background: #16141f;
   color: #ffffff;
+}
+
+.composer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid rgba(22, 20, 31, 0.1);
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 4px 14px -8px rgba(22, 20, 31, 0.18);
+}
+
+.composerIcon {
+  flex-shrink: 0;
+  color: rgba(22, 20, 31, 0.75);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  text-align: center;
+  color: #16141f;
+}
+
+.input::placeholder {
+  color: rgba(22, 20, 31, 0.4);
 }
 
 /* Messages arrive one after another once the card is in view. */
