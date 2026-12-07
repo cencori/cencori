@@ -403,7 +403,8 @@ export async function makeBot(
   if (!access.tasks) return { ok: false, error: "Bots of their own are part of Tensor's paid plans.", code: "plan_required" };
   const { count } = await admin.from(TABLE).select("id", { count: "exact", head: true }).eq("user_id", input.userId).eq("kind", "bot").is("archived_at", null);
   if ((count ?? 0) >= MAX_BOTS) return { ok: false, error: `They already have ${MAX_BOTS} bots. Archive one to make another.`, code: "bot_limit" };
-  const kept = await tasks.reconcileTasks(admin, new FlyMachines(config), await tasks.listTasks(admin, input.userId));
+  // Counted from the rows, not asked of Fly machine by machine: making a bot has to be quick.
+  const kept = (await tasks.listTasks(admin, input.userId)).filter((task) => task.status !== "failed" && task.status !== "deleted" && task.status !== "spare");
   if (kept.length >= tasks.MAX_KEPT_TASKS) {
     return { ok: false, error: "They have reached the number of projects they can keep; a bot needs one of its own. Delete a project first.", code: "kept_limit" };
   }
@@ -477,7 +478,7 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
   if (!config) return bot;
   const access = await tasks.readCloudAccess(admin, bot.user_id);
   if (!access.tasks) return bot;
-  const kept = await tasks.reconcileTasks(admin, new FlyMachines(config), await tasks.listTasks(admin, bot.user_id));
+  const kept = (await tasks.listTasks(admin, bot.user_id)).filter((task) => task.status !== "failed" && task.status !== "deleted" && task.status !== "spare");
   if (kept.length >= tasks.MAX_KEPT_TASKS) return bot;
   const made = await createProject(admin, config, { owner: bot.user_id, viewer: bot.user_id, title: "Tensor", projectName: "Tensor", repositoryUrl: null, repositoryRef: null });
   if (!made.ok) {
