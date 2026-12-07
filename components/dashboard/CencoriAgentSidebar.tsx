@@ -197,8 +197,8 @@ function getSurfaceLabel(pathname: string, section: string | null) {
         const label = section && section !== "overview" ? section : "overview";
         return `Observability / ${label.charAt(0).toUpperCase()}${label.slice(1)}`;
     }
-    if (pathname.includes("/ai-gateway/playground")) return "AI Gateway / Playground";
-    if (pathname.includes("/ai-gateway")) return "AI Gateway";
+    if (pathname.includes("/ai-gateway/playground")) return "Models / Playground";
+    if (pathname.includes("/ai-gateway")) return "Models";
     if (pathname.includes("/logs")) return "Logs";
     if (pathname.includes("/security")) return "Security";
     if (pathname.includes("/billing")) return "Billing";
@@ -464,7 +464,7 @@ export function CencoriAgentSidebar({
         if (pathname.includes("/ai-gateway")) {
             return [
                 "Which models are active?",
-                "How is gateway traffic performing?",
+                "How are my model calls performing?",
                 "Where can I reduce latency?",
                 "Show me recent delivery risks",
             ];

@@ -18,8 +18,8 @@ const BAR_TITLES: Record<string, string> = {
     "/observability/request-logs": "Request logs",
     "/observability/traces": "Traces",
     "/ai-gateway/playground": "Playground",
-    "/ai-gateway/models": "Models",
-    "/organization/ai-gateway/models": "Models",
+    "/ai-gateway/models": "Model catalog",
+    "/organization/ai-gateway/models": "Model catalog",
 };
 
 interface MobileNavProps {

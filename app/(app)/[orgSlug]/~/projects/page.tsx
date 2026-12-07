@@ -197,7 +197,7 @@ function CreateProjectMenu({ orgSlug, consoleMode }: { orgSlug: string; consoleM
         <DropdownMenuItem asChild className="cursor-pointer text-xs">
           <Link href={consoleMode ? "/projects/new" : `/${orgSlug}/~/projects/new`}>
             <HugeiconsIcon icon={Add01Icon} size={14} strokeWidth={1.7} className="mr-2" aria-hidden="true" />
-            Empty project (gateway only)
+            Empty project
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild className="cursor-pointer text-xs">

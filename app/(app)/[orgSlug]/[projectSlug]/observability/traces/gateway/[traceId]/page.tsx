@@ -111,7 +111,7 @@ export default function GatewayTracePage({ params }: PageProps) {
                 {t ? (
                     <>
                         <div className="flex items-center gap-2">
-                            <span className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">Gateway trace</span>
+                            <span className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">Trace</span>
                         </div>
                         <KV rows={[
                             ['Trace ID', traceId, traceId],

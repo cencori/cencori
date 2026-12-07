@@ -13,11 +13,11 @@ export default function OrgAiGatewayPickerPage({ params }: PageProps) {
     return (
         <ProjectPickerLanding
             orgSlug={orgSlug}
-            title="AI Gateway"
-            subtitle="Select a project to view its AI Gateway overview."
+            title="Models"
+            subtitle="Select a project to see its model calls."
             icon={DiscoverSquareIcon}
             destinationSuffix="ai-gateway"
-            emptyStateBody="AI Gateway usage is scoped per project. Create a project to start making AI requests."
+            emptyStateBody="Model usage is scoped per project. Create a project to start calling models."
         />
     );
 }

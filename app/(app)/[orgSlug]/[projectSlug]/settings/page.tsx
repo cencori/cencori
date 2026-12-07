@@ -652,7 +652,7 @@ export default function ProjectSettingsPage({ params }: PageProps) {
     await navigator.clipboard.writeText(GATEWAY_ENDPOINT);
     setCopiedEndpoint(true);
     setTimeout(() => setCopiedEndpoint(false), 2000);
-    toast.success('Gateway endpoint copied.');
+    toast.success('API endpoint copied.');
   };
 
   const handleDeleteProject = async () => {
@@ -1725,7 +1725,7 @@ export default function ProjectSettingsPage({ params }: PageProps) {
 
           <section>
             <div className="space-y-0.5">
-              <h2 className="text-sm font-medium">Gateway ingress</h2>
+              <h2 className="text-sm font-medium">API endpoint</h2>
               <p className="text-[10px] leading-4 text-muted-foreground">
                 The public endpoint used by every environment in this project.
               </p>
@@ -1766,7 +1766,7 @@ export default function ProjectSettingsPage({ params }: PageProps) {
             <div className="space-y-0.5">
               <h2 className="text-sm font-medium">Source policy</h2>
               <p className="text-[10px] leading-4 text-muted-foreground">
-                Restrict gateway traffic to trusted IPv4 and IPv6 networks.
+                Restrict API traffic to trusted IPv4 and IPv6 networks.
               </p>
             </div>
             <div className="overflow-hidden rounded-lg border border-border/35 bg-muted/30">
@@ -1859,7 +1859,7 @@ export default function ProjectSettingsPage({ params }: PageProps) {
                   <p className="mt-1 text-[10px] leading-4 text-muted-foreground">Evaluate all configured CIDR ranges.</p>
                 </div>
                 <div className="border-t border-border/30 px-4 py-3 sm:border-t-0">
-                  <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">03 · Gateway</p>
+                  <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">03 · Cencori</p>
                   <p className="mt-1.5 text-xs font-medium">Route or reject</p>
                   <p className="mt-1 text-[10px] leading-4 text-muted-foreground">Block before spend or provider execution.</p>
                 </div>

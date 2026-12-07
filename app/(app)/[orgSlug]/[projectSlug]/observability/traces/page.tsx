@@ -170,7 +170,7 @@ export default function TracesPage({ params }: PageProps) {
                 {isPlaceholderData && <div className="sticky top-0 z-20 h-0.5 w-full animate-pulse bg-foreground/60" aria-label="Loading" />}
                 <div className={cn('sticky top-0 z-10 hidden min-w-[900px] gap-3 border-b border-border/50 bg-background px-3 py-2 text-xs text-muted-foreground md:grid', COLUMNS)}>
                     <span>Time</span><span>Status</span><span>Source</span><span>Agent</span><span>First message</span>
-                    <span className="text-right" title="Turns for a session; model calls for a gateway or app trace">Turns</span><span className="text-right">Cost</span>
+                    <span className="text-right" title="Turns for a session; model calls for any other trace">Turns</span><span className="text-right">Cost</span>
                 </div>
 
                 {isLoading || projectLoading ? (

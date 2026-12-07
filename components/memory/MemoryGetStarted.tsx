@@ -96,7 +96,7 @@ export function MemoryGetStarted({ projectId }: { projectId: string }) {
                                 {keyCount === 0 ? 'Get your API key' : `${keyCount} active ${keyCount === 1 ? 'key' : 'keys'}`}
                             </p>
                             <p className="mt-1 text-xs text-muted-foreground">
-                                {keyCount === 0 ? 'Memory calls use the same key as the gateway.' : 'Memory calls use these same keys.'}
+                                {keyCount === 0 ? 'Memory uses the same Cencori API key as everything else.' : 'Memory calls use these same keys.'}
                             </p>
                         </>
                     )}

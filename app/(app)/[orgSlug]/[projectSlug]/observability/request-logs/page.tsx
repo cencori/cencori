@@ -141,7 +141,7 @@ function RequestPanel({ projectId, logId, tracesHref, onClose, onFilter }: {
             )}
             {r.trace_id && (
                 <Link href={`${tracesHref}/gateway/${encodeURIComponent(r.trace_id)}`} className="flex items-center justify-between rounded-md border border-border/50 px-3 py-2 text-xs hover:bg-muted/40">
-                    <span>{r.trace_name ? `Trace · ${r.trace_name}` : 'Part of a gateway trace'}</span>
+                    <span>{r.trace_name ? `Trace · ${r.trace_name}` : 'Part of a trace'}</span>
                     <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground"><span className="max-w-[16ch] truncate">{r.trace_id}</span> <ExternalLink className="h-3 w-3" /></span>
                 </Link>
             )}

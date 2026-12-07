@@ -272,7 +272,7 @@ function DetailPanel({ data, span, projectId, onClose, onOpenLog }: { data: Sess
                     ]} />
                     {turn.log && (
                         <button type="button" onClick={() => onOpenLog(turn.log!.id)} className="flex w-full items-center justify-between rounded-md border border-border/50 px-3 py-2 text-xs hover:bg-muted/40">
-                            <span>Gateway log</span>
+                            <span>Request log</span>
                             <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground">{turn.log.status ?? ''}{turn.log.latencyMs !== null ? ` · ${turn.log.latencyMs}ms` : ''} <ExternalLink className="h-3 w-3" /></span>
                         </button>
                     )}

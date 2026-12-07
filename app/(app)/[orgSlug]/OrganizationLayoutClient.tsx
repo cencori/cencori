@@ -499,7 +499,7 @@ function OrganizationLayoutShell({
         // A project's logs live in Observability → Request logs; the organization's stay here.
         ...(scopeProjectSlug ? [] : [logsItem]),
         { href: scopeProjectSlug ? scopedProjectHref("ai-gateway/providers") : orgProductHref("ai-gateway/providers"), icon: <HugeiconsIcon icon={KeySquareIcon} className="!h-5 !w-5" />, label: "BYOK" },
-        { href: scopeProjectSlug ? scopedProjectHref("ai-gateway/models") : orgProductHref("ai-gateway/models"), icon: <HugeiconsIcon icon={Blockchain01Icon} className="!h-5 !w-5" />, label: "Models" },
+        { href: scopeProjectSlug ? scopedProjectHref("ai-gateway/models") : orgProductHref("ai-gateway/models"), icon: <HugeiconsIcon icon={Blockchain01Icon} className="!h-5 !w-5" />, label: "Catalog" },
         { href: scopeProjectSlug ? scopedProjectHref("ai-gateway/playground") : orgProductHref("ai-gateway/playground"), icon: <HugeiconsIcon icon={GameController03Icon} className="!h-5 !w-5" />, label: "Playground" },
         { href: scopeProjectSlug ? scopedProjectHref("revenue") : orgProductHref("revenue"), icon: <HugeiconsIcon icon={BadgeDollarSignIcon} className="!h-5 !w-5" />, label: "Revenue" },
     ];
@@ -744,7 +744,7 @@ function OrganizationLayoutShell({
                         </Link>
                     </SidebarMenuButton>
                 </SidebarMenuItem>
-                {/* 4. AI Gateway toggle */}
+                {/* 4. Models toggle (routes keep their ai-gateway paths) */}
                 <SidebarMenuItem>
                     <SidebarMenuButton
                         asChild
@@ -763,7 +763,7 @@ function OrganizationLayoutShell({
                             onMouseEnter={() => prefetchRoute(aiGatewayHref)}
                         >
                             <HugeiconsIcon icon={DiscoverSquareIcon} className="!h-5 !w-5" />
-                            <span className="text-sm">AI Gateway</span>
+                            <span className="text-sm">Models</span>
                             <ChevronRight className="!h-3 !w-3 ml-auto text-muted-foreground/50" />
                         </Link>
                     </SidebarMenuButton>

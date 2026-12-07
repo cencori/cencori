@@ -378,7 +378,7 @@ export function CommandPalette({
           },
           {
             id: "models",
-            label: "Models",
+            label: "Model catalog",
             icon: navIcon(Blockchain01Icon),
             action: () => navigate(
               consoleMode ? "/ai-gateway/models" : `/${orgSlug}/${projectSlug}/ai-gateway/models`,

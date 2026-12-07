@@ -235,7 +235,7 @@ export function MemorySettingsPanel({ projectId }: MemorySettingsPanelProps) {
             <div className="flex items-center justify-between gap-4">
                 <p className="text-[11px] leading-4 text-muted-foreground">
                     {save.isSuccess && !isDirty
-                        ? 'Saved. The gateway picks this up immediately.'
+                        ? 'Saved. It applies from the next request.'
                         : save.error
                             ? (save.error instanceof Error ? save.error.message : 'Could not save settings.')
                             : isDirty ? 'Unsaved changes' : ' '}

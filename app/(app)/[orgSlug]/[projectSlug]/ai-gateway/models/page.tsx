@@ -21,7 +21,7 @@ export default function ProjectModelsPage() {
         <div className="w-full px-0 sm:px-6 pt-0 pb-6 sm:py-8">
             {/* On phones the title sits in the top bar instead (MobileNav). */}
             <div className="mb-6 hidden lg:block">
-                <h1 className="text-base sm:text-lg font-medium">Models</h1>
+                <h1 className="text-base sm:text-lg font-medium">Model catalog</h1>
                 <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
                     Browse {totalModels}+ models from {totalProviders} providers available through Cencori
                 </p>
