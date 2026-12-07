@@ -4,7 +4,8 @@ const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/security/outbound-url', () => ({ safeOutboundFetch: fetchMock }));
 vi.mock('@/lib/integrations/shared-cache', () => ({ cacheGet: async () => null, cacheSet: async () => undefined }));
 
-import { appAuth, executeAgentAppTool, listAgentAppConnections, listComposioApps } from '@/lib/integrations/composio';
+import { appAuth, appKeyFields, connectAgentAppWithKey, createAgentAppLink, executeAgentAppTool, listAgentAppConnections, listComposioApps, ownOAuthApp } from '@/lib/integrations/composio';
+import { GET as oauthCallback } from '@/app/api/integrations/oauth/callback/route';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const bodyOf = (call: number) => JSON.parse(String((fetchMock.mock.calls[call][1] as RequestInit).body));
@@ -23,6 +24,56 @@ describe('Composio apps for agents', () => {
         expect(appAuth({ auth_schemes: ['BEARER_TOKEN', 'BASIC'] })).toEqual({ auth: 'key', scheme: 'BEARER_TOKEN' });
         expect(appAuth({ auth_schemes: ['DCR_OAUTH'] })).toEqual({ auth: 'managed', scheme: 'DCR_OAUTH' });
         expect(appAuth({ auth_schemes: ['OAUTH2', 'S2S_OAUTH2'], composio_managed_auth_schemes: [] })).toBeNull();
+    });
+
+    it('signs in through our own OAuth app when one is set up for the provider', async () => {
+        process.env.OAUTH_APP_GOOGLE_CLIENT_ID = 'cid.apps.googleusercontent.com';
+        process.env.OAUTH_APP_GOOGLE_CLIENT_SECRET = 'secret';
+        try {
+            expect(ownOAuthApp('gmail')).toEqual({ clientId: 'cid.apps.googleusercontent.com', clientSecret: 'secret' });
+            expect(ownOAuthApp('slack')).toBeNull();
+            // Preferred over Composio's sign-in, and makes an OAuth-only app available.
+            expect(appAuth({ slug: 'gmail', auth_schemes: ['OAUTH2'], composio_managed_auth_schemes: ['OAUTH2'] })).toEqual({ auth: 'managed', scheme: 'OAUTH2' });
+            expect(appAuth({ slug: 'slack', auth_schemes: ['OAUTH2'], composio_managed_auth_schemes: [] })).toBeNull();
+
+            fetchMock
+                .mockResolvedValueOnce(json({ items: [] }))
+                .mockResolvedValueOnce(json({ auth_config: { id: 'ac_own' } }))
+                .mockResolvedValueOnce(json({ id: 'ca_1', redirect_url: 'https://accounts.google.com/o/oauth2/v2/auth?x=1' }));
+            const link = await createAgentAppLink('agent-1', { id: 'gmail', name: 'Gmail', logo: null, description: '', categories: [], tools: 1, auth: 'managed', scheme: 'OAUTH2' }, 'https://console.cencori.com/api/integrations/connected');
+            const config = bodyOf(1).auth_config;
+            expect(config).toMatchObject({ type: 'use_custom_auth', authScheme: 'OAUTH2', credentials: { client_id: 'cid.apps.googleusercontent.com', client_secret: 'secret' } });
+            expect(config.credentials.oauth_redirect_uri).toMatch(/\/api\/integrations\/oauth\/callback$/);
+            // Straight to the provider: no Composio connect page.
+            expect(urlOf(2)).toMatch(/\/connected_accounts$/);
+            expect(bodyOf(2)).toEqual({ auth_config: { id: 'ac_own' }, connection: { user_id: 'agent:agent-1', callback_url: 'https://console.cencori.com/api/integrations/connected' } });
+            expect(link).toEqual({ url: 'https://accounts.google.com/o/oauth2/v2/auth?x=1', connectionId: 'ca_1' });
+        } finally {
+            delete process.env.OAUTH_APP_GOOGLE_CLIENT_ID;
+            delete process.env.OAUTH_APP_GOOGLE_CLIENT_SECRET;
+        }
+    });
+
+    it('forwards the provider\'s answer to Composio untouched, to a fixed address', () => {
+        const response = oauthCallback(new Request('https://console.cencori.com/api/integrations/oauth/callback?code=abc&state=xyz'));
+        expect(response.status).toBe(302);
+        expect(response.headers.get('Location')).toBe('https://backend.composio.dev/api/v3/toolkits/auth/callback?code=abc&state=xyz');
+    });
+
+    it('connects a key app with what was typed into our form, and only the fields the app asks for', async () => {
+        const app = { id: 'highlevel_location', name: 'HighLevel', logo: null, description: '', categories: [], tools: 1, auth: 'key' as const, scheme: 'BEARER_TOKEN' };
+        fetchMock.mockResolvedValueOnce(json({ auth_config_details: [{ mode: 'BEARER_TOKEN', fields: { connected_account_initiation: { required: [
+            { name: 'token', displayName: 'Bearer Token', is_secret: true },
+            { name: 'generic_id', displayName: 'Location ID', is_secret: false },
+        ], optional: [] } } }] }));
+        expect((await appKeyFields(app)).map((field) => [field.name, field.secret, field.required])).toEqual([['token', true, true], ['generic_id', false, true]]);
+        await expect(connectAgentAppWithKey('agent-1', app, { token: 't' })).rejects.toThrow('Enter the Location ID.');
+        fetchMock
+            .mockResolvedValueOnce(json({ items: [{ id: 'ac_key', toolkit: { slug: 'highlevel_location' }, auth_scheme: 'BEARER_TOKEN', is_composio_managed: false }] }))
+            .mockResolvedValueOnce(json({ id: 'ca_key' }));
+        expect(await connectAgentAppWithKey('agent-1', app, { token: ' t ', generic_id: 'loc', extra: 'dropped' })).toEqual({ connectionId: 'ca_key' });
+        const sent = bodyOf(fetchMock.mock.calls.length - 1);
+        expect(sent).toEqual({ auth_config: { id: 'ac_key' }, connection: { user_id: 'agent:agent-1', state: { authScheme: 'BEARER_TOKEN', val: { status: 'ACTIVE', token: 't', generic_id: 'loc' } } } });
     });
 
     it('lists every page of the catalog, keeping apps with tools an agent can connect today', async () => {

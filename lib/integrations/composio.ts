@@ -12,8 +12,12 @@
  *   use: Composio's own sign-in where it has one (managed auth), otherwise
  *   the business types its key or token into our own form, and we make the
  *   connection with it (Composio's connect page is only the fallback).
+ * - Apps whose provider we've registered an OAuth app of our own with (see
+ *   ownOAuthApp) sign in through it: the provider's consent screen names
+ *   Cencori, returns to our domain, and Composio's page is skipped.
  */
 
+import { createHash } from 'node:crypto';
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
 
 const COMPOSIO_API = 'https://backend.composio.dev/api/v3';
@@ -54,6 +58,44 @@ async function composio<T>(method: string, path: string, body?: unknown): Promis
 
 const userOf = (projectId: string) => `project:${projectId}`;
 
+// ── Our own OAuth apps ─────────────────────────────────────────────────────
+
+/** Toolkits that share one OAuth app with the provider (one Google Cloud client covers Gmail, Calendar…). */
+const OAUTH_PROVIDER_OF: Record<string, string> = {
+    gmail: 'GOOGLE', googlecalendar: 'GOOGLE', googledrive: 'GOOGLE', googledocs: 'GOOGLE', googlesheets: 'GOOGLE',
+    googleslides: 'GOOGLE', googlemeet: 'GOOGLE', googletasks: 'GOOGLE', googlecontacts: 'GOOGLE', youtube: 'GOOGLE',
+    outlook: 'MICROSOFT', microsoft_teams: 'MICROSOFT', one_drive: 'MICROSOFT', sharepoint: 'MICROSOFT', excel: 'MICROSOFT',
+};
+
+/** The env prefix for a toolkit's own OAuth app: OAUTH_APP_GOOGLE_… for Gmail, OAUTH_APP_SLACK_… for Slack. */
+export function ownOAuthEnvPrefix(toolkit: string): string {
+    return `OAUTH_APP_${OAUTH_PROVIDER_OF[toolkit] ?? toolkit.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+}
+
+/**
+ * Our own OAuth app with the toolkit's provider, if one is set up: _CLIENT_ID
+ * and _CLIENT_SECRET (and optional _SCOPES, comma-separated) under
+ * ownOAuthEnvPrefix. Register https://<console>/api/integrations/oauth/callback
+ * as its redirect URI.
+ */
+export function ownOAuthApp(toolkit: string): { clientId: string; clientSecret: string; scopes?: string } | null {
+    const prefix = ownOAuthEnvPrefix(toolkit);
+    const clientId = process.env[`${prefix}_CLIENT_ID`]?.trim();
+    const clientSecret = process.env[`${prefix}_CLIENT_SECRET`]?.trim();
+    if (!clientId || !clientSecret) return null;
+    const scopes = process.env[`${prefix}_SCOPES`]?.trim();
+    return { clientId, clientSecret, ...(scopes ? { scopes } : {}) };
+}
+
+/** Where providers send people back after signing in through our own OAuth apps; it forwards to Composio. */
+export function ownOAuthRedirectUri(): string {
+    const origin = (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '');
+    return `${origin.startsWith('https://') ? origin : 'https://console.cencori.com'}/api/integrations/oauth/callback`;
+}
+
+/** Composio's OAuth callback; ours forwards the provider's answer here untouched. */
+export const COMPOSIO_OAUTH_CALLBACK = 'https://backend.composio.dev/api/v3/toolkits/auth/callback';
+
 /** Each app's auth config id, found or made once per server. */
 const authConfigs = new Map<string, string>();
 
@@ -63,6 +105,8 @@ const authConfigs = new Map<string, string>();
  * that kind (API_KEY, BEARER_TOKEN…) on Composio's connect page.
  */
 async function authConfigFor(toolkit: string, scheme?: string): Promise<string> {
+    const own = !scheme || scheme === 'OAUTH2' ? ownOAuthApp(toolkit) : null;
+    if (own) return ownOAuthConfigFor(toolkit, own);
     const cacheKey = `${toolkit}|${scheme ?? 'managed'}`;
     const cached = authConfigs.get(cacheKey);
     if (cached) return cached;
@@ -84,15 +128,67 @@ async function authConfigFor(toolkit: string, scheme?: string): Promise<string> 
     return id;
 }
 
-/** A sign-in link for one app; the connection it makes belongs to this project. Comes back to `callbackUrl`. */
-export async function createComposioLink(projectId: string, toolkit: string, callbackUrl: string): Promise<{ url: string; connectionId: string }> {
+/**
+ * The auth config for our own OAuth app with the toolkit's provider. Named
+ * after a fingerprint of the credentials, so rotating the secret makes a new
+ * config (new sign-ins use it; existing connections keep theirs).
+ */
+async function ownOAuthConfigFor(toolkit: string, own: { clientId: string; clientSecret: string; scopes?: string }): Promise<string> {
+    const fingerprint = createHash('sha256').update(`${own.clientId}\n${own.clientSecret}\n${own.scopes ?? ''}\n${ownOAuthRedirectUri()}`).digest('hex').slice(0, 10);
+    const name = `Cencori OAuth · ${toolkit} · ${fingerprint}`;
+    const cached = authConfigs.get(name);
+    if (cached) return cached;
+    const { items } = await composio<{ items?: Array<{ id: string; name?: string; status?: string; toolkit?: { slug?: string } }> }>('GET', `/auth_configs?toolkit_slug=${encodeURIComponent(toolkit)}&limit=100`);
+    let id = (items ?? []).find((item) => item.name === name && item.toolkit?.slug === toolkit && item.status !== 'DISABLED')?.id;
+    if (!id) {
+        const created = await composio<{ auth_config?: { id?: string } }>('POST', '/auth_configs', {
+            toolkit: { slug: toolkit },
+            auth_config: {
+                type: 'use_custom_auth',
+                authScheme: 'OAUTH2',
+                name,
+                credentials: {
+                    client_id: own.clientId,
+                    client_secret: own.clientSecret,
+                    oauth_redirect_uri: ownOAuthRedirectUri(),
+                    ...(own.scopes ? { scopes: own.scopes } : {}),
+                },
+            },
+        });
+        id = created.auth_config?.id;
+    }
+    if (!id) throw new ComposioError(`Couldn't set up ${toolkit} sign-in.`, 502);
+    authConfigs.set(name, id);
+    return id;
+}
+
+/**
+ * Start connecting an app for `userId`. With our own OAuth app the link goes
+ * straight to the provider's sign-in (Composio's page is skipped); otherwise
+ * it's Composio's connect page, branded as Cencori.
+ */
+async function startConnection(toolkit: string, scheme: string | undefined, userId: string, callbackUrl: string): Promise<{ url: string; connectionId: string }> {
+    const authConfigId = await authConfigFor(toolkit, scheme);
+    if ((!scheme || scheme === 'OAUTH2') && ownOAuthApp(toolkit)) {
+        const started = await composio<{ id?: string; redirect_url?: string | null }>('POST', '/connected_accounts', {
+            auth_config: { id: authConfigId },
+            connection: { user_id: userId, callback_url: callbackUrl },
+        });
+        if (!started.redirect_url || !started.id) throw new ComposioError('Couldn\'t start signing in.', 502);
+        return { url: started.redirect_url, connectionId: started.id };
+    }
     const link = await composio<{ redirect_url?: string; connected_account_id?: string }>('POST', '/connected_accounts/link', {
-        auth_config_id: await authConfigFor(toolkit),
-        user_id: userOf(projectId),
+        auth_config_id: authConfigId,
+        user_id: userId,
         callback_url: callbackUrl,
     });
     if (!link.redirect_url || !link.connected_account_id) throw new ComposioError('Couldn\'t start signing in.', 502);
     return { url: link.redirect_url, connectionId: link.connected_account_id };
+}
+
+/** A sign-in link for one app; the connection it makes belongs to this project. Comes back to `callbackUrl`. */
+export async function createComposioLink(projectId: string, toolkit: string, callbackUrl: string): Promise<{ url: string; connectionId: string }> {
+    return startConnection(toolkit, undefined, userOf(projectId), callbackUrl);
 }
 
 export interface ComposioConnection {
@@ -157,8 +253,9 @@ export interface ComposioApp {
     auth: ComposioAuth;
     /**
      * The auth config to make, when it isn't Composio's own sign-in: the kind
-     * of credential a `key` app asks for, or DCR_OAUTH for a `managed` app
-     * whose server registers us itself (most MCP-based apps).
+     * of credential a `key` app asks for, DCR_OAUTH for a `managed` app
+     * whose server registers us itself (most MCP-based apps), or OAUTH2 for
+     * one signed in through our own OAuth app with its provider.
      */
     scheme?: string;
 }
@@ -173,9 +270,11 @@ type RawToolkit = {
     meta?: { tools_count?: number; logo?: string; description?: string; categories?: Array<{ name?: string } | string> };
 };
 
-/** How an app is connected, or null when it needs an OAuth app of our own first. */
-export function appAuth(toolkit: Pick<RawToolkit, 'no_auth' | 'auth_schemes' | 'composio_managed_auth_schemes'>): { auth: ComposioAuth; scheme?: string } | null {
+/** How an app is connected, or null when it needs an OAuth app of our own that isn't set up. */
+export function appAuth(toolkit: Pick<RawToolkit, 'no_auth' | 'auth_schemes' | 'composio_managed_auth_schemes'> & { slug?: string }): { auth: ComposioAuth; scheme?: string } | null {
     if (toolkit.no_auth) return { auth: 'none' };
+    // Our own OAuth app with its provider comes first: the consent screen then names Cencori.
+    if (toolkit.slug && (toolkit.auth_schemes ?? []).includes('OAUTH2') && ownOAuthApp(toolkit.slug)) return { auth: 'managed', scheme: 'OAUTH2' };
     if ((toolkit.composio_managed_auth_schemes ?? []).length > 0) return { auth: 'managed' };
     // Dynamic client registration: the app's server registers our sign-in itself, no OAuth app of ours needed.
     if ((toolkit.auth_schemes ?? []).includes('DCR_OAUTH')) return { auth: 'managed', scheme: 'DCR_OAUTH' };
@@ -185,7 +284,7 @@ export function appAuth(toolkit: Pick<RawToolkit, 'no_auth' | 'auth_schemes' | '
     return scheme === 'NO_AUTH' ? { auth: 'none' } : { auth: 'key', scheme };
 }
 
-const APPS_CACHE_KEY = 'composio:apps:v2';
+const APPS_CACHE_KEY = 'composio:apps:v3';
 const APPS_TTL_SECONDS = 6 * 3600;
 let appsMemory: { value: ComposioApp[]; expiresAt: number } | null = null;
 
@@ -238,13 +337,7 @@ const agentUser = (agentId: string) => `agent:${agentId}`;
 /** A connect link for one app, for this agent alone. Comes back to `callbackUrl` when done. */
 export async function createAgentAppLink(agentId: string, app: ComposioApp, callbackUrl: string): Promise<{ url: string; connectionId: string }> {
     if (app.auth === 'none') throw new ComposioError(`${app.name} doesn't need connecting.`, 400);
-    const link = await composio<{ redirect_url?: string; connected_account_id?: string }>('POST', '/connected_accounts/link', {
-        auth_config_id: await authConfigFor(app.id, app.scheme),
-        user_id: agentUser(agentId),
-        callback_url: callbackUrl,
-    });
-    if (!link.redirect_url || !link.connected_account_id) throw new ComposioError('Couldn\'t start connecting.', 502);
-    return { url: link.redirect_url, connectionId: link.connected_account_id };
+    return startConnection(app.id, app.scheme, agentUser(agentId), callbackUrl);
 }
 
 /** One thing a key app asks for to connect: its key or token, and any account id that goes with it. */
