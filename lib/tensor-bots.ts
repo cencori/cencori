@@ -345,5 +345,6 @@ export async function makeBot(
 
 /** A new bot's first turn: what its owner asked for, said to it by Tensor (shown as Tensor's note). */
 function firstTurn(bot: Bot, brief: string): string {
-  return `[Tensor: you were just made. Your owner asked Tensor for you and said:] ${brief}\n\nDo what they asked to get set up now. Then greet them in a few lines as ${bot.name}: what you have done and the one thing you still need from them, if any.`;
+  // The page shows a turn that starts '[Tensor: new bot' as a line, not as the owner's words.
+  return `[Tensor: new bot "${bot.name.replace(/"/g, "'")}". You were just made; your owner asked Tensor for you and said:] ${brief}\n\nDo what they asked to get set up now. Then greet them in a few lines as ${bot.name}: what you have done and the one thing you still need from them, if any.`;
 }
