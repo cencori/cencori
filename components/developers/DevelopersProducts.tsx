@@ -15,7 +15,7 @@ const PRODUCTS = [
     href: "/ai-gateway",
     icon: Network,
     image: "/gate.png",
-    name: "AI Gateway",
+    name: "Models",
     span: true,
     description:
       "One OpenAI-compatible API to 100+ frontier models, with routing, fallbacks and guardrails built in.",

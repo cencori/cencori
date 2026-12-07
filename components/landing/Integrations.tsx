@@ -29,7 +29,7 @@ export const Integrations = () => {
             <div className="relative z-10 mx-auto max-w-6xl px-6 py-20 sm:px-12 sm:py-28">
                 <div className="text-center mb-20">
                     <h2 className="text-3xl md:text-5xl font-bold tracking-tighter mb-4">
-                        Universal AI Gateway
+                        One API for every model
                     </h2>
                     <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
                         Connect any client to any model with a single, secure API.

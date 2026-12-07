@@ -203,7 +203,7 @@ const matrixSections: Array<{
                 values: { free: "7 days", pro: "30 days", enterprise: "All time" },
             },
             {
-                feature: "Request logs for gateway calls",
+                feature: "Request logs for every API call",
                 values: { free: "7 days", pro: "30 days", enterprise: "All time" },
             },
             {

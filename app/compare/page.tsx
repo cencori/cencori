@@ -30,7 +30,7 @@ const competitors: CompetitorProfile[] = [
         id: "openrouter",
         name: "OpenRouter",
         subheader: "OpenRouter routes. Cencori runs your infrastructure.",
-        honestSummary: "OpenRouter is a model aggregator. It gives you a unified API to access multiple providers. That's genuinely useful — and that's where it stops. Cencori's Gateway does everything OpenRouter does, and then handles what happens after the request is routed: who's monitoring it, who's securing it, who's billing for it, and what you do when something goes wrong.",
+        honestSummary: "OpenRouter is a model aggregator. It gives you a unified API to access multiple providers. That's genuinely useful — and that's where it stops. Cencori does everything OpenRouter does, and then handles what happens after the request is routed: who's monitoring it, who's securing it, who's billing for it, and what you do when something goes wrong.",
         verdict: "If you only need to aggregate models and nothing else, OpenRouter works. The moment you need to know who's spending what, prevent your product from being jailbroken, charge your users for AI usage, or pass a compliance audit — OpenRouter cannot help you. Cencori starts where OpenRouter ends.",
         icon: Layers,
         matrix: [
@@ -212,7 +212,7 @@ export default function ComparePage() {
                                 Two live products. Already ahead.
                             </h2>
                             <p className="text-sm text-muted-foreground leading-relaxed pl-2 mb-4">
-                                Cencori&apos;s AI Gateway and Scan are live and in production today. This comparison is not about roadmap promises — it&apos;s about what you can use right now, and why Cencori&apos;s foundation is already a different category from what&apos;s available elsewhere.
+                                Cencori&apos;s model API and Scan are live and in production today. This comparison is not about roadmap promises — it&apos;s about what you can use right now, and why Cencori&apos;s foundation is already a different category from what&apos;s available elsewhere.
                             </p>
                             <p className="text-sm text-muted-foreground leading-relaxed pl-2">
                                 Every competitor below solves part of the problem. Cencori is the only platform where routing, security, and billing work as a single unified system — not bolted together from separate tools.
@@ -368,7 +368,7 @@ export default function ComparePage() {
                                 </Link>
                                 <Link href="/docs">
                                     <button className="px-6 py-2.5 rounded-full text-xs font-semibold border border-border bg-foreground/[0.01] hover:bg-foreground/[0.03] text-foreground transition-all">
-                                        View the Gateway Docs
+                                        View the Docs
                                     </button>
                                 </Link>
                                 <Link href="/contact">

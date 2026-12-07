@@ -81,17 +81,17 @@ export default function ProductAIPage() {
             <div className="mb-8 animate-appear">
               <Link href="/docs" className="inline-flex items-center rounded-full border border-foreground/10 bg-foreground/5 px-3 py-1 text-sm font-medium text-foreground/80 transition-colors hover:bg-foreground/10 hover:text-foreground">
                 <span className="flex h-2 w-2 rounded-full bg-emerald-500 mr-2 animate-pulse" />
-                <span className="mr-2">AI Gateway</span>
+                <span className="mr-2">Cencori Models</span>
                 <ChevronRight className="h-4 w-4 text-muted-foreground" />
               </Link>
             </div>
 
             <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold tracking-tighter mb-6 max-w-4xl animate-appear [animation-delay:100ms] text-transparent bg-clip-text bg-gradient-to-b from-foreground to-foreground/50">
-              AI <span className="italic">Gateway</span>
+              One API for <span className="italic">every model</span>
             </h1>
 
             <p className="text-lg md:text-xl text-muted-foreground max-w-xl mb-10 animate-appear [animation-delay:200ms] leading-relaxed">
-              The inline proxy between your applications and LLMs. Inspect, redact, sanitize, or block content in real-time.
+              One API between your applications and every model. Inspect, redact, sanitize, or block content in real-time.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-3 animate-appear [animation-delay:300ms]">

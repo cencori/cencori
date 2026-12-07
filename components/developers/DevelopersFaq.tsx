@@ -19,7 +19,7 @@ const faqData = [
     id: "existing-stack",
     question: "Do I have to replace my existing AI stack?",
     answer:
-      "No. Cencori is designed to fit into existing applications and workflows. You can start with a single capability, such as the Gateway or Memory, and adopt more of the platform as your application grows.",
+      "No. Cencori is designed to fit into existing applications and workflows. You can start with a single capability, such as Models or Memory, and adopt more of the platform as your application grows.",
   },
   {
     id: "multi-provider",
@@ -89,9 +89,9 @@ const faqData = [
   },
   {
     id: "gateway-only",
-    question: "Can I use Cencori only for the Gateway?",
+    question: "Can I use Cencori only for model calls?",
     answer:
-      "Yes. Cencori's products are composable. You can use the Gateway without adopting Memory, Agents, Compute, or other infrastructure, and add them when your workload requires them.",
+      "Yes. Cencori's products are composable. You can use Models without adopting Memory, Agents, Compute, or other infrastructure, and add them when your workload requires them.",
   },
   {
     id: "what-build",
@@ -103,7 +103,7 @@ const faqData = [
     id: "where-start",
     question: "Where should I start?",
     answer:
-      "If you already have an AI application, the fastest starting point is usually the Cencori Gateway. If you are building an agent, start with Agent Infrastructure and the Agents SDK. If you are working with your own models, start with Cencori Models and Compute.",
+      "If you already have an AI application, the fastest starting point is usually Cencori Models: point your existing model calls at Cencori. If you are building an agent, start with Agent Infrastructure and the Agents SDK. If you are working with your own models, start with Cencori Models and Compute.",
   },
 ];
 

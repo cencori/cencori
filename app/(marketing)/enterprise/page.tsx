@@ -38,7 +38,7 @@ const TRUST_ITEMS = [
     },
     {
         title: 'PII detection & redaction',
-        body: 'Regulated identifiers inspected at the gateway before egress. Redact, tokenize, or block by policy — per project.',
+        body: 'Regulated identifiers inspected by Cencori before anything reaches a model provider. Redact, tokenize, or block by policy — per project.',
     },
     {
         title: 'Immutable audit logs',
@@ -46,7 +46,7 @@ const TRUST_ITEMS = [
     },
     {
         title: 'Regional routing',
-        body: 'Pin workloads to a region and restrict providers by geography. Residency enforced at the gateway, not by trust.',
+        body: 'Pin workloads to a region and restrict providers by geography. Residency enforced by Cencori, not by trust.',
     },
     {
         title: 'Incident response',
@@ -163,8 +163,8 @@ export default function EnterprisePage() {
                                 Three layers. One control plane.
                             </h2>
                             <p className="mt-4 text-sm text-muted-foreground leading-relaxed">
-                                Adopt any layer independently. Most enterprises start with the
-                                gateway and grow into compute and cloud as their model strategy
+                                Adopt any layer independently. Most enterprises start with
+                                Models and grow into compute and cloud as their model strategy
                                 matures.
                             </p>
                         </div>
@@ -185,7 +185,7 @@ export default function EnterprisePage() {
                                             Live
                                         </div>
                                         <h3 className="font-heading text-xl font-semibold text-foreground">
-                                            Cencori Gateway
+                                            Cencori Models
                                         </h3>
                                         <p className="text-xs text-muted-foreground leading-relaxed">
                                             One SDK, every major model. Chat, embeddings,
@@ -227,8 +227,8 @@ export default function EnterprisePage() {
                                         <p className="text-xs text-muted-foreground leading-relaxed">
                                             Train, host, and deploy your own models. Point at
                                             a repo, wire a dataset, benchmark, publish. The
-                                            model you ship becomes a first-class endpoint in
-                                            your gateway.
+                                            model you ship becomes a first-class endpoint on
+                                            the Cencori API.
                                         </p>
                                         <ul className="space-y-2 pt-2">
                                             <li className="flex items-center gap-2 text-xs text-muted-foreground">

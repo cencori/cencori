@@ -69,7 +69,7 @@ const CONTROLS: Control[] = [
     },
     {
         title: 'Immutable audit logs',
-        lead: 'Every gateway request emits a cryptographically timestamped record.',
+        lead: 'Every API request emits a cryptographically timestamped record.',
         details: [
             'Request, response, provider, model, cost, latency, PII decisions, and actor identity per call.',
             'Append-only writes with a hash chain — tampering is detectable.',
@@ -79,7 +79,7 @@ const CONTROLS: Control[] = [
     },
     {
         title: 'Data residency and regional routing',
-        lead: 'Residency is enforced at the gateway, not left to provider trust.',
+        lead: 'Residency is enforced by Cencori, not left to provider trust.',
         details: [
             'Pin projects to a region and restrict reachable providers from that region.',
             'Residency-violating requests are blocked, not silently routed abroad.',
@@ -182,7 +182,7 @@ export default function SecurityPage() {
                         <div className="px-6 sm:px-12 py-6 flex flex-wrap items-center justify-between gap-x-8 gap-y-3 font-mono text-[10px] sm:text-[11px] tracking-wider text-muted-foreground">
                             <div className="flex items-center gap-2">
                                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
-                                <span>Gateway healthy</span>
+                                <span>API healthy</span>
                             </div>
                             <div className="flex items-center gap-2">
                                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />

@@ -99,7 +99,7 @@ await cencori.chat.completions.create({
     messages,
 });`;
 
-const AFTER_SNIPPET = `// On the gateway: recall + remember collapse into one flag.
+const AFTER_SNIPPET = `// Through Cencori: recall + remember collapse into one flag.
 await cencori.chat.completions.create({
     model: 'gpt-4o',
     messages,
@@ -274,10 +274,10 @@ export default async function MemoryPage() {
                                     If your inference already routes through Cencori,{' '}
                                     <span className="font-mono text-foreground/90">recall</span> and{' '}
                                     <span className="font-mono text-foreground/90">remember</span> fuse
-                                    into a single field on the request. The gateway handles retrieval,
+                                    into a single field on the request. Cencori handles retrieval,
                                     injection, PII redaction, extraction, embedding, storage, and
                                     forget in-line. Something no other memory API can do &mdash;
-                                    because none of them are the gateway.
+                                    because none of them sit on the model call.
                                 </p>
                             </div>
                             <div className="px-6 py-10 md:py-16 md:px-8 flex flex-col justify-center gap-3">
@@ -302,7 +302,7 @@ export default async function MemoryPage() {
                             </h2>
                             <p className="mt-4 text-sm text-muted-foreground leading-relaxed">
                                 Whether you call <span className="font-mono text-foreground/90">recall</span>/<span className="font-mono text-foreground/90">remember</span>{' '}
-                                yourself or hand the gateway one flag, the same pipeline runs
+                                yourself or set one flag on the model call, the same pipeline runs
                                 underneath. p95 retrieval overhead: under 150ms.
                             </p>
                         </div>
@@ -585,7 +585,7 @@ export default async function MemoryPage() {
                                 Give your users a product that remembers.
                             </h2>
                             <p className="mt-4 text-sm text-muted-foreground leading-relaxed">
-                                Two calls and any model, or one flag on the gateway. Included
+                                Two calls and any model, or one flag on a model call through Cencori. Included
                                 with Pro &mdash; no credits needed for memory.
                             </p>
                             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">

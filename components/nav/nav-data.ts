@@ -27,8 +27,8 @@ export const navigationMenus = [
               "Everything developers need to build and run AI on Cencori.",
             preview: [
               { label: "APIs", href: "/developers/apis" },
-              { label: "AI Gateway", href: "/ai-gateway" },
-              { label: "Models", href: "/ai-gateway/models" },
+              { label: "Models", href: "/ai-gateway" },
+              { label: "Model catalog", href: "/ai-gateway/models" },
               { label: "Inference", href: "/developers/inference" },
               { label: "Memory", href: "/memory" },
               { label: "Agent Deployment", href: "/developers/agent-deployment" },
@@ -94,8 +94,8 @@ export const navigationMenus = [
             tagline: "Infrastructure for people building AI",
             description: "Infrastructure for people building AI.",
             preview: [
-              { label: "Gateway", href: "/ai-gateway" },
-              { label: "Models", href: "/ai-gateway/models" },
+              { label: "Models", href: "/ai-gateway" },
+              { label: "Model catalog", href: "/ai-gateway/models" },
               { label: "Memory", href: "/memory" },
               { label: "Agents", href: "/agents" },
               { label: "APIs", href: "/developers/apis" },
@@ -806,17 +806,17 @@ export const developerNavigationMenus = [
         items: [
           {
             href: "/ai-gateway",
-            label: "AI Gateway",
+            label: "Models",
             tagline: "One API for every model",
             description:
               "100+ frontier models, one API.",
           },
           {
             href: "/ai-gateway/models",
-            label: "Models",
-            tagline: "Train · fine-tune · deploy",
+            label: "Model catalog",
+            tagline: "Every model, compared",
             description:
-              "Build, train and run models on Cencori infrastructure.",
+              "Every model on Cencori, with prices and limits.",
           },
           {
             href: "/developers/inference",

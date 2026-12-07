@@ -1625,15 +1625,15 @@ export default function AIGatewayPage() {
           <div className="mx-auto max-w-6xl">
             <div className="text-center">
               <h2 className="mx-auto max-w-2xl text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-                Everything in <span className="text-muted-foreground">one gateway</span>
+                Everything in <span className="text-muted-foreground">one API</span>
               </h2>
               <p className="mx-auto mt-4 max-w-xl text-base text-muted-foreground sm:text-lg">
-                AI Gateway combines six essential capabilities into one unified solution.
+                Cencori Models combines six essential capabilities into one API.
               </p>
             </div>
 
             <div
-              aria-label="AI Gateway capabilities"
+              aria-label="Cencori Models capabilities"
               className="no-scrollbar -mx-4 mt-12 flex snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain px-4 pb-3 scroll-px-4 touch-pan-x sm:mx-0 sm:grid sm:snap-none sm:grid-cols-2 sm:gap-y-10 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-3"
               role="list"
             >
