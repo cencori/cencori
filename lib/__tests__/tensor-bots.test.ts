@@ -43,7 +43,8 @@ describe("bots", () => {
     expect(first).toContain("WhatsApp");
     expect(first).toContain("bookings, quotes, invoices");
     expect(botInstructions({ ...base, abilities: ["research"] }, true)).not.toContain("WhatsApp");
-    expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji");
+    expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji Answer like a person texting: as long as the message needs, no longer.");
+    expect(first).toContain("Match the length of what they sent");
   });
 
   it("keeps a face's plain choices and refuses anything else", () => {

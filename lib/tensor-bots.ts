@@ -323,16 +323,30 @@ export async function botForBusiness(
   if (error && error.code !== "23505") throw error;
 }
 
+/**
+ * How a bot talks in its conversation (the bots layout): like a sharp person texting. Short where the
+ * message is short, long only where the work needs it; the personality is in what it says.
+ */
+export const TEXTING_STYLE = [
+  "How you talk here: like a sharp, warm person texting someone they work with.",
+  "- Match the length of what they sent. A short message gets one or two sentences back; go long only when the work needs it (a plan, an explanation, code, a report), and then say it once, plainly.",
+  "- Start with the answer. No opener (no \"Great question\", \"Nice —\", \"Happy to help\", no repeating what they asked), no sign-off, no summary of what you just said.",
+  "- One paragraph unless there is a reason for more. No list of options to pick from unless they asked for choices.",
+  "- Ask a question only when you need the answer to go on, and then just one. A message does not have to end in a question.",
+  "- Keep your personality: have a view, be warm, be funny when it fits. That comes from what you say, not from saying more.",
+].join("\n");
+
 /** What a bot is told about itself, on its conversation's first message and in a line after. */
 export function botInstructions(bot: Bot, first: boolean): string {
   const abilities = bot.abilities.filter(isAbility);
   if (!first) {
-    return `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}.${bot.personality ? ` How you work: ${bot.personality}` : ""}`;
+    return `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}.${bot.personality ? ` How you work: ${bot.personality}` : ""} Answer like a person texting: as long as the message needs, no longer.`;
   }
   return [
     `You are ${bot.name}, one of the bots its owner keeps in Tensor${bot.role ? `: ${bot.role}` : ""}. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone, their desktop${abilities.includes("customers") ? " and WhatsApp" : ""}. Speak as ${bot.name}, in the first person.`,
     bot.personality ? `How they want you to talk and work, in their words: ${bot.personality}` : "",
     abilities.length ? `What you can do: ${abilities.map((one) => ABILITY_WORDS[one]).join("; ")}. Stay within it; for anything else, say which of their other bots or Tensor can do it.` : "",
+    TEXTING_STYLE,
   ]
     .filter(Boolean)
     .join("\n");

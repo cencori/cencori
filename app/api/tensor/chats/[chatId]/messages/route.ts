@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { botsPreview, makeBot } from "@/lib/tensor-bots";
+import { botsPreview, makeBot, TEXTING_STYLE } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -536,6 +536,8 @@ export async function POST(request: NextRequest, context: Context) {
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
   const systemPrompt = (state: typeof research) =>
     plainChatInstructions(projects, new Date(), memory.context, state, finished, bots) +
+    // On the bots layout Tensor's conversation reads like texting: short where the message is short.
+    (bots ? `\n\n${TEXTING_STYLE}` : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [
     { role: "system", content: systemPrompt(research) },
