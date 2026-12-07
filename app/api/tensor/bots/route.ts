@@ -3,6 +3,16 @@ import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { botJson, listBots, makeBot } from "@/lib/tensor-bots";
 
+/**
+ * Whether this account sees the bots layout yet: TENSOR_BOTS_PREVIEW lists the accounts (ids or
+ * emails, comma separated), or "all". Until it is "all", everyone else keeps today's layout.
+ */
+function previewing(user: { id: string; email?: string | null }): boolean {
+  const list = (process.env.TENSOR_BOTS_PREVIEW ?? "").split(",").map((one) => one.trim().toLowerCase()).filter(Boolean);
+  if (list.includes("all")) return true;
+  return list.includes(user.id.toLowerCase()) || (!!user.email && list.includes(user.email.toLowerCase()));
+}
+
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
 }
@@ -13,7 +23,7 @@ export async function GET(request: NextRequest) {
   if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
   try {
     const bots = await listBots(session.admin, session.user.id);
-    return json({ bots: bots.map(botJson) });
+    return json({ bots: bots.map(botJson), layout: previewing(session.user) ? "bots" : "classic" });
   } catch (error) {
     console.error("[Tensor Bots] Listing bots failed", error);
     return json({ error: "Tensor could not load your bots." }, 503);
