@@ -366,7 +366,8 @@ export type ChatAction =
   | "schedule_task"
   | "manage_schedule"
   | "scheduled_run"
-  | "make_bot";
+  | "make_bot"
+  | "work_on_computer";
 
 export type TracePart =
   | { type: "text"; text: string }
@@ -430,6 +431,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `changed the schedule "${action.input.title ?? ""}" (${(action.input.action ?? "").replace("_", " ")})`;
       case "scheduled_run":
         return `ran their scheduled task "${action.input.title ?? ""}" on its own (they were not there; this answer was posted and emailed to them)`;
+      case "work_on_computer":
+        return `handed this job to your computer: "${(action.input.job ?? "").slice(0, 200)}" (a card under your answer follows it; its result comes into this conversation when it is done)`;
       case "make_bot":
         return `made the bot "${action.input.name ?? "a bot"}" (it is with their bots now, and its first turn is setting it up)`;
       case "research_report":

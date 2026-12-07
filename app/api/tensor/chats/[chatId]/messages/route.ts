@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { botsPreview, makeBot, TEXTING_STYLE } from "@/lib/tensor-bots";
+import { botInstructions, botsPreview, makeBot, TEXTING_STYLE, type Bot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -314,6 +314,24 @@ const MAX_READS = 3;
 const CHAT_TOOLS = [...TOOLS, ...SCHEDULE_TOOLS];
 /** For accounts not on the bots layout yet: everything but making bots. */
 const CLASSIC_TOOLS = CHAT_TOOLS.filter((tool) => tool.function.name !== "make_bot");
+/** Handing real work to the bot's own computer (lib/tensor-bot-jobs.ts). */
+const WORK_TOOL = {
+  type: "function",
+  function: {
+    name: "work_on_computer",
+    description:
+      "Hand real work to your own computer: writing or changing code, files, building, previewing or publishing a site or app, anything that needs a computer. It runs in the background; they see it under way, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made). Say in one line that you are on it.",
+    parameters: {
+      type: "object",
+      properties: { job: { type: "string", description: "The job, complete enough that nothing has to be explained again." } },
+      required: ["job"],
+    },
+  },
+} as const;
+/** Tensor's own conversation (the bots layout): everything, and its computer. */
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL];
+/** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -390,11 +408,13 @@ export async function POST(request: NextRequest, context: Context) {
   const { admin, user } = session;
   const chat = await readPlainChat(admin, user.id, (await context.params).chatId).catch(() => null);
   if (!chat) return json({ error: "That chat does not exist." }, 404);
-  // Only in Tensor's own conversation, on the bots layout.
-  if (greeting) {
-    const { data: tensor } = await admin.from("tensor_bots").select("id").eq("user_id", user.id).eq("kind", "tensor").eq("plain_chat_id", chat.id).maybeSingle();
-    if (!tensor || !botsPreview(user)) return json({ error: "Tensor says hello first only in its own conversation." }, 403);
-  }
+  // The bot whose conversation this is (the bots layout): Tensor, or one of their own bots, which
+  // answers here as itself and hands real work to its computer.
+  const chatBot = botsPreview(user)
+    ? (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("plain_chat_id", chat.id).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
+    : null;
+  // Saying hello first: only in a bot's own conversation.
+  if (greeting && !chatBot) return json({ error: "A bot says hello first only in its own conversation." }, 403);
   // Kept for times set where no browser says it: a project's chats.
   if (toldTimeZone && !scheduledRun) waitUntil(keepUserTimeZone(admin, user.id, timeZone));
   let schedule: ScheduleRow | null = null;
@@ -492,7 +512,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: schedule ? SCHEDULED_TOOLS : bots ? CHAT_TOOLS : CLASSIC_TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_TOOLS : CLASSIC_TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -534,9 +554,12 @@ export async function POST(request: NextRequest, context: Context) {
     : null;
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
   const systemPrompt = (state: typeof research) =>
+    // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
+    (chatBot?.kind === "bot" ? `${botInstructions(chatBot, true, "conversation")}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
     plainChatInstructions(projects, new Date(), memory.context, state, finished, bots) +
-    // On the bots layout Tensor's conversation reads like texting: short where the message is short.
-    (bots ? `\n\n${TEXTING_STYLE}` : "") +
+    // Tensor's conversation on the bots layout: its own computer, and texting short.
+    (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
+    (bots && chatBot?.kind !== "bot" ? `\n\n${TEXTING_STYLE}` : "") +
     (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [
@@ -870,6 +893,20 @@ export async function POST(request: NextRequest, context: Context) {
               result = begun.ok
                 ? { started: "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself." }
                 : { error: begun.error };
+            } else if (action.name === "work_on_computer") {
+              const { startJob } = await import("@/lib/tensor-bot-jobs");
+              const started = chatBot
+                ? await startJob(admin, chatBot, { plainChatId: chat.id, job: action.input.job ?? "" }).catch((failure) => {
+                    console.error("[Tensor Chats] Starting a job failed", failure);
+                    return { ok: false as const, error: "The job could not be started just now." };
+                  })
+                : { ok: false as const, error: "Only a bot's own conversation has a computer." };
+              step = started.ok
+                ? { type: "action", ...action, input: { job: started.job.job.slice(0, 300), jobId: started.job.id }, status: "done" }
+                : { type: "action", ...action, status: "failed", error: started.error };
+              result = started.ok
+                ? { started: "It is under way on your computer; they see it as a card under your answer, and its result will come into this conversation when it is done. Say in one short line that you are on it; do not do the work here." }
+                : { error: started.error };
             } else if (action.name === "make_bot" && !bots) {
               step = { type: "action", ...action, status: "failed", error: "Bots are not available on this account yet." };
               result = { error: "Bots are not available on this account yet." };
@@ -1028,6 +1065,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const name = text("name", 100);
     const brief = text("brief", 4000);
     return name && brief ? { name: "propose_project", input: { name, brief, ...(args.start === true ? { start: "yes" } : {}) } } : null;
+  }
+  if (call.function.name === "work_on_computer") {
+    const job = text("job", 6000);
+    return job ? { name: "work_on_computer", input: { job } } : null;
   }
   if (call.function.name === "make_bot") {
     const name = text("name", 40);

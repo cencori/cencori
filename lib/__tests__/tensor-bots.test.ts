@@ -31,10 +31,16 @@ describe("bots", () => {
     expect(cleanAbilities("research")).toBeNull();
   });
 
-  it("points a bot at its project's home chat and Tensor at its plain chat", () => {
-    expect(botJson(base).thread).toEqual({ kind: "project", projectId: "t1", chatId: "c1" });
-    expect(botJson({ ...base, kind: "tensor", task_id: null, chat_id: null, plain_chat_id: "p1" }).thread).toEqual({ kind: "plain", chatId: "p1" });
-    expect(botJson({ ...base, chat_id: null }).thread).toBeNull();
+  it("opens every bot on its plain chat, with its computer apart", () => {
+    expect(botJson({ ...base, plain_chat_id: "p1" }).thread).toEqual({ kind: "plain", chatId: "p1" });
+    expect(botJson({ ...base, plain_chat_id: "p1" }).computer).toEqual({ projectId: "t1", chatId: "c1" });
+    expect(botJson(base).thread).toBeNull();
+    expect(botJson({ ...base, task_id: null, chat_id: null }).computer).toBeNull();
+  });
+
+  it("tells a bot in its conversation to hand real work to its computer", () => {
+    expect(botInstructions(base, true, "conversation")).toContain("work_on_computer");
+    expect(botInstructions(base, true)).not.toContain("work_on_computer");
   });
 
   it("tells a bot who it is, how to work and what it can do, and mentions WhatsApp only with customers", () => {

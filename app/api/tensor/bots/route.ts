@@ -15,12 +15,7 @@ export async function GET(request: NextRequest) {
   if (!botsPreview(session.user)) return json({ bots: [], layout: "classic" });
   try {
     const bots = await listBots(session.admin, session.user.id);
-    // Tensor without its own computer yet, on an account that can have one: the rail opens it by
-    // its id (/b/[id]), which makes the computer, instead of the plain chat it had.
-    const tensor = bots.find((bot) => bot.kind === "tensor" && !bot.task_id);
-    const { readCloudAccess } = await import("@/lib/tensor-cloud-tasks");
-    const computers = tensor ? (await readCloudAccess(session.admin, session.user.id).catch(() => ({ tasks: false }))).tasks : false;
-    return json({ bots: bots.map((bot) => (bot === tensor && computers ? { ...botJson(bot), thread: null } : botJson(bot))), layout: "bots" });
+    return json({ bots: bots.map(botJson), layout: "bots" });
   } catch (error) {
     console.error("[Tensor Bots] Listing bots failed", error);
     return json({ error: "Tensor could not load your bots." }, 503);
