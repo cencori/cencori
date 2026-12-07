@@ -53,9 +53,11 @@ export async function createProject(
     projectName: string;
     repositoryUrl: string | null;
     repositoryRef: string | null;
+    /** For a private repository: a token for the hour, to clone it with. */
+    gitToken?: string | null;
   },
 ): Promise<MadeProject> {
-  const { owner, viewer, title, projectName, repositoryUrl, repositoryRef } = input;
+  const { owner, viewer, title, projectName, repositoryUrl, repositoryRef, gitToken } = input;
   // The machine acts for the project's owner, and is made where the owner's computers are.
   const fly = new SandboxMachines(config, owner);
     // One running project per person: making this one puts the person's own other one to sleep.
@@ -115,6 +117,7 @@ export async function createProject(
           volumeId: volume.value.id,
           repositoryUrl,
           repositoryRef,
+          gitToken,
         },
         config,
       ),

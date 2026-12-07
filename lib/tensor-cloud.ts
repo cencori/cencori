@@ -897,6 +897,8 @@ export function sandboxMachineRequest(
     /** Null starts the task in an empty workspace: something new, built from nothing. */
     repositoryUrl: string | null;
     repositoryRef: string | null;
+    /** A token for the hour to clone a private repository with (the entrypoint drops it after). */
+    gitToken?: string | null;
     /**
      * False creates the machine without starting it: a spare, made ahead of time so that the
      * chat that claims it only has to start a machine, not wait for one to be built.
@@ -921,6 +923,7 @@ export function sandboxMachineRequest(
       env: {
         ...(input.repositoryUrl ? { REPO_URL: input.repositoryUrl } : {}),
         ...(input.repositoryUrl && input.repositoryRef ? { REPO_REF: input.repositoryRef } : {}),
+        ...(input.repositoryUrl && input.gitToken ? { GIT_TOKEN: input.gitToken } : {}),
         CENCORI_TOKEN: signTaskToken(input, config.taskTokenSecret, now),
         TENSOR_WS_TOKEN_SHA256: sandboxTokenSha256(config.sandboxTokenSecret, input.taskId),
       },

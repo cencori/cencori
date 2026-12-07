@@ -461,6 +461,8 @@ export function normalizeBranch(value: unknown): string | null {
 export async function mintPushToken(
   repo: GithubRepository,
   githubApp: GithubApp,
+  /** What the token may do; pushing by default. Opening a pull request adds pull_requests. */
+  permissions: Record<string, "read" | "write"> = { contents: "write" },
 ): Promise<{ token: string; expiresAt: string } | null> {
   try {
     const app = githubApp.own ? await tensorOctokitApp(githubApp.own) : (await import("@/lib/github")).app;
@@ -469,7 +471,7 @@ export async function mintPushToken(
     const made = await app.octokit.request("POST /app/installations/{installation_id}/access_tokens", {
       installation_id: installation.data.id,
       repository_ids: [repo.id],
-      permissions: { contents: "write" },
+      permissions,
     });
     return { token: made.data.token, expiresAt: made.data.expires_at };
   } catch (error) {

@@ -350,11 +350,11 @@ const PROJECT_TOOL = {
   function: {
     name: "use_project",
     description:
-      "Choose what you are working on. Your work (work_on_computer) and the panel follow it until it changes. Give project to work on one of their projects (its name as listed); new_project to make a new project of that name and work on it; neither to go back to your own computer. Use it when they say what they want to work on, or ask for something new to be built as a project of its own.",
+      "Choose what you are working on. Your work (work_on_computer) and the panel follow it until it changes. Give project to work on one of their projects (its name as listed) or one of their GitHub repositories (owner/name, or its name), which becomes a project the first time, cloned and ready to push to; new_project to make a new project of that name and work on it; neither to go back to your own computer. Use it when they say what they want to work on, or ask for something new to be built as a project of its own.",
     parameters: {
       type: "object",
       properties: {
-        project: { type: "string", description: "One of their projects, by its name as listed." },
+        project: { type: "string", description: "One of their projects by its name as listed, or one of their GitHub repositories (owner/name)." },
         new_project: { type: "string", description: "The name of a new project to make (one to four words)." },
       },
     },
@@ -866,7 +866,7 @@ export async function POST(request: NextRequest, context: Context) {
                 : { type: "action", ...action, status: "failed", error: chosen.error };
               result = chosen.ok
                 ? { working_on: chosen.on.own ? "your own computer" : chosen.on.name, made: Boolean(action.input.new_project), note: "Your work and the panel follow it now. Say so in a few words of your own." }
-                : { error: chosen.error };
+                : { error: chosen.error, ...(await githubNames(admin, user.id)) };
             } else if (action.name === "open_panel") {
               // A project of theirs by name, or the bot's own computer; the page opens it as this arrives.
               const named = action.input.project ? projects.find((item) => sameName(item.name, action.input.project)) : null;
@@ -1275,3 +1275,12 @@ async function readProjects(
   }));
 }
 
+
+/** When a project could not be found: the GitHub repositories it could have been, so the bot can say or try again. */
+async function githubNames(admin: Parameters<typeof readPlainMessages>[0], userId: string): Promise<{ github_repositories?: string[]; github?: string }> {
+  const { githubRepositories } = await import("@/lib/tensor-github-work");
+  const found = await githubRepositories(admin, userId).catch(() => null);
+  if (!found) return {};
+  if (!found.connected) return { github: "GitHub is not connected: they install Tensor's GitHub app on their repositories (from a project's settings or the panel's project list) to work on them here." };
+  return { github_repositories: found.repositories.slice(0, 40).map((repo) => repo.fullName) };
+}

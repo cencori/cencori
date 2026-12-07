@@ -23,7 +23,7 @@ export type WorkingOn = {
   own: boolean;
 };
 
-export type ProjectChoice = { own: true } | { projectId: string } | { name: string } | { create: string };
+export type ProjectChoice = { own: true } | { projectId: string } | { name: string } | { create: string } | { repository: number | string };
 
 type TaskRow = { id: string; user_id: string; project_name: string | null; status: string; archived_at: string | null };
 
@@ -86,6 +86,13 @@ export async function chooseProject(
   }
 
   let task: TaskRow | null = null;
+  // One of their GitHub repositories: the project made from it, made now if it has none.
+  if ("repository" in choice) {
+    const { projectForRepository } = await import("@/lib/tensor-github-work");
+    const found = await projectForRepository(admin, bot.user_id, typeof choice.repository === "number" ? { id: choice.repository } : { name: choice.repository });
+    if (!found.ok) return found;
+    return chooseProject(admin, bot, { projectId: found.projectId });
+  }
   if ("create" in choice) {
     const name = choice.create.trim().slice(0, 60);
     if (!name) return { ok: false, error: "Give the project a name." };
@@ -109,7 +116,15 @@ export async function chooseProject(
         ? await query.eq("id", choice.projectId).maybeSingle()
         : await query.ilike("project_name", choice.name.trim().replace(/[%_]/g, "")).not("status", "in", "(deleted,failed,spare)").limit(1).maybeSingle();
     task = data as TaskRow | null;
-    if (!usable(task, bot.user_id)) return { ok: false, error: "No project by that name." };
+    if (!usable(task, bot.user_id)) {
+      // Not a project yet, but maybe one of their GitHub repositories by that name.
+      if ("name" in choice) {
+        const { projectForRepository } = await import("@/lib/tensor-github-work");
+        const found = await projectForRepository(admin, bot.user_id, { name: choice.name });
+        if (found.ok) return chooseProject(admin, bot, { projectId: found.projectId });
+      }
+      return { ok: false, error: "No project or GitHub repository by that name." };
+    }
   }
 
   // Its own computer, chosen from the list: the same as going back to it.

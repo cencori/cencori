@@ -13,8 +13,8 @@ type Context = { params: Promise<{ id: string }> };
 /**
  * What a bot is working on, for the panel beside its conversation (lib/tensor-bot-projects.ts):
  *
- *   GET    what it is on, and what it can be put on (its own computer, then their projects)
- *   POST   { own: true } | { projectId } | { create: name }: put it on one
+ *   GET    what it is on, and what it can be put on (its own computer, their projects, their GitHub repositories)
+ *   POST   { own: true } | { projectId } | { create: name } | { repository: GitHub id }: put it on one
  */
 async function bot(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
@@ -33,8 +33,21 @@ function onJson(on: { taskId: string; name: string; own: boolean } | null) {
 export async function GET(request: NextRequest, context: Context) {
   const asked = await bot(request, context);
   if ("error" in asked) return asked.error;
-  const { current, projects } = await botProjects(asked.session.admin, asked.found);
-  return json({ current: onJson(current), projects });
+  const { githubRepositories } = await import("@/lib/tensor-github-work");
+  const [{ current, projects }, github] = await Promise.all([
+    botProjects(asked.session.admin, asked.found),
+    githubRepositories(asked.session.admin, asked.session.user.id).catch(() => ({ connected: false, repositories: [] })),
+  ]);
+  return json({
+    current: onJson(current),
+    projects,
+    // Their repositories with no project yet: choosing one makes it (a repository already made into
+    // a project is among the projects).
+    github: {
+      connected: github.connected,
+      repositories: github.repositories.filter((repo) => !repo.projectId).map((repo) => ({ id: repo.id, fullName: repo.fullName, private: repo.private })),
+    },
+  });
 }
 
 export async function POST(request: NextRequest, context: Context) {
@@ -48,7 +61,9 @@ export async function POST(request: NextRequest, context: Context) {
         ? { projectId: body.projectId }
         : typeof body?.create === "string"
           ? { create: body.create }
-          : null;
+          : typeof body?.repository === "number"
+            ? { repository: body.repository }
+            : null;
   if (!choice) return json({ error: "Say which project." }, 400);
   const chosen = await chooseProject(asked.session.admin, asked.found, choice);
   if (!chosen.ok) return json({ error: chosen.error, ...(chosen.code ? { code: chosen.code } : {}) }, chosen.code === "plan_required" ? 402 : chosen.code ? 409 : 400);

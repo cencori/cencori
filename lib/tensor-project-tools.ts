@@ -148,6 +148,26 @@ PROJECT_TOOLS.push({
   },
 });
 
+// GitHub, for a project connected to a repository (lib/tensor-github-work.ts): pushing a branch
+// and opening a pull request, so work done here reaches their repository the way a teammate's does.
+PROJECT_TOOLS.push({
+  name: "github",
+  description:
+    "This project's GitHub repository. action \"push_access\": a remote to push with for the next hour (git push <remote> HEAD:<branch>), the repository's default branch, and who to commit as (author, and co-author for a Co-authored-by trailer). Work on a branch of your own, never straight on the default branch unless they asked. action \"open_pull_request\": open a pull request from a branch you pushed (head), into base (the default branch unless said), with a title and a body that says what changed and why. Give them its link.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["push_access", "open_pull_request"] },
+      head: { type: "string", description: "open_pull_request: the branch with the work." },
+      base: { type: "string", description: "open_pull_request: the branch to merge into; the default branch when left out." },
+      title: { type: "string", description: "open_pull_request: the pull request's title." },
+      body: { type: "string", description: "open_pull_request: what changed and why, in Markdown." },
+    },
+    required: ["action"],
+    additionalProperties: false,
+  },
+});
+
 /** Who is asking: the chat's person (a teammate's chat is theirs), its project and its chat. */
 export type ProjectCaller = { admin: Admin; userId: string; taskId: string; threadId: string | null };
 
@@ -272,6 +292,30 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
     return {
       text: "The research has started. A card in this chat shows its progress and opens the report when it is done. Say so in one short line and end your turn; do not write the report yourself.",
       structured: { runId: begun.runId, question },
+    };
+  }
+  if (tool === "github") {
+    const work = await import("@/lib/tensor-github-work");
+    if (text("action", 40) === "open_pull_request") {
+      const head = text("head", 200);
+      const title = text("title", 250);
+      if (!head || !title) return { isError: true, text: "open_pull_request needs head (the branch you pushed) and a title." };
+      const opened = await work.openPullRequest(caller.admin, caller.taskId, { head, base: text("base", 200) || undefined, title, body: text("body", 20_000) });
+      return opened.ok
+        ? { text: `Pull request #${opened.number ?? ""} is open: ${opened.url}. Give them the link.`, structured: { url: opened.url, number: opened.number } }
+        : { isError: true, text: opened.error };
+    }
+    const access = await work.pushAccess(caller.admin, caller.taskId);
+    if (!access.ok) return { isError: true, text: access.error };
+    return {
+      text: [
+        `Repository: ${access.repository} (default branch ${access.defaultBranch}).`,
+        `Push with: git push ${access.remote} HEAD:<branch> (good until ${access.expiresAt}; do not write it into the repository's config or any file).`,
+        `Commit as: ${access.author.name} <${access.author.email}>.`,
+        access.coAuthor ? `End each commit message with: Co-authored-by: ${access.coAuthor.name} <${access.coAuthor.email}>` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
     };
   }
   if (tool === "make_image" || tool === "image_ready") {
