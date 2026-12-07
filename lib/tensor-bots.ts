@@ -392,7 +392,7 @@ export async function makeBot(
   const abilities = cleanAbilities(input.abilities) ?? DEFAULT_ABILITIES;
   const brief = text(input.brief, 4000);
 
-  const [{ readTensorCloudConfig, FlyMachines }, tasks, { createProject }] = await Promise.all([
+  const [{ readTensorCloudConfig }, tasks, { createProject }] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("@/lib/tensor-cloud-tasks"),
     import("@/lib/tensor-cloud-projects"),
@@ -469,7 +469,7 @@ export async function makeBot(
  */
 export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot> {
   if (bot.kind !== "tensor" || (bot.task_id && bot.chat_id)) return bot;
-  const [{ readTensorCloudConfig, FlyMachines }, tasks, { createProject }] = await Promise.all([
+  const [{ readTensorCloudConfig }, tasks, { createProject }] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("@/lib/tensor-cloud-tasks"),
     import("@/lib/tensor-cloud-projects"),
