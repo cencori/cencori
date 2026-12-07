@@ -160,13 +160,18 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
     ref ? finishedResearch(caller.admin, ref).catch(() => []) : Promise.resolve([]),
   ]);
   const place: SchedulePlace | null = chat ? { kind: "project", taskId: caller.taskId, cloudChatId: chat } : null;
-  const [business, schedules, timeZone] = await Promise.all([
+  const [business, schedules, timeZone, bot] = await Promise.all([
     businessInstructions(caller.admin, caller.taskId).catch(() => ""),
     place ? listSchedules(caller.admin, caller.userId).catch(() => []) : Promise.resolve([]),
     place ? readUserTimeZone(caller.admin, caller.userId).catch(() => "Africa/Lagos") : Promise.resolve("Africa/Lagos"),
+    // Only in the bot's own conversation: its project's other chats are plain project chats.
+    chat ? import("@/lib/tensor-bots").then(({ botOfProject }) => botOfProject(caller.admin, caller.taskId)).catch(() => null) : Promise.resolve(null),
   ]);
+  const { botInstructions } = await import("@/lib/tensor-bots");
+  const me = bot && bot.chat_id === chat ? bot : null;
   if (first) {
     return [
+      ...(me ? [botInstructions(me, true), ""] : []),
       "Research in this project works as in Tensor's plain chats: you start it with the deep_research tool (on the tensor server), and a card in this chat shows it and opens its report beside the chat. Do not run a full research run yourself with the scholarly tools: they are for a quick lookup or a single reference. When something you would otherwise guess changes the result, ask with ask_questions (also on the tensor server).",
       "",
       researchInstructions(state, finished),
@@ -182,7 +187,7 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
       ...(business ? ["", business] : []),
     ].join("\n");
   }
-  const notes: string[] = [];
+  const notes: string[] = me ? [botInstructions(me, false)] : [];
   if (state.kind === "running") notes.push(`Deep research on "${state.question}" is running in this chat; do not start another.`);
   if (state.kind === "used_up") notes.push("This month's deep research runs are used; do not offer research or call deep_research (an academic version of research done here is still possible).");
   // Chats begun before scheduling existed were never told of it on their first message.

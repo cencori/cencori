@@ -492,6 +492,8 @@ export async function runInProjectChat(
     busyWaitMs?: number;
     /** Files to put in the project before the turn (paths under its workspace, /data/repo). */
     files?: Array<{ path: string; bytes: ArrayBuffer }>;
+    /** A chat with no conversation yet starts one (a new bot's first turn), kept as the chat's. */
+    startThread?: boolean;
   },
 ): Promise<RunResult> {
   const [{ readTensorCloudConfig }, { driveBackgroundTurn }, { connectSandbox }, { noteTurnEnded }, { RuntimeClient }, turns] = await Promise.all([
@@ -506,13 +508,21 @@ export async function runInProjectChat(
   if (!cloud) return { ok: false, error: "Tensor is not configured to run here." };
   const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", input.cloudChatId).maybeSingle();
   const threadId = (chat as { thread_id: string | null } | null)?.thread_id ?? null;
-  if (!threadId) return { ok: false, error: "That chat has no conversation yet." };
+  if (!threadId && !input.startThread) return { ok: false, error: "That chat has no conversation yet." };
   const deps = {
     connect: () => connectSandbox(admin, cloud, input.userId, input.taskId),
     open: (url: string) => new RuntimeClient(url, WEB_ORIGIN),
     reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, input.userId, key, model),
     finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, input.userId, key, turnId),
     turnEnded: () => noteTurnEnded(admin, input.taskId),
+    ...(threadId
+      ? {}
+      : {
+          started: async ({ threadId: started }: { threadId: string }) => {
+            const { setChatThread } = await import("@/lib/tensor-cloud-tasks");
+            await setChatThread(admin, input.cloudChatId, started);
+          },
+        }),
     ...(input.files?.length
       ? {
           prepare: async (client: InstanceType<typeof RuntimeClient>) => {

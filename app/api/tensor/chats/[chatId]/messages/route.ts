@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { makeBot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -109,6 +110,29 @@ const TOOLS = [
           start: { type: "boolean", description: "True when the person has told you to build it now: the project is created and building starts without them pressing anything." },
         },
         required: ["name", "brief"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "make_bot",
+      description:
+        "Make them a bot of their own: an always-on assistant with a name, a role, a personality, abilities, its own computer and one endless conversation with them. Call it once you know its name and what its role needs; the bot appears with their bots and starts on the brief at once.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "What they want to call it." },
+          role: { type: "string", description: "What it is for, in a few words (\"front desk at Thehouze\", \"research assistant for my PhD\")." },
+          personality: { type: "string", description: "How it should talk and work, in their words, when they said." },
+          abilities: {
+            type: "array",
+            items: { type: "string", enum: ["research", "computer", "customers", "money", "team", "outside_agents"] },
+            description: "What it can do.",
+          },
+          brief: { type: "string", description: "Its first message, from you to it: what to set up or start on now, with everything they told you that it needs." },
+        },
+        required: ["name", "role", "abilities", "brief"],
       },
     },
   },
@@ -287,7 +311,7 @@ const MAX_READS = 3;
 /** What a chat may do: everything, with scheduling. */
 const CHAT_TOOLS = [...TOOLS, ...SCHEDULE_TOOLS];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
-const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research"]);
+const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
 
 export const maxDuration = 300;
@@ -817,6 +841,24 @@ export async function POST(request: NextRequest, context: Context) {
               result = begun.ok
                 ? { started: "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself." }
                 : { error: begun.error };
+            } else if (action.name === "make_bot") {
+              const made = await makeBot(admin, {
+                userId: user.id,
+                name: action.input.name,
+                role: action.input.role,
+                personality: action.input.personality,
+                abilities: (action.input.abilities ?? "").split(",").filter(Boolean),
+                brief: action.input.brief,
+              }).catch((failure) => {
+                console.error("[Tensor Chats] Making a bot failed", failure);
+                return { ok: false as const, error: "Making the bot failed just now. Try again in a moment." };
+              });
+              step = made.ok
+                ? { type: "action", ...action, input: { name: made.bot.name, role: made.bot.role ?? "", botId: made.bot.id }, status: "done" }
+                : { type: "action", ...action, input: { name: action.input.name ?? "" }, status: "failed", error: made.error };
+              result = made.ok
+                ? { made: `${made.bot.name} is set and with their bots now (also listed as a project named ${made.bot.name}); it is starting on the brief. Say so in one short line.` }
+                : { error: made.error };
             } else if (proposed) {
               step = { type: "action", ...action, status: "failed", error: "Only one proposal per answer." };
               result = { error: "You already proposed something in this answer." };
@@ -955,6 +997,14 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const name = text("name", 100);
     const brief = text("brief", 4000);
     return name && brief ? { name: "propose_project", input: { name, brief, ...(args.start === true ? { start: "yes" } : {}) } } : null;
+  }
+  if (call.function.name === "make_bot") {
+    const name = text("name", 40);
+    const brief = text("brief", 4000);
+    const abilities = Array.isArray(args.abilities) ? args.abilities.filter((one): one is string => typeof one === "string").join(",") : "";
+    return name && brief
+      ? { name: "make_bot", input: { name, role: text("role", 120), personality: text("personality", 1200), abilities, brief } }
+      : null;
   }
   if (call.function.name === "read_page") {
     const url = text("url", 2000);

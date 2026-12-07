@@ -31,24 +31,8 @@ import {
   taskJson,
   updateTask,
 } from "@/lib/tensor-cloud-tasks";
+import { createProject, prepareSpare, STILL_WORKING } from "@/lib/tensor-cloud-projects";
 import { person, sharedWith } from "@/lib/tensor-teams";
-
-/** Runs ensureSpare where a failure is nobody's problem but the log's: it is an optimisation. */
-async function prepareSpare(
-  admin: Parameters<typeof ensureSpare>[0],
-  config: Parameters<typeof ensureSpare>[2],
-  userId: string,
-): Promise<void> {
-  try {
-    await ensureSpare(admin, new FlyMachines(config), config, userId);
-  } catch (error) {
-    console.error("[Tensor Cloud] Preparing a spare sandbox failed", error);
-  }
-}
-
-/** Said when another conversation's turn is in progress, which is the one thing not interrupted. */
-const STILL_WORKING =
-  "Tensor is still working in another chat. Let it finish, then try again.";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -164,101 +148,16 @@ export async function POST(request: NextRequest) {
         409,
       );
     }
-    // One running project per person: making this one puts the person's own other one to sleep.
-    const running = await reconcileTasks(session.admin, fly, await listRunningFor(session.admin, viewer));
-    if (!(await makeRoomFor(session.admin, fly, running, null))) {
-      return json({ error: STILL_WORKING, code: "running_limit" }, 409);
-    }
-
-    // A chat that starts from nothing takes the account's spare workspace when there is one:
-    // the machine already exists and only has to start. An imported repository cannot, because
-    // a machine is told what to clone when it is created. A team's project is made fresh.
-    if (!repositoryUrl && owner === viewer) {
-      const claimed = await claimSpare(session.admin, config, {
-        userId: session.user.id,
-        title,
-        projectName,
-      });
-      if (claimed?.machine_id) {
-        // Not waited for: opening the chat waits for the machine, and it may already be up.
-        const started = await fly.start(claimed.machine_id);
-        if (!started.ok) {
-          console.error(
-            `[Tensor Cloud] Starting claimed sandbox ${claimed.machine_id} of task ${claimed.id} failed (${started.status}): ${started.error}`,
-          );
-        }
-        const chat = title
-          ? await insertChat(session.admin, { taskId: claimed.id, userId: session.user.id, title })
-          : null;
-        waitUntil(prepareSpare(session.admin, config, session.user.id));
-        return json(
-          {
-            task: taskJson(claimed),
-            project: projectJson(claimed),
-            chat: chat ? chatJson(chat, claimed) : null,
-          },
-          201,
-        );
-      }
-    }
-
-    const task = await insertTask(session.admin, {
-      userId: owner,
-      runningFor: viewer,
+    const made = await createProject(session.admin, config, {
+      owner,
+      viewer,
       title,
       projectName,
       repositoryUrl,
       repositoryRef,
     });
-    // The volume first: the machine is created with it mounted, in the same region.
-    const volume = await fly.createVolume(task.id);
-    if (!volume.ok) {
-      console.error(`[Tensor Cloud] Creating a volume failed (${volume.status}): ${volume.error}`);
-      await updateTask(session.admin, task.id, { status: "failed" });
-      return json({ error: "Tensor could not get this chat ready. Try again shortly." }, 503);
-    }
-    await updateTask(session.admin, task.id, { volume_id: volume.value.id });
-
-    const created = await fly.create(
-      sandboxMachineRequest(
-        {
-          taskId: task.id,
-          // The machine acts as the project's owner: its credential is good only for them.
-          userId: owner,
-          volumeId: volume.value.id,
-          repositoryUrl,
-          repositoryRef,
-        },
-        config,
-      ),
-    );
-    if (!created.ok) {
-      console.error(`[Tensor Cloud] Creating a sandbox failed (${created.status}): ${created.error}`);
-      await updateTask(session.admin, task.id, { status: "failed" });
-      // Nothing was ever written to it, and an unused volume is still billed.
-      const removed = await fly.destroyVolume(volume.value.id);
-      if (removed.ok) await updateTask(session.admin, task.id, { volume_id: null });
-      else console.error(`[Tensor Cloud] Volume ${volume.value.id} of failed task ${task.id} was not removed: ${removed.error}`);
-      return json({ error: "Tensor could not get this chat ready. Try again shortly." }, 503);
-    }
-    await updateTask(session.admin, task.id, {
-      machine_id: created.value.id,
-      region: created.value.region,
-      status: "ready",
-    });
-    const ready = { ...task, status: "ready" as const };
-    const chat = title
-      ? await insertChat(session.admin, { taskId: task.id, userId: viewer, title })
-      : null;
-    if (owner === viewer) waitUntil(prepareSpare(session.admin, config, viewer));
-    return json(
-      {
-        task: taskJson(ready),
-        project: projectJson(ready),
-        chat: chat ? chatJson(chat, ready) : null,
-      },
-      201,
-    );
+    if (!made.ok) return json({ error: made.error, ...(made.code ? { code: made.code } : {}) }, made.status);
+    return json({ task: taskJson(made.task), project: projectJson(made.task), chat: made.chat ? chatJson(made.chat, made.task) : null }, 201);
   } catch (error) {
     if (error instanceof RunningTaskLimitError) {
       return json({ error: STILL_WORKING, code: "running_limit" }, 409);

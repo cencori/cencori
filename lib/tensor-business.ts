@@ -163,6 +163,11 @@ export async function setUpBusiness(
       ...(input.cloudChatId ? { home_chat_id: input.cloudChatId } : {}),
     });
     if (error) throw error;
+    // The project's bot takes on the business: answering its customers and keeping its money.
+    const { botForBusiness } = await import("@/lib/tensor-bots");
+    await botForBusiness(admin, { userId: input.userId, taskId: input.taskId, chatId: input.cloudChatId ?? null, agentId: employee.agentId, name: employeeName, businessName: name }).catch(
+      (failure) => console.error("[Tensor Business] Making the business's bot failed", failure),
+    );
     const schedule = book?.ok ? await getSchedule(admin, projectId) : null;
     return {
       text: [
@@ -616,6 +621,10 @@ export async function runBusinessAction(
       const { error } = await admin.from("agents").update({ name }).eq("id", business.agent_id).eq("project_id", projectId);
       if (error) return failed("The name could not be changed just now.");
     }
+    // The bot is the one renamed: in the owner's rail as much as to customers.
+    const { botOfProject } = await import("@/lib/tensor-bots");
+    const bot = await botOfProject(admin, business.task_id).catch(() => null);
+    if (bot && bot.kind === "bot") await admin.from("tensor_bots").update({ name, updated_at: new Date().toISOString() }).eq("id", bot.id);
     return done({ name, customers_see_it: live ? "within a minute or two" : "once I'm answering customers" }, `Customers will know me as ${name}`);
   }
 

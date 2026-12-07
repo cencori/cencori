@@ -1,0 +1,349 @@
+import "server-only";
+
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/*
+ * Tensor's bots (database/brimble/6000_tensor_bots.sql). A bot is an always-on assistant someone
+ * keeps, like a person they work with: a personal assistant, a researcher, an engineer, a front
+ * desk. It has a name and a face, a role and a personality in its owner's words, the abilities its
+ * owner gave it, and one conversation that never ends, reached from the web, the phone, the
+ * desktop and (with the customers ability) WhatsApp.
+ *
+ * Tensor itself is everyone's first bot; its conversation is a plain chat. Every other bot has its
+ * own project, its computer, and that project's home chat is its conversation. Running a business
+ * is not a kind of bot: it is the customers and money abilities (lib/tensor-business.ts).
+ */
+
+const TABLE = "tensor_bots";
+const LINKS = "tensor_bot_projects";
+
+export const ABILITIES = ["research", "computer", "customers", "money", "team", "outside_agents"] as const;
+export type Ability = (typeof ABILITIES)[number];
+
+/** What each ability means, for Tensor's own instructions and for the owner. */
+export const ABILITY_WORDS: Record<Ability, string> = {
+  research: "deep research and checked citations",
+  computer: "its own computer, files and code",
+  customers: "answering the business's customers on WhatsApp under its own name",
+  money: "bookings, quotes, invoices, payments and expenses",
+  team: "handing tasks to the owner's other bots and reporting back",
+  outside_agents: "driving outside coding agents such as Claude Code and Codex",
+};
+
+/** A bot made without saying what it can do: research and its computer. */
+const DEFAULT_ABILITIES: Ability[] = ["research", "computer"];
+const TENSOR_ABILITIES: Ability[] = ["research", "computer", "team"];
+
+export type Bot = {
+  id: string;
+  user_id: string;
+  kind: "tensor" | "bot";
+  name: string;
+  role: string | null;
+  personality: string | null;
+  avatar_url: string | null;
+  abilities: string[];
+  task_id: string | null;
+  chat_id: string | null;
+  plain_chat_id: string | null;
+  agent_id: string | null;
+  position: number;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+const COLUMNS =
+  "id, user_id, kind, name, role, personality, avatar_url, abilities, task_id, chat_id, plain_chat_id, agent_id, position, archived_at, created_at, updated_at";
+
+export function isAbility(value: unknown): value is Ability {
+  return typeof value === "string" && (ABILITIES as readonly string[]).includes(value);
+}
+
+/** Abilities as given (a list of words), kept to the known ones, each once. */
+export function cleanAbilities(value: unknown): Ability[] | null {
+  if (!Array.isArray(value)) return null;
+  return [...new Set(value.map((one) => (typeof one === "string" ? one.trim().toLowerCase().replace(/[\s-]+/g, "_") : "")).filter(isAbility))];
+}
+
+function text(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, max) : "";
+}
+
+export function botJson(bot: Bot) {
+  return {
+    id: bot.id,
+    kind: bot.kind,
+    name: bot.name,
+    role: bot.role,
+    personality: bot.personality,
+    avatarUrl: bot.avatar_url,
+    abilities: bot.abilities,
+    // Where its one conversation is: a plain chat for Tensor, its project's home chat for the rest.
+    thread: bot.kind === "tensor" ? (bot.plain_chat_id ? { kind: "plain" as const, chatId: bot.plain_chat_id } : null)
+      : bot.task_id && bot.chat_id ? { kind: "project" as const, projectId: bot.task_id, chatId: bot.chat_id } : null,
+    position: bot.position,
+    createdAt: bot.created_at,
+  };
+}
+
+/** Tensor, everyone's first bot: made the first time it is asked for. */
+export async function ensureTensorBot(admin: Admin, userId: string): Promise<Bot> {
+  const found = await admin.from(TABLE).select(COLUMNS).eq("user_id", userId).eq("kind", "tensor").maybeSingle();
+  if (found.error) throw found.error;
+  if (found.data) return found.data as Bot;
+  const made = await admin
+    .from(TABLE)
+    .insert({ user_id: userId, kind: "tensor", name: "Tensor", role: "Your assistant", abilities: TENSOR_ABILITIES, position: -1 })
+    .select(COLUMNS)
+    .single();
+  // Two first requests at once: the other made it.
+  if (made.error?.code === "23505") {
+    const again = await admin.from(TABLE).select(COLUMNS).eq("user_id", userId).eq("kind", "tensor").single();
+    if (again.error) throw again.error;
+    return again.data as Bot;
+  }
+  if (made.error) throw made.error;
+  return made.data as Bot;
+}
+
+/** Their bots, Tensor first, then in the order they keep them. */
+export async function listBots(admin: Admin, userId: string): Promise<Bot[]> {
+  await ensureTensorBot(admin, userId);
+  const { data, error } = await admin
+    .from(TABLE)
+    .select(COLUMNS)
+    .eq("user_id", userId)
+    .is("archived_at", null)
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  const bots = (data ?? []) as Bot[];
+  return [...bots.filter((bot) => bot.kind === "tensor"), ...bots.filter((bot) => bot.kind !== "tensor")];
+}
+
+export async function readBot(admin: Admin, userId: string, id: string): Promise<Bot | null> {
+  const { data, error } = await admin.from(TABLE).select(COLUMNS).eq("id", id).eq("user_id", userId).maybeSingle();
+  if (error) throw error;
+  return (data as Bot | null) ?? null;
+}
+
+/** The bot whose own project this is, if any. */
+export async function botOfProject(admin: Admin, taskId: string): Promise<Bot | null> {
+  const { data, error } = await admin.from(TABLE).select(COLUMNS).eq("task_id", taskId).is("archived_at", null).maybeSingle();
+  if (error) throw error;
+  return (data as Bot | null) ?? null;
+}
+
+/** Tensor's one conversation: a plain chat, made the first time it is opened. */
+export async function ensureTensorThread(admin: Admin, bot: Bot): Promise<string> {
+  if (bot.plain_chat_id) return bot.plain_chat_id;
+  const { createPlainChat } = await import("@/lib/tensor-chats");
+  const chat = await createPlainChat(admin, bot.user_id, "Tensor");
+  // Only the first of two at once is kept; the loser's empty chat is let go.
+  const { data } = await admin.from(TABLE).update({ plain_chat_id: chat.id, updated_at: new Date().toISOString() }).eq("id", bot.id).is("plain_chat_id", null).select("plain_chat_id").maybeSingle();
+  if (data) return chat.id;
+  await admin.from("tensor_chats").delete().eq("id", chat.id);
+  const again = await admin.from(TABLE).select("plain_chat_id").eq("id", bot.id).single();
+  return (again.data as { plain_chat_id: string }).plain_chat_id;
+}
+
+export type BotChange = {
+  name?: unknown;
+  role?: unknown;
+  personality?: unknown;
+  avatarUrl?: unknown;
+  abilities?: unknown;
+  position?: unknown;
+  archived?: unknown;
+};
+
+/** Changes what its owner may change. Tensor keeps its name and cannot be archived. */
+export async function updateBot(admin: Admin, bot: Bot, change: BotChange): Promise<Bot | { error: string }> {
+  const patch: Record<string, unknown> = {};
+  if (change.name !== undefined) {
+    const name = text(change.name, 40);
+    if (!name) return { error: "Give the bot a name." };
+    if (bot.kind === "tensor" && name !== bot.name) return { error: "Tensor keeps its name." };
+    patch.name = name;
+  }
+  if (change.role !== undefined) patch.role = text(change.role, 120) || null;
+  if (change.personality !== undefined) patch.personality = text(change.personality, 1200) || null;
+  if (change.avatarUrl !== undefined) {
+    const url = text(change.avatarUrl, 1000);
+    if (url && !/^https:\/\//i.test(url)) return { error: "The picture must be an https address." };
+    patch.avatar_url = url || null;
+  }
+  if (change.abilities !== undefined) {
+    const abilities = cleanAbilities(change.abilities);
+    if (!abilities) return { error: "Abilities are a list." };
+    patch.abilities = abilities;
+  }
+  if (change.position !== undefined) {
+    if (typeof change.position !== "number" || !Number.isInteger(change.position)) return { error: "Position is a whole number." };
+    patch.position = change.position;
+  }
+  if (change.archived !== undefined) {
+    if (bot.kind === "tensor") return { error: "Tensor cannot be archived." };
+    patch.archived_at = change.archived === true ? new Date().toISOString() : null;
+  }
+  if (!Object.keys(patch).length) return bot;
+  patch.updated_at = new Date().toISOString();
+  const { data, error } = await admin.from(TABLE).update(patch).eq("id", bot.id).select(COLUMNS).single();
+  if (error) throw error;
+  // What customers call a bot that answers them follows its name.
+  if (patch.name && bot.agent_id) await admin.from("agents").update({ name: patch.name }).eq("id", bot.agent_id);
+  return data as Bot;
+}
+
+/** The projects a bot works on besides its own. */
+export async function botProjects(admin: Admin, botId: string): Promise<string[]> {
+  const { data, error } = await admin.from(LINKS).select("task_id").eq("bot_id", botId);
+  if (error) throw error;
+  return ((data ?? []) as Array<{ task_id: string }>).map((row) => row.task_id);
+}
+
+export async function linkProject(admin: Admin, botId: string, taskId: string, linked: boolean): Promise<void> {
+  const result = linked
+    ? await admin.from(LINKS).upsert({ bot_id: botId, task_id: taskId }, { onConflict: "bot_id,task_id", ignoreDuplicates: true })
+    : await admin.from(LINKS).delete().eq("bot_id", botId).eq("task_id", taskId);
+  if (result.error) throw result.error;
+}
+
+/**
+ * A project set up as a business becomes (or joins) its bot: the project's own bot gets the
+ * customers and money abilities and the employee that speaks for it; a project with no bot gets
+ * one, named as customers will call it.
+ */
+export async function botForBusiness(
+  admin: Admin,
+  input: { userId: string; taskId: string; chatId: string | null; agentId: string | null; name: string; businessName: string },
+): Promise<void> {
+  const existing = await botOfProject(admin, input.taskId);
+  if (existing) {
+    const abilities = [...new Set([...existing.abilities, "customers", "money"])];
+    await admin
+      .from(TABLE)
+      .update({
+        abilities,
+        agent_id: input.agentId,
+        ...(existing.chat_id ? {} : input.chatId ? { chat_id: input.chatId } : {}),
+        ...(existing.role ? {} : { role: `Front desk at ${input.businessName}` }),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", existing.id);
+    if (input.agentId) await admin.from("agents").update({ name: existing.name }).eq("id", input.agentId);
+    return;
+  }
+  const { error } = await admin.from(TABLE).insert({
+    user_id: input.userId,
+    kind: "bot",
+    name: input.name,
+    role: `Front desk at ${input.businessName}`,
+    abilities: ["customers", "money", "research", "computer"],
+    task_id: input.taskId,
+    chat_id: input.chatId,
+    agent_id: input.agentId,
+  });
+  if (error && error.code !== "23505") throw error;
+}
+
+/** What a bot is told about itself, on its conversation's first message and in a line after. */
+export function botInstructions(bot: Bot, first: boolean): string {
+  const abilities = bot.abilities.filter(isAbility);
+  if (!first) {
+    return `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}.${bot.personality ? ` How you work: ${bot.personality}` : ""}`;
+  }
+  return [
+    `You are ${bot.name}, one of the bots its owner keeps in Tensor${bot.role ? `: ${bot.role}` : ""}. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone, their desktop${abilities.includes("customers") ? " and WhatsApp" : ""}. Speak as ${bot.name}, in the first person.`,
+    bot.personality ? `How they want you to talk and work, in their words: ${bot.personality}` : "",
+    abilities.length ? `What you can do: ${abilities.map((one) => ABILITY_WORDS[one]).join("; ")}. Stay within it; for anything else, say which of their other bots or Tensor can do it.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Limits a person's bots: Tensor and up to this many of their own. */
+export const MAX_BOTS = 10;
+
+export type MadeBot = { ok: true; bot: Bot } | { ok: false; error: string; code?: string };
+
+/**
+ * Makes a bot: its own project (its computer) with a home chat, then the bot. A brief, when given,
+ * is its first turn, run at once with nobody there (setting itself up, as the owner asked); the
+ * owner finds the bot in their rail and its first answer in its conversation.
+ */
+export async function makeBot(
+  admin: Admin,
+  input: { userId: string; name: unknown; role?: unknown; personality?: unknown; abilities?: unknown; brief?: unknown },
+): Promise<MadeBot> {
+  const name = text(input.name, 40);
+  if (!name) return { ok: false, error: "Give the bot a name." };
+  if (name.toLowerCase() === "tensor") return { ok: false, error: "Tensor is already one of their bots; choose another name." };
+  const abilities = cleanAbilities(input.abilities) ?? DEFAULT_ABILITIES;
+  const brief = text(input.brief, 4000);
+
+  const [{ readTensorCloudConfig, FlyMachines }, tasks, { createProject }] = await Promise.all([
+    import("@/lib/tensor-cloud"),
+    import("@/lib/tensor-cloud-tasks"),
+    import("@/lib/tensor-cloud-projects"),
+  ]);
+  const config = readTensorCloudConfig();
+  if (!config) return { ok: false, error: "Bots are not available here yet." };
+  const access = await tasks.readCloudAccess(admin, input.userId);
+  if (!access.tasks) return { ok: false, error: "Bots of their own are part of Tensor's paid plans.", code: "plan_required" };
+  const { count } = await admin.from(TABLE).select("id", { count: "exact", head: true }).eq("user_id", input.userId).eq("kind", "bot").is("archived_at", null);
+  if ((count ?? 0) >= MAX_BOTS) return { ok: false, error: `They already have ${MAX_BOTS} bots. Archive one to make another.`, code: "bot_limit" };
+  const kept = await tasks.reconcileTasks(admin, new FlyMachines(config), await tasks.listTasks(admin, input.userId));
+  if (kept.length >= tasks.MAX_KEPT_TASKS) {
+    return { ok: false, error: "They have reached the number of projects they can keep; a bot needs one of its own. Delete a project first.", code: "kept_limit" };
+  }
+
+  const made = await createProject(admin, config, {
+    owner: input.userId,
+    viewer: input.userId,
+    title: name,
+    projectName: name,
+    repositoryUrl: null,
+    repositoryRef: null,
+  });
+  if (!made.ok) return { ok: false, error: made.error, ...(made.code ? { code: made.code } : {}) };
+  const chat = made.chat ?? (await tasks.insertChat(admin, { taskId: made.task.id, userId: input.userId, title: name }));
+  const { data, error } = await admin
+    .from(TABLE)
+    .insert({
+      user_id: input.userId,
+      kind: "bot",
+      name,
+      role: text(input.role, 120) || null,
+      personality: text(input.personality, 1200) || null,
+      abilities,
+      task_id: made.task.id,
+      chat_id: chat.id,
+    })
+    .select(COLUMNS)
+    .single();
+  if (error) throw error;
+  const bot = data as Bot;
+
+  if (brief) {
+    // Not waited for: setting up can take minutes (a machine to start, a business to make).
+    const { waitUntil } = await import("@vercel/functions");
+    const { runInProjectChat } = await import("@/lib/tensor-schedules");
+    waitUntil(
+      runInProjectChat(admin, { userId: input.userId, taskId: made.task.id, cloudChatId: chat.id, prompt: firstTurn(bot, brief), startThread: true })
+        .then((result) => {
+          if (!result.ok) console.error(`[Tensor Bots] ${bot.id}'s first turn did not finish: ${result.error}`);
+        })
+        .catch((failure) => console.error(`[Tensor Bots] ${bot.id}'s first turn failed`, failure)),
+    );
+  }
+  return { ok: true, bot };
+}
+
+/** A new bot's first turn: what its owner asked for, said to it by Tensor (shown as Tensor's note). */
+function firstTurn(bot: Bot, brief: string): string {
+  return `[Tensor: you were just made. Your owner asked Tensor for you and said:] ${brief}\n\nDo what they asked to get set up now. Then greet them in a few lines as ${bot.name}: what you have done and the one thing you still need from them, if any.`;
+}
