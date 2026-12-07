@@ -74,6 +74,12 @@ const ROUTES: Record<
     upstreamPath?: string;
     /** In this server, the route's real path, when the gateway serves it elsewhere than /api/v1/<name>: its billing rules know it by that path. */
     inProcessPath?: string;
+    /**
+     * The route's own errors reach the user as it wrote them. The web tools' errors say what
+     * went wrong with the search or page ("couldn't open that URL", a rate limit and when to retry),
+     * which the agent can act on; the model routes' errors are internal, so they are replaced.
+     */
+    ownErrors?: boolean;
   }
 > = {
   "chat/completions": {
@@ -119,7 +125,31 @@ const ROUTES: Record<
     maxBodyBytes: 64 * 1024,
     inProcessPath: "/api/ai/images/generate",
   },
+  // The agent's web tools, during a turn: checked against the plan and billed like the turn. Sign-in
+  // stopped issuing each user a key of their own, so the app reaches them here, as the signed-in user.
+  "web/search": {
+    generates: true,
+    methods: ["POST"],
+    handler: async () => (await import("@/app/api/v1/web/search/route")).POST,
+    maxBodyBytes: 64 * 1024,
+    ownErrors: true,
+  },
+  "web/fetch": {
+    generates: true,
+    methods: ["POST"],
+    handler: async () => (await import("@/app/api/v1/web/fetch/route")).POST,
+    maxBodyBytes: 64 * 1024,
+    ownErrors: true,
+  },
+  "web/extract": {
+    generates: true,
+    methods: ["POST"],
+    handler: async () => (await import("@/app/api/v1/web/extract/route")).POST,
+    maxBodyBytes: 64 * 1024,
+    ownErrors: true,
+  },
 };
+
 
 /** The product's own Cencori key. Server-only: it is never sent to a client. */
 const PRODUCT_KEY = process.env.BASECODE_GATEWAY_API_KEY?.trim();
@@ -332,7 +362,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
     } catch {
       // Not JSON: treat as internal.
     }
-    if (code.startsWith("basecode_") || code.startsWith("tensor_")) {
+    if (code.startsWith("basecode_") || code.startsWith("tensor_") || (route.ownErrors && upstream.status !== 401 && upstream.status !== 403)) {
       return new NextResponse(raw, {
         status: upstream.status,
         headers: { "Cache-Control": "no-store", "Content-Type": upstream.headers.get("content-type") ?? "application/json" },

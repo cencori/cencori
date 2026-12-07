@@ -19,8 +19,20 @@ export function webSearchesPerMinute(tier: string | null | undefined): number {
     return WEB_SEARCHES_PER_MINUTE[(tier || 'free').toLowerCase()] ?? WEB_SEARCHES_PER_MINUTE.free;
 }
 
-/** Takes one search from the project's allowance for this minute. */
-export async function takeWebSearchSlot(projectId: string, tier: string | null | undefined) {
+/** A Tensor user's own allowance: every Tensor user searches under Tensor's one project. */
+export const TENSOR_USER_WEB_SEARCHES_PER_MINUTE = WEB_SEARCHES_PER_MINUTE.pro;
+
+/**
+ * Takes one search from this minute's allowance: the project's, or for a call Tensor makes for one
+ * of its users, that user's. One project carries all of Tensor's users, so a shared allowance would
+ * let a handful of them use up search for everyone else.
+ */
+export async function takeWebSearchSlot(projectId: string, tier: string | null | undefined, tensorUserId?: string | null) {
+    if (tensorUserId) {
+        const limit = TENSOR_USER_WEB_SEARCHES_PER_MINUTE;
+        const result = await checkCustomRateLimit(`web_search:${projectId}:tensor:${tensorUserId}`, limit, 60);
+        return { ...result, limit };
+    }
     const limit = webSearchesPerMinute(tier);
     const result = await checkCustomRateLimit(`web_search:${projectId}`, limit, 60);
     return { ...result, limit };

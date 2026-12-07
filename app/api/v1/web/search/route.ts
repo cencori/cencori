@@ -17,9 +17,9 @@ export async function POST(req: NextRequest) {
             throw new WebRuntimeError('invalid_query', 'query is required');
         }
         // A per-project allowance: one project can't use up search for everyone.
-        const slot = await takeWebSearchSlot(ctx.projectId, ctx.tier);
+        const slot = await takeWebSearchSlot(ctx.projectId, ctx.tier, ctx.tensorUserId);
         if (!slot.allowed) {
-            throw new WebRuntimeError('rate_limited', `This project can run ${slot.limit} web searches a minute on its plan. Try again shortly.`, 429, {
+            throw new WebRuntimeError('rate_limited', `${ctx.tensorUserId ? `Tensor can run ${slot.limit} web searches a minute for you` : `This project can run ${slot.limit} web searches a minute on its plan`}. Try again shortly.`, 429, {
                 limit: slot.limit,
                 retry_after_seconds: Math.max(1, Math.ceil((slot.reset - Date.now()) / 1000)),
             });

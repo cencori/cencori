@@ -7,6 +7,8 @@ import {
     type GatewayContext,
 } from '@/lib/gateway-middleware';
 import { WebRuntimeError } from './errors';
+import { extractBearerToken, isCencoriApiKey } from '@/lib/api-keys';
+import { CLIENT_TOKEN_PREFIX } from '@/lib/embedded/types';
 import { webCharge } from './pricing';
 
 export interface WebRouteResult {
@@ -17,11 +19,35 @@ export interface WebRouteResult {
     billableUnits?: number;
 }
 
+/** The web tools Tensor's inference route forwards for a signed-in user. */
+const TENSOR_WEB_ENDPOINTS = new Set(['web/search', 'web/fetch', 'web/extract']);
+
+/**
+ * True when the bearer is something other than a Cencori credential: a key, or an embedded
+ * client token. Only then can it be a Tensor sign-in; a key, even a revoked one, gets the
+ * gateway's own answer.
+ */
+function signedInTensorBearer(req: NextRequest): boolean {
+    const header = req.headers.get('authorization');
+    const token = extractBearerToken(header);
+    if (!token || req.headers.get('cencori_api_key')) return false;
+    if (token.startsWith(CLIENT_TOKEN_PREFIX)) return false;
+    return !isCencoriApiKey(token);
+}
+
 export async function runWebRoute(
     req: NextRequest,
     endpoint: string,
     operation: (body: Record<string, unknown>, ctx: GatewayContext) => Promise<WebRouteResult>,
-): Promise<NextResponse> {
+): Promise<Response> {
+    // Tensor's agent signs its web tools with the user's Tensor sign-in, not a Cencori key (sign-in
+    // stopped issuing those). That call goes through Tensor's inference route, which checks the
+    // user's plan and comes back here under Tensor's own key, attributed to the user.
+    if (TENSOR_WEB_ENDPOINTS.has(endpoint) && signedInTensorBearer(req)) {
+        const { POST } = await import('@/app/api/tensor/inference/v1/[...path]/route');
+        return POST(req, { params: Promise.resolve({ path: endpoint.split('/') }) });
+    }
+
     const validation = await validateGatewayRequest(req);
     if (!validation.success) return validation.response;
     const ctx = validation.context;
