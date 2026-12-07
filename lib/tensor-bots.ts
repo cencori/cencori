@@ -109,6 +109,32 @@ export async function ensureTensorBot(admin: Admin, userId: string): Promise<Bot
   return made.data as Bot;
 }
 
+/**
+ * A bot whose conversation was never recorded (a business set up before bots, whose chat was not
+ * kept) gets one: its project's most recently used chat with a conversation, as WhatsApp already
+ * used (lib/tensor-business-owner.ts), or else a new chat. Kept, so it is the same one from then on.
+ */
+export async function ensureBotChat(admin: Admin, bot: Bot): Promise<Bot> {
+  if (bot.kind !== "bot" || bot.chat_id || !bot.task_id) return bot;
+  const { data: found } = await admin
+    .from("tensor_cloud_chats")
+    .select("id")
+    .eq("task_id", bot.task_id)
+    .not("thread_id", "is", null)
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  let chatId = (found as { id: string } | null)?.id ?? null;
+  if (!chatId) {
+    const { insertChat } = await import("@/lib/tensor-cloud-tasks");
+    chatId = (await insertChat(admin, { taskId: bot.task_id, userId: bot.user_id, title: bot.name })).id;
+  }
+  await admin.from(TABLE).update({ chat_id: chatId, updated_at: new Date().toISOString() }).eq("id", bot.id).is("chat_id", null);
+  // The business keeps the same chat as its home, where what needs the owner is said.
+  await admin.from("tensor_project_businesses").update({ home_chat_id: chatId }).eq("task_id", bot.task_id).is("home_chat_id", null);
+  return { ...bot, chat_id: chatId };
+}
+
 /** Their bots, Tensor first, then in the order they keep them. */
 export async function listBots(admin: Admin, userId: string): Promise<Bot[]> {
   await ensureTensorBot(admin, userId);
@@ -120,7 +146,7 @@ export async function listBots(admin: Admin, userId: string): Promise<Bot[]> {
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
   if (error) throw error;
-  const bots = (data ?? []) as Bot[];
+  const bots = await Promise.all(((data ?? []) as Bot[]).map((bot) => ensureBotChat(admin, bot).catch(() => bot)));
   return [...bots.filter((bot) => bot.kind === "tensor"), ...bots.filter((bot) => bot.kind !== "tensor")];
 }
 
