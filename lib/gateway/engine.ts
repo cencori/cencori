@@ -10,7 +10,6 @@
 
 import { customToolInput, translateCustomTools } from '@/lib/gateway/responses-custom-tools';
 import { namespacedCall, translateNamespaceTools, type NamespacedName } from '@/lib/gateway/responses-namespace-tools';
-import { asNestedFunctionTool } from '@/lib/gateway/function-tools';
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { recoverXmlToolCalls, releasableLength } from '@/lib/gateway/tool-call-xml';
@@ -26,20 +25,28 @@ import {
     type Tool,
     type UnifiedChatRequest,
 } from '@/lib/providers/base';
-import { settleStreamUsage, toOpenAiUsage } from '@/lib/gateway/stream-usage';
+import { toOpenAiUsage } from '@/lib/gateway/stream-usage';
 import { buildCencoriChatResponse } from '@/lib/gateway/ai-chat-support';
 import { estimateTokenCount } from '@/lib/providers/utils';
 import { parseRequestControls } from '@/lib/gateway/request-controls';
-import { executeGatewayChat, isCreditExhaustedError, streamGatewayChat } from '@/lib/gateway/chat-executor';
+import { executeGatewayChat, streamGatewayChat } from '@/lib/gateway/chat-executor';
+import {
+    addStructuredOutputTool,
+    runBuiltInToolContext,
+    settleTurnUsage,
+    splitTurnTools,
+    streamFailureMessage,
+    toolsUnsupportedFailure,
+    turnFailure,
+} from '@/lib/gateway/engine-turn';
 import { resolveGatewayProvider } from '@/lib/gateway/providers-setup';
-import { mapProviderErrorToHttpResponse } from '@/lib/gateway-reliability';
 import type { GatewayContext } from '@/lib/gateway-middleware';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import type {
     GatewayPerformanceMetrics,
     GatewayPerformanceTracker,
 } from '@/lib/gateway/performance';
-import { calculateGatewayCharge, type GatewayBillingMode } from '@/lib/gateway/model-access';
+import { type GatewayBillingMode } from '@/lib/gateway/model-access';
 import type { QuotaCheckResult } from '@/lib/end-user-billing';
 import type { SecurityCheckResult } from '@/lib/safety/multi-layer-check';
 import { deTokenize } from '@/lib/safety/custom-data-rules';
@@ -49,12 +56,10 @@ import {
 } from '@/lib/gateway/stream-guard';
 import { runGatewayOutputGuard } from '@/lib/gateway/output-guard';
 import { orgHasOutputPolicies } from '@/lib/governance/policy-enforcement';
-import { runGatewayInputPipeline } from '@/lib/gateway/input-guard';
 import {
     type ResponsesContentPart,
 } from '@/lib/gateway/responses-content';
 import {
-    preProcessBuiltInTools,
     executeCodeInterpreter,
     indexFileContent,
     type ResponsesBuiltInTool,
@@ -301,27 +306,6 @@ function parseInputToMessages(
     return messages;
 }
 
-function extractTools(tools?: ResponsesTool[]): {
-    functionTools: Tool[];
-    builtInTools: ResponsesBuiltInTool[];
-} {
-    const functionTools: Tool[] = [];
-    const builtInTools: ResponsesBuiltInTool[] = [];
-
-    if (!tools) return { functionTools, builtInTools };
-
-    for (const given of tools) {
-        const tool = asNestedFunctionTool(given);
-        if (tool.type === 'function') {
-            functionTools.push(tool as Tool);
-        } else {
-            builtInTools.push(tool as ResponsesBuiltInTool);
-        }
-    }
-
-    return { functionTools, builtInTools };
-}
-
 // ── Response Building ──
 
 function generateId(prefix: string): string {
@@ -466,49 +450,6 @@ export function buildResponsesJson(params: {
         ...(params.error ? { error: params.error } : {}),
         ...(params.metadata && Object.keys(params.metadata).length > 0 ? { metadata: params.metadata } : {}),
     };
-}
-
-function providerFailureResult(
-    error: unknown,
-    model: string | undefined,
-    wire: GatewayWire,
-    providerHint?: string,
-): GatewayEngineResult {
-    // The provider that was tried lets a plain failover error ("All providers exhausted",
-    // an open circuit) be classified and scrubbed; without it the caller got a 500 that
-    // named every provider the gateway tried.
-    const failure = mapProviderErrorToHttpResponse(error, providerHint, model);
-    const body: Record<string, unknown> = {
-        error: {
-            message: failure.message,
-            type: 'invalid_request_error',
-            code: failure.error,
-        },
-        // The Responses shape says so in the body too; the chat shapes never have.
-        ...(wire === 'responses' ? { status: 'failed' } : {}),
-    };
-    if (failure.retryAfter != null) {
-        body.retry_after = failure.retryAfter;
-    }
-    return { ok: false, status: failure.status, body };
-}
-
-/**
- * Credit-exhaustion check that survives mocked chat-executor modules in tests:
- * when the mock factory does not re-export the helper, fall back to the
- * message/code shape.
- */
-function isCreditExhausted(error: unknown): boolean {
-    try {
-        if (typeof isCreditExhaustedError === 'function' && isCreditExhaustedError(error)) {
-            return true;
-        }
-    } catch {
-        // Fall through to the structural check below.
-    }
-    return error instanceof Error
-        && (error.message.includes('Credit balance exhausted')
-            || (error as { code?: unknown }).code === 'credit_balance_exhausted');
 }
 
 // ── Chat Completions wire ──
@@ -669,7 +610,7 @@ export async function runGatewayEngine(
         // custom tool inside one is translated too.
         const { tools: flatTools, namespacedNames } = translateNamespaceTools(body.tools);
         const { tools: requestTools, customToolNames } = translateCustomTools(flatTools);
-        const { functionTools, builtInTools } = extractTools(requestTools as ResponsesTool[] | undefined);
+        const { functionTools, builtInTools } = splitTurnTools(requestTools as ResponsesTool[] | undefined);
         // Tools this endpoint can't run are refused by name. Dropping one
         // quietly left the model without the tool the caller asked for, and a
         // tool_choice naming it then failed for no visible reason.
@@ -694,58 +635,22 @@ export async function runGatewayEngine(
             }
         }
 
-        // Pre-process built-in tools (web search, file search)
+        // Built-in tools (web search, file search) run before the model; what they find
+        // is scanned like any input before it becomes a system message.
         const userInputText = typeof body.input === 'string' ? body.input : '';
-        const preProcessResult = builtInTools.length > 0
-            ? await preProcessBuiltInTools(
-                  userInputText || inputText,
-                  builtInTools,
-                  gatewayCtx.projectId,
-                  undefined,
-                  { organizationId: gatewayCtx.organizationId, tier: gatewayCtx.tier, requestId: gatewayCtx.requestId, covered: gatewayCtx.businessPlanCovered === true },
-              )
-            : { systemContext: '', toolOutputs: [] as ToolCallOutput[] };
-
-        // Search/file results are untrusted external input and can contain
-        // prompt injection or project-rule matches. Scan and transform them
-        // before they become a privileged system message.
-        if (preProcessResult.systemContext) {
-            const contextPipeline = await runGatewayInputPipeline({
-                supabase: params.supabase,
-                projectId: gatewayCtx.projectId,
-                apiKeyId: gatewayCtx.apiKeyId,
-                environment: gatewayCtx.environment,
-                tier,
-                messages: [{ role: 'user', content: preProcessResult.systemContext }],
-                endUserId: params.endUserId,
-            });
-            if (!contextPipeline.ok) {
-                preProcessResult.systemContext = '';
-                for (const output of preProcessResult.toolOutputs) {
-                    output.status = 'failed';
-                    output.error = 'Retrieved context was blocked by the project security policy';
-                    delete output.output;
-                }
-            } else {
-                preProcessResult.systemContext = contextPipeline.messages[0]?.content ?? '';
-                // Do not merge the external context's token map. Tokens from
-                // web/file results must stay redacted in model output rather
-                // than being rehydrated into newly fetched sensitive data.
-            }
-        }
+        const builtInContext = await runBuiltInToolContext({
+            supabase: params.supabase,
+            gatewayCtx,
+            tier,
+            endUserId: params.endUserId,
+            query: userInputText || inputText,
+            builtInTools,
+        });
+        const preProcessResult = { toolOutputs: builtInContext.toolOutputs };
 
         const messages = params.messages ?? parseInputToMessages(body.input, body.instructions);
 
-        // Inject built-in tool context as system message
-        if (preProcessResult.systemContext) {
-            const citationInstruction = builtInTools.some(t => t.type === 'web_search_preview')
-                ? `\n\nWhen citing information from search results, reference them using [N] notation where N is the result number (e.g., [1], [2]).`
-                : '';
-            messages.unshift({
-                role: 'system',
-                content: `You have access to the following real-time information. Use it to answer the user's question naturally.${citationInstruction}\n\n${preProcessResult.systemContext}`,
-            });
-        }
+        if (builtInContext.contextMessage) messages.unshift(builtInContext.contextMessage);
 
         // Resolve previous_response_id: fetch prior response and replay its output
         // through the shared translator — the same shapes as live input, full
@@ -812,49 +717,12 @@ export async function runGatewayEngine(
             });
         }
 
-        // Handle response_format: json_schema → hidden structured output tool
-        let forceSchemaResult = false;
-        let schemaToolName: string | null = null;
-        if (body.response_format?.type === 'json_schema') {
-            const schema = body.response_format.json_schema;
-            schemaToolName = schema.name || 'structured_output';
-            const schemaTool: Tool = {
-                type: 'function',
-                function: {
-                    name: schemaToolName,
-                    description: schema.description || 'Generate structured output matching the provided schema',
-                    parameters: schema.schema,
-                },
-            };
-            functionTools.push(schemaTool);
-            forceSchemaResult = true;
-        }
+        // response_format json_schema: a hidden tool whose arguments are the answer.
+        const schemaToolName = addStructuredOutputTool(functionTools, body.response_format);
+        const forceSchemaResult = schemaToolName !== null;
 
-        if (functionTools.length > 0 && resolved.provider.supportsTools === false) {
-            try {
-                params.logSuccess({
-                    provider: resolved.providerName,
-                    model: resolved.model,
-                    status: 'error',
-                    promptTokens: 0,
-                    completionTokens: 0,
-                    totalTokens: 0,
-                    providerCostUsd: 0,
-                    cencoriChargeUsd: 0,
-                    markupPercentage: 0,
-                    errorMessage: `Tool calling is not implemented for provider '${resolved.providerName}'.`,
-                });
-            } catch {
-                // Logging must never break the error response.
-            }
-            return fail(400, {
-                error: {
-                    message: `Tool calling is not implemented for provider '${resolved.providerName}'.`,
-                    type: 'invalid_request_error',
-                    code: 'tools_not_supported_by_provider',
-                },
-            });
-        }
+        const noTools = toolsUnsupportedFailure(resolved, functionTools, params.logSuccess);
+        if (noTools) return fail(noTools.status, noTools.body);
 
         const toolNames = functionTools.map(tool => tool.function.name);
         const chatRequest: UnifiedChatRequest = {
@@ -1430,41 +1298,20 @@ export async function runGatewayEngine(
                         originalModel: resolved.model,
                         billingMode: 'standard' as GatewayBillingMode,
                     };
-                    const streamProvider =
-                        settledMeta.actualProvider !== resolved.providerName
-                        && resolved.router.hasProvider(settledMeta.actualProvider)
-                            ? resolved.router.getProvider(settledMeta.actualProvider)
-                            : resolved.provider;
-                    const pricing = await streamProvider.getPricing(settledMeta.actualModel);
-                    const figures = await settleStreamUsage({
+                    const figures = await settleTurnUsage({
+                        resolved,
+                        actualProvider: settledMeta.actualProvider,
+                        actualModel: settledMeta.actualModel,
+                        billingMode: settledMeta.billingMode,
                         reported: reportedUsage,
-                        pricing,
-                        provider: settledMeta.actualProvider,
-                        model: settledMeta.actualModel,
+                        promptMessages: messages,
+                        completionText: fullText,
                         budgetUsd: controls.maxCostUsd,
-                        estimate: async () => {
-                            const promptText = messages.map(m => m.content).join(' ');
-                            try {
-                                return {
-                                    promptTokens: await streamProvider.countTokens(promptText, settledMeta.actualModel),
-                                    completionTokens: await streamProvider.countTokens(fullText, settledMeta.actualModel),
-                                };
-                            } catch {
-                                return {
-                                    promptTokens: Math.max(1, Math.ceil(promptText.length / 4)),
-                                    completionTokens: Math.max(1, Math.ceil(fullText.length / 4)),
-                                };
-                            }
-                        },
                     });
-                    const { cencoriChargeUsd, markupPercentage } = calculateGatewayCharge(
-                        figures.providerCostUsd,
-                        pricing,
-                        settledMeta.billingMode,
-                    );
+                    const { cencoriChargeUsd, markupPercentage } = figures;
 
                     params.logSuccess({
-                        provider: resolved.customProviderTag || settledMeta.actualProvider,
+                        provider: figures.loggedProvider,
                         model: settledMeta.actualModel,
                         status: meta.blocked
                             ? 'error'
@@ -1956,7 +1803,7 @@ export async function runGatewayEngine(
                     // The message is carried to the client: without it every mid-stream provider
                     // failure read as a bare "upstream response failed", and the real cause (rate
                     // limits, an exhausted provider, a retired model) stayed in the gateway.
-                    const message = mapProviderErrorToHttpResponse(error, resolved.providerName, resolved.model).message;
+                    const message = streamFailureMessage(error, resolved);
                     // Don't double-log when settlement already wrote a row and a
                     // post-log step (storeResponse, enqueue) threw afterwards.
                     if (!successLogged) {
@@ -2027,56 +1874,10 @@ export async function runGatewayEngine(
             }),
         };
     } catch (error) {
-        // A zero-balance managed call throws before any provider runs. Without
-        // this the request fails with no ai_requests row, so the console could
-        // not show why it went nowhere.
-        if (isCreditExhausted(error)) {
-            const message = error instanceof Error ? error.message : 'Credit balance exhausted';
-            try {
-                params.logSuccess({
-                    provider: 'cencori',
-                    model: params.model,
-                    status: 'error',
-                    promptTokens: 0,
-                    completionTokens: 0,
-                    totalTokens: 0,
-                    providerCostUsd: 0,
-                    cencoriChargeUsd: 0,
-                    markupPercentage: 0,
-                    errorMessage: message,
-                });
-            } catch {
-                // Logging must never break the error response.
-            }
-            return fail(403, {
-                error: {
-                    message: 'Credit balance exhausted. Top up to continue.',
-                    type: 'invalid_request_error',
-                    code: 'credit_balance_exhausted',
-                },
-            });
-        }
-        // Pre-provider failures (bad provider, pricing 503, access 403, BYOK
-        // decrypt, router errors) must still write an error row so the
-        // dashboard shows why requests failed. Never throws.
-        try {
-            const message = error instanceof Error ? error.message : 'Provider execution failed';
-            params.logSuccess({
-                provider: 'cencori',
-                model: params.model,
-                status: 'error',
-                promptTokens: 0,
-                completionTokens: 0,
-                totalTokens: 0,
-                providerCostUsd: 0,
-                cencoriChargeUsd: 0,
-                markupPercentage: 0,
-                errorMessage: message,
-            });
-        } catch {
-            // Logging must never break the error response.
-        }
-        return providerFailureResult(error, params.model, wire, providerHint);
+        // Before the reply started: an empty balance, a model the key can't use, a provider
+        // down. Each answers as what it is and leaves an error row in the request log.
+        const failure = turnFailure(error, { model: params.model, providerHint, log: params.logSuccess });
+        return fail(failure.status, failure.body);
     }
 }
 

@@ -4,35 +4,37 @@ import type { GatewayContext } from '@/lib/gateway-middleware';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import type { NetworkPolicy } from '@/lib/embedded/net-policy';
 import { streamGatewayChat } from '@/lib/gateway/chat-executor';
-import { asNestedFunctionTool } from '@/lib/gateway/function-tools';
 import {
     resolveGatewayProvider,
     type ResolvedGatewayProvider,
 } from '@/lib/gateway/providers-setup';
+import type { ToolCallOutput } from '@/lib/gateway/v1-responses-tools';
 import {
-    preProcessBuiltInTools,
-    type ResponsesBuiltInTool,
-    type ToolCallOutput,
-} from '@/lib/gateway/v1-responses-tools';
+    addStructuredOutputTool,
+    runBuiltInToolContext,
+    settleTurnUsage,
+    splitTurnTools,
+    streamFailureMessage,
+    toolsUnsupportedFailure,
+    turnFailure,
+    type TurnFailure,
+} from '@/lib/gateway/engine-turn';
 import type { ResponsesTool } from '@/lib/gateway/v1-responses-execute';
 import {
     type TokenUsage,
     type Tool,
     type UnifiedMessage,
 } from '@/lib/providers/base';
-import { settleStreamUsage } from '@/lib/gateway/stream-usage';
 import type { SessionEventType, SessionEventPayloadMap } from '@/lib/gateway/session-types';
 import { applyInstructionsOverride, type ResumeOverride } from '@/lib/gateway/session-resume-override';
 import { runGatewayOutputGuard } from '@/lib/gateway/output-guard';
 import { orgHasOutputPolicies } from '@/lib/governance/policy-enforcement';
 import { WEBHOOK_TOOL_MAX_ITERATIONS } from '@/lib/embedded/webhook-tools';
 import type { AgentToolset } from '@/lib/embedded/agent-tools';
-import { runGatewayInputPipeline } from '@/lib/gateway/input-guard';
 import { recordSessionApprovalRequested } from '@/lib/governance/record-session';
 import { applyPolicyRedactions } from '@/lib/governance/policy-enforcement';
 import { deTokenize } from '@/lib/safety/custom-data-rules';
 import type { SecurityCheckResult } from '@/lib/safety/multi-layer-check';
-import { calculateGatewayCharge } from '@/lib/gateway/model-access';
 import { RENDER_UI_TOOL, RENDER_UI_TOOL_NAME, runRenderUi, widgetSummary } from '@/lib/gateway/render-ui-tool';
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
@@ -145,6 +147,11 @@ async function finalizeSessionTurn(
 
 export { expireStaleSessions } from './session-expiry';
 
+/** A turn refused before it started, in the Responses shape sessions answer with. */
+function sessionFailure(failure: TurnFailure): TurnExecuteResult {
+    return { ok: false, status: failure.status, body: { ...failure.body, status: 'failed' } };
+}
+
 /**
  * A message as turn.started stores it. Tool-call linkage (the assistant's
  * tool_calls, a tool message's toolCallId) is kept so a resumed turn can be
@@ -163,18 +170,6 @@ function storedMessage(m: UnifiedMessage): StoredMessage {
 
 function buildSSE(eventType: string, data: Record<string, unknown>): string {
     return `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
-}
-
-function extractTools(tools?: ResponsesTool[]) {
-    const functionTools: Tool[] = [];
-    const builtInTools: ResponsesBuiltInTool[] = [];
-    if (!tools) return { functionTools, builtInTools };
-    for (const given of tools) {
-        const t = asNestedFunctionTool(given);
-        if (t.type === 'function') functionTools.push(t as Tool);
-        else builtInTools.push(t as ResponsesBuiltInTool);
-    }
-    return { functionTools, builtInTools };
 }
 
 function resolveToolChoice(
@@ -415,7 +410,8 @@ function makeStream(params: {
                     for await (const chunk of streamGatewayChat({
                         supabase, projectId: gatewayCtx.projectId,
                         organizationId: gatewayCtx.organizationId,
-                        allowedModels: gatewayCtx.allowedModels, sponsoredModels: gatewayCtx.sponsoredModels, tier,
+                        allowedModels: gatewayCtx.allowedModels, sponsoredModels: gatewayCtx.sponsoredModels,
+                        tensorModelPolicy: gatewayCtx.tensorModelPolicy, tier,
                         request: {
                             messages: conversation, model: resolved.model,
                             temperature, maxTokens: max_output_tokens, stream: true,
@@ -468,23 +464,19 @@ function makeStream(params: {
                                 && !(forceSchemaResult && schemaToolName)
                                 && requested.every((t) => runsOnServer(t.name))
                             ) {
-                                const streamProvider =
-                                    chunk.actualProvider !== resolved.providerName && resolved.router?.hasProvider(chunk.actualProvider)
-                                        ? resolved.router.getProvider(chunk.actualProvider)
-                                        : resolved.provider;
-                                const roundPricing = await streamProvider.getPricing(chunk.actualModel);
-                                const roundUsage = await settleStreamUsage({
+                                const roundUsage = await settleTurnUsage({
+                                    resolved,
+                                    actualProvider: chunk.actualProvider,
+                                    actualModel: chunk.actualModel,
+                                    billingMode: chunk.billingMode,
                                     reported: reportedUsage,
-                                    pricing: roundPricing,
-                                    estimate: async () => ({
-                                        promptTokens: Math.max(1, Math.ceil(conversation.map((m) => m.content || '').join(' ').length / 4)),
-                                        completionTokens: Math.max(1, Math.ceil((roundText + requested.map((t) => t.args).join('')).length / 4)),
-                                    }),
+                                    promptMessages: conversation,
+                                    completionText: roundText + requested.map((t) => t.args).join(''),
                                 });
                                 prior.promptTokens += roundUsage.promptTokens;
                                 prior.completionTokens += roundUsage.completionTokens;
                                 prior.providerCostUsd += roundUsage.providerCostUsd;
-                                prior.cencoriChargeUsd += calculateGatewayCharge(roundUsage.providerCostUsd, roundPricing, chunk.billingMode).cencoriChargeUsd;
+                                prior.cencoriChargeUsd += roundUsage.cencoriChargeUsd;
 
                                 conversation = [...conversation, {
                                     role: 'assistant',
@@ -553,42 +545,23 @@ function makeStream(params: {
                                 region: gatewayCtx.countryCode,
                             });
 
-                            const streamProvider =
-                                chunk.actualProvider !== resolved.providerName
-                                && resolved.router?.hasProvider(chunk.actualProvider)
-                                    ? resolved.router.getProvider(chunk.actualProvider)
-                                    : resolved.provider;
-                            const pricing = await streamProvider.getPricing(chunk.actualModel);
-                            const settled = await settleStreamUsage({
+                            const settled = await settleTurnUsage({
+                                resolved,
+                                actualProvider: chunk.actualProvider,
+                                actualModel: chunk.actualModel,
+                                billingMode: chunk.billingMode,
                                 reported: reportedUsage,
-                                pricing,
-                                estimate: async () => {
-                                    const promptText = messages.map(m => m.content || '').join(' ');
-                                    try {
-                                        return {
-                                            promptTokens: await streamProvider.countTokens(promptText, chunk.actualModel),
-                                            completionTokens: await streamProvider.countTokens(fullText, chunk.actualModel),
-                                        };
-                                    } catch {
-                                        return {
-                                            promptTokens: Math.max(1, Math.ceil(promptText.length / 4)),
-                                            completionTokens: Math.max(1, Math.ceil(fullText.length / 4)),
-                                        };
-                                    }
-                                },
+                                promptMessages: messages,
+                                completionText: fullText,
                             });
                             // This round plus any tool rounds before it.
                             const pt = settled.promptTokens + prior.promptTokens;
                             const ct = settled.completionTokens + prior.completionTokens;
                             const tt = pt + ct;
                             const pc = settled.providerCostUsd + prior.providerCostUsd;
-                            const { cencoriChargeUsd: roundCharge, markupPercentage } = calculateGatewayCharge(
-                                settled.providerCostUsd,
-                                pricing,
-                                chunk.billingMode,
-                            );
+                            const { cencoriChargeUsd: roundCharge, markupPercentage } = settled;
                             const cc = roundCharge + prior.cencoriChargeUsd;
-                            const pn = resolved.customProviderTag || chunk.actualProvider;
+                            const pn = settled.loggedProvider;
 
                             if (!outputCheck.ok) {
                                 await terminal('turn.failed', {
@@ -774,7 +747,8 @@ function makeStream(params: {
                     break rounds;
                 }
             } catch (error) {
-                const msg = error instanceof Error ? error.message : 'Turn execution failed';
+                // Scrubbed and classified the way every gateway API reports a provider failure.
+                const msg = streamFailureMessage(error, resolved);
                 try {
                     await terminal(
                         'turn.failed',
@@ -785,7 +759,7 @@ function makeStream(params: {
                 } catch (finalizeError) {
                     console.error('[SessionEngine] Failed to persist turn failure:', finalizeError);
                 }
-                logSuccess({ provider: '', model: '', status: 'error', promptTokens: 0, completionTokens: 0, totalTokens: 0, providerCostUsd: 0, cencoriChargeUsd: 0, markupPercentage: 0, errorMessage: msg });
+                logSuccess({ provider: '', model: '', status: 'error', promptTokens: 0, completionTokens: 0, totalTokens: 0, providerCostUsd: 0, cencoriChargeUsd: 0, markupPercentage: 0, errorMessage: error instanceof Error ? error.message : 'Turn execution failed' });
                 controller.close();
             }
         },
@@ -856,6 +830,7 @@ export async function executeSessionTurn(params: TurnExecuteParams): Promise<Tur
         knowledgeContext, skillsBlock, pinnedConnectionId, reasoningEffort,
     } = params;
 
+    let providerHint: string | undefined;
     try {
         const resolved = await resolveGatewayProvider({
             supabase, projectId: gatewayCtx.projectId, organizationId: gatewayCtx.organizationId, requestedModel: model,
@@ -868,8 +843,9 @@ export async function executeSessionTurn(params: TurnExecuteParams): Promise<Tur
                 hasImage: (inputMessages ?? []).some((m) => ((m as { images?: unknown[] }).images?.length ?? 0) > 0),
             },
         });
+        providerHint = resolved.providerName;
 
-        const { functionTools, builtInTools } = extractTools(tools);
+        const { functionTools, builtInTools } = splitTurnTools(tools);
         if (params.widgets && !functionTools.some((t) => t.function.name === RENDER_UI_TOOL_NAME)) {
             functionTools.push(RENDER_UI_TOOL);
         }
@@ -880,38 +856,12 @@ export async function executeSessionTurn(params: TurnExecuteParams): Promise<Tur
         const history = await loadSessionHistory(supabase, sessionId);
         const messages: UnifiedMessage[] = [...history, ...inputMessages];
 
-        const pre = builtInTools.length > 0
-            ? await preProcessBuiltInTools(inputText, builtInTools, gatewayCtx.projectId, params.networkPolicy, { organizationId: gatewayCtx.organizationId, tier: gatewayCtx.tier, requestId: gatewayCtx.requestId, covered: gatewayCtx.businessPlanCovered === true })
-            : { systemContext: '', toolOutputs: [] as ToolCallOutput[] };
-
-        if (pre.systemContext) {
-            const contextPipeline = await runGatewayInputPipeline({
-                supabase,
-                projectId: gatewayCtx.projectId,
-                apiKeyId: gatewayCtx.apiKeyId,
-                environment: gatewayCtx.environment,
-                tier,
-                messages: [{ role: 'user', content: pre.systemContext }],
-                endUserId: params.endUserId,
-            });
-            if (!contextPipeline.ok) {
-                pre.systemContext = '';
-                for (const output of pre.toolOutputs) {
-                    output.status = 'failed';
-                    output.error = 'Retrieved context was blocked by the project security policy';
-                    delete output.output;
-                }
-            } else {
-                pre.systemContext = contextPipeline.messages[0]?.content ?? '';
-            }
-        }
-
-        if (pre.systemContext) {
-            const ci = builtInTools.some(t => t.type === 'web_search_preview')
-                ? '\n\nWhen citing information from search results, reference them using [N] notation where N is the result number (e.g., [1], [2]).'
-                : '';
-            messages.unshift({ role: 'system', content: `You have access to the following real-time information. Use it to answer the user's question naturally.${ci}\n\n${pre.systemContext}` });
-        }
+        // Built-in tools (web and file search) run first, as on every gateway API.
+        const builtIn = await runBuiltInToolContext({
+            supabase, gatewayCtx, tier, endUserId: params.endUserId,
+            query: inputText, builtInTools, networkPolicy: params.networkPolicy,
+        });
+        if (builtIn.contextMessage) messages.unshift(builtIn.contextMessage);
         if (knowledgeContext?.block) {
             messages.unshift({ role: 'system', content: knowledgeContext.block });
         }
@@ -920,28 +870,12 @@ export async function executeSessionTurn(params: TurnExecuteParams): Promise<Tur
         }
         if (instructions) messages.unshift({ role: 'system', content: instructions });
 
-        let forceSchema = false;
-        let schemaName: string | null = null;
-        if (response_format?.type === 'json_schema') {
-            schemaName = response_format.json_schema.name || 'structured_output';
-            functionTools.push({ type: 'function', function: { name: schemaName, description: response_format.json_schema.description || 'Generate structured output', parameters: response_format.json_schema.schema } });
-            forceSchema = true;
-        }
+        // response_format json_schema: a hidden tool whose arguments are the answer.
+        const schemaName = addStructuredOutputTool(functionTools, response_format);
+        const forceSchema = schemaName !== null;
 
-        if (functionTools.length > 0 && resolved.provider.supportsTools === false) {
-            return {
-                ok: false,
-                status: 400,
-                body: {
-                    error: {
-                        message: `Tool calling is not implemented for provider '${resolved.providerName}'.`,
-                        type: 'invalid_request_error',
-                        code: 'tools_not_supported_by_provider',
-                    },
-                    status: 'failed',
-                },
-            };
-        }
+        const noTools = toolsUnsupportedFailure(resolved, functionTools, logSuccess);
+        if (noTools) return sessionFailure(noTools);
 
         const response = makeStream({
             supabase, gatewayCtx, sessionId, turnNumber,
@@ -950,7 +884,7 @@ export async function executeSessionTurn(params: TurnExecuteParams): Promise<Tur
             tool_choice, temperature, max_output_tokens,
             pauseOnToolCalls: pauseOnToolCalls ?? false,
             needsApprovalToolNames,
-            collectedBuiltinToolOutputs: [...pre.toolOutputs],
+            collectedBuiltinToolOutputs: [...builtIn.toolOutputs],
             instructions, inputText, inputSecurity, tokenMap, endUserId: params.endUserId,
             tier, logSuccess, incrementUsage, recordEndUserUsage, onCompletion,
             knowledgeContext,
@@ -963,8 +897,7 @@ export async function executeSessionTurn(params: TurnExecuteParams): Promise<Tur
 
         return { ok: true, response };
     } catch (error) {
-        const msg = error instanceof Error ? error.message : 'Session engine error';
-        return { ok: false, status: 500, body: { error: { message: msg, type: 'invalid_request_error', code: 'session_engine_error' }, status: 'failed' } };
+        return sessionFailure(turnFailure(error, { model: model, providerHint, log: logSuccess }));
     }
 }
 
@@ -997,6 +930,8 @@ export async function resumeSessionTurn(params: ResumeTurnParams): Promise<TurnE
         agentTools,
     } = params;
 
+    let providerHint: string | undefined;
+    let resumeModel: string | undefined;
     try {
         const { data: events } = await supabase
             .from('session_events')
@@ -1022,6 +957,7 @@ export async function resumeSessionTurn(params: ResumeTurnParams): Promise<TurnE
         const sp = startedEvent.payload as Record<string, unknown>;
         const storedInstructions = sp.instructions as string | undefined;
         const model = override?.model ?? (sp.model as string);
+        resumeModel = model;
         const instructions = override?.instructions ?? storedInstructions;
         const inputText = (sp.input_text ?? sp.original_input_text) as string | undefined;
         const storedInputSecurity = sp.input_security as SecurityCheckResult | undefined;
@@ -1056,6 +992,7 @@ export async function resumeSessionTurn(params: ResumeTurnParams): Promise<TurnE
             // must stay consistent here.
             autoRouterInput: { text: inputText ?? null, tools: null, hasImage: false },
         });
+        providerHint = resolved.providerName;
 
         // Reconstruct the assistant's text and the paused tool calls. The paused
         // event lists exactly the calls awaiting results; older pauses without
@@ -1209,8 +1146,7 @@ export async function resumeSessionTurn(params: ResumeTurnParams): Promise<TurnE
 
         return { ok: true, response };
     } catch (error) {
-        const msg = error instanceof Error ? error.message : 'Session engine error';
-        return { ok: false, status: 500, body: { error: { message: msg, type: 'invalid_request_error', code: 'session_engine_error' }, status: 'failed' } };
+        return sessionFailure(turnFailure(error, { model: resumeModel, providerHint, log: logSuccess }));
     }
 }
 

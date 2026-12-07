@@ -39,6 +39,7 @@ import * as policyEnforcement from '@/lib/governance/policy-enforcement';
 import * as webhookToolsModule from '@/lib/embedded/webhook-tools';
 import * as recordSession from '@/lib/governance/record-session';
 import { agentToolset } from '@/lib/embedded/agent-tools';
+import { ServiceUnavailableError } from '@/lib/providers/errors';
 
 const mockStreamGatewayChat = vi.mocked(chatExecutor.streamGatewayChat);
 const mockResolveGatewayProvider = vi.mocked(providersSetup.resolveGatewayProvider);
@@ -576,7 +577,7 @@ describe('executeSessionTurn', () => {
         expect(allData).not.toContain('event: turn.completed');
     });
 
-    it('should return 500 when resolveGatewayProvider throws', async () => {
+    it('should return 500 when resolveGatewayProvider throws an unknown error', async () => {
         mockResolveGatewayProvider.mockRejectedValue(new Error('No provider found'));
 
         const { supabase, gatewayCtx, logSuccess, incrementUsage } = makeGateways();
@@ -598,6 +599,77 @@ describe('executeSessionTurn', () => {
         expect(result.ok).toBe(false);
         expect((result as never as { status: number }).status).toBe(500);
         expect((result as never as { body: Record<string, unknown> }).body).toHaveProperty('error');
+    });
+
+    // Sessions refuse a turn the way every gateway API does (shared engine-turn steps).
+    const baseTurn = () => {
+        const g = makeGateways();
+        return {
+            g,
+            params: {
+                supabase: g.supabase as never,
+                gatewayCtx: { ...g.gatewayCtx, tensorModelPolicy: 'policy_marker' } as never,
+                sessionId: 'sid_1',
+                turnNumber: 1,
+                model: 'gpt-4o',
+                inputMessages: [{ role: 'user' as const, content: 'hello' }],
+                inputText: 'hello',
+                pauseOnToolCalls: false,
+                endUserId: null,
+                tier: 'free' as never,
+                logSuccess: g.logSuccess,
+                incrementUsage: g.incrementUsage,
+            },
+        };
+    };
+
+    it('answers a provider outage with 503, as /v1/responses does, and logs it', async () => {
+        mockResolveGatewayProvider.mockRejectedValue(new ServiceUnavailableError('openai', 'circuit_open'));
+        const { g, params } = baseTurn();
+        const result = await executeSessionTurn(params);
+        expect(result.ok).toBe(false);
+        const failed = result as { ok: false; status: number; body: { error: { code: string }; status: string } };
+        expect(failed.status).toBe(503);
+        expect(failed.body.error.code).toBe('provider_unavailable');
+        expect(failed.body.status).toBe('failed');
+        expect(g.logSuccess).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
+    });
+
+    it('answers an empty balance with 403 credit_balance_exhausted', async () => {
+        mockResolveGatewayProvider.mockRejectedValue(Object.assign(new Error('Credit balance exhausted'), { code: 'credit_balance_exhausted' }));
+        const { params } = baseTurn();
+        const result = await executeSessionTurn(params);
+        const failed = result as { ok: false; status: number; body: { error: { code: string } } };
+        expect(failed.status).toBe(403);
+        expect(failed.body.error.code).toBe('credit_balance_exhausted');
+    });
+
+    it('refuses tools for a provider that cannot call them, and logs the refusal', async () => {
+        mockResolveGatewayProvider.mockResolvedValue({
+            model: 'm', providerName: 'plain', provider: { ...makeProvider(), supportsTools: false },
+        } as never);
+        const { g, params } = baseTurn();
+        const result = await executeSessionTurn({
+            ...params,
+            tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } }] as never,
+        });
+        const failed = result as { ok: false; status: number; body: { error: { code: string }; status: string } };
+        expect(failed.status).toBe(400);
+        expect(failed.body.error.code).toBe('tools_not_supported_by_provider');
+        expect(failed.body.status).toBe('failed');
+        expect(g.logSuccess).toHaveBeenCalledWith(expect.objectContaining({ status: 'error', provider: 'plain' }));
+    });
+
+    it('calls the model under the key\'s model policy, as the engine does', async () => {
+        mockStreamGatewayChat.mockImplementation(makeStreamChunks([
+            { delta: 'hi', actualModel: 'gpt-4o', actualProvider: 'openai' },
+            { finishReason: 'stop', actualModel: 'gpt-4o', actualProvider: 'openai' },
+        ]) as never);
+        const { params } = baseTurn();
+        const result = await executeSessionTurn(params);
+        const reader = (result as { ok: true; response: NextResponse }).response.body!.getReader();
+        while (!(await reader.read()).done) { /* drain */ }
+        expect(mockStreamGatewayChat).toHaveBeenCalledWith(expect.objectContaining({ tensorModelPolicy: 'policy_marker' }));
     });
 
     it('should not pause when pauseOnToolCalls is false regardless of needsApproval', async () => {
