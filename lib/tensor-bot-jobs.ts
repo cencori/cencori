@@ -26,6 +26,9 @@ export type BotJob = {
   result_message_id: string | null;
   started_at: string;
   finished_at: string | null;
+  /** Another bot that asked for it (ask_bot), and its conversation, where it relays the answer. */
+  asked_by_bot_id?: string | null;
+  asked_in_chat_id?: string | null;
 };
 
 export function jobJson(job: BotJob) {
@@ -39,11 +42,12 @@ export async function readJob(admin: Admin, userId: string, id: string): Promise
 }
 
 /** What a job is told on the computer: the work, from its conversation, and how to answer. */
-function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string; moved: boolean } | null): string {
+function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string; moved: boolean } | null, askedBy: string | null = null): string {
   const place = where
     ? `your computer, in their project ${where.name} at /data/repo/${where.folder}${where.moved ? " (just moved onto your computer)" : ""}: work inside that folder`
     : "your computer";
-  return `[Tensor: work from your conversation with them, handed to ${place}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them).] ${job}`;
+  const from = askedBy ? ` ${askedBy}, another of their bots, asked you for this on their behalf.` : "";
+  return `[Tensor: work from your conversation with them, handed to ${place}.${from} Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them).] ${job}`;
 }
 
 /**
@@ -61,6 +65,8 @@ export async function startJob(
     project?: string | null;
     /** A new project, started on the bot's computer. */
     newProject?: string | null;
+    /** Another of the owner's bots asking for this (ask_bot): its conversation hears what came of it. */
+    askedBy?: { botId: string; chatId: string } | null;
   },
 ): Promise<{ ok: true; job: BotJob } | { ok: false; error: string }> {
   const job = input.job.trim().slice(0, 6000);
@@ -74,7 +80,13 @@ export async function startJob(
     chatId: computer.chat_id,
     project: input.newProject?.trim() ? { create: input.newProject.trim() } : input.project?.trim() ? { project: input.project.trim() } : null,
   };
-  const { data, error } = await admin.from(TABLE).insert({ bot_id: bot.id, user_id: bot.user_id, plain_chat_id: input.plainChatId, job }).select("*").single();
+  const { data, error } = await admin.from(TABLE).insert({
+      bot_id: bot.id,
+      user_id: bot.user_id,
+      plain_chat_id: input.plainChatId,
+      job,
+      ...(input.askedBy ? { asked_by_bot_id: input.askedBy.botId, asked_in_chat_id: input.askedBy.chatId } : {}),
+    }).select("*").single();
   if (error) throw error;
   const row = data as BotJob;
   const { waitUntil } = await import("@vercel/functions");
@@ -98,6 +110,7 @@ async function runJob(
       const { addPlainMessage } = await import("@/lib/tensor-chats");
       const message = said ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete" }) : null;
       await admin.from(TABLE).update({ status: "failed", error: placed.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: new Date().toISOString() }).eq("id", job.id);
+      await relay(admin, bot, job, { failed: placed.error });
       return;
     }
     where = { name: placed.project.name, folder: placed.project.folder, moved: placed.moved };
@@ -110,7 +123,7 @@ async function runJob(
     userId: bot.user_id,
     taskId: target.taskId,
     cloudChatId: target.chatId,
-    prompt: jobPrompt(bot, job.job, where),
+    prompt: jobPrompt(bot, job.job, where, await askerName(admin, job)),
     startThread: !(chat as { thread_id: string | null } | null)?.thread_id,
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The job broke off." }));
   const finished = new Date().toISOString();
@@ -124,9 +137,37 @@ async function runJob(
   if (message) await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
   if (!result.ok) {
     await admin.from(TABLE).update({ status: "failed", error: result.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: finished }).eq("id", job.id);
+    await relay(admin, bot, job, { failed: result.error });
     return;
   }
   await admin.from(TABLE).update({ status: "done", result: result.message.content.slice(0, 20_000), result_message_id: message?.id ?? null, finished_at: finished }).eq("id", job.id);
+  await relay(admin, bot, job, { done: content ?? result.message.content });
+}
+
+async function askerName(admin: Admin, job: BotJob): Promise<string | null> {
+  if (!job.asked_by_bot_id) return null;
+  const { data } = await admin.from("tensor_bots").select("name").eq("id", job.asked_by_bot_id).maybeSingle();
+  return (data as { name: string } | null)?.name ?? null;
+}
+
+/**
+ * A job another bot asked for (ask_bot): that bot tells its owner what came of it, in its own
+ * conversation and its own words, as it would pass on a colleague's answer.
+ */
+async function relay(admin: Admin, worker: Bot, job: BotJob, outcome: { done: string } | { failed: string }): Promise<void> {
+  if (!job.asked_by_bot_id || !job.asked_in_chat_id) return;
+  try {
+    const { data } = await admin.from("tensor_bots").select("*").eq("id", job.asked_by_bot_id).maybeSingle();
+    const asker = data as Bot | null;
+    if (!asker) return;
+    const said = await reportBack(asker, `${worker.name} (another of their bots) was asked: ${job.job}`, "done" in outcome ? { done: `What ${worker.name} came back with:\n${outcome.done}` } : { failed: `${worker.name} could not finish: ${outcome.failed}` }, worker.name);
+    if (!said) return;
+    const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
+    await addPlainMessage(admin, { chatId: job.asked_in_chat_id, userId: asker.user_id, role: "assistant", content: said, status: "complete" });
+    await updatePlainChat(admin, job.asked_in_chat_id, { touch: true }).catch(() => undefined);
+  } catch (failure) {
+    console.error(`[Tensor Bots] Relaying job ${job.id} failed`, failure);
+  }
 }
 
 /** The model a bot texts with in its conversation (the plain chat's). */
@@ -137,11 +178,13 @@ const REPORT_MODEL = "maximo-atlas-1.5";
  * from what the computer said (or why it stopped). Null when it cannot be written; the computer's
  * own answer is posted instead, and a failure is left to the job.
  */
-async function reportBack(bot: Bot, job: string, outcome: { done: string } | { failed: string }): Promise<string | null> {
+async function reportBack(bot: Bot, job: string, outcome: { done: string } | { failed: string }, colleague: string | null = null): Promise<string | null> {
   const [{ serverChatCall }, { botInstructions, TOOLS_UNSEEN }] = await Promise.all([import("@/lib/tensor-helper-call"), import("@/lib/tensor-bots")]);
   const what =
     "done" in outcome
-      ? `It is finished. What your computer came back with:\n${outcome.done.slice(0, 12_000)}`
+      ? colleague
+        ? `It is finished. ${outcome.done.slice(0, 12_000)}`
+        : `It is finished. What your computer came back with:\n${outcome.done.slice(0, 12_000)}`
       : `It could not be finished. What stopped it: ${outcome.failed.slice(0, 1_000)}`;
   const reply = await serverChatCall(
     bot.user_id,
@@ -152,7 +195,7 @@ async function reportBack(bot: Bot, job: string, outcome: { done: string } | { f
         { role: "system", content: `${botInstructions(bot, true, "conversation")}\n\n${TOOLS_UNSEEN}` },
         {
           role: "user",
-          content: `[Tensor's note, not written by them: earlier in this conversation you handed this to your computer: "${job.slice(0, 2_000)}". ${what}\n\nNow text them what came of it, coming back to them as a person would: what you found or did and what matters to them, anything they need to do or decide, and the links, names and figures they will want. Leave out how you worked. If it could not be done, say so plainly and what happens next. Do not mention this note.]`,
+          content: `[Tensor's note, not written by them: earlier in this conversation you ${colleague ? `asked ${colleague}, another of their bots, for this` : "handed this to your computer"}: "${job.slice(0, 2_000)}". ${what}\n\nNow text them what came of it, coming back to them as a person would: what you found or did and what matters to them, anything they need to do or decide, and the links, names and figures they will want. Leave out how you worked. If it could not be done, say so plainly and what happens next. Do not mention this note.]`,
         },
       ],
     },

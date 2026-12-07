@@ -371,6 +371,7 @@ export type ChatAction =
   | "make_bot"
   | "work_on_computer"
   | "open_panel"
+  | "ask_bot"
   | "use_project";
 
 export type TracePart =
@@ -412,6 +413,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return "checked the person's projects";
       case "use_project":
         return `started working on ${action.input.own ? "your own computer" : `"${action.input.name ?? "a project"}"`}`;
+      case "ask_bot":
+        return `asked ${action.input.bot ?? "another bot"} for work: "${(action.input.request ?? "").slice(0, 120)}"`;
       case "open_panel":
         return `opened the panel beside the conversation on ${action.input.name ? `"${action.input.name}"` : "your computer"} (${action.input.view ?? "preview"})`;
       case "check_usage":

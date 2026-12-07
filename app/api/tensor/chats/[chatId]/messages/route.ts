@@ -348,10 +348,28 @@ const PANEL_TOOL = {
     },
   },
 } as const;
+/** A bot asking another of its owner's bots for work (lib/tensor-bot-jobs.ts, asked_by_bot_id). */
+const ASK_BOT_TOOL = {
+  type: "function",
+  function: {
+    name: "ask_bot",
+    description:
+      "Ask another of their bots for work that is more theirs than yours, as you would ask a colleague. It runs on that bot's computer; the bot tells them in its own conversation when it is done, and you are told too, here, to pass it on. Give the bot's name, the request with everything it needs, and the project when there is one. Say in one line who you asked.",
+    parameters: {
+      type: "object",
+      properties: {
+        bot: { type: "string", description: "The other bot's name." },
+        request: { type: "string", description: "What you are asking for, complete enough that nothing has to be explained again." },
+        project: { type: "string", description: "The project it is on, by name, when there is one." },
+      },
+      required: ["bot", "request"],
+    },
+  },
+} as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -576,7 +594,18 @@ export async function POST(request: NextRequest, context: Context) {
   // What is on the bot's computer: its projects, each a folder (lib/tensor-bot-computer.ts).
   const botComputer = chatBot ? await import("@/lib/tensor-bot-computer") : null;
   const onComputer = chatBot && botComputer ? await botComputer.projectsOn(admin, chatBot).catch(() => []) : [];
-  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}` : "");
+  // Their other bots, to ask for work that is more theirs (ask_bot).
+  const colleagues = chatBot
+    ? (((await admin.from("tensor_bots").select("id, name, role").eq("user_id", user.id).is("archived_at", null).neq("id", chatBot.id)).data ?? []) as Array<{
+        id: string;
+        name: string;
+        role: string | null;
+      }>)
+    : [];
+  const colleagueLine = colleagues.length
+    ? `\n\nTheir other bots, each with a computer of its own: ${colleagues.map((one) => (one.role ? `${one.name} (${one.role})` : one.name)).join(", ")}. When work is more one of theirs than yours, ask them with ask_bot rather than doing it yourself.`
+    : "";
+  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}` : "");
   const systemPrompt = (state: typeof research) =>
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${botInstructions(chatBot, true, "conversation")}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
@@ -831,6 +860,31 @@ export async function POST(request: NextRequest, context: Context) {
                   ? { type: "action", ...action, status: "done", results: [{ title: page.title, url: page.url }] }
                   : { type: "action", ...action, status: "failed", error: "The page could not be read." };
               }
+            } else if (action.name === "ask_bot") {
+              const other = chatBot ? colleagues.find((one) => sameName(one.name, action.input.bot)) : null;
+              let asked: Awaited<ReturnType<typeof import("@/lib/tensor-bot-jobs").startJob>> | null = null;
+              if (other && chatBot) {
+                const { startJob } = await import("@/lib/tensor-bot-jobs");
+                const { readBot, ensureBotThread } = await import("@/lib/tensor-bots");
+                const found = await readBot(admin, user.id, other.id).catch(() => null);
+                asked = found
+                  ? await startJob(admin, found, {
+                      plainChatId: await ensureBotThread(admin, found),
+                      job: action.input.request ?? "",
+                      project: action.input.project || null,
+                      askedBy: { botId: chatBot.id, chatId: chat.id },
+                    }).catch((failure) => {
+                      console.error("[Tensor Bots] Asking another bot failed", failure);
+                      return { ok: false as const, error: "It could not be asked just now." };
+                    })
+                  : null;
+              }
+              step = asked?.ok
+                ? { type: "action", ...action, input: { bot: other!.name, request: (action.input.request ?? "").slice(0, 300), jobId: asked.job.id }, status: "done" }
+                : { type: "action", ...action, status: "failed", error: asked && !asked.ok ? asked.error : "No bot by that name." };
+              result = asked?.ok
+                ? { asked: `${other!.name} has it, on their computer. When they are done they tell them in their own conversation, and you hear here too, to pass it on. Say in one line that you asked ${other!.name}.` }
+                : { error: asked && !asked.ok ? asked.error : `There is no bot named "${action.input.bot}". Their bots: ${colleagues.map((one) => one.name).join(", ") || "none besides you"}.` };
             } else if (action.name === "open_panel") {
               // A project on the bot's computer, by name, or the one it worked on last; the page opens it as this arrives.
               const named = action.input.project ? onComputer.find((item) => sameName(item.name, action.input.project)) : null;
@@ -1134,6 +1188,11 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "ask_bot") {
+    const bot = text("bot", 40);
+    const request = text("request", 6000);
+    return bot && request ? { name: "ask_bot", input: { bot, request, project: text("project", 120) } } : null;
+  }
   if (call.function.name === "open_panel") {
     return { name: "open_panel", input: { project: text("project", 100), view: text("view", 10) === "code" ? "code" : "preview" } };
   }
