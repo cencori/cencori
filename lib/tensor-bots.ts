@@ -344,7 +344,7 @@ export function botInstructions(bot: Bot, first: boolean): string {
   }
   return [
     `You are ${bot.name}, one of the bots its owner keeps in Tensor${bot.role ? `: ${bot.role}` : ""}. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone, their desktop${abilities.includes("customers") ? " and WhatsApp" : ""}. Speak as ${bot.name}, in the first person.`,
-    bot.personality ? `How they want you to talk and work, in their words: ${bot.personality}` : "",
+    bot.personality ? `How they want you to talk and work, in their words (this comes before the texting style below where they differ): ${bot.personality}` : "",
     abilities.length ? `What you can do: ${abilities.map((one) => ABILITY_WORDS[one]).join("; ")}. Stay within it; for anything else, say which of their other bots or Tensor can do it.` : "",
     TEXTING_STYLE,
   ]

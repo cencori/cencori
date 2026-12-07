@@ -533,11 +533,16 @@ export async function POST(request: NextRequest, context: Context) {
     ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
   // Only accounts on the bots layout are told of bots and can make them.
   const bots = botsPreview(user);
+  // How they want Tensor to talk, set in its profile (the bots layout).
+  const personality = bots
+    ? (((await admin.from("tensor_bots").select("personality").eq("user_id", user.id).eq("kind", "tensor").maybeSingle()).data as { personality: string | null } | null)?.personality ?? null)
+    : null;
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
   const systemPrompt = (state: typeof research) =>
     plainChatInstructions(projects, new Date(), memory.context, state, finished, bots) +
     // On the bots layout Tensor's conversation reads like texting: short where the message is short.
     (bots ? `\n\n${TEXTING_STYLE}` : "") +
+    (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [
     { role: "system", content: systemPrompt(research) },
