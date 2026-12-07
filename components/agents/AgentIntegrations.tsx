@@ -23,6 +23,8 @@ type AgentApp = { id: string; name: string; tools: AppTool[]; enabled: string[];
 /** An app from the main catalog (Composio): connected per agent, by sign-in, a pasted key, or nothing. */
 type ComposioApp = { id: string; name: string; logo: string | null; description: string; categories: string[]; tools: number; auth: "managed" | "key" | "none" };
 type AppConnection = { connectionId: string; toolkit: string; status: string };
+/** What a key app asks for to connect (its key or token, any account id), shown in our own form. */
+type AppKeyField = { name: string; label: string; description: string; secret: boolean; required: boolean; placeholder?: string };
 /** An app signed in to through its own MCP server (Bumpa…); not available until its address is set. */
 type McpApp = { id: string; name: string; domain: string; category: string; url: string | null; available: boolean };
 type AppsPayload = { configured: boolean; app_connections?: AppConnection[]; mcp_apps?: McpApp[] };
@@ -38,6 +40,7 @@ const CONNECT_POLL_MS = 2_000;
 const appsQueryKey = (projectId: string, agentId: string) => ["agent-integrations", projectId, agentId];
 /** The catalog is the same for every agent; only connections are the agent's. */
 const appsCatalogKey = (projectId: string) => ["apps-catalog", projectId];
+const appKeyFieldsKey = (projectId: string, app: string) => ["app-key-fields", projectId, app];
 /** Apps shown per group before "Show all"; a search shows up to RESULTS_MAX. */
 const GROUP_PREVIEW = 6;
 const RESULTS_MAX = 60;
@@ -172,12 +175,15 @@ export function AgentIntegrations() {
     const takePaymentsOn = !!(version?.config_json.system_tools as { take_payments?: unknown } | undefined)?.take_payments;
     // Adding a payment provider: its key form takes over the panel.
     const [paymentForm, setPaymentForm] = useState<PaymentProviderInfo | null>(null);
+    // Connecting a key app: our form takes over the panel (Composio's connect page is only the fallback).
+    const [keyForm, setKeyForm] = useState<{ app: ComposioApp; fields: AppKeyField[] } | null>(null);
+    const [keyValues, setKeyValues] = useState<Record<string, string>>({});
     // Errors show as a toast; only the payment key form keeps its own, next to the key.
     useEffect(() => {
-        if (!error || paymentForm) return;
+        if (!error || paymentForm || keyForm) return;
         toast.error(error);
         setError(null);
-    }, [error, paymentForm]);
+    }, [error, paymentForm, keyForm]);
     const [paymentKey, setPaymentKey] = useState("");
 
     const catalogQuery = useCatalog(projectId, agent.id);
@@ -194,6 +200,7 @@ export function AgentIntegrations() {
         staleTime: 10 * 60_000,
     });
     const composioApps = appsCatalogQuery.data?.apps ?? [];
+    const fetchKeyFields = (app: string) => async () => ((await postStudioAction(projectId, "app_key_fields", { app })) as { fields?: AppKeyField[] }).fields ?? [];
     const appConnections = appsQuery.data?.app_connections ?? [];
     const appSignedIn = (toolkit: string) => appConnections.some((c) => c.toolkit === toolkit && c.status === "ACTIVE");
     const openOnAgent = openApp ? apps.find((app) => app.composio.toolkit === openApp) ?? null : null;
@@ -213,6 +220,8 @@ export function AgentIntegrations() {
     const done = () => {
         setPaymentForm(null);
         setPaymentKey("");
+        setKeyForm(null);
+        setKeyValues({});
     };
     useEffect(() => () => { cancelled.current = true; }, []);
 
@@ -229,10 +238,21 @@ export function AgentIntegrations() {
     };
 
     /** Pick a catalog app: connect it for this agent (sign in or paste a key) unless it needs none, then add it. */
-    const pickApp = async (app: ComposioApp) => {
+    const pickApp = async (app: ComposioApp, reconnect = false) => {
         setError(null);
+        const needsSignIn = app.auth !== "none" && (reconnect || !appSignedIn(app.id));
+        // A key app: the business types its key into our form, not Composio's page.
+        if (needsSignIn && app.auth === "key") {
+            setWorking(`app:${app.id}`);
+            const fields = await queryClient.fetchQuery({ queryKey: appKeyFieldsKey(projectId, app.id), queryFn: fetchKeyFields(app.id), staleTime: 10 * 60_000 }).catch(() => [] as AppKeyField[]);
+            setWorking(null);
+            if (fields.length > 0) {
+                setKeyValues({});
+                setKeyForm({ app, fields });
+                return;
+            }
+        }
         setWorking(`app:${app.id}`);
-        const needsSignIn = app.auth !== "none" && !appSignedIn(app.id);
         const popup = needsSignIn ? openConnectWindow(app.name) : null;
         try {
             if (needsSignIn) {
@@ -258,6 +278,30 @@ export function AgentIntegrations() {
         } catch (cause) {
             popup?.close();
             setError(cause instanceof Error ? cause.message : `Couldn't add ${app.name}.`);
+        } finally {
+            setWorking(null);
+        }
+    };
+
+    /** Connect a key app with what was typed into our form, then add it to the agent. */
+    const connectWithKey = async () => {
+        if (!keyForm) return;
+        const { app, fields } = keyForm;
+        const missing = fields.find((field) => field.required && !keyValues[field.name]?.trim());
+        if (missing) {
+            setError(`Enter the ${missing.label}.`);
+            return;
+        }
+        setError(null);
+        setWorking(`app:${app.id}`);
+        try {
+            await postStudioAction(projectId, "app_connect_key", { agent_id: agent.id, app: app.id, values: keyValues });
+            setKeyValues({});
+            await queryClient.fetchQuery({ queryKey: appsQueryKey(projectId, agent.id), queryFn: async () => postStudioAction(projectId, "integrations_list", { agent_id: agent.id }) as Promise<AppsPayload>, staleTime: 0 });
+            await attachApp(app);
+            done();
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : `Couldn't connect ${app.name}.`);
         } finally {
             setWorking(null);
         }
@@ -517,6 +561,60 @@ export function AgentIntegrations() {
     const grid = "grid grid-cols-2 gap-2 sm:grid-cols-3";
     const loading = appsQuery.isLoading || appsCatalogQuery.isLoading;
 
+    if (keyForm) {
+        const { app, fields } = keyForm;
+        const busy = working === `app:${app.id}`;
+        const ready = fields.every((field) => !field.required || !!keyValues[field.name]?.trim());
+        return (
+            <div className="max-w-md space-y-4">
+                <button type="button" onClick={() => { setKeyForm(null); setKeyValues({}); setError(null); }} className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+                    <ArrowLeft className="h-3.5 w-3.5" /> {app.name}
+                </button>
+                <div className="flex items-center gap-3">
+                    <Logo src={app.logo} icon={<HugeiconsIcon icon={PlugSocketIcon} className="h-4 w-4" />} />
+                    <div>
+                        <p className="text-sm font-medium">Connect {app.name}</p>
+                        <p className="text-xs text-muted-foreground">Only {agent.name} uses this account. It&apos;s kept encrypted, and other agents don&apos;t see it.</p>
+                    </div>
+                </div>
+                <form
+                    className="space-y-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (ready && !busy) void connectWithKey();
+                    }}
+                >
+                    {fields.map((field, index) => (
+                        <label key={field.name} className="block">
+                            <span className="mb-1.5 block text-xs font-medium">
+                                {field.label}
+                                {!field.required && <span className="font-normal text-muted-foreground"> (optional)</span>}
+                            </span>
+                            <input
+                                type={field.secret ? "password" : "text"}
+                                autoComplete="off"
+                                spellCheck={false}
+                                value={keyValues[field.name] ?? ""}
+                                onChange={(event) => setKeyValues((current) => ({ ...current, [field.name]: event.target.value }))}
+                                placeholder={field.placeholder ?? (field.secret ? "Paste it here" : "")}
+                                autoFocus={index === 0}
+                                disabled={busy || !canEdit}
+                                className={cn(inputClass, field.secret && "font-mono")}
+                            />
+                            {field.description && <span className="mt-1.5 block text-[11px] leading-4 text-muted-foreground">{field.description}</span>}
+                        </label>
+                    ))}
+                    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+                    <Button type="submit" size="sm" className="h-8 w-full gap-1.5 text-xs" disabled={!ready || busy || !canEdit}>
+                        {busy && <Spinner className="h-3.5 w-3.5" />}
+                        {busy ? "Connecting…" : `Connect ${app.name}`}
+                    </Button>
+                    {!canEdit && <p className="text-[11px] text-muted-foreground">Only project admins can connect apps, on a draft.</p>}
+                </form>
+            </div>
+        );
+    }
+
     if (openApp) {
         const composioApp = composioApps.find((app) => app.id === openApp) ?? null;
         const name = openOnAgent?.name ?? composioApp?.name ?? openApp;
@@ -531,7 +629,7 @@ export function AgentIntegrations() {
         const shown = tools.slice(page * TOOLS_PER_PAGE, (page + 1) * TOOLS_PER_PAGE);
         const label = (tool: string) => toolLabel(openApp, tool);
         const how = composioApp?.auth === "none" ? "No sign-in needed" : composioApp?.auth === "key" ? "Connects with an API key" : "Connects by signing in";
-        const connect = () => void (composioApp ? pickApp(composioApp) : undefined);
+        const connect = () => void (composioApp ? pickApp(composioApp, !!openOnAgent) : undefined);
         return (
             <div ref={rootRef} className="scroll-mt-6 space-y-6">
                 <button type="button" onClick={() => openAppPage(null)} className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
@@ -569,7 +667,7 @@ export function AgentIntegrations() {
                             ) : (
                                 <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={connect} disabled={locked || !composioApp}>
                                     {busy && <Spinner className="h-3.5 w-3.5" />}
-                                    {busy ? (composioApp?.auth === "none" ? "Adding…" : "Waiting for sign-in…") : "Connect"}
+                                    {busy ? (composioApp?.auth === "none" ? "Adding…" : composioApp?.auth === "key" ? "Connecting…" : "Waiting for sign-in…") : "Connect"}
                                 </Button>
                             )}
                         </div>

@@ -10,7 +10,8 @@
  *   user's. Store sync's are the project's (`project:<projectId>`).
  * - Each app needs an auth config in our Composio account, made on first
  *   use: Composio's own sign-in where it has one (managed auth), otherwise
- *   the business pastes its key or token into Composio's connect page.
+ *   the business types its key or token into our own form, and we make the
+ *   connection with it (Composio's connect page is only the fallback).
  */
 
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
@@ -244,6 +245,78 @@ export async function createAgentAppLink(agentId: string, app: ComposioApp, call
     });
     if (!link.redirect_url || !link.connected_account_id) throw new ComposioError('Couldn\'t start connecting.', 502);
     return { url: link.redirect_url, connectionId: link.connected_account_id };
+}
+
+/** One thing a key app asks for to connect: its key or token, and any account id that goes with it. */
+export interface AppKeyField {
+    name: string;
+    label: string;
+    description: string;
+    /** A key or token: typed into a password field, never shown back. */
+    secret: boolean;
+    required: boolean;
+    placeholder?: string;
+}
+
+type RawKeyField = { name?: string; displayName?: string; description?: string; required?: boolean; is_secret?: boolean; user_visible?: boolean; default?: unknown };
+
+const keyFieldsMemory = new Map<string, { value: AppKeyField[]; expiresAt: number }>();
+
+/** What a key app asks for to connect, from Composio's description of the app. Empty when it isn't a key app. */
+export async function appKeyFields(app: ComposioApp): Promise<AppKeyField[]> {
+    if (app.auth !== 'key' || !app.scheme) return [];
+    const cacheKey = `${app.id}|${app.scheme}`;
+    const cached = keyFieldsMemory.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    const toolkit = await composio<{ auth_config_details?: Array<{ mode?: string; fields?: { connected_account_initiation?: { required?: RawKeyField[]; optional?: RawKeyField[] } } }> }>(
+        'GET', `/toolkits/${encodeURIComponent(app.id)}`,
+    );
+    const asked = toolkit.auth_config_details?.find((detail) => detail.mode === app.scheme)?.fields?.connected_account_initiation;
+    const fields = [
+        ...(asked?.required ?? []).map((field) => ({ field, required: true })),
+        ...(asked?.optional ?? []).map((field) => ({ field, required: false })),
+    ]
+        .filter(({ field }) => typeof field.name === 'string' && field.name && field.user_visible !== false)
+        .map(({ field, required }): AppKeyField => ({
+            name: field.name!,
+            label: (field.displayName || field.name!).slice(0, 80),
+            description: (field.description ?? '').slice(0, 400),
+            secret: !!field.is_secret,
+            required,
+            ...(!field.is_secret && typeof field.default === 'string' && field.default ? { placeholder: field.default.slice(0, 200) } : {}),
+        }));
+    keyFieldsMemory.set(cacheKey, { value: fields, expiresAt: Date.now() + 10 * 60_000 });
+    if (keyFieldsMemory.size > 500) keyFieldsMemory.delete(keyFieldsMemory.keys().next().value!);
+    return fields;
+}
+
+/**
+ * Connect a key app for this agent alone with what the business typed into
+ * our form. The values go straight to Composio, which keeps them encrypted;
+ * Cencori doesn't store or log them. Composio doesn't check a key works
+ * until a tool runs, so a wrong one shows up as the app's first failed call.
+ */
+export async function connectAgentAppWithKey(agentId: string, app: ComposioApp, values: Record<string, unknown>): Promise<{ connectionId: string }> {
+    if (app.auth !== 'key' || !app.scheme) throw new ComposioError(`${app.name} connects by signing in.`, 400);
+    const fields = await appKeyFields(app);
+    if (fields.length === 0) throw new ComposioError(`${app.name} can't be connected here yet.`, 422);
+    const val: Record<string, string> = {};
+    for (const field of fields) {
+        const raw = values[field.name];
+        const value = typeof raw === 'string' ? raw.trim() : '';
+        if (value.length > 8_000) throw new ComposioError(`${field.label} is too long.`, 400);
+        if (!value) {
+            if (field.required) throw new ComposioError(`Enter the ${field.label}.`, 400);
+            continue;
+        }
+        val[field.name] = value;
+    }
+    const created = await composio<{ id?: string }>('POST', '/connected_accounts', {
+        auth_config: { id: await authConfigFor(app.id, app.scheme) },
+        connection: { user_id: agentUser(agentId), state: { authScheme: app.scheme, val: { status: 'ACTIVE', ...val } } },
+    });
+    if (!created.id) throw new ComposioError(`Couldn't connect ${app.name}.`, 502);
+    return { connectionId: created.id };
 }
 
 /** The agent's app connections, newest first. Only ever this agent's. */

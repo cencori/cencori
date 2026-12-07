@@ -12,7 +12,7 @@ import { agentClock, agentToolset, buildSystemTools, readSystemTools } from '@/l
 import { isBusinessTemplate, TEMPLATE_RECOMMENDED_TOOLS } from '@/lib/embedded/templates';
 import { AGENT_APPS_MAX, AGENT_MCP_SERVERS_MAX, buildAgentMcpServers, connectAgentMcpServer, normalizeMcpServerUrl, publicAgentMcpServers, readAgentIntegrations, readAgentMcpServers, type AgentMcpServer } from '@/lib/embedded/agent-mcp';
 import { listMcpApps, mcpAppUrl } from '@/lib/integrations/mcp-apps';
-import { ComposioError, composioConfigured, createAgentAppLink, deleteAgentAppConnections, deleteComposioConnection, findComposioApp, listAgentAppConnections, listComposioApps, listComposioTools } from '@/lib/integrations/composio';
+import { appKeyFields, ComposioError, composioConfigured, connectAgentAppWithKey, createAgentAppLink, deleteAgentAppConnections, deleteComposioConnection, findComposioApp, listAgentAppConnections, listComposioApps, listComposioTools } from '@/lib/integrations/composio';
 import { iconFrom } from '@/lib/embedded/mcp-icon';
 import { discoverMcpAuth, mcpAuthorizeUrl, mcpRedirectFor, pkcePair, registerMcpClient, revokeMcpConnections, sealMcpOAuthState } from '@/lib/embedded/mcp-oauth';
 import type { UnifiedMessage } from '@/lib/providers/base';
@@ -239,6 +239,35 @@ export async function POST(request: Request, ctx: Context) {
                 return NextResponse.json({ url: link.url });
             } catch (error) {
                 return fail(error instanceof ComposioError ? error.message : 'Could not start connecting that app.', 502);
+            }
+        }
+
+        // What a key app asks for (its key or token, and any account id), for our own connect form.
+        if (body.action === 'app_key_fields') {
+            if (!composioConfigured()) return fail('Apps aren\'t set up on this server.', 503);
+            try {
+                const app = await findComposioApp(cleanText(body.app, 100));
+                if (!app) return fail('That app isn\'t available.', 404);
+                return NextResponse.json({ fields: await appKeyFields(app) }, { headers: { 'Cache-Control': 'private, max-age=600' } });
+            } catch (error) {
+                return fail(error instanceof ComposioError ? error.message : 'Could not load what that app needs.', 502);
+            }
+        }
+
+        // Connect a key app with what the business typed into our form; the connection belongs to this agent alone.
+        // The values go straight to Composio and are never stored or logged here.
+        if (body.action === 'app_connect_key') {
+            const agentId = cleanText(body.agent_id, 100);
+            if (!agentId || !await scopedAgent(db, projectId, agentId)) return fail('Agent not found in this project.', 404);
+            if (!composioConfigured()) return fail('Apps aren\'t set up on this server.', 503);
+            const values = body.values && typeof body.values === 'object' && !Array.isArray(body.values) ? body.values as Record<string, unknown> : {};
+            try {
+                const app = await findComposioApp(cleanText(body.app, 100));
+                if (!app) return fail('That app isn\'t available.', 404);
+                const { connectionId } = await connectAgentAppWithKey(agentId, app, values);
+                return NextResponse.json({ connection_id: connectionId }, { status: 201 });
+            } catch (error) {
+                return fail(error instanceof ComposioError ? error.message : 'Could not connect that app.', error instanceof ComposioError && error.status < 500 ? error.status : 502);
             }
         }
 
