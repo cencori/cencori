@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { botInstructions, botsPreview, makeBot, TEXTING_STYLE, type Bot } from "@/lib/tensor-bots";
+import { botInstructions, botsPreview, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, type Bot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -560,6 +560,8 @@ export async function POST(request: NextRequest, context: Context) {
     // Tensor's conversation on the bots layout: its own computer, and texting short.
     (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
     (bots && chatBot?.kind !== "bot" ? `\n\n${TEXTING_STYLE}` : "") +
+    // A bot's conversation shows only what it texts, never its tools working.
+    (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [

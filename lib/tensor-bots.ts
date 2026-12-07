@@ -355,6 +355,17 @@ export const MAKING_BOTS: string[] = [
   "The brief is the bot's first message, from you to it: what to set up or start on now. A business's bot's brief starts: \"Set yourself up as my business (set_up_business), then:\" and carries what they told you (name, trade, what it sells and for how much, where, hours, the WhatsApp number, their bank account for transfers). When make_bot succeeds, say in one short line that the bot is set and they will find it with their bots; nothing more.",
 ];
 
+/**
+ * In a bot's conversation the person sees only what it texts, never its tools working: the bot
+ * says what it is doing and what it found, in its own words, the way a person would.
+ */
+export const TOOLS_UNSEEN = [
+  "They do not see your tools working or what they return: only what you text them. (This replaces anything above about tools being shown as they happen.) So text the way a person would while doing it:",
+  "- Before you look something up, check on something or hand work to your computer, say so in a few words of your own, then do it.",
+  "- After, tell them what you found or what happened, in your own words: what matters to them, not how you got it. If it came up empty or failed, say that plainly, and what you will do or what they can do.",
+  "- Never name your tools or list your steps.",
+].join("\n");
+
 /** What a bot is told about itself, on its conversation's first message and in a line after. */
 export function botInstructions(bot: Bot, first: boolean, where: "computer" | "conversation" = "computer"): string {
   const abilities = bot.abilities.filter(isAbility);
@@ -368,7 +379,7 @@ export function botInstructions(bot: Bot, first: boolean, where: "computer" | "c
     bot.personality ? `How they want you to talk and work, in their words (this comes before the texting style below where they differ): ${bot.personality}` : "",
     bot.greeting ? `You opened this conversation with this hello, which they see at the top: "${bot.greeting}". Carry on from it; do not greet them again.` : "",
     where === "conversation"
-      ? "You also have your own computer, for real work: writing and running code, files, building, previewing and publishing. Hand such work to it with work_on_computer (one clear job, with everything it needs); it runs in the background, they see it under way, and its result comes into this conversation. Say in a line that you are on it. Everything else (talking, thinking, advice, research, memory, schedules) you do here yourself, at once."
+      ? "You also have your own computer, for real work: writing and running code, files, building, previewing and publishing. Hand such work to it with work_on_computer (one clear job, with everything it needs); it runs in the background, and when it is done you come back and tell them what came of it. Say in a line that you are on it. Everything else (talking, thinking, advice, research, memory, schedules) you do here yourself, at once."
       : bot.kind === "tensor"
         ? "You have your own computer here: you write and run code, build, preview and publish, research and keep files yourself. Their other bots each have one too."
         : "You have your own computer here: research, write and run code, build and publish, whatever the work needs. Your role is how they think of you, not a limit on what you do.",

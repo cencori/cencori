@@ -73,12 +73,50 @@ async function runJob(admin: Admin, bot: Bot, job: BotJob): Promise<void> {
     startThread: !(chat as { thread_id: string | null } | null)?.thread_id,
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The job broke off." }));
   const finished = new Date().toISOString();
+  // Either way the bot comes back and tells them, in its own words, as a person would.
+  const said = await reportBack(bot, job.job, result.ok ? { done: result.message.content } : { failed: result.error });
+  const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
+  const content = said ?? (result.ok ? result.message.content : null);
+  const message = content
+    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content, status: "complete" })
+    : null;
+  if (message) await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
   if (!result.ok) {
-    await admin.from(TABLE).update({ status: "failed", error: result.error.slice(0, 500), finished_at: finished }).eq("id", job.id);
+    await admin.from(TABLE).update({ status: "failed", error: result.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: finished }).eq("id", job.id);
     return;
   }
-  const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
-  const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: result.message.content, status: "complete" });
-  await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
-  await admin.from(TABLE).update({ status: "done", result: result.message.content.slice(0, 20_000), result_message_id: message.id, finished_at: finished }).eq("id", job.id);
+  await admin.from(TABLE).update({ status: "done", result: result.message.content.slice(0, 20_000), result_message_id: message?.id ?? null, finished_at: finished }).eq("id", job.id);
+}
+
+/** The model a bot texts with in its conversation (the plain chat's). */
+const REPORT_MODEL = "maximo-atlas-1.5";
+
+/**
+ * What the bot texts when the work on its computer is over: what came of it, in its own words,
+ * from what the computer said (or why it stopped). Null when it cannot be written; the computer's
+ * own answer is posted instead, and a failure is left to the job.
+ */
+async function reportBack(bot: Bot, job: string, outcome: { done: string } | { failed: string }): Promise<string | null> {
+  const [{ serverChatCall }, { botInstructions, TOOLS_UNSEEN }] = await Promise.all([import("@/lib/tensor-helper-call"), import("@/lib/tensor-bots")]);
+  const what =
+    "done" in outcome
+      ? `It is finished. What your computer came back with:\n${outcome.done.slice(0, 12_000)}`
+      : `It could not be finished. What stopped it: ${outcome.failed.slice(0, 1_000)}`;
+  const reply = await serverChatCall(
+    bot.user_id,
+    {
+      model: REPORT_MODEL,
+      max_tokens: 1_500,
+      messages: [
+        { role: "system", content: `${botInstructions(bot, true, "conversation")}\n\n${TOOLS_UNSEEN}` },
+        {
+          role: "user",
+          content: `[Tensor's note, not written by them: earlier in this conversation you handed this to your computer: "${job.slice(0, 2_000)}". ${what}\n\nNow text them what came of it, coming back to them as a person would: what you found or did and what matters to them, anything they need to do or decide, and the links, names and figures they will want. Leave out how you worked. If it could not be done, say so plainly and what happens next. Do not mention this note.]`,
+        },
+      ],
+    },
+    { route: "bot-report" },
+  );
+  const text = reply?.content?.trim();
+  return text ? text : null;
 }
