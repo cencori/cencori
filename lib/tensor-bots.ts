@@ -546,3 +546,31 @@ export async function botChannels(admin: Admin, bot: Bot): Promise<BotChannels> 
     whatsapp: { available: true, connected: status.connected, number: status.number, live: status.connected && status.enabled, owner: owner.linked ? owner.phone : null },
   };
 }
+
+/**
+ * Deletes a bot for good: its computer (machine, storage, files, site, conversations and standing
+ * tasks, as deleting a project does) and the bot. A business's bot also stops answering its
+ * customers: its WhatsApp assistant is switched off. Tensor cannot be deleted.
+ */
+export async function deleteBot(admin: Admin, bot: Bot): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (bot.kind === "tensor") return { ok: false, error: "Tensor cannot be deleted." };
+  if (bot.task_id) {
+    const { readProjectBusiness } = await import("@/lib/tensor-business");
+    const business = await readProjectBusiness(admin, bot.task_id).catch(() => null);
+    if (business?.agent_id) {
+      const { getAgentChannel, patchChannelMetadata } = await import("@/lib/channels/whatsapp");
+      const channel = await getAgentChannel(admin, business.project_id, business.agent_id).catch(() => null);
+      if (channel) await patchChannelMetadata(admin, channel, { enabled: false }).catch((error) => console.error("[Tensor Bots] Switching off WhatsApp failed", error));
+      await admin.from("agents").update({ is_active: false }).eq("id", business.agent_id);
+    }
+    const [{ readTensorCloudConfig, FlyMachines, sitesFly }, tasks] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-tasks")]);
+    const config = readTensorCloudConfig();
+    const found = await tasks.readTaskWithRole(admin, bot.user_id, bot.task_id).catch(() => null);
+    if (config && found && found.role === "owner") {
+      await tasks.destroyTask(admin, new FlyMachines(config), found.task, sitesFly(config));
+    }
+  }
+  const { error } = await admin.from(TABLE).delete().eq("id", bot.id).eq("user_id", bot.user_id);
+  if (error) throw error;
+  return { ok: true };
+}

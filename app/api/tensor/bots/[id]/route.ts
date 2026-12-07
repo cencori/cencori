@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { botChannels, botJson, botProjects, botsPreview, ensureBotChat, ensureTensorComputer, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
+import { botChannels, botJson, botProjects, botsPreview, deleteBot, ensureBotChat, ensureTensorComputer, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
 import { readTaskWithRole } from "@/lib/tensor-cloud-tasks";
 
 function json(body: unknown, status = 200) {
@@ -62,5 +62,24 @@ export async function PATCH(request: NextRequest, context: Context) {
   } catch (error) {
     console.error("[Tensor Bots] Changing a bot failed", error);
     return json({ error: "Tensor could not change that bot." }, 503);
+  }
+}
+
+/** Deletes a bot for good: its computer, files, site, conversation and tasks (lib/tensor-bots.ts). */
+export async function DELETE(request: NextRequest, context: Context) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  if (!botsPreview(session.user)) return json({ error: "Bots are not available on this account yet." }, 403);
+  const { id } = await context.params;
+  if (!UUID.test(id)) return json({ error: "That bot was not found." }, 404);
+  try {
+    const bot = await readBot(session.admin, session.user.id, id);
+    if (!bot) return json({ error: "That bot was not found." }, 404);
+    const done = await deleteBot(session.admin, bot);
+    if (!done.ok) return json({ error: done.error }, 400);
+    return json({ deleted: true });
+  } catch (error) {
+    console.error("[Tensor Bots] Deleting a bot failed", error);
+    return json({ error: "Tensor could not delete that bot." }, 503);
   }
 }
