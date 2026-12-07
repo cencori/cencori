@@ -437,12 +437,7 @@ export async function makeBot(
     // Made in the app (New bot): it says hello first, in its own words, written behind the answer
     // (its computer can take a minute to start): the bot is there at once, and the page shows it
     // typing until the hello lands.
-    const { runInProjectChat } = await import("@/lib/tensor-schedules");
-    const hello = runInProjectChat(admin, { userId: input.userId, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(bot), startThread: true })
-      .then((result) => {
-        if (!result.ok) console.error(`[Tensor Bots] ${bot.id}'s hello did not finish: ${result.error}`);
-      })
-      .catch((failure) => console.error(`[Tensor Bots] ${bot.id}'s hello failed`, failure));
+    const hello = sayHello(admin, { userId: input.userId, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(bot) }, bot.id);
     const { waitUntil } = await import("@vercel/functions");
     waitUntil(hello);
   } else {
@@ -498,15 +493,25 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
     return (await readBot(admin, bot.user_id, bot.id)) ?? bot;
   }
   const ready = data as Bot;
-  const { runInProjectChat } = await import("@/lib/tensor-schedules");
-  const hello = runInProjectChat(admin, { userId: bot.user_id, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(ready), startThread: true })
-    .then((result) => {
-      if (!result.ok) console.error(`[Tensor Bots] Tensor's hello on its computer did not finish: ${result.error}`);
-    })
-    .catch((failure) => console.error("[Tensor Bots] Tensor's hello on its computer failed", failure));
+  const hello = sayHello(admin, { userId: bot.user_id, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(ready) }, "Tensor");
   const { waitUntil } = await import("@vercel/functions");
   waitUntil(hello);
   return ready;
+}
+
+
+/** A hello on a computer that may still be starting: tried again once, shortly after, if it fails. */
+async function sayHello(admin: Admin, input: { userId: string; taskId: string; cloudChatId: string; prompt: string }, who: string): Promise<void> {
+  const { runInProjectChat } = await import("@/lib/tensor-schedules");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await runInProjectChat(admin, { ...input, startThread: true }).catch((failure: unknown) => ({
+      ok: false as const,
+      error: failure instanceof Error ? failure.message : "it broke off",
+    }));
+    if (result.ok) return;
+    console.error(`[Tensor Bots] ${who}'s hello did not finish (try ${attempt + 1}): ${result.error}`);
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 15_000));
+  }
 }
 
 /** A bot made in the app says hello first; the page does not show this turn, only the hello. */

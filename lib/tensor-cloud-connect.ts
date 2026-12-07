@@ -71,7 +71,15 @@ export async function connectSandbox(
       // opened at once cannot both start: the second fails here, before it costs anything.
       await updateTask(admin, task.id, { status: "ready", running_for: userId });
       const started = await startSandbox(fly, config.sandboxImage, task.machine_id);
-      if (!started.ok) {
+      // Already on its way up (a project just made starts its machine; a second open races the
+      // first): that is not a failure, it is waited for below.
+      const coming = started.ok
+        ? true
+        : await fly
+            .get(task.machine_id)
+            .then((machine) => machine.ok && ["starting", "started"].includes(machine.value.state))
+            .catch(() => false);
+      if (!started.ok && !coming) {
         console.error(
           `[Tensor Cloud] Starting sandbox ${task.machine_id} of task ${task.id} failed (${started.status}): ${started.error}`,
         );
