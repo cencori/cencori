@@ -169,6 +169,8 @@ export function titleFromMessage(text: string): string {
 }
 
 export type ProjectSummary = {
+  /** Its id, for opening it (a bot's panel); not shown to the model. */
+  id?: string;
   name: string;
   /** Its live address, when it is published. */
   address: string | null;
@@ -367,7 +369,8 @@ export type ChatAction =
   | "manage_schedule"
   | "scheduled_run"
   | "make_bot"
-  | "work_on_computer";
+  | "work_on_computer"
+  | "open_panel";
 
 export type TracePart =
   | { type: "text"; text: string }
@@ -406,6 +409,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `read ${action.input.url ?? "a page"}`;
       case "project_status":
         return "checked the person's projects";
+      case "open_panel":
+        return `opened the panel beside the conversation on ${action.input.name ? `"${action.input.name}"` : "your computer"} (${action.input.view ?? "preview"})`;
       case "check_usage":
         return "checked the person's usage";
       case "remember":

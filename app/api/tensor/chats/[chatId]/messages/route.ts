@@ -328,10 +328,26 @@ const WORK_TOOL = {
     },
   },
 } as const;
+/** A bot showing them something on a computer, in the panel beside its conversation. */
+const PANEL_TOOL = {
+  type: "function",
+  function: {
+    name: "open_panel",
+    description:
+      "Open the panel beside your conversation, for them to look at a computer: the live preview of what was built, or its files. Without a project it is your own computer; with one, one of their projects, by its name as listed. Use it when they want to see or preview something, instead of only sending a link.",
+    parameters: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "One of their projects, by its name as listed. Leave out for your own computer." },
+        view: { type: "string", enum: ["preview", "code"], description: "The preview (default) or the files." },
+      },
+    },
+  },
+} as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -806,6 +822,17 @@ export async function POST(request: NextRequest, context: Context) {
                   ? { type: "action", ...action, status: "done", results: [{ title: page.title, url: page.url }] }
                   : { type: "action", ...action, status: "failed", error: "The page could not be read." };
               }
+            } else if (action.name === "open_panel") {
+              // A project of theirs by name, or the bot's own computer; the page opens it as this arrives.
+              const named = action.input.project ? projects.find((item) => sameName(item.name, action.input.project)) : null;
+              const own = chatBot?.task_id ? { id: chatBot.task_id, name: chatBot.name } : null;
+              const target = action.input.project ? (named?.id ? { id: named.id, name: named.name } : null) : own;
+              step = target
+                ? { type: "action", ...action, input: { projectId: target.id, name: target.name, view: action.input.view ?? "preview" }, status: "done" }
+                : { type: "action", ...action, status: "failed", error: "No project by that name." };
+              result = target
+                ? { opened: `The panel is open beside the conversation on ${target.name}'s ${action.input.view === "code" ? "files" : "preview"}. Say so in a few words of your own.` }
+                : { error: action.input.project ? `There is no project named "${action.input.project}".` : "You have no computer yet." };
             } else if (action.name === "project_status") {
               const project = projects.find((item) => sameName(item.name, action.input.project));
               step = project
@@ -1088,6 +1115,9 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "open_panel") {
+    return { name: "open_panel", input: { project: text("project", 100), view: text("view", 10) === "code" ? "code" : "preview" } };
+  }
   if (call.function.name === "ask_questions") {
     const questions = readQuestions(args.questions);
     return questions.length ? { name: "ask_questions", input: { questions: JSON.stringify(questions) } } : null;
@@ -1189,6 +1219,7 @@ async function readProjects(
     recent.set(chat.task_id as string, titles);
   }
   return (tasks ?? []).map((task) => ({
+    id: String(task.id),
     name: String(task.project_name),
     address: addresses.get(task.id as string) ?? null,
     updatedAt: String(task.updated_at),
