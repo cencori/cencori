@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { botInstructions, botJson, cleanAbilities, type Bot } from "@/lib/tensor-bots";
+import { botInstructions, botJson, cleanAbilities, cleanAvatar, type Bot } from "@/lib/tensor-bots";
 
 const base: Bot = {
   id: "b1",
@@ -12,6 +12,7 @@ const base: Bot = {
   role: "front desk at Thehouze",
   personality: "warm, brief, never uses emoji",
   avatar_url: null,
+  avatar: null,
   abilities: ["customers", "money"],
   task_id: "t1",
   chat_id: "c1",
@@ -43,5 +44,12 @@ describe("bots", () => {
     expect(first).toContain("bookings, quotes, invoices");
     expect(botInstructions({ ...base, abilities: ["research"] }, true)).not.toContain("WhatsApp");
     expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji");
+  });
+
+  it("keeps a face's plain choices and refuses anything else", () => {
+    expect(cleanAvatar({ skin: "#8b5533", hair: "puff" })).toEqual({ skin: "#8b5533", hair: "puff" });
+    expect(cleanAvatar({ skin: "<script>" })).toBeUndefined();
+    expect(cleanAvatar([1])).toBeUndefined();
+    expect(cleanAvatar(null)).toBeNull();
   });
 });

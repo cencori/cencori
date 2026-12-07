@@ -64,6 +64,8 @@ export type Bot = {
   role: string | null;
   personality: string | null;
   avatar_url: string | null;
+  /** Its face from the avatar maker: a few named choices, drawn by the page. */
+  avatar: Record<string, string> | null;
   abilities: string[];
   task_id: string | null;
   chat_id: string | null;
@@ -76,7 +78,7 @@ export type Bot = {
 };
 
 const COLUMNS =
-  "id, user_id, kind, name, role, personality, avatar_url, abilities, task_id, chat_id, plain_chat_id, agent_id, position, archived_at, created_at, updated_at";
+  "id, user_id, kind, name, role, personality, avatar_url, avatar, abilities, task_id, chat_id, plain_chat_id, agent_id, position, archived_at, created_at, updated_at";
 
 export function isAbility(value: unknown): value is Ability {
   return typeof value === "string" && (ABILITIES as readonly string[]).includes(value);
@@ -92,6 +94,23 @@ function text(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, max) : "";
 }
 
+/**
+ * A face from the avatar maker, kept to short plain values: colours as #rrggbb, choices as words.
+ * null clears it; undefined is something that is not a face.
+ */
+export function cleanAvatar(value: unknown): Record<string, string> | null | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > 20) return undefined;
+  const kept: Record<string, string> = {};
+  for (const [key, one] of entries) {
+    if (!/^[a-zA-Z]{1,24}$/.test(key) || typeof one !== "string" || !/^(#[0-9a-fA-F]{6}|[a-z]{1,16})$/.test(one)) return undefined;
+    kept[key] = one;
+  }
+  return kept;
+}
+
 export function botJson(bot: Bot) {
   return {
     id: bot.id,
@@ -100,6 +119,7 @@ export function botJson(bot: Bot) {
     role: bot.role,
     personality: bot.personality,
     avatarUrl: bot.avatar_url,
+    avatar: bot.avatar,
     abilities: bot.abilities,
     // Where its one conversation is: a plain chat for Tensor, its project's home chat for the rest.
     thread: bot.kind === "tensor" ? (bot.plain_chat_id ? { kind: "plain" as const, chatId: bot.plain_chat_id } : null)
@@ -201,6 +221,7 @@ export type BotChange = {
   role?: unknown;
   personality?: unknown;
   avatarUrl?: unknown;
+  avatar?: unknown;
   abilities?: unknown;
   position?: unknown;
   archived?: unknown;
@@ -221,6 +242,11 @@ export async function updateBot(admin: Admin, bot: Bot, change: BotChange): Prom
     const url = text(change.avatarUrl, 1000);
     if (url && !/^https:\/\//i.test(url)) return { error: "The picture must be an https address." };
     patch.avatar_url = url || null;
+  }
+  if (change.avatar !== undefined) {
+    const avatar = cleanAvatar(change.avatar);
+    if (avatar === undefined) return { error: "That face could not be read." };
+    patch.avatar = avatar;
   }
   if (change.abilities !== undefined) {
     const abilities = cleanAbilities(change.abilities);
