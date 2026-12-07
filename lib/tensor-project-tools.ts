@@ -158,6 +158,7 @@ PROJECT_TOOLS.push({
     type: "object",
     properties: {
       action: { type: "string", enum: ["push_access", "open_pull_request"] },
+      project: { type: "string", description: "On a bot's computer, which project (by name) the work is in; each is a folder there. Leave out in a project of its own." },
       head: { type: "string", description: "open_pull_request: the branch with the work." },
       base: { type: "string", description: "open_pull_request: the branch to merge into; the default branch when left out." },
       title: { type: "string", description: "open_pull_request: the pull request's title." },
@@ -296,16 +297,29 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
   }
   if (tool === "github") {
     const work = await import("@/lib/tensor-github-work");
+    // On a bot's computer, the project is one of the folders there (lib/tensor-bot-computer.ts).
+    let projectId = caller.taskId;
+    const named = text("project", 120);
+    if (named) {
+      const { data: bot } = await caller.admin.from("tensor_bots").select("*").eq("task_id", caller.taskId).maybeSingle();
+      if (bot) {
+        const { projectsOn } = await import("@/lib/tensor-bot-computer");
+        const on = await projectsOn(caller.admin, bot as import("@/lib/tensor-bots").Bot);
+        const found = on.find((one) => one.name.toLowerCase() === named.toLowerCase());
+        if (!found) return { isError: true, text: `No project named "${named}" on this computer. On it: ${on.map((one) => one.name).join(", ") || "none"}.` };
+        projectId = found.id;
+      }
+    }
     if (text("action", 40) === "open_pull_request") {
       const head = text("head", 200);
       const title = text("title", 250);
       if (!head || !title) return { isError: true, text: "open_pull_request needs head (the branch you pushed) and a title." };
-      const opened = await work.openPullRequest(caller.admin, caller.taskId, { head, base: text("base", 200) || undefined, title, body: text("body", 20_000) });
+      const opened = await work.openPullRequest(caller.admin, projectId, { head, base: text("base", 200) || undefined, title, body: text("body", 20_000) });
       return opened.ok
         ? { text: `Pull request #${opened.number ?? ""} is open: ${opened.url}. Give them the link.`, structured: { url: opened.url, number: opened.number } }
         : { isError: true, text: opened.error };
     }
-    const access = await work.pushAccess(caller.admin, caller.taskId);
+    const access = await work.pushAccess(caller.admin, projectId);
     if (!access.ok) return { isError: true, text: access.error };
     return {
       text: [

@@ -366,10 +366,27 @@ const ASK_BOT_TOOL = {
     },
   },
 } as const;
+/** Moving a project from one bot's computer to another's (lib/tensor-bot-computer.ts passProject). */
+const PASS_TOOL = {
+  type: "function",
+  function: {
+    name: "pass_project",
+    description:
+      "Move a project onto another bot's computer, or onto yours, with its files and history: when they say a bot should take a project over (\"Dev, take Nigeria from here\"). It is that bot's from then on; the old computer's copy of it goes. Give the project and the bot it goes to (leave out to take it yourself). Say in a line where it is now.",
+    parameters: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "The project, by name." },
+        to: { type: "string", description: "The bot it goes to, by name. Leave out for you." },
+      },
+      required: ["project"],
+    },
+  },
+} as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, PASS_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, PASS_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -860,6 +877,23 @@ export async function POST(request: NextRequest, context: Context) {
                   ? { type: "action", ...action, status: "done", results: [{ title: page.title, url: page.url }] }
                   : { type: "action", ...action, status: "failed", error: "The page could not be read." };
               }
+            } else if (action.name === "pass_project" && chatBot) {
+              const toName = action.input.to?.trim();
+              const otherId = toName && !sameName(toName, chatBot.name) ? colleagues.find((one) => sameName(one.name, toName))?.id : chatBot.id;
+              const { readBot } = await import("@/lib/tensor-bots");
+              const receiver = otherId ? await readBot(admin, user.id, otherId).catch(() => null) : null;
+              const passed = receiver
+                ? await (await import("@/lib/tensor-bot-computer")).passProject(admin, receiver, action.input.project ?? "").catch((failure: unknown) => ({
+                    ok: false as const,
+                    error: failure instanceof Error ? failure.message : "It could not be moved just now.",
+                  }))
+                : { ok: false as const, error: `There is no bot named "${toName}".` };
+              step = passed.ok
+                ? { type: "action", ...action, input: { project: passed.project.name, to: receiver!.name, projectId: passed.project.id }, status: "done" }
+                : { type: "action", ...action, status: "failed", error: passed.error };
+              result = passed.ok
+                ? { moved: `${passed.project.name} is on ${receiver!.id === chatBot.id ? "your" : `${receiver!.name}'s`} computer now${passed.from ? `, from ${passed.from}'s` : ""}. Say so in a line.` }
+                : { error: passed.error };
             } else if (action.name === "ask_bot") {
               const other = chatBot ? colleagues.find((one) => sameName(one.name, action.input.bot)) : null;
               let asked: Awaited<ReturnType<typeof import("@/lib/tensor-bot-jobs").startJob>> | null = null;
@@ -1188,6 +1222,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "pass_project") {
+    const project = text("project", 120);
+    return project ? { name: "pass_project", input: { project, to: text("to", 40) } } : null;
+  }
   if (call.function.name === "ask_bot") {
     const bot = text("bot", 40);
     const request = text("request", 6000);

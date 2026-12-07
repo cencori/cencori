@@ -28,7 +28,7 @@ async function bot(request: NextRequest, context: Context) {
 }
 
 function projectJson(project: HostedProject) {
-  return { projectId: project.id, name: project.name, folder: project.folder, repository: project.repository };
+  return { projectId: project.id, name: project.name, folder: project.folder, repository: project.repository, branch: project.branch ?? null };
 }
 
 export async function GET(request: NextRequest, context: Context) {
