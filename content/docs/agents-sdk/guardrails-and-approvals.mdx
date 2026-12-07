@@ -103,6 +103,6 @@ Each entry has `toolName`, `callId`, `arguments` (JSON text), `output` and `agen
 
 A tripped guardrail throws `GuardrailTripwireTriggered` with `kind` (`'input'` or `'output'`), the guardrail's name and your `outputInfo`.
 
-## Gateway protection still applies
+## Project protection still applies
 
-Every model call in a run goes through the Cencori gateway, so your project's PII rules, security policies, budgets and rate limits apply to agents too, with no extra code.
+Every model call in a run goes through Cencori, so your project's PII rules, security policies, budgets and rate limits apply to agents too, with no extra code.

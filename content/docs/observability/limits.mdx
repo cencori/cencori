@@ -33,7 +33,7 @@ The month runs from the 1st (UTC). Spans count when Cencori stores them; ones re
 
 When the month's spans are used up, Cencori stops storing new ones until the 1st. Your app isn't affected: model calls work as before, and `cencori/observe` and OpenTelemetry exporters don't retry. With `CENCORI_OBSERVE_DEBUG=1` you'll see a message saying the allowance is used up and when it resets. To keep tracing, [upgrade your plan](https://cencori.com/pricing).
 
-Gateway calls are not spans: they're in **Request logs**, under your plan's request limits.
+Model calls through Cencori are not spans: they're in **Request logs**, under your plan's request limits.
 
 ## Sending limits
 

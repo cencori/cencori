@@ -70,7 +70,7 @@ const UserIcon4 = (props: React.ComponentProps<"svg">) => (
 const suggestedQuestions = [
     { text: "What is Cencori?", icon: CencoriLogo },
     { text: "How do I get started?", icon: UserIcon1 },
-    { text: "What is the AI Gateway?", icon: UserIcon2 },
+    { text: "How do I call any model through Cencori?", icon: UserIcon2 },
     { text: "How does memory/RAG work?", icon: UserIcon3 },
     { text: "How do I set up PII detection?", icon: UserIcon4 },
 ];

@@ -21,19 +21,19 @@ distinguishable from a proxy failure without parsing text. Pair any report
 with its `requestId`.
 
 Usage and cost attribution follows the inference path: turns executed through
-the Cencori gateway record per-request `usage` and `costUsd` (see Chat), and
+Cencori records per-request `usage` and `costUsd` (see Chat), and
 memory operations report their own `costUsd`. Turns your own runtime executes
 directly against providers are metered by that runtime — route them through
-the gateway (or tag them with your run id in your own logs) if you need
+Cencori (or tag them with your run id in your own logs) if you need
 per-run cost joined to ours.
 
 ## Safety boundary
 
 PII protection and the `safety` verdict apply to model calls routed through
-the Cencori gateway. Separately, the memory write path always drops
+Cencori. Separately, the memory write path always drops
 override-language facts before they persist. A self-hosted runtime calling
 providers directly bypasses all of it: route agent inference through the
-gateway to inherit PII protection and per-response classification. PII
+Cencori to inherit PII protection and per-response classification. PII
 protection is per-project opt-in — check it is on before testing it.
 
 `POST /v1/agents/:id/runs` is idempotent (`Idempotency-Key` scoped to your project; same key + different body is `409`). Suspended tenants accept no new runs. Poll `GET /v1/runs/:id`, page through the durable JSON event log at `GET .../events?after=`, and cancel with `POST .../cancel` — cancellation wins executor races via conditional claims and cascades to active child runs.

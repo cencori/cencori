@@ -47,7 +47,7 @@ Wallet credits are dollar-denominated. The default credit packs cost $10, $50, a
 For each successful managed-key request:
 
 1. Cencori computes provider cost from model pricing and token/image/audio usage.
-2. The provider cost is logged as the Cencori usage charge; no gateway markup or per-request platform fee is added.
+2. The provider cost is logged as the Cencori usage charge; no Cencori markup or per-request platform fee is added.
 3. Final charge is logged.
 4. Credits are deducted from org balance.
 5. A `usage` transaction is written with a reference to the request log.
@@ -96,7 +96,7 @@ See [Bring Your Own Key (BYOK)](/docs/platform/byok) for setup and tradeoffs.
 You can track credits in:
 - **Dashboard top bar**: the live credit balance (hidden on settings pages). Click it to open Billing.
 - **Billing** (**Organization settings → Billing**): current balance, recent credit transactions, and recharge controls.
-- **Usage** (**Organization settings → Usage**) and **AI Gateway → Logs**: usage and request-level cost and token visibility.
+- **Usage** (**Organization settings → Usage**) and **Models → Logs**: usage and request-level cost and token visibility.
 
 ## Recommended Operator Checklist
 

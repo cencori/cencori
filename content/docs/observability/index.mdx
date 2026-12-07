@@ -26,7 +26,7 @@ You can use any of them, or several. They all end up in the same place.
 |---|---|---|
 | Call models with OpenAI, Anthropic, LangChain or the Vercel AI SDK | [`cencori/observe`](/docs/observability/quickstart): one import and your key | Every model call and step, with prompts, replies, tokens and cost |
 | Already use OpenTelemetry, or work in another language | [Send OpenTelemetry to Cencori](/docs/observability/opentelemetry) | The same, from your existing setup |
-| Call models through the Cencori gateway | [Three optional headers](/docs/observability/gateway) | Each request's user, plus your calls grouped into conversations |
+| Call models through Cencori | [Three optional headers](/docs/observability/gateway) | Each request's user, plus your calls grouped into conversations |
 
 Agents built with the [Agent SDK](/docs/agents-sdk/tracing), embedded agents, the widget or WhatsApp are traced already, with nothing to set up.
 
@@ -41,15 +41,15 @@ Open **Observability** in your project.
 - **Tool calls**: what was called, with what arguments, and what came back
 - **Errors**: the step that failed and its message
 
-**Request logs** lists every model call that went through the Cencori gateway, with the end user and trace it belongs to.
+**Request logs** lists every model call that went through Cencori, with the end user and trace it belongs to.
 
 Filter either by time, status, user or session, or search.
 
 ## Cost
 
-Cencori estimates each model call's cost from the model and its token counts, using the same price list as the gateway. A model Cencori has no price for shows its tokens without a cost.
+Cencori estimates each model call's cost from the model and its token counts, using the same price list as Cencori model calls. A model Cencori has no price for shows its tokens without a cost.
 
-You're not charged for those model calls. Calls that don't go through the gateway are paid to your provider as usual. Trace storage is part of your plan: see [Plans and limits](/docs/observability/limits).
+You're not charged for those model calls. Calls that don't go through Cencori are paid to your provider as usual. Trace storage is part of your plan: see [Plans and limits](/docs/observability/limits).
 
 ## Next
 

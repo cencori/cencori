@@ -19,7 +19,7 @@ You need:
 ## Step 1: Turn on usage billing
 
 1. Open your project in the Cencori dashboard.
-2. Go to **AI Gateway → Revenue**. You'll land on the **Overview** tab.
+2. Go to **Models → Revenue**. You'll land on the **Overview** tab.
 3. In the **Usage billing** card, turn the switch on.
 4. Click **Save changes**.
 
@@ -95,7 +95,7 @@ Repeat for as many tiers as you need.
 - **Flat rate per request**: A fixed fee added to every request on top of the usage-based charge. Good for premium models.
 - **Allowed models**: Restrict which AI models this tier can access. Leave empty to allow all.
 - **When a limit is reached**:
-  - **Block further requests**: Stops requests when limits are hit. Gateway requests return `429 Too Many Requests` with a `Retry-After` header. If you use `check-quota` directly, it returns `allowed: false`.
+  - **Block further requests**: Stops requests when limits are hit. Model calls through Cencori return `429 Too Many Requests` with a `Retry-After` header. If you use `check-quota` directly, it returns `allowed: false`.
   - **Continue and send an alert**: Lets requests through but flags the overage. Good for monitoring before enforcing.
 
 The **Plans** tab lists every plan in a table. Click a plan to edit it.
@@ -120,7 +120,7 @@ Stripe Connect is organization-scoped. Connecting it once makes it available to 
 
 ## Step 5: Understand How Customers Appear
 
-Customers show up in the **Customers** tab. A customer is created automatically the first time usage is recorded for them — after a successful gateway request that includes their user ID, or a Usage Events API write. A quota check by itself does not create the customer. There is no button to add customers by hand; to create them ahead of usage, use the End Users API (`/v1/end-users`).
+Customers show up in the **Customers** tab. A customer is created automatically the first time usage is recorded for them — after a successful model call that includes their user ID, or a Usage Events API write. A quota check by itself does not create the customer. There is no button to add customers by hand; to create them ahead of usage, use the End Users API (`/v1/end-users`).
 
 ### Managing Customers
 
@@ -135,7 +135,7 @@ From the **Customer directory** on the Customers tab, you can:
 
 The dashboard setup is done. Now your engineering team needs to integrate — and it's minimal.
 
-**If you use the Cencori AI Gateway** (recommended):
+**If you call models through Cencori** (recommended):
 
 Your engineers change one line of code. Instead of calling OpenAI/Anthropic directly, they point to Cencori and pass the user ID:
 
@@ -211,7 +211,7 @@ Click **Export** on the Invoices tab to download revenue data as CSV or JSON. Us
 
 It depends on **When a limit is reached** in their plan:
 
-- **Block further requests**: Gateway requests return a `429` error with a `Retry-After` header and a JSON body explaining which limit was hit. If you call `check-quota` directly, it returns `allowed: false` with a `reason` field and `retry_after_seconds`.
+- **Block further requests**: Model calls through Cencori return a `429` error with a `Retry-After` header and a JSON body explaining which limit was hit. If you call `check-quota` directly, it returns `allowed: false` with a `reason` field and `retry_after_seconds`.
 - **Continue and send an alert**: Everything works normally, and the overage is flagged. Good for monitoring before enforcing.
 
 ## Common Questions

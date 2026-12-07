@@ -1,6 +1,6 @@
 ---
 title: "Cencori Memory"
-description: "The memory layer of the AI cloud. One product with two entry points: a flag on any gateway request, or a standalone API for any model and stack."
+description: "The memory layer of the AI cloud. One product with two entry points: a flag on any model call through Cencori, or a standalone API for any model and stack."
 section: "Product"
 order: 1
 ---
@@ -11,7 +11,7 @@ Cencori Memory gives your product a memory of its users — preferences, decisio
 
 ## The two doors
 
-**Native — one flag on any gateway request.** Best recall: we see the real prompt, the response, and the model, and we inject at the optimal point.
+**Native — one flag on any model call through Cencori.** Best recall: we see the real prompt, the response, and the model, and we inject at the optimal point.
 
 ```typescript
 const res = await cencori.chat.completions.create({
@@ -21,7 +21,7 @@ const res = await cencori.chat.completions.create({
 });
 ```
 
-**Standalone — bring any model and stack.** The same store behind `cencori.memory.*`, no gateway required. Start here, go native whenever — your memory comes with you.
+**Standalone — bring any model and stack.** The same store behind `cencori.memory.*`, no Cencori model calls required. Start here, go native whenever — your memory comes with you.
 
 ```typescript
 const context = await cencori.memory.recall(userId, message);

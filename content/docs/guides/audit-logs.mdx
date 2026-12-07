@@ -1,11 +1,11 @@
 ---
 title: "AI Request Logs"
-description: "View, search, and export logs for every AI request processed through the Cencori gateway."
+description: "View, search, and export logs for every AI request processed through Cencori."
 section: "Guides"
 order: 1
 ---
 
-AI request logs capture every AI request processed through the Cencori gateway. Each log entry includes the full request and response details — model, tokens, cost, latency, provider, status, and security metadata.
+AI request logs capture every AI request processed through Cencori. Each log entry includes the full request and response details — model, tokens, cost, latency, provider, status, and security metadata.
 
 > [!NOTE]
 > This page covers AI request/response logs (what your users sent and received). For organization-level change tracking (who modified settings, keys, or rules), see [Audit Logs](/docs/platform/audit-logs).
@@ -36,7 +36,7 @@ With PII protection off (default), requests still log with model, tokens, cost, 
 ## Viewing Logs in the Dashboard
 
 1. Open your project in the [dashboard](/dashboard)
-2. Go to **AI Gateway → Logs**
+2. Go to **Models → Logs**
 3. Narrow the results with the filters:
     - Status (Success, Fallback Used, Filtered, Blocked, Error, Rate Limited)
     - Model
@@ -85,5 +85,5 @@ If you pick a longer range than your plan allows, Logs shows the longest range y
 ## Related
 
 - [Audit Logs](/docs/platform/audit-logs) — organization-level change tracking (who modified what)
-- [Usage and analytics](/docs/platform/ai-gateway/observability) — charts on the AI Gateway overview
+- [Usage and analytics](/docs/platform/ai-gateway/observability) — charts on the Models overview
 - [PII Protection](/docs/security/pii-detection) — opt-in blocking of requests that contain personal data

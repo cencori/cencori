@@ -1,11 +1,11 @@
 ---
-title: "AI Gateway"
+title: "Models"
 description: "The secure, unified API layer for your AI requests across models, providers, and runtime policies."
 section: "AI"
 order: 2
 ---
 
-The AI Gateway is Cencori's runtime control point. Your application sends AI traffic to Cencori once, and Cencori handles provider routing, security enforcement, observability, and cost tracking.
+Models is Cencori's one API for every model, and its runtime control point. Your application sends AI traffic to Cencori once, and Cencori handles provider routing, security enforcement, observability, and cost tracking.
 
 ## Available Endpoints
 
@@ -116,11 +116,11 @@ Every request requires a project API key:
 - **Preferred for `/api/ai/*`:** `CENCORI_API_KEY: csk_...`
 - **Preferred for `https://api.cencori.com/v1/*`:** `Authorization: Bearer csk_...`
 
-Create and manage project keys in the [dashboard](/dashboard). If authentication succeeds but routing fails with a provider configuration error, add your provider key in **AI Gateway → BYOK** or choose a model from an enabled provider.
+Create and manage project keys in the [dashboard](/dashboard). If authentication succeeds but routing fails with a provider configuration error, add your provider key in **Models → BYOK** or choose a model from an enabled provider.
 
 ## PII protection (opt-in, off by default)
 
-The gateway's only built-in request check is [PII protection](/docs/security/pii-detection). It applies the same way to managed keys and BYOK, streaming and non-streaming, native and OpenAI-compatible endpoints.
+Cencori's only built-in request check is [PII protection](/docs/security/pii-detection). It applies the same way to managed keys and BYOK, streaming and non-streaming, native and OpenAI-compatible endpoints.
 
 - Default: off. Requests pass through unchanged and return `200 OK`, even if they contain personal data. This is expected, not a bypass.
 - To turn it on: open the project's **Settings → General**, and under **Request handling** turn on **PII protection** (paid plans).

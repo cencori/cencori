@@ -24,7 +24,7 @@ The Responses API gives the model three built-in capabilities:
 Each tool is self-contained. The agent decides when to use them based on the task.
 
 > [!IMPORTANT]
-> **Code execution is not available yet.** The API accepts `code_interpreter`, but it always returns a `code_interpreter_call` item with `status: "failed"`. It stays disabled until it is backed by an isolated runtime with no application credentials, network access, or shared disk — running model-generated code in the gateway process is not a tradeoff worth making.
+> **Code execution is not available yet.** The API accepts `code_interpreter`, but it always returns a `code_interpreter_call` item with `status: "failed"`. It stays disabled until it is backed by an isolated runtime with no application credentials, network access, or shared disk — running model-generated code in the Cencori process is not a tradeoff worth making.
 >
 > For numeric work today, have the model return structured output and do the arithmetic in your own code.
 
@@ -61,9 +61,9 @@ Every tool runs on Cencori's infrastructure:
 
 - **Web search** queries Cencori's first-party hybrid index, retrieves evidence-bearing results, and injects them as context
 - **File search** runs full-text retrieval over the chunks indexed for your project, scoped so one project never sees another's documents
-- **Function calls** route through your existing provider chain with the same security, failover, and observability as any other gateway request
+- **Function calls** route through your existing provider chain with the same security, failover, and observability as any other request to Cencori
 
-Every request passes through the same gateway pipeline — opt-in [PII protection](/docs/security/pii-detection), audit logging, rate limiting. Revenue metering applies the same way. You get agentic capabilities without bypassing the controls you already have.
+Every request passes through the same Cencori pipeline — opt-in [PII protection](/docs/security/pii-detection), audit logging, rate limiting. Revenue metering applies the same way. You get agentic capabilities without bypassing the controls you already have.
 
 ## Where to Start
 

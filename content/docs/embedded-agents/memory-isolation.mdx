@@ -30,7 +30,7 @@ The session's turns are memory-aware: recall and writeback target the scoped sli
 Two memory lanes exist, and they do **not** mix:
 
 1. **Embedded session memory** — the agent's working memory, isolated per tenant/end user as above.
-2. **Your product's memory** — anything your backend writes with your own API key via the `cencori.memory.*` API or gateway `memory` flag.
+2. **Your product's memory** — anything your backend writes with your own API key via the `cencori.memory.*` API or the `memory` flag on a model call.
 
 When an isolated invocation needs memory, use the lane that the caller's identity scopes:
 

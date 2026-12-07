@@ -5,9 +5,9 @@ section: "Security"
 order: 2
 ---
 
-> PII protection is **off by default**. Cencori does not make security decisions for your project unless you turn this on. If you send an email address or a card number and get `200 OK`, that is the expected default. This page covers the gateway. For scanning code repositories, see [Cencori Scan](/docs/security/scan).
+> PII protection is **off by default**. Cencori does not make security decisions for your project unless you turn this on. If you send an email address or a card number and get `200 OK`, that is the expected default. This page covers requests to the Cencori API. For scanning code repositories, see [Cencori Scan](/docs/security/scan).
 
-PII protection is the only built-in request check in the Cencori gateway. When it is on, any request whose input contains personal data is blocked before it reaches the model provider.
+PII protection is the only built-in request check in Cencori. When it is on, any request whose input contains personal data is blocked before it reaches the model provider.
 
 ## Turn it on
 
@@ -33,11 +33,11 @@ The check runs on the input text of a request (for chat, the last user message).
 
 Only input is checked. Model responses are not scanned.
 
-The check applies to every gateway endpoint that takes text input: chat, Responses, sessions, embeddings, images, speech, transcription, documents, vision, and memory.
+The check applies to every Cencori endpoint that takes text input: chat, Responses, sessions, embeddings, images, speech, transcription, documents, vision, and memory.
 
 ## What a blocked request returns
 
-The request never reaches the provider. The gateway returns `403`:
+The request never reaches the provider. Cencori returns `403`:
 
 ```json
 {
@@ -77,7 +77,7 @@ See the [Error Reference](/docs/api/errors) for the general error shape.
 
 ## Seeing blocked requests
 
-Blocked requests appear in **AI Gateway → Logs** with the **Filtered** status.
+Blocked requests appear in **Models → Logs** with the **Filtered** status.
 
 To be notified as they happen, add a webhook in **Settings → Webhooks** and subscribe to the **Security Violation** event (`security.violation`):
 
@@ -99,7 +99,7 @@ To be notified as they happen, add a webhook in **Settings → Webhooks** and su
 
 ## Skipping the check
 
-Chat requests sent with `passthrough: true` or `fast_lane: true` in the body, or with the `x-cencori-passthrough: true` or `x-cencori-fast-lane: true` header, skip PII protection. They also skip response caching and gateway retries. Use these only for callers that run their own checks.
+Chat requests sent with `passthrough: true` or `fast_lane: true` in the body, or with the `x-cencori-passthrough: true` or `x-cencori-fast-lane: true` header, skip PII protection. They also skip response caching and Cencori retries. Use these only for callers that run their own checks.
 
 ## False positives
 
@@ -108,5 +108,5 @@ The phone pattern matches any 10-digit number in the formats above, so order num
 ## Best practices
 
 - Turn PII protection on for production projects that handle real user input, and leave it off where you send test or synthetic data.
-- Tell your users not to share personal details in prompts — the gateway blocks, it does not mask.
+- Tell your users not to share personal details in prompts — Cencori blocks, it does not mask.
 - Watch the Filtered requests in Logs after turning it on, to catch false positives early.

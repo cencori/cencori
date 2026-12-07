@@ -16,7 +16,7 @@ export const SESSION_SOURCE_LABELS: Record<SessionSource, string> = {
     whatsapp: 'WhatsApp',
     embedded: 'Embedded',
     api: 'API',
-    gateway: 'Gateway',
+    gateway: 'Model calls',
     app: 'Your app',
 };
 

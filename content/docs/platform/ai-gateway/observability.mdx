@@ -1,15 +1,15 @@
 ---
 title: "Usage & Logs"
-description: "See your project's AI traffic: usage charts on the AI Gateway overview, and every request in Logs."
-section: "AI Gateway"
+description: "See your project's AI traffic: usage charts on the Models overview, and every request in Logs."
+section: "Models"
 order: 1
 ---
 
-Cencori records every request that goes through the gateway. You see it in two places: charts on the **AI Gateway** overview, and individual requests in **AI Gateway → Logs**.
+Cencori records every request that goes through Cencori. You see it in two places: charts on the **Models** overview, and individual requests in **Models → Logs**.
 
-## AI Gateway overview
+## Models overview
 
-Open your project and go to **AI Gateway → Overview**. Pick a period at the top — **Last hour**, **24 hours**, **7 days**, **30 days**, or **All time** — and every chart and table on the page updates together.
+Open your project and go to **Models → Overview**. Pick a period at the top — **Last hour**, **24 hours**, **7 days**, **30 days**, or **All time** — and every chart and table on the page updates together.
 
 **Usage**
 
@@ -32,7 +32,7 @@ Below the charts, the five most recent requests in the period are listed, in the
 
 ## Logs
 
-Go to **AI Gateway → Logs** to see every request. Each entry includes:
+Go to **Models → Logs** to see every request. Each entry includes:
 
 - **Inputs and outputs**: the full request and response
 - **Metadata**: model, provider, latency, and status
@@ -42,7 +42,7 @@ Filter by status, model, time range, and API key, or search. Click any request t
 
 ## Users, traces and tags
 
-Send `X-Cencori-User-Id`, `X-Cencori-Trace-Id` and `X-Cencori-Tags` with a call to see your traffic by user and by conversation. See [Gateway calls](/docs/observability/gateway). To trace calls that don't go through the gateway, see [Observability](/docs/observability).
+Send `X-Cencori-User-Id`, `X-Cencori-Trace-Id` and `X-Cencori-Tags` with a call to see your traffic by user and by conversation. See [Model calls](/docs/observability/gateway). To trace calls that don't go through Cencori, see [Observability](/docs/observability).
 
 ## Web telemetry
 

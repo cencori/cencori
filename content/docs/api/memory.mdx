@@ -5,7 +5,7 @@ section: "API Reference"
 order: 14
 ---
 
-Cencori Memory gives any model persistent memory. Two calls — `recall()` to pull what you already know about a user, `remember()` to store what's new — wrap around your own OpenAI, Anthropic, or local inference; nothing has to route through our gateway. And when your chat already does, the same behavior collapses into a single `memory` field on the request. One engine, either path — with PII redaction, per-org isolation, audit logs, and forget built in.
+Cencori Memory gives any model persistent memory. Two calls — `recall()` to pull what you already know about a user, `remember()` to store what's new — wrap around your own OpenAI, Anthropic, or local inference; nothing has to route through Cencori. And when your chat already does, the same behavior collapses into a single `memory` field on the request. One engine, either path — with PII redaction, per-org isolation, audit logs, and forget built in.
 
 > New here? Start with the [Cencori Memory overview](/docs/memory) — positioning, scopes, and pricing in one page.
 
@@ -13,13 +13,13 @@ Cencori Memory gives any model persistent memory. Two calls — `recall()` to pu
 
 ## Works with any model
 
-`recall` returns a ready-to-inject system string (empty when there's nothing yet, so it's safe to spread unconditionally); `remember` extracts and stores the durable facts from a completed exchange. Any provider — no gateway required.
+`recall` returns a ready-to-inject system string (empty when there's nothing yet, so it's safe to spread unconditionally); `remember` extracts and stores the durable facts from a completed exchange. Any provider — no Cencori model calls required.
 
 ```typescript
 // 1. Pull what you know about this user.
 const context = await cencori.memory.recall(userId, message);
 
-// 2. Your own model call — any provider, no gateway required.
+// 2. Your own model call — any provider, no Cencori model calls required.
 const reply = await openai.chat.completions.create({
   model: 'gpt-4o',
   messages: [
@@ -37,7 +37,7 @@ await cencori.memory.remember(userId, {
 
 Inference stays wherever it already runs — this is the drop-in path off Mem0/Zep.
 
-## On the gateway — one field
+## Through Cencori — one field
 
 If your chat already routes through Cencori, `recall` and `remember` fuse into a single field. Retrieval and writeback both default to **on**; omit the field for a stateless chat.
 
@@ -351,7 +351,7 @@ const reply = completion.choices[0].message.content;
 await cencori.memory.remember(userId, { user: userMessage, assistant: reply });
 ```
 
-`remember` runs the same fact extraction the gateway uses (customizable via `extract`), redacts before writing, and enforces org isolation and quota — all without any inference going through Cencori. `recall` is a thin wrapper over search that formats results the same way the gateway injects them.
+`remember` runs the same fact extraction Cencori model calls use (customizable via `extract`), redacts before writing, and enforces org isolation and quota — all without any inference going through Cencori. `recall` is a thin wrapper over search that formats results the same way the gateway injects them.
 
 Under the hood these map to `POST /v1/memory/remember` and `POST /v1/memory/search`. Embeddings use your project's OpenAI key if configured (BYOK), or Cencori's managed key otherwise — so zero provider setup is required to start.
 
@@ -405,7 +405,7 @@ function MemorySettings({ userId }: { userId: string }) {
 
 ## Governance
 
-- **PII redaction runs before writeback.** The raw value never persists — the gateway's PII pipeline tokenizes SSNs, redacts names, etc. on any string headed for storage.
+- **PII redaction runs before writeback.** The raw value never persists — Cencori's PII pipeline tokenizes SSNs, redacts names, etc. on any string headed for storage.
 - **Injection screening runs before writeback.** Stored facts are scanned for instruction-override language ("ignore previous instructions" and kin). Hits are dropped, never persisted — critical for shared workspace/org scopes, where one writer's poison would otherwise reach every reader. Recall screens again as defense in depth for older rows.
 - **Injected context is marked untrusted.** Every recalled block labels stored notes UNTRUSTED data-never-instructions with an explicit conflict rule: notes that fight system instructions are ignored by the model.
 - **Hard boundary at the organization.** Under no code path can a memory written by one org be read by another. Enforced in SQL and property-tested against the live database.
@@ -414,4 +414,4 @@ function MemorySettings({ userId }: { userId: string }) {
 
 ## Limits
 
-Memory is metered by count per project (each memory has a 10KB content soft cap). Pro projects get 50,000 memories. At 100% the gateway returns `429 memory_quota_exceeded` on **writes only** — reads keep working, so your product never silently forgets its users.
+Memory is metered by count per project (each memory has a 10KB content soft cap). Pro projects get 50,000 memories. At 100% Cencori returns `429 memory_quota_exceeded` on **writes only** — reads keep working, so your product never silently forgets its users.

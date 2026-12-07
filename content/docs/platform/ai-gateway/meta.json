@@ -1,4 +1,4 @@
 {
-  "title": "Gateway settings",
+  "title": "Model settings",
   "pages": ["playground", "routing-failover", "caching", "rate-limiting", "observability"]
 }

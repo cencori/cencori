@@ -1,7 +1,7 @@
 ---
 title: "Routing & Failover"
 description: "Configure smart routing rules, automatic failover, and load balancing for high-availability AI."
-section: "AI Gateway"
+section: "Models"
 order: 2
 ---
 
@@ -9,7 +9,7 @@ Cencori's **Routing Engine** allows you to decouple your application logic from 
 
 ## Smart Routing Strategy
 
-You can configure routing rules in the **Dashboard > Gateway > Policies**.
+You can configure routing rules in the **Dashboard > Models > Policies**.
 
 - **Lowest Cost**: Routes to the cheapest provider that meets the model capabilities (e.g., `gpt-4o` vs `claude-sonnet-4.5`).
 - **Lowest Latency**: Routes to the provider with the fastest current response time.
@@ -32,7 +32,7 @@ You can configure project-wide failover settings directly in the dashboard:
 
 ## Advanced Policy Configuration
 
-For more complex logic, you can define routing policies via the Gateway API:
+For more complex logic, you can define routing policies via the API:
 
 **Example Configuration:**
 

@@ -5,7 +5,7 @@ section: "API Reference"
 order: 10
 ---
 
-Turn text into speech and speech into text through a single billable, logged gateway with opt-in PII protection. Pick a model and the gateway routes to the right provider — OpenAI, Deepgram, Cartesia, ElevenLabs, AssemblyAI, or Spitch — with BYOK, spend caps, and cost tracking applied the same way as the rest of the platform.
+Turn text into speech and speech into text through one billable, logged Cencori API with opt-in PII protection. Pick a model and Cencori routes to the right provider — OpenAI, Deepgram, Cartesia, ElevenLabs, AssemblyAI, or Spitch — with BYOK, spend caps, and cost tracking applied the same way as the rest of the platform.
 
 ## Endpoints
 
@@ -115,9 +115,9 @@ const { text } = await cencori.voice.transcribe({
 
 ### Accepted audio containers
 
-`mp3`, `wav`, `webm`, `mp4`, `m4a`, `ogg`, `flac` — including browser-recorded `audio/webm;codecs=opus` and `audio/mp4` blobs. The gateway validates by MIME type first, then falls back to the **filename extension**, so keep a real extension (e.g. `recording.webm`) on the multipart file name. Files over 25MB are rejected with `400 bad_request` before any provider call.
+`mp3`, `wav`, `webm`, `mp4`, `m4a`, `ogg`, `flac` — including browser-recorded `audio/webm;codecs=opus` and `audio/mp4` blobs. Cencori validates by MIME type first, then falls back to the **filename extension**, so keep a real extension (e.g. `recording.webm`) on the multipart file name. Files over 25MB are rejected with `400 bad_request` before any provider call.
 
-There is no explicit audio-duration cap in the gateway; the 25MB size cap and the 55s provider timeout govern.
+There is no explicit audio-duration cap in Cencori; the 25MB size cap and the 55s provider timeout govern.
 
 ### STT models
 
@@ -280,4 +280,4 @@ Errors use the shared flat envelope — see the [Error Reference](/docs/api/erro
 
 ## Pricing & billing
 
-TTS provider cost is computed per 1,000 characters; STT provider cost is computed per minute of audio (derived from the provider's reported duration — a failed request without a duration is never billed). Every request is logged to `ai_requests` with provider, model, provider cost, and Cencori usage charge. Managed-key calls charge the configured provider cost without gateway markup; BYOK calls have a zero Cencori usage charge while the provider bills your account directly. Streaming responses use the same accounting as buffered ones.
+TTS provider cost is computed per 1,000 characters; STT provider cost is computed per minute of audio (derived from the provider's reported duration — a failed request without a duration is never billed). Every request is logged to `ai_requests` with provider, model, provider cost, and Cencori usage charge. Managed-key calls charge the configured provider cost without Cencori markup; BYOK calls have a zero Cencori usage charge while the provider bills your account directly. Streaming responses use the same accounting as buffered ones.

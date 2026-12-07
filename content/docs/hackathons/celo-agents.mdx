@@ -26,7 +26,7 @@ Celo handles the onchain side: stablecoin payments, receipts, identity, reputati
 For the hackathon, the starter gives you a working pattern:
 
 ```text
-Agent task -> Cencori Gateway -> Run receipt -> Optional Celo Sepolia receipt hash
+Agent task -> Cencori -> Run receipt -> Optional Celo Sepolia receipt hash
 ```
 
 ## What You Will Build
@@ -45,7 +45,7 @@ This starter has **two separate layers**:
 
 | Layer | What happens in the demo |
 | --- | --- |
-| **Cencori** | Real (or simulated) model call through the Gateway |
+| **Cencori** | Real (or simulated) model call through Cencori |
 | **Receipt JSON** | Local file in `output/` with run metadata |
 | **Onchain (Celo)** | One transaction: `recordRun(receiptHash, …)` on `AgentRunReceipts` — an **event**, not a token transfer |
 

@@ -7,7 +7,7 @@ order: 1
 
 # MCP server
 
-`@cencori/mcp` is Cencori's official [Model Context Protocol](https://modelcontextprotocol.io) server. It gives Cursor, Claude Desktop, Codex, and any MCP client direct access to Cencori Web, documentation, Embedded Agents inspection, gateway metrics, memory, agents, sessions, governance, and multimodal inference.
+`@cencori/mcp` is Cencori's official [Model Context Protocol](https://modelcontextprotocol.io) server. It gives Cursor, Claude Desktop, Codex, and any MCP client direct access to Cencori Web, documentation, Embedded Agents inspection, model-call metrics, memory, agents, sessions, governance, and multimodal inference.
 
 It is a thin stdio adapter over Cencori's public HTTP APIs. The platform enforces authentication, project isolation, quota, policy, and audit logging; the MCP server adds capability flags and tool annotations for reads, writes, destructive changes, and open-web access.
 
@@ -128,7 +128,7 @@ Restart the MCP server after changing environment variables.
 ### Authenticated reads
 
 - Web: `web_search`, `web_fetch`, `web_extract`
-- Gateway: `list_models`, `get_metrics`, `get_health`, `check_quota`
+- Models (`gateway`): `list_models`, `get_metrics`, `get_health`, `check_quota`
 - Agents: `list_agents`, `get_agent`, `poll_agent_actions`
 - Memory: list, semantic search, get, entities, graph, forget suggestions, and GDPR export
 - Sessions: list, get, and events
@@ -141,7 +141,7 @@ To expose only Embedded Agents inspection, set `CENCORI_MCP_FEATURES=embedded`. 
 
 - Web: `web_crawl`, `request_web_takedown`
 - Inference: text, RAG, embeddings, moderation, images, vision, documents, TTS, and transcription
-- Model params accept `auto` / `cencori-auto` on BYOK projects: the gateway task-routes across the project's provider keys (chat, embeddings, images, TTS) instead of billing Cencori credits. See [BYOK auto-router](/docs/platform/byok#auto-router).
+- Model params accept `auto` / `cencori-auto` on BYOK projects: Cencori task-routes across the project's provider keys (chat, embeddings, images, TTS) instead of billing Cencori credits. See [BYOK auto-router](/docs/platform/byok#auto-router).
 - Memory: `remember_memory`, `write_memory`, `create_namespace`
 - Agents: `create_agent`, `update_agent`
 - Sessions: `create_session`, `add_session_turn`

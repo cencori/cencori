@@ -245,7 +245,7 @@ Pass `store: false` on requests you don't want persisted at all.
 
 ## 7. A billable AI feature for your own customers
 
-Pass `user` and the gateway meters that end user individually — quota, model allowlist, and your markup — without you writing a billing loop.
+Pass `user` and Cencori meters that end user individually — quota, model allowlist, and your markup — without you writing a billing loop.
 
 ```ts
 const response = await cencori.ai.responses({
@@ -269,13 +269,13 @@ This is the path for agents that touch money, customer records, or anything you 
 
 ## What's not available yet
 
-`code_interpreter` is defined in the API but currently returns `status: "failed"` with "Code interpreter is temporarily unavailable". It stays disabled until it is backed by an isolated runtime with no application credentials, network access, or shared disk — running model-generated code in the gateway process is not a tradeoff worth making. Handle a failed tool output gracefully if you send it, and don't build a feature that depends on it yet.
+`code_interpreter` is defined in the API but currently returns `status: "failed"` with "Code interpreter is temporarily unavailable". It stays disabled until it is backed by an isolated runtime with no application credentials, network access, or shared disk — running model-generated code in the Cencori process is not a tradeoff worth making. Handle a failed tool output gracefully if you send it, and don't build a feature that depends on it yet.
 
 For numeric work today, have the model emit structured output (recipe 3) and do the arithmetic in your own code.
 
 ## What every recipe gets for free
 
-None of these bypass your controls when controls are enabled. Every request above passes through the same pipeline as any gateway call:
+None of these bypass your controls when controls are enabled. Every request above passes through the same pipeline as any model call through Cencori:
 
 - **PII protection (opt-in)** — blocks requests that contain personal data before the prompt reaches a provider. Off by default; turn on in the project's **Settings → General**.
 - **Audit logging** — model, provider, tokens, cost, latency, and end user recorded per request

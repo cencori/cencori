@@ -1,17 +1,17 @@
 ---
-title: "Gateway calls"
-description: "Attach a user, a conversation and tags to calls that go through the Cencori gateway."
+title: "Model calls"
+description: "Attach a user, a conversation and tags to model calls that go through Cencori."
 section: "Observability"
 order: 6
 ---
 
-Every call through the Cencori gateway is in **Observability → Request logs** already, with its prompt, reply, model, tokens, cost and latency. Three optional headers add who it was for and which conversation it belongs to, so you can follow one user, or read one conversation from start to end.
+Every model call through Cencori is in **Observability → Request logs** already, with its prompt, reply, model, tokens, cost and latency. Three optional headers add who it was for and which conversation it belongs to, so you can follow one user, or read one conversation from start to end.
 
-If you also use [`cencori/observe`](/docs/observability/quickstart), you don't need these: your gateway calls are traced along with everything else in the run.
+If you also use [`cencori/observe`](/docs/observability/quickstart), you don't need these: your Cencori model calls are traced along with everything else in the run.
 
 ## Headers
 
-Send any of these with a gateway call. All are optional, and a value that's malformed or too long is ignored, never refused.
+Send any of these with a model call. All are optional, and a value that's malformed or too long is ignored, never refused.
 
 | Header | What it does |
 | :--- | :--- |
@@ -45,7 +45,7 @@ Choose a trace id that stays the same for the whole conversation, such as your c
 
 ## What you see
 
-- **Traces** lists each trace next to your other traces, under the **Gateway** source. Open one to read it as a conversation: each call's latest user message and the reply, with its model, latency, tokens and cost.
+- **Traces** lists each trace next to your other traces, under the **Model calls** source. Open one to read it as a conversation: each call's latest user message and the reply, with its model, latency, tokens and cost.
 - **Request logs** shows each request's end user. Filter by **End user**, **Trace ID** or **Tag** in the sidebar. A request's details show its tags, its metadata, and a link to its trace.
 
 These are labels you choose. Cencori doesn't use them for identity or permissions, so don't put secrets in them.

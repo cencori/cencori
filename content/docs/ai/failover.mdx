@@ -1,11 +1,11 @@
 ---
 title: "Failover"
-description: "How Cencori handles retries, fallback routing, and circuit breaking at the gateway layer."
+description: "How Cencori handles retries, fallback routing, and circuit breaking inside Cencori."
 section: "AI"
 order: 7
 ---
 
-Cencori handles failover in the gateway, not through per-request SDK flags. When a provider or model path is degraded, Cencori can retry, route to a fallback path, and open a circuit breaker to protect future traffic.
+Cencori handles failover itself, not through per-request SDK flags. When a provider or model path is degraded, Cencori can retry, route to a fallback path, and open a circuit breaker to protect future traffic.
 
 ## What Happens Automatically
 

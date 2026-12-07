@@ -1,7 +1,7 @@
 ---
 title: "Rate Limiting"
 description: "Understand Cencori's rate limiting system, how to handle limits, and best practices for high-volume applications."
-section: "AI Gateway"
+section: "Models"
 order: 5
 ---
 
@@ -46,7 +46,7 @@ There is no monthly request ceiling on any plan. What bounds usage is spend, not
 | `X-RateLimit-Reset` | Unix timestamp (ms) when window resets | 1701234567000 |
 | `Retry-After` | Seconds to wait — only on `429` responses | 45 |
 
-Every gateway response (success or error) additionally carries `X-Request-Id` for correlation.
+Every API response (success or error) additionally carries `X-Request-Id` for correlation.
 
 ## Handling Rate Limit Errors
 

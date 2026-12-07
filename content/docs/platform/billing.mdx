@@ -30,7 +30,7 @@ via the credits wallet described below.
 
 For each successful managed-key request, Cencori computes:
 - provider cost from usage (tokens, image generations, audio duration/characters),
-- adds no Cencori gateway markup or per-request platform fee,
+- adds no Cencori markup or per-request platform fee,
 - records final charge as `cencori_charge_usd`,
 - deducts that amount from org credits.
 
@@ -77,5 +77,5 @@ Open **Organization settings → Billing**, or click the credit balance in the t
 ## Where to Track Costs
 
 - **Organization settings → Billing** (org-level balance and transactions)
-- **AI Gateway** overview and **AI Gateway → Logs** for each project
+- **Models** overview and **Models → Logs** for each project
 - Request-level cost fields (`provider_cost_usd`, `cencori_charge_usd`, `markup_percentage`)

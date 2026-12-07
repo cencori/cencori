@@ -5,7 +5,7 @@ section: "Platform"
 order: 3
 ---
 
-Revenue lets you charge your customers for AI usage. Set per-customer plans with token/request limits, apply markup, and collect payments through Stripe Connect — all from **AI Gateway → Revenue** in the dashboard.
+Revenue lets you charge your customers for AI usage. Set per-customer plans with token/request limits, apply markup, and collect payments through Stripe Connect — all from **Models → Revenue** in the dashboard.
 
 > [!NOTE]
 > New to Revenue? Start with the [Setup Guide](/docs/guides/monetization-setup) — a step-by-step walkthrough for non-technical users. This page is the API reference for your engineering team.
@@ -17,18 +17,18 @@ Revenue lets you charge your customers for AI usage. Set per-customer plans with
 3. If allowed, process the request.
 4. Report the usage back to Cencori.
 5. Cencori tracks everything — limits, costs, revenue.
-6. You view it all under **AI Gateway → Revenue**.
+6. You view it all under **Models → Revenue**.
 
 There are two ways to connect:
 
 | Method | Best for | Integration effort |
 | :--- | :--- | :--- |
-| **AI Gateway** | Teams routing AI traffic through Cencori | 1 line (change base URL) |
+| **Through Cencori** | Teams routing AI traffic through Cencori | 1 line (change base URL) |
 | **Usage Events API** | Teams with their own AI infrastructure | ~10 lines per endpoint |
 
-## Option 1: AI Gateway (Recommended)
+## Option 1: Through Cencori (Recommended)
 
-If you route AI requests through the Cencori gateway, Revenue metering works automatically. Just pass the user ID in your request:
+If you route AI requests through Cencori, Revenue metering works automatically. Just pass the user ID in your request:
 
 ```typescript
 const response = await fetch("https://api.cencori.com/v1/chat/completions", {
@@ -45,11 +45,11 @@ const response = await fetch("https://api.cencori.com/v1/chat/completions", {
 });
 ```
 
-The gateway handles quota checks, usage recording, markup calculation, and limit enforcement. No additional API calls needed.
+Cencori handles quota checks, usage recording, markup calculation, and limit enforcement. No additional API calls needed.
 
 ## Option 2: Usage Events API
 
-If you call AI providers directly and don't use the Cencori gateway, use the Usage Events API to report usage and check quotas.
+If you call AI providers directly and don't route them through Cencori, use the Usage Events API to report usage and check quotas.
 
 ### Check Quota (Before Processing)
 
@@ -88,7 +88,7 @@ Response:
 
 When `allowed` is `false`, the `reason` field tells you which limit was hit (e.g. `daily_token_limit_exceeded`, `monthly_request_limit_exceeded`, `requests_per_minute_exceeded`, `user_blocked`). If the limit is time-based, `retry_after_seconds` tells your app how long to wait before retrying.
 
-`check-quota` always returns `200 OK` — inspect the `allowed` field to decide what to do. If you route traffic through the Cencori gateway instead, blocked requests return `429 Too Many Requests` (see [Gateway 429 Responses](#gateway-429-responses) below).
+`check-quota` always returns `200 OK` — inspect the `allowed` field to decide what to do. If you route traffic through Cencori instead, blocked requests return `429 Too Many Requests` (see [429 responses](#429-responses) below).
 
 You can also POST the same request with a JSON body:
 
@@ -227,7 +227,7 @@ async function handleUserMessage(userId: string, message: string) {
 
 ## Rate Plans
 
-Rate plans (shown as **Plans** in the dashboard) define per-customer limits and pricing. Create them under **AI Gateway → Revenue → Plans**.
+Rate plans (shown as **Plans** in the dashboard) define per-customer limits and pricing. Create them under **Models → Revenue → Plans**.
 
 Each plan can set:
 
@@ -240,7 +240,7 @@ Each plan can set:
 | Markup percentage | Your margin on top of provider cost |
 | Flat rate per request | Fixed fee added to each request |
 | Allowed models | Restrict which models this plan can access |
-| Overage action | `block` (hard stop — returns 429 via gateway, `allowed: false` via check-quota) or `alert_only` (lets requests through, flags the overage in your dashboard) |
+| Overage action | `block` (hard stop — returns 429 on model calls, `allowed: false` via check-quota) or `alert_only` (lets requests through, flags the overage in your dashboard) |
 
 > [!NOTE]
 > If a user has no assigned plan, they inherit the project's default plan. If no default plan exists, they have no limits.
@@ -327,7 +327,7 @@ When multiple plans could apply to a user, the plan explicitly assigned to the u
 
 ### Auto-Creation
 
-Users are created automatically when usage is recorded for the first time, either by the AI Gateway after a successful request or by the Usage Events API. A quota check by itself does not create an `end_users` row.
+Users are created automatically when usage is recorded for the first time, either by Cencori after a successful model call or by the Usage Events API. A quota check by itself does not create an `end_users` row.
 
 You can also create users ahead of usage and assign them a plan, from the dashboard or from your backend.
 
@@ -472,7 +472,7 @@ Collect payments from your end-users using Stripe Connect. Cencori acts as the p
 
 Stripe Connect is **organization-scoped**, not project-scoped. You connect one Stripe account per organization, and every project in that organization reuses it.
 
-1. Open any project's **AI Gateway → Revenue** page, on the **Overview** tab.
+1. Open any project's **Models → Revenue** page, on the **Overview** tab.
 2. Under **Payment providers**, click **Connect** on the Stripe card.
 3. Complete the Stripe onboarding flow.
 4. Once connected, every project in that organization can generate invoices and collect payments.
@@ -503,7 +503,7 @@ Set the webhook URL in your Stripe dashboard to `https://your-domain.com/api/bil
 
 ## Dashboard
 
-The **Revenue** page (**AI Gateway → Revenue**) has four tabs:
+The **Revenue** page (**Models → Revenue**) has four tabs:
 
 - **Overview**: Revenue activity charts, the **Usage billing** settings (turn billing on/off, default markup, billing cycle, default plan), and payment providers (connect Stripe).
 - **Customers**: Customer charts and the customer directory — plans, usage, and status. Block/unblock customers and assign plans.
@@ -512,7 +512,7 @@ The **Revenue** page (**AI Gateway → Revenue**) has four tabs:
 
 ## Authentication
 
-Both billing endpoints (`https://api.cencori.com/v1/billing/*`) use the same API key as the gateway:
+Both billing endpoints (`https://api.cencori.com/v1/billing/*`) use the same Cencori API key as everything else:
 
 - **Header**: `Authorization: Bearer csk_your_secret_key`
 - **Or**: `CENCORI_API_KEY: csk_your_secret_key`
@@ -526,9 +526,9 @@ Dashboard management actions aren't available with an API key.
 
 Quota checks and usage aggregation are scoped by API key environment. Test-key traffic (`environment = test`) does not consume production quota, and production-key traffic does not consume test quota.
 
-## Gateway 429 Responses
+## 429 responses
 
-When a gateway request is blocked because the end-user exceeded a rate plan limit, the response looks like:
+When a model call is blocked because the end-user exceeded a rate plan limit, the response looks like:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -565,12 +565,12 @@ Possible `reason` values:
 | 400 | Validation error (missing fields, billing not enabled) |
 | 401 | Invalid or missing API key |
 | 403 | Publishable key used (secret key required) |
-| 429 | Gateway request blocked for the end-user (see above) |
+| 429 | Model call blocked for the end-user (see above) |
 | 500 | Server error |
 
 ## SDK Support
 
-The TypeScript SDK (`cencori` on npm) currently covers the AI Gateway, which handles Revenue metering automatically when you pass `user: "user_123"` in your requests. Dedicated `cencori.billing.checkQuota()` and `cencori.billing.recordUsage()` methods for the Usage Events API path are not yet available — use the REST endpoints directly for now.
+The TypeScript SDK (`cencori` on npm) currently covers model calls, which handle Revenue metering automatically when you pass `user: "user_123"` in your requests. Dedicated `cencori.billing.checkQuota()` and `cencori.billing.recordUsage()` methods for the Usage Events API path are not yet available — use the REST endpoints directly for now.
 
 ## Limits
 
