@@ -370,7 +370,8 @@ export type ChatAction =
   | "scheduled_run"
   | "make_bot"
   | "work_on_computer"
-  | "open_panel";
+  | "open_panel"
+  | "use_project";
 
 export type TracePart =
   | { type: "text"; text: string }
@@ -409,6 +410,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `read ${action.input.url ?? "a page"}`;
       case "project_status":
         return "checked the person's projects";
+      case "use_project":
+        return `started working on ${action.input.own ? "your own computer" : `"${action.input.name ?? "a project"}"`}`;
       case "open_panel":
         return `opened the panel beside the conversation on ${action.input.name ? `"${action.input.name}"` : "your computer"} (${action.input.view ?? "preview"})`;
       case "check_usage":

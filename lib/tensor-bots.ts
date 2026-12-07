@@ -73,6 +73,8 @@ export type Bot = {
   task_id: string | null;
   chat_id: string | null;
   plain_chat_id: string | null;
+  /** The project it is working on (lib/tensor-bot-projects.ts); null is its own computer. */
+  current_task_id: string | null;
   agent_id: string | null;
   position: number;
   archived_at: string | null;
@@ -81,7 +83,7 @@ export type Bot = {
 };
 
 const COLUMNS =
-  "id, user_id, kind, name, role, personality, avatar_url, avatar, greeting, abilities, task_id, chat_id, plain_chat_id, agent_id, position, archived_at, created_at, updated_at";
+  "id, user_id, kind, name, role, personality, avatar_url, avatar, greeting, abilities, task_id, chat_id, plain_chat_id, current_task_id, agent_id, position, archived_at, created_at, updated_at";
 
 export function isAbility(value: unknown): value is Ability {
   return typeof value === "string" && (ABILITIES as readonly string[]).includes(value);
@@ -130,6 +132,8 @@ export function botJson(bot: Bot) {
     // makes it). Its computer, where its real work runs, is apart (lib/tensor-bot-jobs.ts).
     thread: bot.plain_chat_id ? { kind: "plain" as const, chatId: bot.plain_chat_id } : null,
     computer: bot.task_id && bot.chat_id ? { projectId: bot.task_id, chatId: bot.chat_id } : null,
+    // What it is working on: one of their projects, or null for its own computer.
+    currentProject: bot.current_task_id && bot.current_task_id !== bot.task_id ? bot.current_task_id : null,
     position: bot.position,
     createdAt: bot.created_at,
   };
@@ -517,12 +521,15 @@ export async function ensureBotComputer(admin: Admin, bot: Bot): Promise<Bot> {
 /** Wakes a bot's computer while its conversation is open, so work handed to it starts quickly. */
 export async function warmBotComputer(admin: Admin, bot: Bot): Promise<void> {
   const ready = await ensureBotComputer(admin, bot);
-  if (!ready.task_id) return;
+  // The computer of what it is working on: its own, or the project it is on.
+  const { workingOn } = await import("@/lib/tensor-bot-projects");
+  const target = await workingOn(admin, ready);
+  if (!target) return;
   const { readTensorCloudConfig } = await import("@/lib/tensor-cloud");
   const config = readTensorCloudConfig();
   if (!config) return;
   const { connectSandbox } = await import("@/lib/tensor-cloud-connect");
-  await connectSandbox(admin, config, bot.user_id, ready.task_id);
+  await connectSandbox(admin, config, bot.user_id, target.taskId);
 }
 
 

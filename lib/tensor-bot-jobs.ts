@@ -39,8 +39,9 @@ export async function readJob(admin: Admin, userId: string, id: string): Promise
 }
 
 /** What a job is told on the computer: the work, from its conversation, and how to answer. */
-function jobPrompt(bot: Bot, job: string): string {
-  return `[Tensor: work from your conversation with them, handed to your computer. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them).] ${job}`;
+function jobPrompt(bot: Bot, job: string, where: { own: boolean; name: string }): string {
+  const place = where.own ? "your computer" : `their project ${where.name}, where you are working now`;
+  return `[Tensor: work from your conversation with them, handed to ${place}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them).] ${job}`;
 }
 
 /**
@@ -54,22 +55,27 @@ export async function startJob(admin: Admin, bot: Bot, input: { plainChatId: str
   const { ensureBotComputer } = await import("@/lib/tensor-bots");
   const computer = await ensureBotComputer(admin, bot);
   if (!computer.task_id || !computer.chat_id) return { ok: false, error: "This bot has no computer on this plan." };
+  // Where it runs: the project the bot is working on, in its own chat there, or its own computer.
+  const { botChatIn, workingOn } = await import("@/lib/tensor-bot-projects");
+  const on = await workingOn(admin, computer);
+  if (!on) return { ok: false, error: "This bot has no computer on this plan." };
+  const target = { taskId: on.taskId, chatId: await botChatIn(admin, computer, on.taskId), own: on.own, name: on.name };
   const { data, error } = await admin.from(TABLE).insert({ bot_id: bot.id, user_id: bot.user_id, plain_chat_id: input.plainChatId, job }).select("*").single();
   if (error) throw error;
   const row = data as BotJob;
   const { waitUntil } = await import("@vercel/functions");
-  waitUntil(runJob(admin, computer, row).catch((failure) => console.error(`[Tensor Bots] Job ${row.id} broke off`, failure)));
+  waitUntil(runJob(admin, computer, row, target).catch((failure) => console.error(`[Tensor Bots] Job ${row.id} broke off`, failure)));
   return { ok: true, job: row };
 }
 
-async function runJob(admin: Admin, bot: Bot, job: BotJob): Promise<void> {
+async function runJob(admin: Admin, bot: Bot, job: BotJob, target: { taskId: string; chatId: string; own: boolean; name: string }): Promise<void> {
   const { runInProjectChat } = await import("@/lib/tensor-schedules");
-  const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", bot.chat_id!).maybeSingle();
+  const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", target.chatId).maybeSingle();
   const result = await runInProjectChat(admin, {
     userId: bot.user_id,
-    taskId: bot.task_id!,
-    cloudChatId: bot.chat_id!,
-    prompt: jobPrompt(bot, job.job),
+    taskId: target.taskId,
+    cloudChatId: target.chatId,
+    prompt: jobPrompt(bot, job.job, target),
     startThread: !(chat as { thread_id: string | null } | null)?.thread_id,
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The job broke off." }));
   const finished = new Date().toISOString();

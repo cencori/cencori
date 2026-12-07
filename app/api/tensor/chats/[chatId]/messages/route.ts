@@ -334,20 +334,36 @@ const PANEL_TOOL = {
   function: {
     name: "open_panel",
     description:
-      "Open the panel beside your conversation, for them to look at a computer: the live preview of what was built, or its files. Without a project it is your own computer; with one, one of their projects, by its name as listed. Use it when they want to see or preview something, instead of only sending a link.",
+      "Open the panel beside your conversation, for them to look at a computer: the live preview of what was built, or its files. Without a project it shows what you are working on now; with one, one of their projects by its name as listed (to look at it, without switching your work there). Use it when they want to see or preview something, instead of only sending a link.",
     parameters: {
       type: "object",
       properties: {
-        project: { type: "string", description: "One of their projects, by its name as listed. Leave out for your own computer." },
+        project: { type: "string", description: "One of their projects, by its name as listed. Leave out for what you are working on now." },
         view: { type: "string", enum: ["preview", "code"], description: "The preview (default) or the files." },
       },
     },
   },
 } as const;
+/** A bot choosing what it works on: one of their projects, a new one, or its own computer. */
+const PROJECT_TOOL = {
+  type: "function",
+  function: {
+    name: "use_project",
+    description:
+      "Choose what you are working on. Your work (work_on_computer) and the panel follow it until it changes. Give project to work on one of their projects (its name as listed); new_project to make a new project of that name and work on it; neither to go back to your own computer. Use it when they say what they want to work on, or ask for something new to be built as a project of its own.",
+    parameters: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "One of their projects, by its name as listed." },
+        new_project: { type: "string", description: "The name of a new project to make (one to four words)." },
+      },
+    },
+  },
+} as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, PROJECT_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, PROJECT_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -569,6 +585,12 @@ export async function POST(request: NextRequest, context: Context) {
     ? (((await admin.from("tensor_bots").select("personality").eq("user_id", user.id).eq("kind", "tensor").maybeSingle()).data as { personality: string | null } | null)?.personality ?? null)
     : null;
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
+  // What the bot is working on: its own computer or one of their projects (lib/tensor-bot-projects.ts).
+  let botOn = chatBot ? await (await import("@/lib/tensor-bot-projects")).workingOn(admin, chatBot).catch(() => null) : null;
+  const workingLine = () =>
+    botOn
+      ? `\n\nYou are working on ${botOn.own ? "your own computer" : `their project ${botOn.name}`} now: work you hand to your computer runs there, and the panel shows it. Change it with use_project when they want to work on something else.`
+      : "";
   const systemPrompt = (state: typeof research) =>
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${botInstructions(chatBot, true, "conversation")}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
@@ -578,6 +600,7 @@ export async function POST(request: NextRequest, context: Context) {
     (bots && chatBot?.kind !== "bot" ? `\n\n${TEXTING_STYLE}` : "") +
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
+    workingLine() +
     (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [
@@ -822,10 +845,32 @@ export async function POST(request: NextRequest, context: Context) {
                   ? { type: "action", ...action, status: "done", results: [{ title: page.title, url: page.url }] }
                   : { type: "action", ...action, status: "failed", error: "The page could not be read." };
               }
+            } else if (action.name === "use_project" && chatBot) {
+              const { chooseProject } = await import("@/lib/tensor-bot-projects");
+              const choice = action.input.new_project
+                ? { create: action.input.new_project }
+                : action.input.project
+                  ? { name: action.input.project }
+                  : { own: true as const };
+              const chosen = await chooseProject(admin, chatBot, choice).catch((failure) => {
+                console.error("[Tensor Bots] Choosing a project failed", failure);
+                return { ok: false as const, error: "That could not be done just now." };
+              });
+              if (chosen.ok) {
+                botOn = chosen.on;
+                // Work handed over later in this same answer goes to the new place.
+                chatBot.current_task_id = chosen.on.own ? null : chosen.on.taskId;
+              }
+              step = chosen.ok
+                ? { type: "action", ...action, input: { projectId: chosen.on.taskId, name: chosen.on.name, own: chosen.on.own ? "yes" : "" }, status: "done" }
+                : { type: "action", ...action, status: "failed", error: chosen.error };
+              result = chosen.ok
+                ? { working_on: chosen.on.own ? "your own computer" : chosen.on.name, made: Boolean(action.input.new_project), note: "Your work and the panel follow it now. Say so in a few words of your own." }
+                : { error: chosen.error };
             } else if (action.name === "open_panel") {
               // A project of theirs by name, or the bot's own computer; the page opens it as this arrives.
               const named = action.input.project ? projects.find((item) => sameName(item.name, action.input.project)) : null;
-              const own = chatBot?.task_id ? { id: chatBot.task_id, name: chatBot.name } : null;
+              const own = botOn ? { id: botOn.taskId, name: botOn.name } : null;
               const target = action.input.project ? (named?.id ? { id: named.id, name: named.name } : null) : own;
               step = target
                 ? { type: "action", ...action, input: { projectId: target.id, name: target.name, view: action.input.view ?? "preview" }, status: "done" }
@@ -1115,6 +1160,9 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "use_project") {
+    return { name: "use_project", input: { project: text("project", 100), new_project: text("new_project", 60) } };
+  }
   if (call.function.name === "open_panel") {
     return { name: "open_panel", input: { project: text("project", 100), view: text("view", 10) === "code" ? "code" : "preview" } };
   }
