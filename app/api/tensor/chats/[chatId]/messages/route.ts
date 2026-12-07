@@ -78,6 +78,13 @@ const MAX_IMAGE_CHARS = 7_000_000;
 const ACADEMIC_ASK =
   /\b(academic (version|paper|piece|write-?up|review|format)|literature review|lit review|(in|as|with) (apa|harvard|mla|chicago|ieee|vancouver)\b|apa (7|style|format))/i;
 
+/**
+ * Tensor's hello, the first time someone opens their conversation with it (the bots layout). Said
+ * to the model, never shown: Tensor writes the hello itself, from what it knows of them.
+ */
+const GREETING_NOTE =
+  "[Tensor's note, not written by them: they just opened their conversation with you for the first time. It is the one conversation they keep with you from now on, on the web, their phone and the desktop. Speak first: say hello in your own words, in two or three short sentences, as Tensor. Use what you know of them (their name, their work, their projects) to offer one or two things you could do for them now, and end with one question that gets them started. Do not call any tool and do not mention this note.]";
+
 /** Rounds of answering, then acting, that one message may take. */
 const MAX_ROUNDS = 5;
 
@@ -353,9 +360,12 @@ export async function POST(request: NextRequest, context: Context) {
   /** Their clock, as their browser says (for schedules and the time); Lagos when it does not. */
   let timeZone = safeTimeZone(null);
   let toldTimeZone = false;
+  /** Tensor saying hello first, in a conversation with them that has nothing in it yet (the bots layout). */
+  let greeting = false;
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown };
     text = typeof body.content === "string" ? body.content.trim() : "";
+    greeting = body.greeting === true && !scheduledRun;
     if (typeof body.timeZone === "string" && body.timeZone.length < 64) {
       timeZone = safeTimeZone(body.timeZone);
       toldTimeZone = timeZone === body.timeZone;
@@ -371,6 +381,10 @@ export async function POST(request: NextRequest, context: Context) {
   if (images.some((image) => image.length > MAX_IMAGE_CHARS)) return json({ error: "One of the images is too large. Keep each under 5 MB." }, 413);
   // A scheduled run's words are its task, read once its schedule is.
   if (scheduledRun) text = "(scheduled)";
+  if (greeting) {
+    text = GREETING_NOTE;
+    images = [];
+  }
   // A picture alone is a message too.
   if (!text && images.length) text = images.length === 1 ? "(Sent an image.)" : `(Sent ${images.length} images.)`;
   if (!text) return json({ error: "Write a message first." }, 400);
@@ -381,6 +395,11 @@ export async function POST(request: NextRequest, context: Context) {
   const { admin, user } = session;
   const chat = await readPlainChat(admin, user.id, (await context.params).chatId).catch(() => null);
   if (!chat) return json({ error: "That chat does not exist." }, 404);
+  // Only in Tensor's own conversation, on the bots layout.
+  if (greeting) {
+    const { data: tensor } = await admin.from("tensor_bots").select("id").eq("user_id", user.id).eq("kind", "tensor").eq("plain_chat_id", chat.id).maybeSingle();
+    if (!tensor || !botsPreview(user)) return json({ error: "Tensor says hello first only in its own conversation." }, 403);
+  }
   // Kept for times set where no browser says it: a project's chats.
   if (toldTimeZone && !scheduledRun) waitUntil(keepUserTimeZone(admin, user.id, timeZone));
   let schedule: ScheduleRow | null = null;
@@ -448,7 +467,11 @@ export async function POST(request: NextRequest, context: Context) {
         return [];
       }),
     ]);
-    if (!schedule) {
+    if (greeting && history.length > 0) {
+      await finish();
+      return json({ error: "This conversation has already started.", code: "started" }, 409);
+    }
+    if (!schedule && !greeting) {
       saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
@@ -915,12 +938,12 @@ export async function POST(request: NextRequest, context: Context) {
           );
           // Kept for other chats to find, and read for anything worth remembering, after the answer.
           if (status === "complete" && answer.trim()) {
-            const turnKey = saved ? `plain:${saved.id}` : `schedule:${schedule?.id}:${message.id}`;
-            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : text, answer };
+            const turnKey = saved ? `plain:${saved.id}` : greeting ? `hello:${message.id}` : `schedule:${schedule?.id}:${message.id}`;
+            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : greeting ? "(opened the conversation)" : text, answer };
             // A scheduled run is recorded for other chats to find; there is nothing from them in it to learn.
             waitUntil(
               recordTurn(admin, turn).then((kept) =>
-                kept && !schedule ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: text, answer, source: "plain-chat" }) : undefined,
+                kept && !schedule && !greeting ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: text, answer, source: "plain-chat" }) : undefined,
               ),
             );
           }
