@@ -434,8 +434,9 @@ export async function makeBot(
   const bot = data as Bot;
 
   if (!brief) {
-    // Made in the app (New bot): it says hello first, in its own words. Waited for, so its
-    // conversation opens with the hello in it; a slow start goes on behind and lands a moment later.
+    // Made in the app (New bot): it says hello first, in its own words, written behind the answer
+    // (its computer can take a minute to start): the bot is there at once, and the page shows it
+    // typing until the hello lands.
     const { runInProjectChat } = await import("@/lib/tensor-schedules");
     const hello = runInProjectChat(admin, { userId: input.userId, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(bot), startThread: true })
       .then((result) => {
@@ -444,7 +445,6 @@ export async function makeBot(
       .catch((failure) => console.error(`[Tensor Bots] ${bot.id}'s hello failed`, failure));
     const { waitUntil } = await import("@vercel/functions");
     waitUntil(hello);
-    await Promise.race([hello, new Promise((resolve) => setTimeout(resolve, 75_000))]);
   } else {
     // Not waited for: setting up can take minutes (a machine to start, a business to make).
     const { waitUntil } = await import("@vercel/functions");
@@ -462,7 +462,8 @@ export async function makeBot(
 
 /**
  * Tensor's own computer: a project of its own, with its conversation there, made the first time
- * it is opened on an account that has computers (paid plans). Then Tensor says hello on it. An
+ * it is opened on an account that has computers (paid plans). Then Tensor says hello on it, behind
+ * the answer (the page shows it typing). An
  * account without computers, or at its limit of kept projects, keeps Tensor's plain chat.
  */
 export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot> {
@@ -505,7 +506,6 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
     .catch((failure) => console.error("[Tensor Bots] Tensor's hello on its computer failed", failure));
   const { waitUntil } = await import("@vercel/functions");
   waitUntil(hello);
-  await Promise.race([hello, new Promise((resolve) => setTimeout(resolve, 75_000))]);
   return ready;
 }
 
