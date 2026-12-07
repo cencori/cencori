@@ -417,7 +417,19 @@ export async function makeBot(
   if (error) throw error;
   const bot = data as Bot;
 
-  if (brief) {
+  if (!brief) {
+    // Made in the app (New bot): it says hello first, in its own words. Waited for, so its
+    // conversation opens with the hello in it; a slow start goes on behind and lands a moment later.
+    const { runInProjectChat } = await import("@/lib/tensor-schedules");
+    const hello = runInProjectChat(admin, { userId: input.userId, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(bot), startThread: true })
+      .then((result) => {
+        if (!result.ok) console.error(`[Tensor Bots] ${bot.id}'s hello did not finish: ${result.error}`);
+      })
+      .catch((failure) => console.error(`[Tensor Bots] ${bot.id}'s hello failed`, failure));
+    const { waitUntil } = await import("@vercel/functions");
+    waitUntil(hello);
+    await Promise.race([hello, new Promise((resolve) => setTimeout(resolve, 75_000))]);
+  } else {
     // Not waited for: setting up can take minutes (a machine to start, a business to make).
     const { waitUntil } = await import("@vercel/functions");
     const { runInProjectChat } = await import("@/lib/tensor-schedules");
@@ -430,6 +442,11 @@ export async function makeBot(
     );
   }
   return { ok: true, bot };
+}
+
+/** A bot made in the app says hello first; the page does not show this turn, only the hello. */
+function helloTurn(bot: Bot): string {
+  return `[Tensor: hello from a new bot "${bot.name.replace(/"/g, "'")}". You were just made, and this is the start of your one conversation with your owner.] Speak first: say hello in your own words, in one or two short sentences, as ${bot.name}: who you are${bot.role ? " and what you are here for" : ""}. Then ask one short question that gets you started. Do not call any tool and do not mention this note.`;
 }
 
 /** A new bot's first turn: what its owner asked for, said to it by Tensor (shown as Tensor's note). */
