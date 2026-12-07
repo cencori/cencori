@@ -13,6 +13,7 @@ import {
   markRevoked,
   readDayroomApp,
   readInstallation,
+  retireOlderInstallations,
   type DayroomRoom,
 } from "@/lib/tensor-dayroom";
 import { linkRoom } from "@/lib/tensor-dayroom-inbox";
@@ -47,7 +48,19 @@ export async function GET(request: NextRequest) {
       state,
     });
 
-    const installations = await installationsOf(session.admin, session.user.id);
+    let installations = await installationsOf(session.admin, session.user.id);
+    // One workspace is one connection. Two from before older ones were retired on connecting
+    // again (callback/route.ts): the newest is kept, the older one's rooms' projects carried to it.
+    const newest = new Map<string, string>();
+    for (const installation of installations) newest.set(installation.workspace_id, installation.installation_id);
+    if (newest.size < installations.length) {
+      for (const [workspaceId, installationId] of newest) {
+        await retireOlderInstallations(session.admin, config, app, { installationId, workspaceId }).catch((error) =>
+          console.error("[Tensor Dayroom] Retiring an older installation failed", error),
+        );
+      }
+      installations = await installationsOf(session.admin, session.user.id);
+    }
     const [projects, links] = await Promise.all([
       session.admin
         .from("tensor_cloud_tasks")
