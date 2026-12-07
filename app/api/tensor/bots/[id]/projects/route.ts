@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { botProjects, chooseProject, type ProjectChoice } from "@/lib/tensor-bot-projects";
+import { moveIn, projectsOn, type HostedProject } from "@/lib/tensor-bot-computer";
 import { botsPreview, readBot } from "@/lib/tensor-bots";
 
 function json(body: unknown, status = 200) {
@@ -11,10 +11,11 @@ function json(body: unknown, status = 200) {
 type Context = { params: Promise<{ id: string }> };
 
 /**
- * What a bot is working on, for the panel beside its conversation (lib/tensor-bot-projects.ts):
+ * What is on a bot's computer (lib/tensor-bot-computer.ts), for the panel beside its conversation:
  *
- *   GET    what it is on, and what it can be put on (its own computer, their projects, their GitHub repositories)
- *   POST   { own: true } | { projectId } | { create: name } | { repository: GitHub id }: put it on one
+ *   GET    its computer, the projects on it (each a folder), and the one the panel shows
+ *   POST   { focus: projectId }: the panel shows that one; { create: name }: a new project,
+ *          started as a folder on it (an upload goes into it from the page)
  */
 async function bot(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
@@ -26,46 +27,34 @@ async function bot(request: NextRequest, context: Context) {
   return { session, found };
 }
 
-function onJson(on: { taskId: string; name: string; own: boolean } | null) {
-  return on ? { projectId: on.taskId, name: on.name, own: on.own } : null;
+function projectJson(project: HostedProject) {
+  return { projectId: project.id, name: project.name, folder: project.folder, repository: project.repository };
 }
 
 export async function GET(request: NextRequest, context: Context) {
   const asked = await bot(request, context);
   if ("error" in asked) return asked.error;
-  const { githubRepositories } = await import("@/lib/tensor-github-work");
-  const [{ current, projects }, github] = await Promise.all([
-    botProjects(asked.session.admin, asked.found),
-    githubRepositories(asked.session.admin, asked.session.user.id).catch(() => ({ connected: false, repositories: [] })),
-  ]);
-  return json({
-    current: onJson(current),
-    projects,
-    // Their repositories with no project yet: choosing one makes it (a repository already made into
-    // a project is among the projects).
-    github: {
-      connected: github.connected,
-      repositories: github.repositories.filter((repo) => !repo.projectId).map((repo) => ({ id: repo.id, fullName: repo.fullName, private: repo.private })),
-    },
-  });
+  const projects = await projectsOn(asked.session.admin, asked.found);
+  const focus = projects.find((one) => one.id === asked.found.current_task_id) ?? projects[0] ?? null;
+  return json({ computer: asked.found.task_id, projects: projects.map(projectJson), focus: focus?.id ?? null });
 }
 
 export async function POST(request: NextRequest, context: Context) {
   const asked = await bot(request, context);
   if ("error" in asked) return asked.error;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  const choice: ProjectChoice | null =
-    body?.own === true
-      ? { own: true }
-      : typeof body?.projectId === "string"
-        ? { projectId: body.projectId }
-        : typeof body?.create === "string"
-          ? { create: body.create }
-          : typeof body?.repository === "number"
-            ? { repository: body.repository }
-            : null;
-  if (!choice) return json({ error: "Say which project." }, 400);
-  const chosen = await chooseProject(asked.session.admin, asked.found, choice);
-  if (!chosen.ok) return json({ error: chosen.error, ...(chosen.code ? { code: chosen.code } : {}) }, chosen.code === "plan_required" ? 402 : chosen.code ? 409 : 400);
-  return json({ current: onJson(chosen.on) });
+  const { admin } = asked.session;
+  if (typeof body?.focus === "string") {
+    const on = await projectsOn(admin, asked.found);
+    if (!on.some((one) => one.id === body.focus)) return json({ error: "That project is not on this bot's computer." }, 404);
+    await admin.from("tensor_bots").update({ current_task_id: body.focus }).eq("id", asked.found.id);
+    return json({ focus: body.focus });
+  }
+  if (typeof body?.create === "string") {
+    const made = await moveIn(admin, asked.found, { create: body.create });
+    if (!made.ok) return json({ error: made.error, ...(made.code ? { code: made.code } : {}) }, made.code === "plan_required" ? 402 : made.code ? 409 : 400);
+    await admin.from("tensor_bots").update({ current_task_id: made.project.id }).eq("id", asked.found.id);
+    return json({ project: projectJson(made.project) });
+  }
+  return json({ error: "Say which project." }, 400);
 }

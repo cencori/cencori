@@ -73,7 +73,7 @@ export type Bot = {
   task_id: string | null;
   chat_id: string | null;
   plain_chat_id: string | null;
-  /** The project it is working on (lib/tensor-bot-projects.ts); null is its own computer. */
+  /** The project on its computer it worked on last, which its panel opens on (lib/tensor-bot-computer.ts). */
   current_task_id: string | null;
   agent_id: string | null;
   position: number;
@@ -521,9 +521,8 @@ export async function ensureBotComputer(admin: Admin, bot: Bot): Promise<Bot> {
 /** Wakes a bot's computer while its conversation is open, so work handed to it starts quickly. */
 export async function warmBotComputer(admin: Admin, bot: Bot): Promise<void> {
   const ready = await ensureBotComputer(admin, bot);
-  // The computer of what it is working on: its own, or the project it is on.
-  const { workingOn } = await import("@/lib/tensor-bot-projects");
-  const target = await workingOn(admin, ready);
+  // Its own computer: every project it works on is a folder there (lib/tensor-bot-computer.ts).
+  const target = ready.task_id ? { taskId: ready.task_id } : null;
   if (!target) return;
   const { readTensorCloudConfig } = await import("@/lib/tensor-cloud");
   const config = readTensorCloudConfig();

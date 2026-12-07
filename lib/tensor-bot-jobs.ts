@@ -39,8 +39,10 @@ export async function readJob(admin: Admin, userId: string, id: string): Promise
 }
 
 /** What a job is told on the computer: the work, from its conversation, and how to answer. */
-function jobPrompt(bot: Bot, job: string, where: { own: boolean; name: string }): string {
-  const place = where.own ? "your computer" : `their project ${where.name}, where you are working now`;
+function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string; moved: boolean } | null): string {
+  const place = where
+    ? `your computer, in their project ${where.name} at /data/repo/${where.folder}${where.moved ? " (just moved onto your computer)" : ""}: work inside that folder`
+    : "your computer";
   return `[Tensor: work from your conversation with them, handed to ${place}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them).] ${job}`;
 }
 
@@ -49,17 +51,29 @@ function jobPrompt(bot: Bot, job: string, where: { own: boolean; name: string })
  * answer, in the bot's own words) is posted into the conversation; a failure is kept on the job,
  * which the card shows.
  */
-export async function startJob(admin: Admin, bot: Bot, input: { plainChatId: string; job: string }): Promise<{ ok: true; job: BotJob } | { ok: false; error: string }> {
+export async function startJob(
+  admin: Admin,
+  bot: Bot,
+  input: {
+    plainChatId: string;
+    job: string;
+    /** The project to work in, on the bot's computer: moved onto it first when it is not there (lib/tensor-bot-computer.ts). */
+    project?: string | null;
+    /** A new project, started on the bot's computer. */
+    newProject?: string | null;
+  },
+): Promise<{ ok: true; job: BotJob } | { ok: false; error: string }> {
   const job = input.job.trim().slice(0, 6000);
   if (!job) return { ok: false, error: "Say what the job is." };
   const { ensureBotComputer } = await import("@/lib/tensor-bots");
   const computer = await ensureBotComputer(admin, bot);
   if (!computer.task_id || !computer.chat_id) return { ok: false, error: "This bot has no computer on this plan." };
-  // Where it runs: the project the bot is working on, in its own chat there, or its own computer.
-  const { botChatIn, workingOn } = await import("@/lib/tensor-bot-projects");
-  const on = await workingOn(admin, computer);
-  if (!on) return { ok: false, error: "This bot has no computer on this plan." };
-  const target = { taskId: on.taskId, chatId: await botChatIn(admin, computer, on.taskId), own: on.own, name: on.name };
+  // Always on the bot's own computer; the project, when there is one, is a folder on it.
+  const target = {
+    taskId: computer.task_id,
+    chatId: computer.chat_id,
+    project: input.newProject?.trim() ? { create: input.newProject.trim() } : input.project?.trim() ? { project: input.project.trim() } : null,
+  };
   const { data, error } = await admin.from(TABLE).insert({ bot_id: bot.id, user_id: bot.user_id, plain_chat_id: input.plainChatId, job }).select("*").single();
   if (error) throw error;
   const row = data as BotJob;
@@ -68,14 +82,35 @@ export async function startJob(admin: Admin, bot: Bot, input: { plainChatId: str
   return { ok: true, job: row };
 }
 
-async function runJob(admin: Admin, bot: Bot, job: BotJob, target: { taskId: string; chatId: string; own: boolean; name: string }): Promise<void> {
+async function runJob(
+  admin: Admin,
+  bot: Bot,
+  job: BotJob,
+  target: { taskId: string; chatId: string; project: { create: string } | { project: string } | null },
+): Promise<void> {
+  // The project onto the computer first, when it is not there yet (cloned, or its files carried over).
+  let where: { name: string; folder: string; moved: boolean } | null = null;
+  if (target.project) {
+    const { moveIn } = await import("@/lib/tensor-bot-computer");
+    const placed = await moveIn(admin, bot, target.project).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "It could not be moved." }));
+    if (!placed.ok) {
+      const said = await reportBack(bot, job.job, { failed: `The project could not be brought onto your computer: ${placed.error}` });
+      const { addPlainMessage } = await import("@/lib/tensor-chats");
+      const message = said ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete" }) : null;
+      await admin.from(TABLE).update({ status: "failed", error: placed.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: new Date().toISOString() }).eq("id", job.id);
+      return;
+    }
+    where = { name: placed.project.name, folder: placed.project.folder, moved: placed.moved };
+    // What the panel opens on: the project it worked on last.
+    await admin.from("tensor_bots").update({ current_task_id: placed.project.id }).eq("id", bot.id);
+  }
   const { runInProjectChat } = await import("@/lib/tensor-schedules");
   const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", target.chatId).maybeSingle();
   const result = await runInProjectChat(admin, {
     userId: bot.user_id,
     taskId: target.taskId,
     cloudChatId: target.chatId,
-    prompt: jobPrompt(bot, job.job, target),
+    prompt: jobPrompt(bot, job.job, where),
     startThread: !(chat as { thread_id: string | null } | null)?.thread_id,
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The job broke off." }));
   const finished = new Date().toISOString();

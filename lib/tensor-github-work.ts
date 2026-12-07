@@ -42,6 +42,11 @@ export async function projectForRepository(
   admin: Admin,
   userId: string,
   which: { id: number } | { name: string },
+  /**
+   * Made for a bot's computer (lib/tensor-bot-computer.ts): the project is a row with no machine
+   * of its own, connected to the repository; the bot's computer clones it into a folder.
+   */
+  options: { hostOn?: { task_id: string | null } } = {},
 ): Promise<{ ok: true; projectId: string; name: string; made: boolean } | { ok: false; error: string; code?: string }> {
   const [{ readTensorCloudConfig }, github, tasks, { createProject }] = await Promise.all([
     import("@/lib/tensor-cloud"),
@@ -79,6 +84,19 @@ export async function projectForRepository(
   if (repo.private && !access.privateRepositories) return { ok: false, error: "Private repositories are part of a higher plan.", code: "plan_required" };
   const kept = (await tasks.listTasks(admin, userId)).filter((row) => !["failed", "deleted", "spare"].includes(row.status));
   if (kept.length >= tasks.MAX_KEPT_TASKS) return { ok: false, error: "They have reached the number of projects they can keep. Delete one first.", code: "kept_limit" };
+
+  const name0 = repo.fullName.split("/")[1]!.slice(0, 60);
+  if (options.hostOn) {
+    const { data, error } = await admin
+      .from("tensor_cloud_tasks")
+      .insert({ user_id: userId, project_name: name0, title: null, status: "stopped", repository_url: `https://github.com/${repo.fullName}`, repository_ref: repo.defaultBranch })
+      .select("id")
+      .single();
+    if (error) throw error;
+    const projectId = (data as { id: string }).id;
+    await github.saveGitConnection(admin, { id: projectId, user_id: userId }, repo, repo.defaultBranch);
+    return { ok: true, projectId, name: name0, made: true };
+  }
 
   // A token for the hour, for the clone: a private repository is read with it once, as the
   // computer first starts, and it is gone from the computer before anything the agent runs.

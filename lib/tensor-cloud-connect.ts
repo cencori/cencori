@@ -40,6 +40,9 @@ export async function connectSandbox(
   try {
     const found = await readTask(admin, userId, taskId);
     if (!found) return { ok: false, status: 404, error: "That chat does not exist." };
+    // A project living on a bot's computer (lib/tensor-bot-computer.ts) is reached on that computer.
+    const host = (found as { host_task_id?: string | null }).host_task_id;
+    if (host && host !== taskId) return connectSandbox(admin, config, userId, host);
     if (found.archived_at) {
       return { ok: false, status: 409, code: "archived", error: "This project is archived. Unarchive it to continue." };
     }

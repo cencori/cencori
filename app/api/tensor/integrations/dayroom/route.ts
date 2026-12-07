@@ -61,6 +61,7 @@ export async function GET(request: NextRequest) {
       }
       installations = await installationsOf(session.admin, session.user.id);
     }
+    const computers = await (await import("@/lib/tensor-bot-computer")).botComputers(session.admin, session.user.id).catch(() => new Set<string>());
     const [projects, links] = await Promise.all([
       session.admin
         .from("tensor_cloud_tasks")
@@ -116,6 +117,8 @@ export async function GET(request: NextRequest) {
       available: true,
       installations: workspaces.filter(Boolean),
       projects: ((projects.data ?? []) as Array<{ id: string; project_name: string | null; title: string | null }>)
+        // A bot's own computer is not one of their projects.
+        .filter((project) => !computers.has(project.id))
         .map((row) => ({ id: row.id, name: row.project_name || row.title || "" }))
         .filter((project) => project.name),
     });
