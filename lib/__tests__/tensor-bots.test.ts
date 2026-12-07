@@ -13,6 +13,7 @@ const base: Bot = {
   personality: "warm, brief, never uses emoji",
   avatar_url: null,
   avatar: null,
+  greeting: null,
   abilities: ["customers", "money"],
   task_id: "t1",
   chat_id: "c1",
@@ -46,6 +47,7 @@ describe("bots", () => {
     const tensor = botInstructions({ ...base, kind: "tensor", name: "Tensor", role: null, personality: null }, true);
     expect(tensor).toContain("You are Tensor, made by Cencori");
     expect(tensor).toContain("make_bot");
+    expect(botInstructions({ ...base, greeting: "Hey, I'm Amanda." }, true)).toContain("do not greet them again");
     expect(botInstructions({ ...base, abilities: ["research"] }, true)).not.toContain("WhatsApp");
     expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji Answer like a person texting: as long as the message needs, no longer.");
     expect(first).toContain("Match the length of what they sent");

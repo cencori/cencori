@@ -66,6 +66,8 @@ export type Bot = {
   avatar_url: string | null;
   /** Its face from the avatar maker: a few named choices, drawn by the page. */
   avatar: Record<string, string> | null;
+  /** Its hello: the first thing it said, written the moment it was made. */
+  greeting: string | null;
   abilities: string[];
   task_id: string | null;
   chat_id: string | null;
@@ -78,7 +80,7 @@ export type Bot = {
 };
 
 const COLUMNS =
-  "id, user_id, kind, name, role, personality, avatar_url, avatar, abilities, task_id, chat_id, plain_chat_id, agent_id, position, archived_at, created_at, updated_at";
+  "id, user_id, kind, name, role, personality, avatar_url, avatar, greeting, abilities, task_id, chat_id, plain_chat_id, agent_id, position, archived_at, created_at, updated_at";
 
 export function isAbility(value: unknown): value is Ability {
   return typeof value === "string" && (ABILITIES as readonly string[]).includes(value);
@@ -121,6 +123,7 @@ export function botJson(bot: Bot) {
     personality: bot.personality,
     avatarUrl: bot.avatar_url,
     avatar: bot.avatar,
+    greeting: bot.greeting,
     abilities: bot.abilities,
     // Where its one conversation is: its project's home chat (Tensor's too, once it has its own
     // computer); Tensor's plain chat for an account that has no computers.
@@ -358,6 +361,7 @@ export function botInstructions(bot: Bot, first: boolean): string {
       ? `You are Tensor, made by Cencori: their assistant, and the first of the bots they keep. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone and their desktop.`
       : `You are ${bot.name}, one of the bots its owner keeps in Tensor${bot.role ? `: ${bot.role}` : ""}. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone, their desktop${abilities.includes("customers") ? " and WhatsApp" : ""}. Speak as ${bot.name}, in the first person.`,
     bot.personality ? `How they want you to talk and work, in their words (this comes before the texting style below where they differ): ${bot.personality}` : "",
+    bot.greeting ? `You opened this conversation with this hello, which they see at the top: "${bot.greeting}". Carry on from it; do not greet them again.` : "",
     bot.kind === "tensor"
       ? "You have your own computer here: you write and run code, build, preview and publish, research and keep files yourself. Their other bots each have one too."
       : "You have your own computer here: research, write and run code, build and publish, whatever the work needs. Your role is how they think of you, not a limit on what you do.",
@@ -437,9 +441,10 @@ export async function makeBot(
     // Made in the app (New bot): it says hello first, in its own words, written behind the answer
     // (its computer can take a minute to start): the bot is there at once, and the page shows it
     // typing until the hello lands.
-    const hello = sayHello(admin, { userId: input.userId, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(bot) }, bot.id);
+    // Its hello is written at once, behind the answer (the page shows it typing for that second or
+    // two); its computer meanwhile finishes starting, for the first real message.
     const { waitUntil } = await import("@vercel/functions");
-    waitUntil(hello);
+    waitUntil(writeGreeting(admin, bot).catch((failure) => console.error(`[Tensor Bots] ${bot.id}'s hello failed`, failure)));
   } else {
     // Not waited for: setting up can take minutes (a machine to start, a business to make).
     const { waitUntil } = await import("@vercel/functions");
@@ -493,34 +498,40 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
     return (await readBot(admin, bot.user_id, bot.id)) ?? bot;
   }
   const ready = data as Bot;
-  const hello = sayHello(admin, { userId: bot.user_id, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(ready) }, "Tensor");
   const { waitUntil } = await import("@vercel/functions");
-  waitUntil(hello);
+  waitUntil(writeGreeting(admin, ready).catch((failure) => console.error("[Tensor Bots] Tensor's hello failed", failure)));
   return ready;
 }
 
 
-/** A hello on a computer that may still be starting: tried again once, shortly after, if it fails. */
-async function sayHello(admin: Admin, input: { userId: string; taskId: string; cloudChatId: string; prompt: string }, who: string): Promise<void> {
-  const { runInProjectChat } = await import("@/lib/tensor-schedules");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await runInProjectChat(admin, { ...input, startThread: true }).catch((failure: unknown) => ({
-      ok: false as const,
-      error: failure instanceof Error ? failure.message : "it broke off",
-    }));
-    if (result.ok) return;
-    console.error(`[Tensor Bots] ${who}'s hello did not finish (try ${attempt + 1}): ${result.error}`);
-    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 15_000));
-  }
+
+/**
+ * A bot's hello, written at once by a quick model call (not on its computer, which takes a while to
+ * start), and kept with the bot: the page shows it at the top of its conversation, and the bot is
+ * told it already said it. Nothing is kept when the call cannot be made; the bot then just waits.
+ */
+export async function writeGreeting(admin: Admin, bot: Bot): Promise<string | null> {
+  const { serverHelperCall } = await import("@/lib/tensor-helper-call");
+  const said = await serverHelperCall(
+    bot.user_id,
+    [
+      { role: "system", content: botInstructions({ ...bot, greeting: null }, true) },
+      {
+        role: "user",
+        content:
+          bot.kind === "tensor"
+            ? "[Tensor's note, not written by them: they just opened your conversation on your own computer for the first time.] Speak first: say hello in your own words, in one or two short sentences, and ask one short question that gets them started. Plain text, no formatting, no tool."
+            : `[Tensor's note, not written by them: you were just made, and they opened your conversation.] Speak first: say hello in your own words, in one or two short sentences, as ${bot.name}: who you are${bot.role ? " and what you are here for" : ""}. Then ask one short question that gets you started. Plain text, no formatting, no tool.`,
+      },
+    ],
+    { route: "bot-hello", ...(bot.task_id ? { taskId: bot.task_id } : {}) },
+  ).catch(() => null);
+  const greeting = said?.replace(/^["'\s]+|["'\s]+$/g, "").slice(0, 600) ?? null;
+  if (!greeting) return null;
+  await admin.from(TABLE).update({ greeting, updated_at: new Date().toISOString() }).eq("id", bot.id).is("greeting", null);
+  return greeting;
 }
 
-/** A bot made in the app says hello first; the page does not show this turn, only the hello. */
-function helloTurn(bot: Bot): string {
-  if (bot.kind === "tensor") {
-    return `[Tensor: hello from a new bot "Tensor". You now have a computer of your own, and this is the start of your one conversation with them on it.] Speak first: say hello in your own words, in one or two short sentences, using what you know of them, and ask one short question that gets them started. Do not call any tool and do not mention this note.`;
-  }
-  return `[Tensor: hello from a new bot "${bot.name.replace(/"/g, "'")}". You were just made, and this is the start of your one conversation with your owner.] Speak first: say hello in your own words, in one or two short sentences, as ${bot.name}: who you are${bot.role ? " and what you are here for" : ""}. Then ask one short question that gets you started. Do not call any tool and do not mention this note.`;
-}
 
 /** A new bot's first turn: what its owner asked for, said to it by Tensor (shown as Tensor's note). */
 function firstTurn(bot: Bot, brief: string): string {
