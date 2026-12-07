@@ -41,6 +41,7 @@ export async function POST(request: NextRequest) {
       personality: body.personality,
       abilities: body.abilities,
       brief: body.brief,
+      avatar: body.avatar,
     });
     if (!made.ok) return json({ error: made.error, ...(made.code ? { code: made.code } : {}) }, made.code === "plan_required" ? 402 : made.code ? 409 : 400);
     return json({ bot: botJson(made.bot) }, 201);

@@ -364,7 +364,7 @@ export type MadeBot = { ok: true; bot: Bot } | { ok: false; error: string; code?
  */
 export async function makeBot(
   admin: Admin,
-  input: { userId: string; name: unknown; role?: unknown; personality?: unknown; abilities?: unknown; brief?: unknown },
+  input: { userId: string; name: unknown; role?: unknown; personality?: unknown; abilities?: unknown; brief?: unknown; avatar?: unknown },
 ): Promise<MadeBot> {
   const name = text(input.name, 40);
   if (!name) return { ok: false, error: "Give the bot a name." };
@@ -409,6 +409,8 @@ export async function makeBot(
       abilities,
       task_id: made.task.id,
       chat_id: chat.id,
+      // Its face, when it was chosen as it was made (the app's New bot); plain values only.
+      ...(input.avatar !== undefined && cleanAvatar(input.avatar) ? { avatar: cleanAvatar(input.avatar) } : {}),
     })
     .select(COLUMNS)
     .single();
