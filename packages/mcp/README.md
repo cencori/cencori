@@ -1,6 +1,6 @@
 # @cencori/mcp
 
-Official MCP server for Cencori: first-party web search, documentation, gateway, Embedded Agents, memory, sessions, governance, and multimodal inference.
+Official MCP server for Cencori: first-party web search, documentation, models, Embedded Agents, memory, sessions, governance, and multimodal inference.
 
 It is a thin stdio adapter over Cencori's public HTTP APIs. The platform enforces authentication, project isolation, quota, policy, and audit logging; the MCP server adds capability flags and tool annotations for reads, writes, destructive changes, and open-web access.
 
@@ -85,7 +85,7 @@ Public:
 Authenticated reads:
 
 - Web: search, fetch, extract, and browser-job polling
-- Gateway: models, metrics, health, and quota
+- Models (`gateway`): models, metrics, health, and quota
 - Agents, memory, sessions, and governance list/get/search tools
 - Embedded Agents: tenants, versions, installations, runs, actions, knowledge, skills, providers, usage, webhooks, and remote MCP snapshots
 

@@ -793,7 +793,7 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
         };
 
         if (!gatewayCtx) {
-            return respondError(500, "Gateway context missing", "gateway_context_missing");
+            return respondError(500, "Request context missing", "gateway_context_missing");
         }
 
         const activeGatewayCtx = gatewayCtx;

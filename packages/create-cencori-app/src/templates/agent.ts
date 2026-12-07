@@ -297,7 +297,7 @@ console.log("");
 
 Cencori Agent Starter.
 
-This scaffold demonstrates connecting an agent to the Cencori AI infrastructure — gateway, billing, security, and observability. Integrations for Celo, MiniPay, Slack, GitHub, databases, and MCP can be layered on top.
+This scaffold demonstrates connecting an agent to the Cencori AI infrastructure — models, billing, security, and observability. Integrations for Celo, MiniPay, Slack, GitHub, databases, and MCP can be layered on top.
 
 \`\`\`text
 Cencori for AI infrastructure.
@@ -346,7 +346,7 @@ Receipt file: .../output/cencori-agent-....json
 ## Product Pattern
 
 \`\`\`text
-Cencori Agent -> Cencori Gateway -> Run Receipt
+Cencori Agent -> Cencori -> Run Receipt
 \`\`\`
 
 Use this starter for:

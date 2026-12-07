@@ -444,7 +444,7 @@ Celo for agent economy.
 
 ## What You Get
 
-- Cencori Gateway wired in by default.
+- Cencori model calls wired in by default.
 - A default agent task that runs through Cencori.
 - A structured agent run receipt.
 - A receipt hash for proof.

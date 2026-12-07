@@ -17,7 +17,7 @@ const cencori = new Cencori({
   apiKey: process.env.CENCORI_API_KEY 
 });
 
-// AI Gateway - Chat with any model
+// Models - Chat with any model
 const response = await cencori.ai.chat({
   model: 'gpt-4o',
   messages: [{ role: 'user', content: 'Hello!' }]
@@ -30,7 +30,7 @@ console.log(response.content);
 
 | Product | Status | Description |
 |---------|--------|-------------|
-| **AI Gateway** | ✅ Available | Multi-provider routing, security, observability |
+| **Models** | ✅ Available | One API for every model: multi-provider routing, security, observability |
 | **Web** | ✅ Available | First-party fetch, extraction, crawl, and evidence-bearing search |
 | **Billing** | ✅ Available | End-user usage monetization and Stripe integration |
 | **Integration** | ✅ Available | SDKs, Vercel AI, TanStack |
@@ -181,7 +181,7 @@ const csv = await cencori.usage.exportCsv({ days: 30, tenant_id: tenant.id });
 
 Namespaces: `tenants`, `clientTokens`, `models`, `providerConnections`, `agentVersions`, `installations`, `runs`, `actions`, `knowledge`, `connections`, `mcpServers`, `skills`, `skillImports`, `webhooks`, `usage`, `endUsers`, `ratePlans`. Full reference: https://cencori.com/openapi/embedded-agents.json.
 
-## AI Gateway
+## Models
 
 ### Chat Completions
 
@@ -414,7 +414,7 @@ console.log(response.images[0].b64_json); // base64 image data
 
 ## Observe
 
-Traces of your AI app in Cencori → Observability, whatever framework you use and whether or not your model calls go through the Cencori gateway. Your `CENCORI_API_KEY` is the only setting.
+Traces of your AI app in Cencori → Observability, whatever framework you use and whether or not your model calls go through Cencori. Your `CENCORI_API_KEY` is the only setting.
 
 ```ts
 import 'cencori/observe'; // first line of your app

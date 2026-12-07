@@ -2,8 +2,8 @@
  * Cencori Telemetry Client
  *
  * Report web traffic from your application to the Cencori dashboard.
- * Logs appear under the project's "Web Gateway" tab with your app's
- * real domain as the host.
+ * Logs are stored with your project, with your app's real domain as
+ * the host.
  *
  * @example
  * const cencori = new Cencori({ apiKey: 'csk_...' });

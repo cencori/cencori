@@ -4,7 +4,7 @@
 
 **The unified infrastructure for AI production.**
 
-Ship AI with built-in security, observability, and scale. One platform for everything — from gateway to compute to workflows.
+Ship AI with built-in security, observability, and scale. One platform for everything — from models to compute to workflows.
 
 
 ---
@@ -28,7 +28,7 @@ Most teams spend 80% of their time building "the boring stuff"—security, cost 
 
 Cencori provides the five foundational building blocks required to ship and scale AI.
 
-### 1. AI Gateway (The Entryway)
+### 1. Models (The Entryway)
 The secure, unified API for all your AI models.
 - **Multi-Provider Support** — One API for OpenAI, Anthropic, Gemini, Llama, and more.
 - **Opt-in Security** — PII detection and prompt injection blocking when you enable it in Project > Security (off by default; identical for BYOK and managed keys).
@@ -323,7 +323,7 @@ Output blocking additionally requires a governance policy or custom data rule �
 ### **Global Observability**
 
 Track everything across all primitives in your dashboard:
-- **Unified Analytics** — One view for Gateway, Compute, and Workflow performance.
+- **Unified Analytics** — One view for Models, Compute, and Workflow performance.
 - **Cost Integrity** — Real-time tracking per project, provider, and primitive.
 - **Safety Monitoring** — Instant visibility into filtered requests and security events.
 - **Latency Heatmaps** — Monitor performance across the globe and between providers.
@@ -422,7 +422,7 @@ AI design tools, coding assistants, chatbots, content generators?
 | **+ 7 more** | Groq, Cohere, Perplexity, Together, Qwen, OpenRouter, HuggingFace | ✅ |
 | **Custom** | Any OpenAI/Anthropic compatible | ✅ |
 
-### AI Gateway Endpoints
+### Model Endpoints
 
 | Endpoint | Description | Providers |
 |----------|-------------|-----------|

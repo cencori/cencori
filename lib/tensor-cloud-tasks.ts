@@ -891,9 +891,9 @@ export async function giveSiteVariables(
     });
     if (response.ok) return { ok: true };
     const said = (await response.json().catch(() => ({}))) as { error?: unknown };
-    return { ok: false, error: typeof said.error === "string" ? said.error : `The gateway answered ${response.status}.` };
+    return { ok: false, error: typeof said.error === "string" ? said.error : `Tensor Cloud answered ${response.status}.` };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "The gateway could not be reached." };
+    return { ok: false, error: error instanceof Error ? error.message : "Tensor Cloud could not be reached." };
   }
 }
 
@@ -998,9 +998,9 @@ export async function applySitePlan(
     });
     const said = (await response.json().catch(() => ({}))) as { usage?: SiteUsage; error?: unknown };
     if (response.ok && said.usage) return { ok: true, usage: said.usage };
-    return { ok: false, error: typeof said.error === "string" ? said.error : `The gateway answered ${response.status}.` };
+    return { ok: false, error: typeof said.error === "string" ? said.error : `Tensor Cloud answered ${response.status}.` };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "The gateway could not be reached." };
+    return { ok: false, error: error instanceof Error ? error.message : "Tensor Cloud could not be reached." };
   }
 }
 

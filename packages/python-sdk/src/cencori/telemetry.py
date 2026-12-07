@@ -12,8 +12,8 @@ class TelemetryModule:
     """
     Module for reporting web traffic to the Cencori dashboard.
 
-    Logs appear under the project's "Web Gateway" tab with your app's
-    real domain as the host. Fire-and-forget — never throws.
+    Logs are stored with your project, with your app's real domain as
+    the host. Fire-and-forget — never throws.
     """
 
     def __init__(self, client: "Cencori") -> None:

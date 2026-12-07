@@ -345,9 +345,9 @@ async function main(): Promise<void> {
                             description: 'Lightweight React with TanStack Query for data fetching',
                         },
                         {
-                            name: 'Cencori Agent (Gateway + run receipts)',
+                            name: 'Cencori Agent (models + run receipts)',
                             value: 'agent',
-                            description: 'Cencori-native agent starter with Gateway, controls, and local run receipts',
+                            description: 'Cencori-native agent starter with model calls, controls, and local run receipts',
                         },
                         {
                             name: 'Celo Agent (Cencori + Celo receipts)',

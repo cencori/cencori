@@ -525,7 +525,7 @@ export async function POST(
             }
         };
 
-        if (!gatewayCtx) return respondError(500, "Gateway context missing", "gateway_context_missing");
+        if (!gatewayCtx) return respondError(500, "Request context missing", "gateway_context_missing");
 
         const activeGatewayCtx = gatewayCtx;
 

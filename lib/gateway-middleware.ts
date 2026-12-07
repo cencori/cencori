@@ -1317,7 +1317,7 @@ async function chargeCreditsForRequest(context: GatewayContext, costUsd?: number
         console.warn(`[Gateway] Charge idempotency check failed for ${context.requestId}:`, error);
     }
 
-    const description = `Usage charge: gateway`;
+    const description = 'Usage charge: API';
     const charged = await deductCredits(context.organizationId, amount, description, context.requestId);
     if (!charged) {
         console.warn(`[Gateway] Credit deduction failed for request ${context.requestId}. org=${context.organizationId} amount=${amount}`);
