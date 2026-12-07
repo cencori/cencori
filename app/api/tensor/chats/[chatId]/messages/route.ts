@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { makeBot } from "@/lib/tensor-bots";
+import { botsPreview, makeBot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -310,6 +310,8 @@ const MAX_READS = 3;
 
 /** What a chat may do: everything, with scheduling. */
 const CHAT_TOOLS = [...TOOLS, ...SCHEDULE_TOOLS];
+/** For accounts not on the bots layout yet: everything but making bots. */
+const CLASSIC_TOOLS = CHAT_TOOLS.filter((tool) => tool.function.name !== "make_bot");
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -472,7 +474,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: schedule ? SCHEDULED_TOOLS : CHAT_TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: schedule ? SCHEDULED_TOOLS : bots ? CHAT_TOOLS : CLASSIC_TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -506,9 +508,11 @@ export async function POST(request: NextRequest, context: Context) {
   const academicAsk =
     !schedule &&
     ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
+  // Only accounts on the bots layout are told of bots and can make them.
+  const bots = botsPreview(user);
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
   const systemPrompt = (state: typeof research) =>
-    plainChatInstructions(projects, new Date(), memory.context, state, finished) +
+    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots) +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [
     { role: "system", content: systemPrompt(research) },
@@ -841,6 +845,9 @@ export async function POST(request: NextRequest, context: Context) {
               result = begun.ok
                 ? { started: "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself." }
                 : { error: begun.error };
+            } else if (action.name === "make_bot" && !bots) {
+              step = { type: "action", ...action, status: "failed", error: "Bots are not available on this account yet." };
+              result = { error: "Bots are not available on this account yet." };
             } else if (action.name === "make_bot") {
               const made = await makeBot(admin, {
                 userId: user.id,

@@ -165,7 +165,11 @@ export async function projectInstructions(caller: ProjectCaller, first: boolean)
     place ? listSchedules(caller.admin, caller.userId).catch(() => []) : Promise.resolve([]),
     place ? readUserTimeZone(caller.admin, caller.userId).catch(() => "Africa/Lagos") : Promise.resolve("Africa/Lagos"),
     // Only in the bot's own conversation: its project's other chats are plain project chats.
-    chat ? import("@/lib/tensor-bots").then(({ botOfProject }) => botOfProject(caller.admin, caller.taskId)).catch(() => null) : Promise.resolve(null),
+    chat
+      ? import("@/lib/tensor-bots")
+          .then(async ({ botOfProject, botsPreviewFor }) => ((await botsPreviewFor(caller.userId)) ? botOfProject(caller.admin, caller.taskId) : null))
+          .catch(() => null)
+      : Promise.resolve(null),
   ]);
   const { botInstructions } = await import("@/lib/tensor-bots");
   const me = bot && bot.chat_id === chat ? bot : null;

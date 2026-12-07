@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { botJson, botProjects, ensureBotChat, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
+import { botJson, botProjects, botsPreview, ensureBotChat, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
 import { readTaskWithRole } from "@/lib/tensor-cloud-tasks";
 
 function json(body: unknown, status = 200) {
@@ -15,6 +15,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function GET(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
   if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  if (!botsPreview(session.user)) return json({ error: "Bots are not available on this account yet." }, 403);
   const { id } = await context.params;
   if (!UUID.test(id)) return json({ error: "That bot was not found." }, 404);
   try {
@@ -33,6 +34,7 @@ export async function GET(request: NextRequest, context: Context) {
 export async function PATCH(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
   if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  if (!botsPreview(session.user)) return json({ error: "Bots are not available on this account yet." }, 403);
   const { id } = await context.params;
   if (!UUID.test(id)) return json({ error: "That bot was not found." }, 404);
   let body: Record<string, unknown>;

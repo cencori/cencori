@@ -19,6 +19,26 @@ type Admin = ReturnType<typeof createAdminClient>;
 const TABLE = "tensor_bots";
 const LINKS = "tensor_bot_projects";
 
+/**
+ * Whether an account is on the bots layout yet: TENSOR_BOTS_PREVIEW lists the accounts (ids or
+ * emails, comma separated), or "all". Everyone else keeps today's Tensor, with nothing of bots.
+ */
+export function botsPreview(user: { id: string; email?: string | null }): boolean {
+  const list = (process.env.TENSOR_BOTS_PREVIEW ?? "").split(",").map((one) => one.trim().toLowerCase()).filter(Boolean);
+  if (list.includes("all")) return true;
+  return list.includes(user.id.toLowerCase()) || (!!user.email && list.includes(user.email.toLowerCase()));
+}
+
+/** botsPreview for an account known only by its id (a project's chat, a background turn). */
+export async function botsPreviewFor(userId: string): Promise<boolean> {
+  if (botsPreview({ id: userId })) return true;
+  const list = process.env.TENSOR_BOTS_PREVIEW ?? "";
+  if (!list.includes("@")) return false;
+  const { adminUsers } = await import("@/lib/auth/admin-users");
+  const { data } = await adminUsers.getUserById(userId);
+  return botsPreview({ id: userId, email: data?.user?.email ?? null });
+}
+
 export const ABILITIES = ["research", "computer", "customers", "money", "team", "outside_agents"] as const;
 export type Ability = (typeof ABILITIES)[number];
 
