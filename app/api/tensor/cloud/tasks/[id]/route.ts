@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { FlyMachines, normalizeProjectName, readTensorCloudConfig, sitesFly } from "@/lib/tensor-cloud";
+import { normalizeProjectName, readTensorCloudConfig, sitesFly } from "@/lib/tensor-cloud";
 import { destroyTask, projectJson, readTaskWithRole, updateTask } from "@/lib/tensor-cloud-tasks";
 import { canManage } from "@/lib/tensor-teams";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -53,7 +54,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 
     await updateTask(session.admin, task.id, patch);
     if (patch.status === "stopped" && task.machine_id) {
-      const stopped = await new FlyMachines(config).stop(task.machine_id);
+      const stopped = await new SandboxMachines(config).stop(task.machine_id);
       if (!stopped.ok) {
         // It stops itself when idle in any case; the project is archived either way.
         console.error(
@@ -83,7 +84,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     if (!found) return json({ error: "That project does not exist." }, 404);
     if (!canManage(found.role)) return json({ error: "Only the team's owner or an admin can delete this project." }, 403);
     const task = found.task;
-    await destroyTask(session.admin, new FlyMachines(config), task, sitesFly(config));
+    await destroyTask(session.admin, new SandboxMachines(config), task, sitesFly(config));
     return json({ deleted: true });
   } catch (error) {
     console.error("[Tensor Cloud] Deleting a task failed", error);

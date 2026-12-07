@@ -2,7 +2,7 @@ import "server-only";
 
 import { waitUntil } from "@vercel/functions";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import { FlyMachines, sandboxMachineRequest, type TensorCloudConfig } from "@/lib/tensor-cloud";
+import { sandboxMachineRequest, type TensorCloudConfig } from "@/lib/tensor-cloud";
 import {
   claimSpare,
   ensureSpare,
@@ -15,6 +15,7 @@ import {
   type TensorCloudChat,
   type TensorCloudTask,
 } from "@/lib/tensor-cloud-tasks";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -24,7 +25,10 @@ export const STILL_WORKING = "Tensor is still working in another chat. Let it fi
 /** Runs ensureSpare where a failure is nobody's problem but the log's: it is an optimisation. */
 export async function prepareSpare(admin: Admin, config: TensorCloudConfig, userId: string): Promise<void> {
   try {
-    await ensureSpare(admin, new FlyMachines(config), config, userId);
+    const machines = new SandboxMachines(config, userId);
+    // A computer on Agent37 is made in a second or two: nobody waits for one, so none is kept spare.
+    if (machines.onAgent37) return;
+    await ensureSpare(admin, machines, config, userId);
   } catch (error) {
     console.error("[Tensor Cloud] Preparing a spare sandbox failed", error);
   }
@@ -52,7 +56,8 @@ export async function createProject(
   },
 ): Promise<MadeProject> {
   const { owner, viewer, title, projectName, repositoryUrl, repositoryRef } = input;
-  const fly = new FlyMachines(config);
+  // The machine acts for the project's owner, and is made where the owner's computers are.
+  const fly = new SandboxMachines(config, owner);
     // One running project per person: making this one puts the person's own other one to sleep.
     const running = await reconcileTasks(admin, fly, await listRunningFor(admin, viewer));
     if (!(await makeRoomFor(admin, fly, running, null))) {
@@ -62,7 +67,7 @@ export async function createProject(
     // A chat that starts from nothing takes the account's spare workspace when there is one:
     // the machine already exists and only has to start. An imported repository cannot, because
     // a machine is told what to clone when it is created. A team's project is made fresh.
-    if (!repositoryUrl && owner === viewer) {
+    if (!repositoryUrl && owner === viewer && !fly.onAgent37) {
       const claimed = await claimSpare(admin, config, {
         userId: viewer,
         title,

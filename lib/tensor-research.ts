@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import { FlyMachines, sandboxMachineRequest, signGatewayTicket, type TensorCloudConfig } from "@/lib/tensor-cloud";
+import { sandboxMachineRequest, signGatewayTicket, type TensorCloudConfig } from "@/lib/tensor-cloud";
 import type { SandboxConnection } from "@/lib/tensor-cloud-connect";
 import {
   destroyTask,
@@ -28,6 +28,7 @@ import {
   type ResearchStats,
   type ResearchStep,
 } from "@/lib/tensor-research-steps";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 /**
  * Research inside a plain chat (database/brimble/4200_tensor_chat_research.sql).
@@ -249,7 +250,7 @@ async function readWorkspace(admin: Admin, taskId: string): Promise<TensorCloudT
  * Makes the run's sandbox: a task with purpose "research", so it is never listed or counted as a
  * project, and running for itself, so it never takes or stops the person's running project.
  */
-async function makeWorkspace(admin: Admin, fly: FlyMachines, cloud: TensorCloudConfig, run: ResearchRunRow): Promise<TensorCloudTask> {
+async function makeWorkspace(admin: Admin, fly: SandboxMachines, cloud: TensorCloudConfig, run: ResearchRunRow): Promise<TensorCloudTask> {
   const id = randomUUID();
   const { data, error } = await admin
     .from(TASKS)
@@ -289,7 +290,7 @@ async function makeWorkspace(admin: Admin, fly: FlyMachines, cloud: TensorCloudC
 /** A ticket to the run's sandbox, starting it first if it stopped itself (a long wait, say). */
 async function connectWorkspace(
   admin: Admin,
-  fly: FlyMachines,
+  fly: SandboxMachines,
   cloud: TensorCloudConfig,
   userId: string,
   taskId: string,
@@ -339,7 +340,7 @@ export async function runResearch(
   start: ResearchRunRow,
   overrides: Partial<BackgroundTurnDeps> = {},
 ): Promise<ResearchRunRow> {
-  const fly = new FlyMachines(cloud);
+  const fly = new SandboxMachines(cloud, start.user_id);
   const run: ResearchRunRow = { ...start, stats: { ...emptyStats(), ...(start.stats ?? {}) }, steps: start.steps ?? [] };
   const stop = new AbortController();
   let dirty = false;

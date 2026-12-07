@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { FlyMachines, readTensorCloudConfig } from "@/lib/tensor-cloud";
+import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { readCloudAccess, warmSpare } from "@/lib/tensor-cloud-tasks";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
 
   try {
     if (!(await readCloudAccess(session.admin, session.user.id)).tasks) return json({ warmed: false });
-    const warmed = await warmSpare(session.admin, new FlyMachines(config), config, session.user.id);
+    const warmed = await warmSpare(session.admin, new SandboxMachines(config), config, session.user.id);
     return json({ warmed });
   } catch (error) {
     console.error("[Tensor Cloud] Warming a spare sandbox failed", error);

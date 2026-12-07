@@ -18,6 +18,33 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, ran
  * formats are shared with the gateway, and the tests pin them to the same vectors.
  */
 
+/** Tensor's computers on Agent37 (lib/tensor-agent37.ts). */
+export type Agent37Config = {
+  apiKey: string;
+  /** The workspace template built from the sandbox image (cloud/sandbox in the Tensor repo). */
+  template: string;
+  /** us, eu or ap-south. eu is the nearest to Nigeria. Only VM instances run outside the US. */
+  region: string;
+  /** Who gets a new computer on Agent37: everyone, or these account ids while it is tried. */
+  users: "all" | string[];
+  /** Where a sandbox's idle watchdog asks to be put to sleep (app/api/tensor/cloud/sandbox/sleep). */
+  sleepUrl: string;
+};
+
+export function readAgent37Config(env: Record<string, string | undefined> = process.env): Agent37Config | null {
+  const read = (name: string) => env[name]?.trim() || "";
+  const apiKey = read("TENSOR_AGENT37_API_KEY");
+  if (!apiKey) return null;
+  const users = read("TENSOR_AGENT37_USERS");
+  return {
+    apiKey,
+    template: read("TENSOR_AGENT37_TEMPLATE") || "tensor-sandbox",
+    region: read("TENSOR_AGENT37_REGION") || "eu",
+    users: users === "all" ? "all" : users.split(",").map((one) => one.trim()).filter(Boolean),
+    sleepUrl: read("TENSOR_AGENT37_SLEEP_URL") || "https://cencori.com/api/tensor/cloud/sandbox/sleep",
+  };
+}
+
 export type TensorCloudConfig = {
   flyApiToken: string;
   /** The Fly app that holds the sandboxes. */
@@ -44,6 +71,8 @@ export type TensorCloudConfig = {
   sitesRegion: string;
   /** A token for the sites app, when the sandbox app's own does not reach it. */
   sitesFlyApiToken: string;
+  /** Agent37, where computers are moving to. Null keeps every new one on Fly. */
+  agent37?: Agent37Config | null;
 };
 
 /** Null when cloud tasks are not set up here, which is every environment until it is rolled out. */
@@ -64,6 +93,7 @@ export function readTensorCloudConfig(
     sitesImage: read("TENSOR_CLOUD_SITES_IMAGE"),
     sitesRegion: read("TENSOR_CLOUD_SITES_REGION") || read("TENSOR_CLOUD_SANDBOX_REGION") || "jnb",
     sitesFlyApiToken: read("TENSOR_CLOUD_SITES_FLY_API_TOKEN") || read("TENSOR_CLOUD_FLY_API_TOKEN"),
+    agent37: readAgent37Config(env),
   };
   const secrets = [config.ticketSecret, config.sandboxTokenSecret, config.taskTokenSecret];
   if (!config.flyApiToken || !config.sandboxImage || !/^wss:\/\//.test(config.gatewayUrl)) {

@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -558,11 +559,11 @@ export async function deleteBot(admin: Admin, bot: Bot): Promise<{ ok: true } | 
       if (channel) await patchChannelMetadata(admin, channel, { enabled: false }).catch((error) => console.error("[Tensor Bots] Switching off WhatsApp failed", error));
       await admin.from("agents").update({ is_active: false }).eq("id", business.agent_id);
     }
-    const [{ readTensorCloudConfig, FlyMachines, sitesFly }, tasks] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-tasks")]);
+    const [{ readTensorCloudConfig, sitesFly }, tasks] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-tasks")]);
     const config = readTensorCloudConfig();
     const found = await tasks.readTaskWithRole(admin, bot.user_id, bot.task_id).catch(() => null);
     if (config && found && found.role === "owner") {
-      await tasks.destroyTask(admin, new FlyMachines(config), found.task, sitesFly(config));
+      await tasks.destroyTask(admin, new SandboxMachines(config), found.task, sitesFly(config));
     }
   }
   const { error } = await admin.from(TABLE).delete().eq("id", bot.id).eq("user_id", bot.user_id);

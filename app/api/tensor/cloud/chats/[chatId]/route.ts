@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { FlyMachines, normalizeTaskTitle, readTensorCloudConfig, sitesFly } from "@/lib/tensor-cloud";
+import { normalizeTaskTitle, readTensorCloudConfig, sitesFly } from "@/lib/tensor-cloud";
 import {
   deleteChatRow,
   destroyTask,
@@ -14,6 +14,7 @@ import {
   setChatTitle,
   touchChat,
 } from "@/lib/tensor-cloud-tasks";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -89,7 +90,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     const task = await readTask(session.admin, session.user.id, chat.task_id);
 
     if (task && !task.project_name) {
-      await destroyTask(session.admin, new FlyMachines(config), task, sitesFly(config));
+      await destroyTask(session.admin, new SandboxMachines(config), task, sitesFly(config));
       return json({ deleted: true, workspace: true });
     }
     await deleteChatRow(session.admin, chat.id);

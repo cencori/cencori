@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import {
-  FlyMachines,
   normalizeProjectName,
   normalizeRepositoryRef,
   normalizeRepositoryUrl,
@@ -33,6 +32,7 @@ import {
 } from "@/lib/tensor-cloud-tasks";
 import { createProject, prepareSpare, STILL_WORKING } from "@/lib/tensor-cloud-projects";
 import { person, sharedWith } from "@/lib/tensor-teams";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
       listAccessibleTasks(session.admin, session.user.id),
       sharedWith(session.admin, session.user.id),
     ]);
-    const tasks = await reconcileTasks(session.admin, new FlyMachines(config), listed);
+    const tasks = await reconcileTasks(session.admin, new SandboxMachines(config), listed);
     const chats = await listChats(session.admin, session.user.id, tasks);
     // Whoever can start a chat gets a spare workspace made behind this response, so their next
     // chat starts without waiting for one to be built. A spare is the person's own: a team's
@@ -140,7 +140,7 @@ export async function POST(request: NextRequest) {
         402,
       );
     }
-    const fly = new FlyMachines(config);
+    const fly = new SandboxMachines(config);
     const existing = await reconcileTasks(session.admin, fly, await listTasks(session.admin, owner));
     if (existing.length >= MAX_KEPT_TASKS) {
       return json(

@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import { FlyMachines, signGatewayTicket, type TensorCloudConfig } from "@/lib/tensor-cloud";
+import { signGatewayTicket, type TensorCloudConfig } from "@/lib/tensor-cloud";
 import {
   listRunningFor,
   makeRoomFor,
@@ -12,6 +12,7 @@ import {
   startSandbox,
   updateTask,
 } from "@/lib/tensor-cloud-tasks";
+import { SandboxMachines } from "@/lib/tensor-agent37";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -54,7 +55,7 @@ export async function connectSandbox(
     }
 
     // The sandbox may have stopped itself since the row was last written.
-    const fly = new FlyMachines(config);
+    const fly = new SandboxMachines(config);
     const [task] = (await reconcileTasks(admin, fly, [found])) as [typeof found];
     if (!task.machine_id || task.status === "failed" || task.status === "creating") {
       return { ok: false, status: 409, error: "This chat could not be opened. Start a new one." };
