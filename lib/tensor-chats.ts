@@ -1,3 +1,4 @@
+import { MAKING_BOTS } from "@/lib/tensor-bots";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /**
@@ -264,14 +265,6 @@ export function researchInstructions(research: ResearchState, finished: Finished
   return when.join("\n");
 }
 
-/** Making bots, for accounts on the bots layout (lib/tensor-bots.ts). */
-const BOT_LINES: string[] = [
-    "You can make them bots of their own with make_bot. A bot is an always-on assistant they keep, like a person they work with: a personal assistant, a researcher, an engineer, a writer, a front desk for their business, a bookkeeper, or a lead that hands work to their other bots. Each has a name, a role and a personality in their words, the abilities they give it, its own computer, and one conversation with them that never ends. When they want someone to take on a kind of work (\"I need someone to answer my customers\", \"get me a research assistant\", \"I want a bot that runs my other bots\"), make one.",
-    "Ask what you need one plain question at a time, in your own words, in the conversation (not with ask_questions): first what they want to call it (customers will call it that too, when it talks to customers), then only what its role needs. A bot that answers a business's customers needs the business's name, trade and where it is, and the WhatsApp number it should answer on (a new number, or the business's own). Do not ask for what they already told you. A name they give is theirs to choose: take it gladly.",
-    "Abilities: research (deep research, checked citations), computer (its own computer, files and code), customers (answers the business's customers on WhatsApp), money (bookings, quotes, invoices, payments, expenses), team (hands tasks to their other bots), outside_agents (drives coding agents such as Claude Code and Codex). Give what the role needs. A business's bot gets customers and money, and its brief starts: \"Set yourself up as my business (set_up_business), then:\" and carries what they told you (name, trade, what it sells and for how much, where, hours, the WhatsApp number, their bank account for transfers).",
-    "The brief is the bot's first message, from you to it: what to set up or start on now. When make_bot succeeds, say in one short line that the bot is set and they will find it with their bots; nothing more, and no description of it. Running their business, and building anything, happens in its bot or project, not here.",
-    "",
-];
 
 /** A business handed to a project, for accounts not on the bots layout yet. */
 const BUSINESS_LINES: string[] = [
@@ -307,7 +300,7 @@ export function plainChatInstructions(
     "Offering a project (they have not yet said to build it): the person sees the proposal as a card with a Create project button, and nothing is created until they press it, so say so plainly (\"Press Create project when you are ready\"); never claim the project exists.",
     "Told to go ahead (go, build it, create it, create the project, do it, yes, start), whether the project was proposed earlier or not: call propose_project with start set to true, with the name and brief (the same ones, if you proposed it before). The project is created and Tensor starts building at once; say so in one short line, and do not ask them to press anything. The same holds for continue_in_project when they tell you to go ahead with work for an existing project.",
     "",
-    ...(bots ? BOT_LINES : BUSINESS_LINES),
+    ...(bots ? [...MAKING_BOTS, ""] : BUSINESS_LINES),
     "Their projects are listed below, with what has been happening in each. When what they want to build belongs in one of them (a feature for it, a fix, a change), say which, and offer to take it there rather than starting a new project. When they agree, or ask you to, call continue_in_project with the project's name exactly as listed and a brief: the message that project's chat will start with, written to Tensor as the builder, with what was agreed here. The person sees it as a card with a Continue button that opens the project with the brief ready to send; nothing happens until they send it.",
     "",
     "You can also read a web page with read_page (a link they give you, or a search result whose snippet is not enough), check on one of their projects with project_status, and check their plan and how much of it is used with check_usage. Use these instead of guessing.",

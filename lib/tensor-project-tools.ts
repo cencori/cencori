@@ -130,6 +130,24 @@ PROJECT_TOOLS.push(
   },
 );
 
+// Making the owner a new bot (lib/tensor-bots.ts), on the bots layout: Tensor's own computer, or any bot's.
+PROJECT_TOOLS.push({
+  name: "make_bot",
+  description:
+    "Make them a bot of their own: an always-on assistant with a name, a role, a personality, its own computer and one endless conversation with them. Call it once you know its name and what its work needs; the bot appears with their bots and starts on the brief at once.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: { type: "string", description: "What they want to call it." },
+      role: { type: "string", description: "What it is for, in a few words (\"front desk at Thehouze\", \"research assistant for my PhD\")." },
+      personality: { type: "string", description: "How it should talk and work, in their words, when they said." },
+      brief: { type: "string", description: "Its first message, from you to it: what to set up or start on now, with everything they told you that it needs." },
+    },
+    required: ["name", "role", "brief"],
+    additionalProperties: false,
+  },
+});
+
 /** Who is asking: the chat's person (a teammate's chat is theirs), its project and its chat. */
 export type ProjectCaller = { admin: Admin; userId: string; taskId: string; threadId: string | null };
 
@@ -269,6 +287,19 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
     const started = await images.startImage(caller.admin, { userId: caller.userId, taskId: caller.taskId, prompt: typeof input.prompt === "string" ? input.prompt : "", shape });
     if (!started.ok) return { isError: true, text: started.message, structured: { error: started.message } };
     return { text: `Started (id ${started.id}). Wait about 45 seconds (sleep 45), then image_ready with this id.`, structured: { id: started.id, status: "making" } };
+  }
+  if (tool === "make_bot") {
+    const { botsPreviewFor, makeBot } = await import("@/lib/tensor-bots");
+    if (!(await botsPreviewFor(caller.userId))) return { isError: true, text: "Bots are not available on this account yet." };
+    const made = await makeBot(caller.admin, { userId: caller.userId, name: input.name, role: input.role, personality: input.personality, brief: input.brief }).catch((failure) => {
+      console.error("[Tensor Bots] Making a bot from a project chat failed", failure);
+      return { ok: false as const, error: "Making the bot failed just now. Try again in a moment." };
+    });
+    if (!made.ok) return { isError: true, text: made.error, structured: { error: made.error } };
+    return {
+      text: `${made.bot.name} is set and with their bots now; it is starting on the brief. Say so in one short line.`,
+      structured: { name: made.bot.name, role: made.bot.role, botId: made.bot.id },
+    };
   }
   if (tool === "set_up_business") {
     if (turn) return { isError: true, text: "A business is set up from one of the project's Tensor chats, not here." };

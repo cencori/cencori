@@ -41,7 +41,11 @@ describe("bots", () => {
     expect(first).toContain("You are Amanda");
     expect(first).toContain("never uses emoji");
     expect(first).toContain("WhatsApp");
-    expect(first).toContain("bookings, quotes, invoices");
+    expect(first).toContain("not a limit on what you do");
+    expect(first).not.toContain("Stay within");
+    const tensor = botInstructions({ ...base, kind: "tensor", name: "Tensor", role: null, personality: null }, true);
+    expect(tensor).toContain("You are Tensor, made by Cencori");
+    expect(tensor).toContain("make_bot");
     expect(botInstructions({ ...base, abilities: ["research"] }, true)).not.toContain("WhatsApp");
     expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji Answer like a person texting: as long as the message needs, no longer.");
     expect(first).toContain("Match the length of what they sent");

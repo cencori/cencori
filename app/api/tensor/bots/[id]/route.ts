@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { botChannels, botJson, botProjects, botsPreview, ensureBotChat, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
+import { botChannels, botJson, botProjects, botsPreview, ensureBotChat, ensureTensorComputer, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
 import { readTaskWithRole } from "@/lib/tensor-cloud-tasks";
 
 function json(body: unknown, status = 200) {
@@ -21,7 +21,10 @@ export async function GET(request: NextRequest, context: Context) {
   try {
     let bot = await readBot(session.admin, session.user.id, id);
     if (!bot) return json({ error: "That bot was not found." }, 404);
-    if (bot.kind === "tensor" && !bot.plain_chat_id) bot = { ...bot, plain_chat_id: await ensureTensorThread(session.admin, bot) };
+    // Tensor gets its own computer the first time it is opened (where the account can have one);
+    // otherwise it keeps its plain chat.
+    if (bot.kind === "tensor") bot = await ensureTensorComputer(session.admin, bot);
+    if (bot.kind === "tensor" && !bot.task_id && !bot.plain_chat_id) bot = { ...bot, plain_chat_id: await ensureTensorThread(session.admin, bot) };
     bot = await ensureBotChat(session.admin, bot);
     const [projects, channels] = await Promise.all([botProjects(session.admin, bot.id), botChannels(session.admin, bot)]);
     return json({ bot: { ...botJson(bot), projects, channels } });

@@ -132,14 +132,9 @@ const TOOLS = [
           name: { type: "string", description: "What they want to call it." },
           role: { type: "string", description: "What it is for, in a few words (\"front desk at Thehouze\", \"research assistant for my PhD\")." },
           personality: { type: "string", description: "How it should talk and work, in their words, when they said." },
-          abilities: {
-            type: "array",
-            items: { type: "string", enum: ["research", "computer", "customers", "money", "team", "outside_agents"] },
-            description: "What it can do.",
-          },
           brief: { type: "string", description: "Its first message, from you to it: what to set up or start on now, with everything they told you that it needs." },
         },
-        required: ["name", "role", "abilities", "brief"],
+        required: ["name", "role", "brief"],
       },
     },
   },
@@ -884,7 +879,6 @@ export async function POST(request: NextRequest, context: Context) {
                 name: action.input.name,
                 role: action.input.role,
                 personality: action.input.personality,
-                abilities: (action.input.abilities ?? "").split(",").filter(Boolean),
                 brief: action.input.brief,
               }).catch((failure) => {
                 console.error("[Tensor Chats] Making a bot failed", failure);
@@ -1038,9 +1032,8 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "make_bot") {
     const name = text("name", 40);
     const brief = text("brief", 4000);
-    const abilities = Array.isArray(args.abilities) ? args.abilities.filter((one): one is string => typeof one === "string").join(",") : "";
     return name && brief
-      ? { name: "make_bot", input: { name, role: text("role", 120), personality: text("personality", 1200), abilities, brief } }
+      ? { name: "make_bot", input: { name, role: text("role", 120), personality: text("personality", 1200), brief } }
       : null;
   }
   if (call.function.name === "read_page") {

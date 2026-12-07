@@ -122,9 +122,13 @@ export function botJson(bot: Bot) {
     avatarUrl: bot.avatar_url,
     avatar: bot.avatar,
     abilities: bot.abilities,
-    // Where its one conversation is: a plain chat for Tensor, its project's home chat for the rest.
-    thread: bot.kind === "tensor" ? (bot.plain_chat_id ? { kind: "plain" as const, chatId: bot.plain_chat_id } : null)
-      : bot.task_id && bot.chat_id ? { kind: "project" as const, projectId: bot.task_id, chatId: bot.chat_id } : null,
+    // Where its one conversation is: its project's home chat (Tensor's too, once it has its own
+    // computer); Tensor's plain chat for an account that has no computers.
+    thread: bot.task_id && bot.chat_id
+      ? { kind: "project" as const, projectId: bot.task_id, chatId: bot.chat_id }
+      : bot.kind === "tensor" && bot.plain_chat_id
+        ? { kind: "plain" as const, chatId: bot.plain_chat_id }
+        : null,
     position: bot.position,
     createdAt: bot.created_at,
   };
@@ -336,6 +340,13 @@ export const TEXTING_STYLE = [
   "- Keep your personality: have a view, be warm, be funny when it fits. That comes from what you say, not from saying more.",
 ].join("\n");
 
+/** How Tensor (and any bot) makes their owner a new bot (make_bot), one plain question at a time. */
+export const MAKING_BOTS: string[] = [
+  "You can make them bots of their own with make_bot. A bot is an always-on assistant they keep, like a person they work with, with its own computer: it can research, write code, build and publish, and keep a business. Its role (a personal assistant, a researcher, an engineer, a front desk) is how they think of it, not a limit on what it does. When they want someone to take on a kind of work (\"I need someone to answer my customers\", \"get me a research assistant\"), make one.",
+  "Ask what you need one plain question at a time, in your own words, in the conversation (not with ask_questions): first what they want to call it (customers call it that too, when it talks to customers), then only what its work needs. A bot that answers a business's customers needs the business's name, trade and where it is, and the WhatsApp number it should answer on (a new number, or the business's own). Do not ask for what they already told you. A name they give is theirs to choose: take it gladly.",
+  "The brief is the bot's first message, from you to it: what to set up or start on now. A business's bot's brief starts: \"Set yourself up as my business (set_up_business), then:\" and carries what they told you (name, trade, what it sells and for how much, where, hours, the WhatsApp number, their bank account for transfers). When make_bot succeeds, say in one short line that the bot is set and they will find it with their bots; nothing more.",
+];
+
 /** What a bot is told about itself, on its conversation's first message and in a line after. */
 export function botInstructions(bot: Bot, first: boolean): string {
   const abilities = bot.abilities.filter(isAbility);
@@ -343,9 +354,14 @@ export function botInstructions(bot: Bot, first: boolean): string {
     return `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}.${bot.personality ? ` How you work: ${bot.personality}` : ""} Answer like a person texting: as long as the message needs, no longer.`;
   }
   return [
-    `You are ${bot.name}, one of the bots its owner keeps in Tensor${bot.role ? `: ${bot.role}` : ""}. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone, their desktop${abilities.includes("customers") ? " and WhatsApp" : ""}. Speak as ${bot.name}, in the first person.`,
+    bot.kind === "tensor"
+      ? `You are Tensor, made by Cencori: their assistant, and the first of the bots they keep. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone and their desktop.`
+      : `You are ${bot.name}, one of the bots its owner keeps in Tensor${bot.role ? `: ${bot.role}` : ""}. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone, their desktop${abilities.includes("customers") ? " and WhatsApp" : ""}. Speak as ${bot.name}, in the first person.`,
     bot.personality ? `How they want you to talk and work, in their words (this comes before the texting style below where they differ): ${bot.personality}` : "",
-    abilities.length ? `What you can do: ${abilities.map((one) => ABILITY_WORDS[one]).join("; ")}. Stay within it; for anything else, say which of their other bots or Tensor can do it.` : "",
+    bot.kind === "tensor"
+      ? "You have your own computer here: you write and run code, build, preview and publish, research and keep files yourself. Their other bots each have one too."
+      : "You have your own computer here: research, write and run code, build and publish, whatever the work needs. Your role is how they think of you, not a limit on what you do.",
+    ...(bot.kind === "tensor" ? MAKING_BOTS : []),
     TEXTING_STYLE,
   ]
     .filter(Boolean)
@@ -444,8 +460,60 @@ export async function makeBot(
   return { ok: true, bot };
 }
 
+/**
+ * Tensor's own computer: a project of its own, with its conversation there, made the first time
+ * it is opened on an account that has computers (paid plans). Then Tensor says hello on it. An
+ * account without computers, or at its limit of kept projects, keeps Tensor's plain chat.
+ */
+export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot> {
+  if (bot.kind !== "tensor" || (bot.task_id && bot.chat_id)) return bot;
+  const [{ readTensorCloudConfig, FlyMachines }, tasks, { createProject }] = await Promise.all([
+    import("@/lib/tensor-cloud"),
+    import("@/lib/tensor-cloud-tasks"),
+    import("@/lib/tensor-cloud-projects"),
+  ]);
+  const config = readTensorCloudConfig();
+  if (!config) return bot;
+  const access = await tasks.readCloudAccess(admin, bot.user_id);
+  if (!access.tasks) return bot;
+  const kept = await tasks.reconcileTasks(admin, new FlyMachines(config), await tasks.listTasks(admin, bot.user_id));
+  if (kept.length >= tasks.MAX_KEPT_TASKS) return bot;
+  const made = await createProject(admin, config, { owner: bot.user_id, viewer: bot.user_id, title: "Tensor", projectName: "Tensor", repositoryUrl: null, repositoryRef: null });
+  if (!made.ok) {
+    console.error(`[Tensor Bots] Tensor's computer could not be made: ${made.error}`);
+    return bot;
+  }
+  const chat = made.chat ?? (await tasks.insertChat(admin, { taskId: made.task.id, userId: bot.user_id, title: "Tensor" }));
+  const { data } = await admin
+    .from(TABLE)
+    .update({ task_id: made.task.id, chat_id: chat.id, updated_at: new Date().toISOString() })
+    .eq("id", bot.id)
+    .is("task_id", null)
+    .select(COLUMNS)
+    .maybeSingle();
+  // Two first opens at once: the other made it; this project is put away.
+  if (!data) {
+    await tasks.updateTask(admin, made.task.id, { archived_at: new Date().toISOString() }).catch(() => undefined);
+    return (await readBot(admin, bot.user_id, bot.id)) ?? bot;
+  }
+  const ready = data as Bot;
+  const { runInProjectChat } = await import("@/lib/tensor-schedules");
+  const hello = runInProjectChat(admin, { userId: bot.user_id, taskId: made.task.id, cloudChatId: chat.id, prompt: helloTurn(ready), startThread: true })
+    .then((result) => {
+      if (!result.ok) console.error(`[Tensor Bots] Tensor's hello on its computer did not finish: ${result.error}`);
+    })
+    .catch((failure) => console.error("[Tensor Bots] Tensor's hello on its computer failed", failure));
+  const { waitUntil } = await import("@vercel/functions");
+  waitUntil(hello);
+  await Promise.race([hello, new Promise((resolve) => setTimeout(resolve, 75_000))]);
+  return ready;
+}
+
 /** A bot made in the app says hello first; the page does not show this turn, only the hello. */
 function helloTurn(bot: Bot): string {
+  if (bot.kind === "tensor") {
+    return `[Tensor: hello from a new bot "Tensor". You now have a computer of your own, and this is the start of your one conversation with them on it.] Speak first: say hello in your own words, in one or two short sentences, using what you know of them, and ask one short question that gets them started. Do not call any tool and do not mention this note.`;
+  }
   return `[Tensor: hello from a new bot "${bot.name.replace(/"/g, "'")}". You were just made, and this is the start of your one conversation with your owner.] Speak first: say hello in your own words, in one or two short sentences, as ${bot.name}: who you are${bot.role ? " and what you are here for" : ""}. Then ask one short question that gets you started. Do not call any tool and do not mention this note.`;
 }
 
