@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { botJson, botProjects, botsPreview, ensureBotChat, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
+import { botChannels, botJson, botProjects, botsPreview, ensureBotChat, ensureTensorThread, linkProject, readBot, updateBot } from "@/lib/tensor-bots";
 import { readTaskWithRole } from "@/lib/tensor-cloud-tasks";
 
 function json(body: unknown, status = 200) {
@@ -23,7 +23,8 @@ export async function GET(request: NextRequest, context: Context) {
     if (!bot) return json({ error: "That bot was not found." }, 404);
     if (bot.kind === "tensor" && !bot.plain_chat_id) bot = { ...bot, plain_chat_id: await ensureTensorThread(session.admin, bot) };
     bot = await ensureBotChat(session.admin, bot);
-    return json({ bot: { ...botJson(bot), projects: await botProjects(session.admin, bot.id) } });
+    const [projects, channels] = await Promise.all([botProjects(session.admin, bot.id), botChannels(session.admin, bot)]);
+    return json({ bot: { ...botJson(bot), projects, channels } });
   } catch (error) {
     console.error("[Tensor Bots] Reading a bot failed", error);
     return json({ error: "Tensor could not load that bot." }, 503);

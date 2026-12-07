@@ -435,3 +435,27 @@ function firstTurn(bot: Bot, brief: string): string {
   // The page shows a turn that starts '[Tensor: new bot' as a line, not as the owner's words.
   return `[Tensor: new bot "${bot.name.replace(/"/g, "'")}". You were just made; your owner asked Tensor for you and said:] ${brief}\n\nDo what they asked to get set up now. Then greet them in a few lines as ${bot.name}: what you have done and the one thing you still need from them, if any.`;
 }
+
+export type BotChannels = {
+  app: true;
+  /** The number customers text the bot on, and whether its owner's own WhatsApp is linked to it. */
+  whatsapp: { available: boolean; connected: boolean; number: string | null; live: boolean; owner: string | null };
+};
+
+/** Where a bot can be reached: always the apps; WhatsApp when its business has a number connected. */
+export async function botChannels(admin: Admin, bot: Bot): Promise<BotChannels> {
+  const none = { available: false, connected: false, number: null, live: false, owner: null };
+  if (bot.kind !== "bot" || !bot.task_id) return { app: true, whatsapp: none };
+  const { readProjectBusiness } = await import("@/lib/tensor-business");
+  const business = await readProjectBusiness(admin, bot.task_id).catch(() => null);
+  if (!business) return { app: true, whatsapp: none };
+  const wa = await import("@/lib/tensor-business-whatsapp");
+  const [status, owner] = await Promise.all([
+    wa.whatsappStatus(admin, business).catch(() => ({ connected: false, number: null, enabled: false })),
+    wa.ownerWhatsappStatus(admin, business, bot.user_id).catch(() => ({ linked: false, phone: null })),
+  ]);
+  return {
+    app: true,
+    whatsapp: { available: true, connected: status.connected, number: status.number, live: status.connected && status.enabled, owner: owner.linked ? owner.phone : null },
+  };
+}
