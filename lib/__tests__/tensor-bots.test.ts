@@ -47,7 +47,7 @@ describe("bots", () => {
   });
 
   it("keeps a face's plain choices and refuses anything else", () => {
-    expect(cleanAvatar({ skin: "#8b5533", hair: "puff" })).toEqual({ skin: "#8b5533", hair: "puff" });
+    expect(cleanAvatar({ person: "Woman office worker", tone: "Medium-Dark", background: "#b07fe8" })).toEqual({ person: "Woman office worker", tone: "Medium-Dark", background: "#b07fe8" });
     expect(cleanAvatar({ skin: "<script>" })).toBeUndefined();
     expect(cleanAvatar([1])).toBeUndefined();
     expect(cleanAvatar(null)).toBeNull();

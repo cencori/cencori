@@ -95,7 +95,8 @@ function text(value: unknown, max: number): string {
 }
 
 /**
- * A face from the avatar maker, kept to short plain values: colours as #rrggbb, choices as words.
+ * A face from the avatar maker (a Fluent Emoji person, a skin tone, a background), kept to short
+ * plain values: colours as #rrggbb, choices as words ("Woman office worker", "Medium-Dark").
  * null clears it; undefined is something that is not a face.
  */
 export function cleanAvatar(value: unknown): Record<string, string> | null | undefined {
@@ -105,7 +106,7 @@ export function cleanAvatar(value: unknown): Record<string, string> | null | und
   if (entries.length > 20) return undefined;
   const kept: Record<string, string> = {};
   for (const [key, one] of entries) {
-    if (!/^[a-zA-Z]{1,24}$/.test(key) || typeof one !== "string" || !/^(#[0-9a-fA-F]{6}|[a-z]{1,16})$/.test(one)) return undefined;
+    if (!/^[a-zA-Z]{1,24}$/.test(key) || typeof one !== "string" || !/^(#[0-9a-fA-F]{6}|[A-Za-z][A-Za-z -]{0,40})$/.test(one)) return undefined;
     kept[key] = one;
   }
   return kept;
