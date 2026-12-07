@@ -21,9 +21,11 @@ function json(body: unknown, status = 200) {
 export async function GET(request: NextRequest) {
   const session = await authenticateTensorBillingRequest(request);
   if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  // Not yet on the bots layout: nothing is made or changed for them, and they keep today's.
+  if (!previewing(session.user)) return json({ bots: [], layout: "classic" });
   try {
     const bots = await listBots(session.admin, session.user.id);
-    return json({ bots: bots.map(botJson), layout: previewing(session.user) ? "bots" : "classic" });
+    return json({ bots: bots.map(botJson), layout: "bots" });
   } catch (error) {
     console.error("[Tensor Bots] Listing bots failed", error);
     return json({ error: "Tensor could not load your bots." }, 503);
