@@ -75,7 +75,7 @@ export function ownOAuthEnvPrefix(toolkit: string): string {
 /**
  * Our own OAuth app with the toolkit's provider, if one is set up: _CLIENT_ID
  * and _CLIENT_SECRET (and optional _SCOPES, comma-separated) under
- * ownOAuthEnvPrefix. Register https://<console>/api/integrations/oauth/callback
+ * ownOAuthEnvPrefix. Register https://cencori.com/api/integrations/oauth/callback
  * as its redirect URI.
  */
 export function ownOAuthApp(toolkit: string): { clientId: string; clientSecret: string; scopes?: string } | null {
@@ -87,10 +87,13 @@ export function ownOAuthApp(toolkit: string): { clientId: string; clientSecret: 
     return { clientId, clientSecret, ...(scopes ? { scopes } : {}) };
 }
 
-/** Where providers send people back after signing in through our own OAuth apps; it forwards to Composio. */
+/**
+ * Where providers send people back after signing in through our own OAuth
+ * apps; it forwards to Composio. Fixed, because it must match exactly what's
+ * registered with each provider (OAUTH_APP_REDIRECT_URI overrides it).
+ */
 export function ownOAuthRedirectUri(): string {
-    const origin = (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '');
-    return `${origin.startsWith('https://') ? origin : 'https://console.cencori.com'}/api/integrations/oauth/callback`;
+    return process.env.OAUTH_APP_REDIRECT_URI?.trim() || 'https://cencori.com/api/integrations/oauth/callback';
 }
 
 /** Composio's OAuth callback; ours forwards the provider's answer here untouched. */
