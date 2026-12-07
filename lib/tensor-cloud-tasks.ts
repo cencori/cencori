@@ -606,6 +606,23 @@ export async function listChats(
   if (error) throw error;
   const chats = (data ?? []) as TensorCloudChat[];
 
+  // A bot's own conversation is always listed, however long since it was used: the newest chats
+  // above are capped, and a bot opened from the rail must never read as a chat that does not exist.
+  try {
+    const listed = new Set(chats.map((chat) => chat.id));
+    const { data: homes } = await admin.from("tensor_bots").select("chat_id, archived_at").eq("user_id", userId);
+    const missing = ((homes ?? []) as Array<{ chat_id: string | null; archived_at: string | null }>)
+      .filter((row) => row.chat_id && !row.archived_at && !listed.has(row.chat_id))
+      .map((row) => row.chat_id as string);
+    if (missing.length) {
+      const { data: more } = await admin.from(CHATS).select("*").eq("user_id", userId).in("id", missing);
+      chats.push(...((more ?? []) as TensorCloudChat[]).filter((chat) => byId.has(chat.task_id)));
+    }
+  } catch (error) {
+    // Best effort: the list stands without them.
+    console.error("[Tensor Cloud] Listing bots' conversations failed", error);
+  }
+
   const covered = new Set(chats.map((chat) => chat.task_id));
   for (const task of live) {
     // A team's project this person has not chatted in yet has no chat of theirs, and gets none
