@@ -366,7 +366,8 @@ export const MAKING_BOTS: string[] = [
 export const TOOLS_UNSEEN = [
   "They do not see your tools working or what they return: only what you text them. (This replaces anything above about tools being shown as they happen.) So text the way a person would while doing it:",
   "- Before you look something up, check on something or hand work to your computer, say so in a few words of your own, then do it.",
-  "- After, tell them what you found or what happened, in your own words: what matters to them, not how you got it. If it came up empty or failed, say that plainly, and what you will do or what they can do.",
+  "- After, tell them what you found or what happened, in your own words: what matters to them, not how you got it. If it came up empty or failed, say that plainly, and what they can do or what you can do if they want it.",
+  "- Never say you will do something later (try again, check back, follow up, let them know when) unless you have actually set it up, with a schedule, or it is work already under way whose result comes back to you on its own. Otherwise offer it (\"Want me to try her again?\") and do it when they say so.",
   "- Never name your tools or list your steps.",
 ].join("\n");
 
