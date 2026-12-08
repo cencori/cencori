@@ -15,7 +15,8 @@ type Context = { params: Promise<{ id: string }> };
  *
  *   GET    its computer, the projects on it (each a folder), and the one the panel shows
  *   POST   { focus: projectId }: the panel shows that one; { create: name }: a new project,
- *          started as a folder on it (an upload goes into it from the page)
+ *          started as a folder on it (an upload goes into it from the page); { add: projectId }:
+ *          one of their projects put on it as well, as its own copy
  */
 async function bot(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
@@ -76,6 +77,14 @@ export async function POST(request: NextRequest, context: Context) {
     if (!made.ok) return json({ error: made.error, ...(made.code ? { code: made.code } : {}) }, made.code === "plan_required" ? 402 : made.code ? 409 : 400);
     await admin.from("tensor_bots").update({ current_task_id: made.project.id }).eq("id", asked.found.id);
     return json({ project: projectJson(made.project) });
+  }
+  if (typeof body?.add === "string") {
+    // One of their projects on this bot's computer as well: its own copy (lib/tensor-bot-computer.ts).
+    const { shareProject } = await import("@/lib/tensor-bot-computer");
+    const added = await shareProject(admin, asked.found, body.add).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "It could not be put there just now." }));
+    if (!added.ok) return json({ error: added.error }, 409);
+    await admin.from("tensor_bots").update({ current_task_id: added.project.id }).eq("id", asked.found.id);
+    return json({ project: projectJson(added.project) });
   }
   return json({ error: "Say which project." }, 400);
 }
