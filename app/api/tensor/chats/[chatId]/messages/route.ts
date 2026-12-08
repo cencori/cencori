@@ -1281,9 +1281,11 @@ async function upstreamFailure(response: Response | null): Promise<{ code: strin
   } catch {
     // Not JSON; the status says enough.
   }
-  if (response.status === 429 || response.status === 402) {
-    return { code, error: "You have used this month's allowance." };
-  }
+  // Each refusal says what it was: only a used-up allowance is the month's.
+  if (code === "basecode_task_limit") return { code, error: "That answer needed more than one message can use. Ask for it in smaller steps." };
+  if (code === "basecode_concurrency_limit") return { code, error: "Another answer is still being written. Try again in a moment." };
+  if (code === "basecode_usage_limited" || response.status === 402) return { code, error: "You have used this month's allowance." };
+  if (response.status === 429) return { code, error: "Too many requests at once just now. Try again in a moment." };
   return { code, error: "Tensor could not answer just now. Try again." };
 }
 
