@@ -16,6 +16,9 @@ export async function authenticateTensorDataRequest(
   const token = authorization.slice(7).trim();
   if (!token || token.length > 4096) return null;
 
+  // One of their bots doing something for them, inside this server (lib/tensor-actions.ts).
+  const acting = await (await import("@/lib/tensor-acting")).actingSession(token);
+  if (acting !== undefined) return acting;
   const admin = createAdminClient();
   // Verified once with Supabase, then reused briefly: this runs before every model call of every
   // turn, and the round trip was most of a call's pre-dispatch time.

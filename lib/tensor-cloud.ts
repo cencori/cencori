@@ -700,6 +700,30 @@ export function signScheduleToken(
   );
 }
 
+export const ACTING_TOKEN_PREFIX = "tac_";
+const ACTING_TOKEN_AUDIENCE = "tensor-bot-acting";
+const ACTING_TOKEN_TTL_SECONDS = 2 * 60;
+
+/**
+ * What one of a person's bots runs Tensor's own routes as, when it does something for them
+ * (lib/tensor-actions.ts): them, for one action, for two minutes. Made and used inside this server
+ * only (the route is called in-process), never sent anywhere.
+ */
+export function signActingToken(userId: string, secret: string, now: number = Math.floor(Date.now() / 1000)): string {
+  return ACTING_TOKEN_PREFIX + signJwt({ aud: ACTING_TOKEN_AUDIENCE, sub: userId, iat: now, exp: now + ACTING_TOKEN_TTL_SECONDS }, secret);
+}
+
+/** The person an acting token is for, when this app signed it and it has not expired; otherwise null. */
+export function verifyActingToken(token: string, secret: string, now: number = Math.floor(Date.now() / 1000)): string | null {
+  if (!token.startsWith(ACTING_TOKEN_PREFIX) || token.split(".").length !== 3 || token.length > 2048) return null;
+  const claims = verifyJwt(token.slice(ACTING_TOKEN_PREFIX.length), secret);
+  if (!claims || claims.aud !== ACTING_TOKEN_AUDIENCE) return null;
+  const { sub, exp } = claims;
+  if (typeof sub !== "string" || !sub) return null;
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
+  return sub;
+}
+
 export const CHANNEL_TOKEN_PREFIX = "tch_";
 const CHANNEL_TOKEN_AUDIENCE = "tensor-channel-message";
 const CHANNEL_TOKEN_TTL_SECONDS = 10 * 60;

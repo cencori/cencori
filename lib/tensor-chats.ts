@@ -373,6 +373,8 @@ export type ChatAction =
   | "open_panel"
   | "ask_bot"
   | "pass_project"
+  | "tensor_actions"
+  | "tensor_do"
   | "use_project";
 
 export type TracePart =
@@ -414,6 +416,12 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return "checked the person's projects";
       case "use_project":
         return `started working on ${action.input.own ? "your own computer" : `"${action.input.name ?? "a project"}"`}`;
+      case "tensor_actions":
+        return "looked up what you can do in Tensor for them";
+      case "tensor_do":
+        return action.input.confirm
+          ? `asked them before doing ${action.input.action ?? "something"} in Tensor; when they say yes, call tensor_do with confirm "${action.input.confirm}"`
+          : `did ${action.input.action ?? "something"} in Tensor for them${action.input.summary ? `: ${action.input.summary}` : ""}`;
       case "pass_project":
         return `moved ${action.input.project ?? "a project"} onto ${action.input.to ?? "a bot"}'s computer`;
       case "ask_bot":

@@ -383,10 +383,39 @@ const PASS_TOOL = {
     },
   },
 } as const;
+/** Tensor itself, operated for them from the conversation (lib/tensor-actions.ts): what can be done, then doing it. */
+const ACTIONS_TOOL = {
+  type: "function",
+  function: {
+    name: "tensor_actions",
+    description:
+      "What you can do in Tensor itself for them, as they could in its screens: their projects' settings (Quality, a site's password, environment variables, renaming, archiving, unpublishing, deleting), their bots (yourself included), their connected apps, and their memory. Look here whenever they ask you to change, check, turn on or off, or remove something in Tensor, before saying it cannot be done. Building, changing code, previewing and publishing stay with work_on_computer.",
+    parameters: {
+      type: "object",
+      properties: { area: { type: "string", enum: ["projects", "bots", "connections", "memory"], description: "Only one area's actions. Leave out for all." } },
+    },
+  },
+} as const;
+const DO_TOOL = {
+  type: "function",
+  function: {
+    name: "tensor_do",
+    description:
+      "Do one of tensor_actions' actions for them, as them. One that asks first (asks_first) is not done straight away: it gives back a confirm; ask them plainly what it will do, and once they say yes in their next message, call this again with only that confirm. Never confirm for them.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", description: "The action's name, from tensor_actions." },
+        input: { type: "object", description: "Its parameters, as tensor_actions lists them." },
+        confirm: { type: "string", description: "Only after their yes: the confirm an earlier call gave back." },
+      },
+    },
+  },
+} as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, PASS_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, PASS_TOOL, ACTIONS_TOOL, DO_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, PASS_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, PASS_TOOL, ACTIONS_TOOL, DO_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -885,6 +914,25 @@ export async function POST(request: NextRequest, context: Context) {
                   ? { type: "action", ...action, status: "done", results: [{ title: page.title, url: page.url }] }
                   : { type: "action", ...action, status: "failed", error: "The page could not be read." };
               }
+            } else if (action.name === "tensor_actions") {
+              const { listActions } = await import("@/lib/tensor-actions");
+              step = { type: "action", ...action, status: "done" };
+              result = { actions: listActions(action.input.area || undefined) };
+            } else if (action.name === "tensor_do") {
+              const { doAction } = await import("@/lib/tensor-actions");
+              let given: unknown = {};
+              try {
+                given = JSON.parse(action.input.input || "{}");
+              } catch {
+                // Not an object: the action says what it needs.
+              }
+              const done = await doAction(admin, user.id, chat.id, { action: action.input.action, input: given, confirm: action.input.confirm || undefined });
+              // Kept on the message: the action's name, and a confirmation waiting for their yes (never the input itself).
+              step =
+                "error" in done
+                  ? { type: "action", name: action.name, input: { action: action.input.action }, status: "failed", error: String(done.error) }
+                  : { type: "action", name: action.name, input: { action: String(done.done ?? action.input.action), ...(typeof done.confirm === "string" ? { confirm: done.confirm } : {}) }, status: "done" };
+              result = done;
             } else if (action.name === "pass_project" && chatBot) {
               const toName = action.input.to?.trim();
               const otherId = toName && !sameName(toName, chatBot.name) ? colleagues.find((one) => sameName(one.name, toName))?.id : chatBot.id;
@@ -1230,6 +1278,11 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "tensor_actions") return { name: "tensor_actions", input: { area: text("area", 20) } };
+  if (call.function.name === "tensor_do") {
+    const input = args.input && typeof args.input === "object" ? JSON.stringify(args.input).slice(0, 8000) : "{}";
+    return { name: "tensor_do", input: { action: text("action", 60), input, confirm: text("confirm", 4000) } };
+  }
   if (call.function.name === "pass_project") {
     const project = text("project", 120);
     return project ? { name: "pass_project", input: { project, to: text("to", 40) } } : null;
