@@ -412,7 +412,7 @@ export async function backgroundTask(admin: Admin, jobId: string, botId: string)
 // Jobs that stop without a word, and what a bot knows of its own
 
 /** How long work may go without coming back before it is taken as stopped. */
-const STALLED_AFTER_MS = { computer: 45 * 60_000, background: 20 * 60_000 } as const;
+const STALLED_AFTER_MS = { computer: 10 * 60_000, background: 10 * 60_000 } as const;
 
 /**
  * A job still "running" long after it should have come back has stopped without a word (its run
