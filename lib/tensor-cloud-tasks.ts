@@ -58,6 +58,8 @@ export type TensorCloudTask = {
   turn_ended_at?: string | null;
   /** Who opened it, while it runs: a team's member, whose one running project it is. */
   running_for?: string | null;
+  /** A bot's own computer, or a project (6800_tensor_computers_apart_from_projects.sql). */
+  kind?: "project" | "computer";
   /**
    * What it is for: a project (the default), or the hidden workspace of a research run started
    * from a plain chat (lib/tensor-research.ts), which is never listed as a project or a chat.
@@ -79,6 +81,8 @@ export async function listRunningFor(admin: Admin, userId: string): Promise<Tens
     .from(TABLE)
     .select("*")
     .in("status", ["creating", "ready"])
+    // Projects only: a bot's computer runs beside them, and is never stopped to make room for one.
+    .eq("kind", "project")
     .or(`running_for.eq.${userId},and(running_for.is.null,user_id.eq.${userId})`);
   if (error) throw error;
   return (data ?? []) as TensorCloudTask[];
@@ -352,12 +356,15 @@ export async function insertTask(
     repositoryRef: string | null;
     /** A team member making a project in the team: the project's running slot is theirs. */
     runningFor?: string | null;
+    /** A bot's own computer rather than a project (6800_tensor_computers_apart_from_projects.sql). */
+    kind?: "project" | "computer";
   },
 ): Promise<TensorCloudTask> {
   const { data, error } = await admin
     .from(TABLE)
     .insert({
       user_id: input.userId,
+      ...(input.kind === "computer" ? { kind: "computer" } : {}),
       ...(input.runningFor && input.runningFor !== input.userId ? { running_for: input.runningFor } : {}),
       title: input.title,
       project_name: input.projectName,

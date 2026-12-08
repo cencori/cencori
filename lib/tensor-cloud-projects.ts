@@ -55,13 +55,16 @@ export async function createProject(
     repositoryRef: string | null;
     /** For a private repository: a token for the hour, to clone it with. */
     gitToken?: string | null;
+    /** A bot's own computer: it runs beside everything else, so nothing is put to sleep for it. */
+    kind?: "project" | "computer";
   },
 ): Promise<MadeProject> {
   const { owner, viewer, title, projectName, repositoryUrl, repositoryRef, gitToken } = input;
+  const computer = input.kind === "computer";
   // The machine acts for the project's owner, and is made where the owner's computers are.
   const fly = new SandboxMachines(config, owner);
     // One running project per person: making this one puts the person's own other one to sleep.
-    const running = await reconcileTasks(admin, fly, await listRunningFor(admin, viewer));
+    const running = computer ? [] : await reconcileTasks(admin, fly, await listRunningFor(admin, viewer));
     if (!(await makeRoomFor(admin, fly, running, null))) {
       return { ok: false, status: 409, error: STILL_WORKING, code: "running_limit" };
     }
@@ -69,7 +72,7 @@ export async function createProject(
     // A chat that starts from nothing takes the account's spare workspace when there is one:
     // the machine already exists and only has to start. An imported repository cannot, because
     // a machine is told what to clone when it is created. A team's project is made fresh.
-    if (!repositoryUrl && owner === viewer && !fly.onAgent37) {
+    if (!repositoryUrl && owner === viewer && !fly.onAgent37 && !computer) {
       const claimed = await claimSpare(admin, config, {
         userId: viewer,
         title,
@@ -98,6 +101,7 @@ export async function createProject(
       projectName,
       repositoryUrl,
       repositoryRef,
+      ...(computer ? { kind: "computer" as const } : {}),
     });
     // The volume first: the machine is created with it mounted, in the same region.
     const volume = await fly.createVolume(task.id);

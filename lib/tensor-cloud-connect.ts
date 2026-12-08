@@ -67,7 +67,8 @@ export async function connectSandbox(
     if (task.status === "stopped") {
       // One running project per person: what makes room is this person's own other one, never a
       // teammate's (a team's projects all belong to its owner).
-      const mine = await reconcileTasks(admin, fly, await listRunningFor(admin, userId));
+      // A bot's computer runs beside everything else; only a project makes room among projects.
+      const mine = task.kind === "computer" ? [] : await reconcileTasks(admin, fly, await listRunningFor(admin, userId));
       if (!(await makeRoomFor(admin, fly, mine, task.id))) {
         return { ok: false, status: 409, code: "running_limit", error: STILL_WORKING };
       }

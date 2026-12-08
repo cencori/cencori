@@ -438,6 +438,8 @@ export async function makeBot(
     projectName: name,
     repositoryUrl: null,
     repositoryRef: null,
+    // Its own computer, running beside the others.
+    kind: "computer",
   });
   if (!made.ok) return { ok: false, error: made.error, ...(made.code ? { code: made.code } : {}) };
   const chat = made.chat ?? (await tasks.insertChat(admin, { taskId: made.task.id, userId: input.userId, title: name }));
@@ -490,7 +492,7 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
   if (!access.tasks) return bot;
   const kept = (await tasks.listTasks(admin, bot.user_id)).filter((task) => task.status !== "failed" && task.status !== "deleted" && task.status !== "spare");
   if (kept.length >= tasks.MAX_KEPT_TASKS) return bot;
-  const made = await createProject(admin, config, { owner: bot.user_id, viewer: bot.user_id, title: "Tensor", projectName: "Tensor", repositoryUrl: null, repositoryRef: null });
+  const made = await createProject(admin, config, { owner: bot.user_id, viewer: bot.user_id, title: "Tensor", projectName: "Tensor", repositoryUrl: null, repositoryRef: null, kind: "computer" });
   if (!made.ok) {
     console.error(`[Tensor Bots] Tensor's computer could not be made: ${made.error}`);
     return bot;
