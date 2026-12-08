@@ -717,7 +717,9 @@ export async function POST(request: NextRequest, context: Context) {
     : "";
   // What it and their other bots have asked each other lately: between them, but known to it.
   const talks = chatBot ? await (await import("@/lib/tensor-bot-jobs")).talksLine(admin, chatBot).catch(() => "") : "";
-  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}` : "");
+  // What it is doing and has done lately, as it truly stands (stalled work settled on the way).
+  const work = chatBot ? await (await import("@/lib/tensor-bot-jobs")).workLine(admin, chatBot).catch(() => "") : "";
+  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}` : "");
   // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
   const groups = group ? await import("@/lib/tensor-bot-groups") : null;
   // Told first in a group turn: where it is, with whom, and who has answered already (lib/tensor-bot-groups.ts).

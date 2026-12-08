@@ -407,3 +407,88 @@ export async function backgroundTask(admin: Admin, jobId: string, botId: string)
   if (!row || row.bot_id !== botId || row.status !== "running" || !row.job.startsWith(BACKGROUND_MARK)) return null;
   return row.job.slice(BACKGROUND_MARK.length);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Jobs that stop without a word, and what a bot knows of its own
+
+/** How long work may go without coming back before it is taken as stopped. */
+const STALLED_AFTER_MS = { computer: 45 * 60_000, background: 20 * 60_000 } as const;
+
+/**
+ * A job still "running" long after it should have come back has stopped without a word (its run
+ * broke off, or hung): it is marked failed, and the bot tells them so in its own words, offering
+ * to try again, rather than leaving them to ask. Safe to call often: once settled, it is not
+ * running any more. True when this settled it.
+ */
+export async function settleIfStalled(admin: Admin, job: BotJob): Promise<boolean> {
+  if (job.status !== "running") return false;
+  const background = job.job.startsWith(BACKGROUND_MARK);
+  const limit = background ? STALLED_AFTER_MS.background : STALLED_AFTER_MS.computer;
+  const minutes = Math.round((Date.now() - Date.parse(job.started_at)) / 60_000);
+  if (Date.now() - Date.parse(job.started_at) < limit) return false;
+  const why = `It stopped without finishing: nothing came back in ${minutes} minutes.`;
+  // Only the first to see it settles it.
+  const { data: taken } = await admin
+    .from(TABLE)
+    .update({ status: "failed", error: why, finished_at: new Date().toISOString() })
+    .eq("id", job.id)
+    .eq("status", "running")
+    .select("id")
+    .maybeSingle();
+  if (!taken) return false;
+  const { data } = await admin.from("tensor_bots").select("*").eq("id", job.bot_id).maybeSingle();
+  const bot = data as Bot | null;
+  if (!bot) return true;
+  const task = background ? job.job.slice(BACKGROUND_MARK.length) : job.job;
+  if (job.asked_by_bot_id) {
+    await relay(admin, bot, job, { failed: why });
+    return true;
+  }
+  const said = await reportBack(bot, task, { failed: `${why} Offer to try it again; do not say it is still going.` });
+  if (said) {
+    const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
+    const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete", botId: bot.id });
+    await admin.from(TABLE).update({ result_message_id: message.id }).eq("id", job.id);
+    await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
+  }
+  return true;
+}
+
+/**
+ * What a bot knows of its own recent work (on its computer and in the background): what, when it
+ * began, and where it stands, so "how's it going?" gets a true answer and not a guess. Stalled ones
+ * are settled on the way.
+ */
+export async function workLine(admin: Admin, bot: Bot): Promise<string> {
+  const since = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+  const { data } = await admin
+    .from(TABLE)
+    .select("*")
+    .eq("bot_id", bot.id)
+    .is("asked_by_bot_id", null)
+    .gte("started_at", since)
+    .order("started_at", { ascending: false })
+    .limit(6);
+  const jobs = (data ?? []) as BotJob[];
+  if (!jobs.length) return "";
+  for (const job of jobs) {
+    if (await settleIfStalled(admin, job).catch(() => false)) job.status = "failed";
+  }
+  const ago = (iso: string) => {
+    const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+    return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 6) / 10} h`;
+  };
+  const lines = jobs.map((job) => {
+    const background = job.job.startsWith(BACKGROUND_MARK);
+    const what = (background ? job.job.slice(BACKGROUND_MARK.length) : job.job).replace(/\s+/g, " ").slice(0, 160);
+    const where = background ? "in the background" : "on your computer";
+    const state =
+      job.status === "running"
+        ? `running for ${ago(job.started_at)}`
+        : job.status === "done"
+          ? `done ${job.finished_at ? `${ago(job.finished_at)} ago` : ""}`.trim()
+          : `failed${job.error ? `: ${job.error.slice(0, 160)}` : ""}`;
+    return `- "${what}" (${where}, started ${ago(job.started_at)} ago): ${state}`;
+  });
+  return `Your work lately, as it stands now (the truth: when they ask how something is going, say this, never a guess; a job that failed has stopped, so say so and offer to try again, and start it again only with work_on_computer or in_background):\n${lines.join("\n")}`;
+}
