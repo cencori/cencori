@@ -32,7 +32,7 @@ import {
 } from "@/lib/config-cache";
 import { HELPER_DAILY_LIMIT, helperBody } from "@/lib/tensor-helpers";
 import { warmTensorGateway } from "@/lib/gateway/tensor-warm";
-import { TENSOR_MODEL_POLICY_HEADER, TENSOR_USER_HEADER } from "@/lib/tensor-entitlement";
+import { TENSOR_MODEL_POLICY_HEADER, TENSOR_TURN_HEADER, TENSOR_USER_HEADER, turnKeyOf } from "@/lib/tensor-entitlement";
 import { tensorObservabilityHeaders } from "@/lib/tensor-observability";
 import {
     buildServerTiming,
@@ -235,16 +235,19 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
   // forwarded to the gateway log, and reported as a Server-Timing span.
   let leaseMs: number | null = null;
   let leaseCached = false;
-  let tensorTurn: { modelPolicy: string; userId: string } | null = null;
+  let tensorTurn: { modelPolicy: string; userId: string; turnKey: string | null } | null = null;
   if (route.generates) {
     const leaseStartedAt = Date.now();
-    let access: unknown = await getCachedTensorAccess(session.user.id);
+    // The turn this call is part of, when the caller said which (a chat's own route does): checked
+    // against that turn, never the cache, which knows only the person's newest.
+    const turnKey = turnKeyOf(req.headers.get(TENSOR_TURN_HEADER));
+    let access: unknown = turnKey ? null : await getCachedTensorAccess(session.user.id);
     let accessError: unknown = null;
     leaseCached = access !== null;
     if (!leaseCached) {
       ({ data: access, error: accessError } = await session.admin.rpc(
         "basecode_gateway_access",
-        { p_user_id: session.user.id },
+        turnKey ? { p_user_id: session.user.id, p_turn_key: turnKey } : { p_user_id: session.user.id },
       ));
     }
     leaseMs = Date.now() - leaseStartedAt;
@@ -282,8 +285,8 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
         entitlement?.reason === "concurrency_limit" ? 409 : 429,
       );
     }
-    tensorTurn = { modelPolicy: entitlement.model_policy ?? "", userId: session.user.id };
-    if (!leaseCached) void setCachedTensorAccess(session.user.id, entitlement);
+    tensorTurn = { modelPolicy: entitlement.model_policy ?? "", userId: session.user.id, turnKey };
+    if (!leaseCached && !turnKey) void setCachedTensorAccess(session.user.id, entitlement);
 
     // Every turn is attributed to the person who ran it. The gateway reads `user` as the end user,
     // so one product key still tells the project's owner which of their users spent what.
@@ -321,6 +324,7 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
       ? {
           [TENSOR_USER_HEADER]: tensorTurn.userId,
           [TENSOR_MODEL_POLICY_HEADER]: tensorTurn.modelPolicy,
+          ...(tensorTurn.turnKey ? { [TENSOR_TURN_HEADER]: tensorTurn.turnKey } : {}),
         }
       : {}),
   };

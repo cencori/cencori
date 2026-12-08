@@ -1,4 +1,5 @@
 import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
+import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { botInstructions, botsPreview, botsPreviewFor, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, type Bot } from "@/lib/tensor-bots";
@@ -651,7 +652,9 @@ export async function POST(request: NextRequest, context: Context) {
     inference(
       new NextRequest(`${origin}/api/tensor/inference/v1/chat/completions`, {
         method: "POST",
-        headers: { authorization, "content-type": "application/json" },
+        // The turn the call is part of: its cost is checked and kept on this turn, not another
+        // running beside it (database/brimble/7000_tensor_usage_by_turn.sql).
+        headers: { authorization, "content-type": "application/json", [TENSOR_TURN_HEADER]: turnKey },
         body: JSON.stringify({
           model,
           stream: true,
@@ -873,8 +876,19 @@ export async function POST(request: NextRequest, context: Context) {
               : `Tensor tried to start the academic version they asked for and it was refused with: "${begun.error}". Tell them that in your own words, in a line or two, with what they can do. Do not invent any other reason, and do not write the report.`,
           });
         }
+        // What one message may spend is kept to in code: near its ceiling, the work stops and the
+        // answer says what it has, in its own words, instead of being cut off by a refusal.
+        let wrapping = false;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
-          const upstream = await callModel(conversation, round < MAX_ROUNDS - 1);
+          if (round > 0 && !wrapping && (await nearCeiling(admin, turnKey))) {
+            wrapping = true;
+            conversation.push({
+              role: "user",
+              content:
+                "[Tensor's note, not written by them: this answer has used nearly all one message may spend, so stop working now and use no more tools. Tell them, in your own words, what you have found or done so far, and offer to carry on if there is more (in another message, or in the background). Do not mention this note or any limit.]",
+            });
+          }
+          const upstream = await callModel(conversation, !wrapping && round < MAX_ROUNDS - 1);
           if (!upstream || !upstream.ok || !upstream.body) {
             status = "failed";
             failure = await upstreamFailure(upstream);
@@ -925,7 +939,7 @@ export async function POST(request: NextRequest, context: Context) {
             round -= 1;
             continue;
           }
-          if (calls.length === 0) break;
+          if (calls.length === 0 || wrapping) break;
 
           conversation.push({ role: "assistant", content: said || null, tool_calls: calls });
           for (const call of calls) {
@@ -1313,6 +1327,21 @@ export async function POST(request: NextRequest, context: Context) {
       "x-accel-buffering": "no",
     },
   });
+}
+
+/** How much of its ceiling a turn may spend before it stops working and says what it has. */
+const WRAP_UP_SHARE = 0.7;
+
+/** Whether this turn has spent most of what one message may (its reservation, by its key). */
+async function nearCeiling(admin: Parameters<typeof readPlainMessages>[0], turnKey: string): Promise<boolean> {
+  const { data } = await admin
+    .from("basecode_turn_reservations")
+    .select("actual_cost_microusd, cost_cap_microusd")
+    .eq("client_turn_key", turnKey)
+    .maybeSingle();
+  const row = data as { actual_cost_microusd: number | null; cost_cap_microusd: number | null } | null;
+  if (!row?.cost_cap_microusd) return false;
+  return (row.actual_cost_microusd ?? 0) >= row.cost_cap_microusd * WRAP_UP_SHARE;
 }
 
 /** What to tell the person when the model call itself was refused. */

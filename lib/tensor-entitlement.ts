@@ -29,6 +29,18 @@ export type TensorModelPolicy = "auto" | "open_weight" | "frontier" | "custom";
 
 /** Who a proxied Tensor call is for, and the model class their plan allows. */
 export const TENSOR_USER_HEADER = "x-tensor-user-id";
+/**
+ * The turn a model call is part of (the key it was reserved with), so its cost is checked and
+ * recorded against that turn and no other (database/brimble/7000_tensor_usage_by_turn.sql).
+ */
+export const TENSOR_TURN_HEADER = "x-tensor-turn-key";
+const TURN_KEY = /^[A-Za-z0-9:_-]{1,200}$/;
+
+/** A turn key as given, when it is one; otherwise null. */
+export function turnKeyOf(value: string | null | undefined): string | null {
+  const key = value?.trim() ?? "";
+  return TURN_KEY.test(key) ? key : null;
+}
 export const TENSOR_MODEL_POLICY_HEADER = "x-tensor-model-policy";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -60,7 +72,7 @@ export function readProxiedTensorTurn(
   headers: Headers,
   apiKey: string,
   productKey: string | undefined = process.env.BASECODE_GATEWAY_API_KEY?.trim(),
-): { userId: string; modelPolicy: TensorModelPolicy } | null {
+): { userId: string; modelPolicy: TensorModelPolicy; turnKey: string | null } | null {
   if (!productKey || !sameSecret(apiKey, productKey)) return null;
   const userId = headers.get(TENSOR_USER_HEADER)?.trim() ?? "";
   if (!UUID.test(userId)) return null;
@@ -68,5 +80,5 @@ export function readProxiedTensorTurn(
   if (policy !== "auto" && policy !== "open_weight" && policy !== "frontier" && policy !== "custom") {
     return null;
   }
-  return { userId, modelPolicy: policy };
+  return { userId, modelPolicy: policy, turnKey: turnKeyOf(headers.get(TENSOR_TURN_HEADER)) };
 }

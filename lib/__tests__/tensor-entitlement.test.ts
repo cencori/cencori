@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   readProxiedTensorTurn,
   TENSOR_MODEL_POLICY_HEADER,
+  TENSOR_TURN_HEADER,
   TENSOR_USER_HEADER,
 } from "@/lib/tensor-entitlement";
 
@@ -20,7 +21,15 @@ describe("a Tensor call that arrives through the proxy", () => {
         PRODUCT_KEY,
         PRODUCT_KEY,
       ),
-    ).toEqual({ userId: USER, modelPolicy: "open_weight" });
+    ).toEqual({ userId: USER, modelPolicy: "open_weight", turnKey: null });
+  });
+
+  it("carries the turn it is part of, when the proxy names one that is well formed", () => {
+    const read = (turn: string) =>
+      readProxiedTensorTurn(headers({ [TENSOR_USER_HEADER]: USER, [TENSOR_MODEL_POLICY_HEADER]: "frontier", [TENSOR_TURN_HEADER]: turn }), PRODUCT_KEY, PRODUCT_KEY)?.turnKey;
+    expect(read("6f1c2c7e-1b2a-4c3d-9e8f-0a1b2c3d4e5f")).toBe("6f1c2c7e-1b2a-4c3d-9e8f-0a1b2c3d4e5f");
+    expect(read("plain:abc_1")).toBe("plain:abc_1");
+    expect(read("not a key; drop table")).toBeNull();
   });
 
   /** The reason the headers are safe to believe: only the server holds the product key. */

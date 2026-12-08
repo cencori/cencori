@@ -43,6 +43,8 @@ export interface GatewayContext {
     apiKeyId: string | null;
     /** Present only for server-issued Tensor Desktop credentials. */
     tensorUserId?: string | null;
+    /** The Tensor turn the call is part of, when the proxy said which: its cost goes on that turn. */
+    tensorTurnKey?: string | null;
     /** Server-controlled Tensor model class for this entitlement. */
     tensorModelPolicy?: 'auto' | 'open_weight' | 'frontier' | 'custom' | null;
     allowedModels: string[] | null;
@@ -905,6 +907,7 @@ async function authenticateGatewayRequest(
         organizationId,
         apiKeyId: keyData.id,
         tensorUserId,
+        tensorTurnKey: proxiedTensor?.turnKey ?? null,
         tensorModelPolicy:
             tensorUserId
                 ? ((tensorAccess.data as { model_policy?: GatewayContext['tensorModelPolicy'] } | null)
@@ -1353,6 +1356,7 @@ export async function incrementUsage(context: GatewayContext, costUsd?: number):
                         p_user_id: context.tensorUserId,
                         p_gateway_request_id: context.requestId,
                         p_cost_microusd: costMicrousd,
+                        ...(context.tensorTurnKey ? { p_turn_key: context.tensorTurnKey } : {}),
                     }
                 ));
                 if (!tensorUsageError) break;
