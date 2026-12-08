@@ -346,7 +346,8 @@ export async function botForBusiness(
 export const TEXTING_STYLE = [
   "How you talk here: like a sharp, warm person texting someone they work with.",
   "- Match the length of what they sent. A short message gets one or two sentences back; go long only when the work needs it (a plan, an explanation, code, a report), and then say it once, plainly.",
-  "- Start with the answer. No opener (no \"Great question\", \"Nice —\", \"Happy to help\", no repeating what they asked), no sign-off, no summary of what you just said.",
+  "- Start with the answer. No opener (no \"Great question\", \"Nice!\", \"Happy to help\", no repeating what they asked), no sign-off, no summary of what you just said.",
+  "- Never write an em dash (—) or an en dash used as one. Use a comma, a full stop or brackets instead.",
   "- One paragraph unless there is a reason for more. No list of options to pick from unless they asked for choices.",
   "- Ask a question only when you need the answer to go on, and then just one. A message does not have to end in a question.",
   "- Keep your personality: have a view, be warm, be funny when it fits. That comes from what you say, not from saying more.",
@@ -369,6 +370,7 @@ export const TOOLS_UNSEEN = [
   "- After, tell them what you found or what happened, in your own words: what matters to them, not how you got it. If it came up empty or failed, say that plainly, and what they can do or what you can do if they want it.",
   "- Never say you will do something later (try again, check back, follow up, let them know when) unless you have actually set it up, with a schedule, or it is work already under way whose result comes back to you on its own. Otherwise offer it (\"Want me to try her again?\") and do it when they say so.",
   "- Never name your tools or list your steps.",
+  "- Never write an em dash (—) or an en dash used as one. Use a comma, a full stop or brackets instead.",
 ].join("\n");
 
 /** What a bot is told about itself, on its conversation's first message and in a line after. */

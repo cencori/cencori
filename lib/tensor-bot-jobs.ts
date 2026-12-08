@@ -2,6 +2,7 @@ import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { Bot } from "@/lib/tensor-bots";
+import { noDashes } from "@/lib/tensor-no-dashes";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -218,7 +219,7 @@ async function reportBack(bot: Bot, job: string, outcome: { done: string } | { f
     { route: "bot-report" },
   );
   const text = reply?.content?.trim();
-  return text ? text : null;
+  return text ? noDashes(text) : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -268,7 +269,7 @@ export async function askBot(
     },
     { route: "bot-ask" },
   );
-  const text = reply?.content?.trim() ?? "";
+  const text = noDashes(reply?.content?.trim() ?? "");
   if (!text) return { ok: false, error: `${asked.name} did not answer just now.` };
 
   if (/^WORK:/i.test(text)) {

@@ -1,3 +1,4 @@
+import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { botInstructions, botsPreview, botsPreviewFor, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, type Bot } from "@/lib/tensor-bots";
@@ -769,7 +770,9 @@ export async function POST(request: NextRequest, context: Context) {
           input: { scheduleId: schedule.id, title: schedule.title, when: describeWhen(schedule) },
         });
       }
-      const emit = (text: string) => {
+      const emit = (raw: string) => {
+        // No em dashes, ever (lib/tensor-no-dashes.ts): mended as it streams, and again when kept.
+        const text = noDashesStreaming(raw, answer);
         answer += text;
         const last = parts.at(-1);
         if (last?.type === "text") last.text += text;
@@ -1214,7 +1217,7 @@ export async function POST(request: NextRequest, context: Context) {
             chatId: chat.id,
             userId: user.id,
             role: "assistant",
-            content: answer,
+            content: noDashes(answer),
             status,
             model,
             // In a group, which bot this is.

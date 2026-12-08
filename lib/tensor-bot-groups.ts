@@ -158,7 +158,7 @@ export function groupInstructions(
     answered.length
       ? `Already answered what they just said: ${answered.map((one) => `${one.name}: "${one.text.replace(/\s+/g, " ").slice(0, 300)}"`).join("; ")}. Build on it, as people do in a group: react to them by name, agree or disagree, add what is yours, or hand off. Never say again what they said, in other words or the same ones.`
       : "You are the first to answer what they just said.",
-    "Be brief, as people are in a group chat: a line or two, unless there is real work to report. Do not mention your computer, your status or what is running unless they ask. When there is nothing for you to add, a few words are enough. When what they said is unfinished or unclear (\"we want to plan\"), ask the one short question that moves it on rather than guess.",
+    "Be brief, as people are in a group chat: a line or two, unless there is real work to report. Do not mention your computer, your status or what is running unless they ask. When there is nothing for you to add, a few words are enough. No em dashes. When what they said is unfinished or unclear (\"we want to plan\"), ask the one short question that moves it on rather than guess.",
     "To hand something to another bot here, say it to them by name (\"Gen, can you take the payments?\"); they answer next. Do not speak for them.",
   ].join("\n\n");
 }
