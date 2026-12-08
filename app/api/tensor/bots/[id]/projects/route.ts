@@ -34,9 +34,17 @@ function projectJson(project: HostedProject) {
 export async function GET(request: NextRequest, context: Context) {
   const asked = await bot(request, context);
   if ("error" in asked) return asked.error;
-  const projects = await projectsOn(asked.session.admin, asked.found);
+  const [projects, { data: machine }] = await Promise.all([
+    projectsOn(asked.session.admin, asked.found),
+    asked.found.task_id
+      ? asked.session.admin.from("tensor_cloud_tasks").select("status").eq("id", asked.found.task_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
   const focus = projects.find((one) => one.id === asked.found.current_task_id) ?? projects[0] ?? null;
-  return json({ computer: asked.found.task_id, projects: projects.map(projectJson), focus: focus?.id ?? null });
+  // Whether its computer is awake, asleep (it sleeps with its memory kept), or on its way up.
+  const status = (machine as { status: string } | null)?.status ?? null;
+  const state = status === "ready" ? "awake" : status === "stopped" || status === "failed" ? "asleep" : status ? "booting" : "asleep";
+  return json({ computer: asked.found.task_id, state, projects: projects.map(projectJson), focus: focus?.id ?? null });
 }
 
 export async function POST(request: NextRequest, context: Context) {
