@@ -18,6 +18,10 @@ import {
   type TensorCloudConfig,
   type TensorCloudVariable,
   SCHEDULE_TOKEN_PREFIX,
+  CHANNEL_TOKEN_PREFIX,
+  GROUP_TOKEN_PREFIX,
+  verifyChannelToken,
+  verifyGroupToken,
   verifyScheduleToken,
   verifyTaskToken,
 } from "@/lib/tensor-cloud";
@@ -1438,9 +1442,16 @@ export async function authenticateTensorInferenceRequest(
 ): Promise<{ admin: Admin; user: { id: string }; taskId?: string } | null> {
   const bearer = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
   // A scheduled task's turn, run inside this server for the person who set it up (lib/tensor-schedules.ts).
-  const config = bearer.startsWith(SCHEDULE_TOKEN_PREFIX) ? readTensorCloudConfig() : null;
-  const scheduled = config ? verifyScheduleToken(authorization, config.taskTokenSecret) : null;
-  if (scheduled) return { admin: createAdminClient(), user: { id: scheduled.userId } };
+  // Also a message from a bot's channel (its owner on WhatsApp) and a bot's turn in a group of
+  // bots: run inside this server the same way, as their owner (lib/tensor-bot-channels.ts,
+  // lib/tensor-bot-groups.ts).
+  const serverRun = bearer.startsWith(SCHEDULE_TOKEN_PREFIX) || bearer.startsWith(CHANNEL_TOKEN_PREFIX) || bearer.startsWith(GROUP_TOKEN_PREFIX);
+  const config = serverRun ? readTensorCloudConfig() : null;
+  const ran = config
+    ? (verifyScheduleToken(authorization, config.taskTokenSecret) ?? verifyChannelToken(authorization, config.taskTokenSecret) ?? verifyGroupToken(authorization, config.taskTokenSecret))
+    : null;
+  if (ran) return { admin: createAdminClient(), user: { id: ran.userId } };
+  if (serverRun) return null;
   if (!isTaskToken(bearer)) return authenticateTensorDataRequest(authorization);
 
   const admin = createAdminClient();

@@ -243,9 +243,15 @@ export async function answerInGroup(admin: Admin, userId: string, group: Group, 
         body: JSON.stringify({ content: "(group)" }),
       }),
       { params: Promise.resolve({ chatId: group.chatId }) },
-    ).catch(() => null);
+    ).catch((failure: unknown) => {
+      console.error(`[Tensor Groups] A turn of bot ${botId} broke off`, failure);
+      return null;
+    });
     if (!response?.ok || !response.body) {
-      emit({ type: "error", botId, error: "It could not answer just now." });
+      // What the route said, when it said something: the reason is the person's to know.
+      const said = response ? ((await response.json().catch(() => null)) as { error?: string; code?: string } | null) : null;
+      console.error(`[Tensor Groups] A turn of bot ${botId} was refused (${response?.status ?? "no answer"}): ${said?.code ?? ""} ${said?.error ?? ""}`);
+      emit({ type: "error", botId, error: said?.error ?? "It could not answer just now." });
       continue;
     }
     const reader = response.body.getReader();
@@ -267,7 +273,10 @@ export async function answerInGroup(admin: Admin, userId: string, group: Group, 
           else if (event.type === "done") {
             answer = event.message?.content ?? "";
             emit({ type: "done", botId, message: event.message });
-          } else if (event.type === "error") emit({ type: "error", botId, error: event.error ?? "It could not answer." });
+          } else if (event.type === "error") {
+            console.error(`[Tensor Groups] A turn of bot ${botId} failed: ${event.error ?? ""}`);
+            emit({ type: "error", botId, error: event.error ?? "It could not answer." });
+          }
         } catch {
           // Not a line of the stream's.
         }
