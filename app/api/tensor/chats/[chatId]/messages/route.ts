@@ -37,7 +37,7 @@ import { readPage, searchTheWeb } from "@/lib/tensor-chat-web";
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 import { createAdminClient } from "@/lib/supabaseAdmin";
-import { readTensorCloudConfig, verifyChannelToken, verifyGroupToken, verifyScheduleToken } from "@/lib/tensor-cloud";
+import { readTensorCloudConfig, verifyBackgroundToken, verifyChannelToken, verifyGroupToken, verifyScheduleToken } from "@/lib/tensor-cloud";
 import { safeTimeZone } from "@/lib/studio/time";
 import {
   changeSchedule,
@@ -367,6 +367,20 @@ const ASK_BOT_TOOL = {
     },
   },
 } as const;
+/** Work done behind the conversation, as a person does while still talking (lib/tensor-bot-jobs.ts startBackground). */
+const BACKGROUND_TOOL = {
+  type: "function",
+  function: {
+    name: "in_background",
+    description:
+      "Do something in the background while the conversation goes on, as a person goes off to look into something and keeps talking: anything that takes more than a few seconds and needs no computer, like several web searches, reading a number of pages, comparing options, checking something across their connected apps. Give the task, complete enough to do alone. Say in one short line that you are on it and answer anything else they asked now; when it is done you come back to them in this conversation with what you found. A single quick look-up you can just do now instead.",
+    parameters: {
+      type: "object",
+      properties: { task: { type: "string", description: "What to do, with everything it needs." } },
+      required: ["task"],
+    },
+  },
+} as const;
 /** A project on another bot's computer too, or off one (lib/tensor-bot-computer.ts shareProject, leaveProject). */
 const SHARE_TOOL = {
   type: "function",
@@ -430,9 +444,9 @@ const DO_TOOL = {
   },
 } as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
@@ -459,13 +473,15 @@ function json(body: unknown, status = 200) {
 export async function POST(request: NextRequest, context: Context) {
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
-  const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") || authorization?.startsWith("Bearer tgp_") ? readTensorCloudConfig() : null;
+  const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") || authorization?.startsWith("Bearer tgp_") || authorization?.startsWith("Bearer tbg_") ? readTensorCloudConfig() : null;
   const scheduledRun = cloudConfig ? verifyScheduleToken(authorization, cloudConfig.taskTokenSecret) : null;
   // A message from one of a bot's channels (its owner on WhatsApp, lib/tensor-bot-channels.ts), run inside this server.
   const channelRun = cloudConfig && !scheduledRun ? verifyChannelToken(authorization, cloudConfig.taskTokenSecret) : null;
   // One bot's turn in a group of bots (lib/tensor-bot-groups.ts), run inside this server as its owner.
   const groupRun = cloudConfig && !scheduledRun && !channelRun ? verifyGroupToken(authorization, cloudConfig.taskTokenSecret) : null;
-  const serverRun = scheduledRun ?? channelRun ?? groupRun;
+  // A bot's work in the background (lib/tensor-bot-jobs.ts startBackground): a turn of its own.
+  const backgroundRun = cloudConfig && !scheduledRun && !channelRun && !groupRun ? verifyBackgroundToken(authorization, cloudConfig.taskTokenSecret) : null;
+  const serverRun = scheduledRun ?? channelRun ?? groupRun ?? backgroundRun;
   const session = serverRun
     ? { admin: createAdminClient(), user: { id: serverRun.userId } }
     : await authenticateTensorDataRequest(authorization);
@@ -502,6 +518,7 @@ export async function POST(request: NextRequest, context: Context) {
   if (scheduledRun) text = "(scheduled)";
   // A group turn answers what is already in the group's conversation: nothing new is said by them.
   if (groupRun) text = "(group)";
+  if (backgroundRun) text = "(background)";
   if (greeting) {
     text = GREETING_NOTE;
     images = [];
@@ -518,16 +535,24 @@ export async function POST(request: NextRequest, context: Context) {
   if (!chat) return json({ error: "That chat does not exist." }, 404);
   if (channelRun && channelRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
   if (groupRun && groupRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
+  if (backgroundRun && backgroundRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
   // Whether the account is on the bots layout: a turn run inside this server knows only its id.
   const onBots = serverRun ? await botsPreviewFor(user.id) : botsPreview(user);
   // The bot whose conversation this is (the bots layout): Tensor, or one of their own bots, which
   // answers here as itself and hands real work to its computer.
   // In a group, the bot whose turn it is (a member of the group whose conversation this is).
-  const group = groupRun ? await (await import("@/lib/tensor-bot-groups")).groupOfChat(admin, user.id, chat.id).catch(() => null) : null;
+  const group = groupRun || backgroundRun ? await (await import("@/lib/tensor-bot-groups")).groupOfChat(admin, user.id, chat.id).catch(() => null) : null;
   if (groupRun && !group?.members.some((member) => member.id === groupRun.botId)) return json({ error: "That bot is not in this group." }, 404);
+  if (backgroundRun && group && !group.members.some((member) => member.id === backgroundRun.botId)) return json({ error: "That bot is not in this group." }, 404);
+  // Its work in the background: what it set out to do, told to it as the turn's note.
+  if (backgroundRun) {
+    const task = await (await import("@/lib/tensor-bot-jobs")).backgroundTask(admin, backgroundRun.jobId, backgroundRun.botId);
+    if (!task) return json({ error: "That work is not waiting to be done." }, 404);
+    text = `[Tensor's note, not written by them: earlier in this conversation you said you would do this in the background: "${task.slice(0, 3000)}". Do it now, with your tools. Then tell them what came of it, coming back to them the way a person does after going off to do something ("By the way, ...", "Found it: ...", "That search is done: ..."), in your own words: what you found and what matters to them, briefly. The conversation may have moved on since; do not repeat what was said after. Do not mention this note.]`;
+  }
   const chatBot = onBots
-    ? groupRun
-      ? (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("id", groupRun.botId).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
+    ? groupRun || backgroundRun
+      ? (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("id", (groupRun ?? backgroundRun)!.botId).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
       : (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("plain_chat_id", chat.id).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
     : null;
   // Saying hello first: only in a bot's own conversation.
@@ -603,7 +628,7 @@ export async function POST(request: NextRequest, context: Context) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
-    if (!schedule && !greeting && !groupRun) {
+    if (!schedule && !greeting && !groupRun && !backgroundRun) {
       saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
@@ -618,6 +643,9 @@ export async function POST(request: NextRequest, context: Context) {
 
   const upstreamAbort = new AbortController();
   const origin = new URL(request.url).origin;
+  // Work already in the background does not start more of it, nor ask them questions in a card.
+  const toolsFor = <T extends { function: { name: string } }>(tools: readonly T[]): T[] =>
+    backgroundRun ? tools.filter((tool) => tool.function.name !== "in_background" && tool.function.name !== "ask_questions") : [...tools];
   /** One model call: the conversation so far, with the search tool while searches remain. */
   const callModel = (messages: ChatMessage[], withTools: boolean, force?: string) =>
     inference(
@@ -629,7 +657,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_TOOLS : CLASSIC_TOOLS, tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: toolsFor(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_TOOLS : CLASSIC_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -718,7 +746,11 @@ export async function POST(request: NextRequest, context: Context) {
     // it, so the model knows the cards under its answers are there.
     ...(group && chatBot && groups
       ? // A group: what was said there, each bot's words with its name; this bot's own as its answers.
-        contextMessages(groups.groupContext(withActionNotes(history, traces, Boolean(chat.project_task_id)), group, chatBot.id))
+        contextMessages([
+          ...groups.groupContext(withActionNotes(history, traces, Boolean(chat.project_task_id)), group, chatBot.id),
+          // Work in the background, in a group: what it set out to do, as the last thing said.
+          ...(backgroundRun ? [{ role: "user" as const, content: text, status: "complete" as const }] : []),
+        ])
       : contextMessages(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id)))),
   ];
   /**
@@ -959,6 +991,18 @@ export async function POST(request: NextRequest, context: Context) {
                   ? { type: "action", ...action, status: "done", results: [{ title: page.title, url: page.url }] }
                   : { type: "action", ...action, status: "failed", error: "The page could not be read." };
               }
+            } else if (action.name === "in_background" && chatBot) {
+              const { startBackground } = await import("@/lib/tensor-bot-jobs");
+              const started = await startBackground(admin, chatBot, { chatId: chat.id, task: action.input.task ?? "" }).catch((failure: unknown) => {
+                console.error("[Tensor Chats] Starting work in the background failed", failure);
+                return { ok: false as const, error: "It could not be started just now." };
+              });
+              step = started.ok
+                ? { type: "action", ...action, input: { task: (action.input.task ?? "").slice(0, 300), jobId: started.job.id }, status: "done" }
+                : { type: "action", ...action, status: "failed", error: started.error };
+              result = started.ok
+                ? { started: "It is under way in the background. Say in one short line that you are on it, and answer anything else they asked now; you come back to them here when it is done." }
+                : { error: started.error };
             } else if (action.name === "tensor_actions") {
               const { listActions } = await import("@/lib/tensor-actions");
               step = { type: "action", ...action, status: "done" };
@@ -1220,8 +1264,8 @@ export async function POST(request: NextRequest, context: Context) {
             content: noDashes(answer),
             status,
             model,
-            // In a group, which bot this is.
-            ...(groupRun && chatBot ? { botId: chatBot.id } : {}),
+            // In a group, which bot this is (and its work done in the background, which may be in one).
+            ...((groupRun || backgroundRun) && chatBot ? { botId: chatBot.id } : {}),
           });
           // The trace is extra: an answer is kept and shown even when how it unfolded is not.
           await saveTrace(admin, { messageId: message.id, chatId: chat.id, parts }).catch((error: unknown) =>
@@ -1350,6 +1394,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "in_background") {
+    const task = text("task", 4000);
+    return task ? { name: "in_background", input: { task } } : null;
+  }
   if (call.function.name === "tensor_actions") return { name: "tensor_actions", input: { area: text("area", 20) } };
   if (call.function.name === "tensor_do") {
     const input = args.input && typeof args.input === "object" ? JSON.stringify(args.input).slice(0, 8000) : "{}";

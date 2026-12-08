@@ -328,3 +328,82 @@ export async function talksLine(admin: Admin, bot: Bot): Promise<string> {
   });
   return `Between you and their other bots lately (not in your conversation with them; say so if they ask):\n${lines.join("\n")}`;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Work in the background (in_background): the bot answers now, and comes back when it is done
+
+/** How a job done in the background is told from one on the bot's computer, in the jobs table. */
+export const BACKGROUND_MARK = "background: ";
+
+/**
+ * Work a bot does behind its conversation, as a person does something while still talking: a turn
+ * of its own, run here (not on its computer) with the conversation's own route and tools, its
+ * result posted into the conversation in the bot's own words when it is done. The conversation
+ * goes on meanwhile; anything asked in it is answered as it comes.
+ */
+export async function startBackground(admin: Admin, bot: Bot, input: { chatId: string; task: string }): Promise<{ ok: true; job: BotJob } | { ok: false; error: string }> {
+  const task = input.task.trim().slice(0, 4000);
+  if (!task) return { ok: false, error: "Say what to do." };
+  const { data, error } = await admin.from(TABLE).insert({ bot_id: bot.id, user_id: bot.user_id, plain_chat_id: input.chatId, job: `${BACKGROUND_MARK}${task}` }).select("*").single();
+  if (error) throw error;
+  const job = data as BotJob;
+  const { waitUntil } = await import("@vercel/functions");
+  waitUntil(runBackground(admin, bot, job).catch((failure) => console.error(`[Tensor Bots] Background work ${job.id} broke off`, failure)));
+  return { ok: true, job };
+}
+
+async function runBackground(admin: Admin, bot: Bot, job: BotJob): Promise<void> {
+  const [{ readTensorCloudConfig, signBackgroundToken }, { NextRequest }, route] = await Promise.all([
+    import("@/lib/tensor-cloud"),
+    import("next/server"),
+    import("@/app/api/tensor/chats/[chatId]/messages/route"),
+  ]);
+  const cloud = readTensorCloudConfig();
+  const fail = (why: string) => admin.from(TABLE).update({ status: "failed", error: why.slice(0, 500), finished_at: new Date().toISOString() }).eq("id", job.id);
+  if (!cloud) return void (await fail("Not set up here."));
+  const token = signBackgroundToken({ userId: bot.user_id, chatId: job.plain_chat_id, botId: bot.id, jobId: job.id }, cloud.taskTokenSecret);
+  const response = await route
+    .POST(
+      new NextRequest(`http://localhost/api/tensor/chats/${job.plain_chat_id}/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ content: "(background)" }),
+      }),
+      { params: Promise.resolve({ chatId: job.plain_chat_id }) },
+    )
+    .catch(() => null);
+  if (!response?.ok || !response.body) return void (await fail(`It could not start (${response?.status ?? "no answer"}).`));
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  let saved: { id?: string; content?: string } | null = null;
+  let problem: string | null = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffered += decoder.decode(value, { stream: true });
+    let newline: number;
+    while ((newline = buffered.indexOf("\n")) >= 0) {
+      const line = buffered.slice(0, newline).trim();
+      buffered = buffered.slice(newline + 1);
+      if (!line) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; message?: { id?: string; content?: string }; error?: string };
+        if (event.type === "done") saved = event.message ?? null;
+        else if (event.type === "error") problem = event.error ?? "It could not finish.";
+      } catch {
+        // Not a line of the stream's.
+      }
+    }
+  }
+  if (!saved?.content) return void (await fail(problem ?? "It came back with nothing."));
+  await admin.from(TABLE).update({ status: "done", result: saved.content.slice(0, 20_000), result_message_id: saved.id ?? null, finished_at: new Date().toISOString() }).eq("id", job.id);
+}
+
+/** The task of a piece of background work, for its turn: the job as kept, without its mark. */
+export async function backgroundTask(admin: Admin, jobId: string, botId: string): Promise<string | null> {
+  const { data } = await admin.from(TABLE).select("job, bot_id, status").eq("id", jobId).maybeSingle();
+  const row = data as { job: string; bot_id: string; status: string } | null;
+  if (!row || row.bot_id !== botId || row.status !== "running" || !row.job.startsWith(BACKGROUND_MARK)) return null;
+  return row.job.slice(BACKGROUND_MARK.length);
+}

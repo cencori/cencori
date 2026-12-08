@@ -46,6 +46,8 @@ export async function GET(request: NextRequest, context: Context) {
       .select("id")
       .eq("bot_id", asked.found.id)
       .eq("status", "running")
+      // Work in the background runs here, not on its computer.
+      .not("job", "like", "background: %")
       .gte("started_at", new Date(Date.now() - 45 * 60_000).toISOString())
       .limit(1)
       .maybeSingle(),

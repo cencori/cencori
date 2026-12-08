@@ -382,6 +382,7 @@ export type ChatAction =
   | "share_project"
   | "leave_project"
   | "tensor_actions"
+  | "in_background"
   | "tensor_do"
   | "use_project";
 
@@ -424,6 +425,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return "checked the person's projects";
       case "use_project":
         return `started working on ${action.input.own ? "your own computer" : `"${action.input.name ?? "a project"}"`}`;
+      case "in_background":
+        return `set out to do this in the background: "${(action.input.task ?? "").slice(0, 160)}" (you come back to them with it when it is done; until then, it is under way)`;
       case "tensor_actions":
         return "looked up what you can do in Tensor for them";
       case "tensor_do":

@@ -18,8 +18,10 @@ import {
   type TensorCloudConfig,
   type TensorCloudVariable,
   SCHEDULE_TOKEN_PREFIX,
+  BACKGROUND_TOKEN_PREFIX,
   CHANNEL_TOKEN_PREFIX,
   GROUP_TOKEN_PREFIX,
+  verifyBackgroundToken,
   verifyChannelToken,
   verifyGroupToken,
   verifyScheduleToken,
@@ -1445,10 +1447,14 @@ export async function authenticateTensorInferenceRequest(
   // Also a message from a bot's channel (its owner on WhatsApp) and a bot's turn in a group of
   // bots: run inside this server the same way, as their owner (lib/tensor-bot-channels.ts,
   // lib/tensor-bot-groups.ts).
-  const serverRun = bearer.startsWith(SCHEDULE_TOKEN_PREFIX) || bearer.startsWith(CHANNEL_TOKEN_PREFIX) || bearer.startsWith(GROUP_TOKEN_PREFIX);
+  const serverRun =
+    bearer.startsWith(SCHEDULE_TOKEN_PREFIX) || bearer.startsWith(CHANNEL_TOKEN_PREFIX) || bearer.startsWith(GROUP_TOKEN_PREFIX) || bearer.startsWith(BACKGROUND_TOKEN_PREFIX);
   const config = serverRun ? readTensorCloudConfig() : null;
   const ran = config
-    ? (verifyScheduleToken(authorization, config.taskTokenSecret) ?? verifyChannelToken(authorization, config.taskTokenSecret) ?? verifyGroupToken(authorization, config.taskTokenSecret))
+    ? (verifyScheduleToken(authorization, config.taskTokenSecret) ??
+      verifyChannelToken(authorization, config.taskTokenSecret) ??
+      verifyGroupToken(authorization, config.taskTokenSecret) ??
+      verifyBackgroundToken(authorization, config.taskTokenSecret))
     : null;
   if (ran) return { admin: createAdminClient(), user: { id: ran.userId } };
   if (serverRun) return null;

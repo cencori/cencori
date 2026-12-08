@@ -733,6 +733,33 @@ export function verifyActingToken(token: string, secret: string, now: number = M
   return sub;
 }
 
+export const BACKGROUND_TOKEN_PREFIX = "tbg_";
+const BACKGROUND_TOKEN_AUDIENCE = "tensor-background-turn";
+const BACKGROUND_TOKEN_TTL_SECONDS = 20 * 60;
+
+export type BackgroundTokenClaims = { userId: string; chatId: string; botId: string; jobId: string };
+
+/**
+ * What a bot's work in the background runs as (lib/tensor-bot-jobs.ts startBackground): its owner,
+ * in the conversation it was asked in, as that bot, for that one piece of work. Made and used
+ * inside this server only.
+ */
+export function signBackgroundToken(input: BackgroundTokenClaims, secret: string, now: number = Math.floor(Date.now() / 1000)): string {
+  return BACKGROUND_TOKEN_PREFIX + signJwt({ aud: BACKGROUND_TOKEN_AUDIENCE, sub: input.userId, chat: input.chatId, bot: input.botId, job: input.jobId, iat: now, exp: now + BACKGROUND_TOKEN_TTL_SECONDS }, secret);
+}
+
+/** A bearer's claims when it is a background token this app signed and it has not expired; otherwise null. */
+export function verifyBackgroundToken(authorization: string | null, secret: string, now: number = Math.floor(Date.now() / 1000)): BackgroundTokenClaims | null {
+  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!token.startsWith(BACKGROUND_TOKEN_PREFIX) || token.split(".").length !== 3 || token.length > 2048) return null;
+  const claims = verifyJwt(token.slice(BACKGROUND_TOKEN_PREFIX.length), secret);
+  if (!claims || claims.aud !== BACKGROUND_TOKEN_AUDIENCE) return null;
+  const { sub, chat, bot, job, exp } = claims;
+  if (typeof sub !== "string" || !sub || typeof chat !== "string" || !chat || typeof bot !== "string" || !bot || typeof job !== "string" || !job) return null;
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
+  return { userId: sub, chatId: chat, botId: bot, jobId: job };
+}
+
 export const GROUP_TOKEN_PREFIX = "tgp_";
 const GROUP_TOKEN_AUDIENCE = "tensor-group-turn";
 const GROUP_TOKEN_TTL_SECONDS = 10 * 60;
