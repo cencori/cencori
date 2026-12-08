@@ -51,7 +51,7 @@ function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string;
       }`
     : "your computer";
   const from = askedBy ? ` ${askedBy}, another of their bots, asked you for this on their behalf.` : "";
-  return `[Tensor: work from your conversation with them, handed to ${place}.${from} Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them).] ${job}`;
+  return `[Tensor: work from your conversation with them, handed to ${place}.${from} Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them). They never see a terminal: they look at your work in the panel beside the conversation, its live preview and its files. So leave a site or app ready to preview there, and do not tell them to run commands, install anything, or open localhost, ports or paths.] ${job}`;
 }
 
 /**
@@ -75,6 +75,11 @@ export async function startJob(
 ): Promise<{ ok: true; job: BotJob } | { ok: false; error: string }> {
   const job = input.job.trim().slice(0, 6000);
   if (!job) return { ok: false, error: "Say what the job is." };
+  // Work always goes in a project's folder, never loose on the computer, where the panel cannot show it.
+  if (!input.newProject?.trim() && !input.project?.trim())
+    return { ok: false, error: "Name the project this is on (project), or give new_project, named for what it is, for something new." };
+  if (input.newProject?.trim().toLowerCase() === bot.name.trim().toLowerCase())
+    return { ok: false, error: `${bot.name} is your own name, not a project's: name the new project for what it is.` };
   const { ensureBotComputer } = await import("@/lib/tensor-bots");
   const computer = await ensureBotComputer(admin, bot);
   if (!computer.task_id || !computer.chat_id) return { ok: false, error: "This bot has no computer on this plan." };
@@ -199,7 +204,7 @@ async function reportBack(bot: Bot, job: string, outcome: { done: string } | { f
         { role: "system", content: `${botInstructions(bot, true, "conversation")}\n\n${TOOLS_UNSEEN}` },
         {
           role: "user",
-          content: `[Tensor's note, not written by them: earlier in this conversation you ${colleague ? `asked ${colleague}, another of their bots, for this` : "handed this to your computer"}: "${job.slice(0, 2_000)}". ${what}\n\nNow text them what came of it, coming back to them as a person would: what you found or did and what matters to them, anything they need to do or decide, and the links, names and figures they will want. Leave out how you worked. If it could not be done, say so plainly and what happens next. Do not mention this note.]`,
+          content: `[Tensor's note, not written by them: earlier in this conversation you ${colleague ? `asked ${colleague}, another of their bots, for this` : "handed this to your computer"}: "${job.slice(0, 2_000)}". ${what}\n\nNow text them what came of it, coming back to them as a person would: what you found or did and what matters to them, anything they need to do or decide, and the links, names and figures they will want. Leave out how you worked. They see your computer's work only in the panel beside this conversation (its preview and files), never a terminal: leave out commands, installs, localhost, ports and file paths; when there is something to look at, say it is ready in the preview. If it could not be done, say so plainly and what happens next. Do not mention this note.]`,
         },
       ],
     },

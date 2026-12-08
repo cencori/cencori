@@ -320,7 +320,7 @@ const WORK_TOOL = {
   function: {
     name: "work_on_computer",
     description:
-      "Hand real work to your own computer: writing or changing code, files, building, previewing or publishing a site or app, anything that needs a computer. Your computer holds their projects, each in a folder of its own. Name the project the work is on in project: one already on your computer, or one of theirs (a Tensor project or a GitHub repository) that is moved onto it first. For something new, give new_project instead. It runs in the background, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made). Say in one line that you are on it.",
+      "Hand real work to your own computer: writing or changing code, files, building, previewing or publishing a site or app, anything that needs a computer. Your computer holds their projects, each in a folder of its own. Name the project the work is on in project: one already on your computer, or one of theirs (a Tensor project or a GitHub repository) that is moved onto it first. For something new, give new_project instead, named for what it is (never your own name). Every job is on one or the other. It runs in the background, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made). Say in one line that you are on it.",
     parameters: {
       type: "object",
       properties: {
