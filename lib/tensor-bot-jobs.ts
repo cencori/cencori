@@ -119,7 +119,8 @@ async function runJob(
     const { moveIn } = await import("@/lib/tensor-bot-computer");
     const placed = await moveIn(admin, bot, target.project).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "It could not be moved." }));
     if (!placed.ok) {
-      const said = await reportBack(bot, job.job, { failed: `The project could not be brought onto your computer: ${placed.error}` });
+      // Asked by another bot: the answer is between the two of them, told to the one that asked.
+      const said = job.asked_by_bot_id ? null : await reportBack(bot, job.job, { failed: `The project could not be brought onto your computer: ${placed.error}` });
       const { addPlainMessage } = await import("@/lib/tensor-chats");
       const message = said ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete" }) : null;
       await admin.from(TABLE).update({ status: "failed", error: placed.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: new Date().toISOString() }).eq("id", job.id);
@@ -140,10 +141,12 @@ async function runJob(
     startThread: !(chat as { thread_id: string | null } | null)?.thread_id,
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The job broke off." }));
   const finished = new Date().toISOString();
-  // Either way the bot comes back and tells them, in its own words, as a person would.
-  const said = await reportBack(bot, job.job, result.ok ? { done: result.message.content } : { failed: result.error });
+  // Either way the bot comes back and tells them, in its own words, as a person would. Asked by
+  // another bot, it tells that bot instead (relay, below), not its own conversation with them.
+  const asked = Boolean(job.asked_by_bot_id);
+  const said = asked ? null : await reportBack(bot, job.job, result.ok ? { done: result.message.content } : { failed: result.error });
   const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
-  const content = said ?? (result.ok ? result.message.content : null);
+  const content = asked ? null : (said ?? (result.ok ? result.message.content : null));
   const message = content
     ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content, status: "complete" })
     : null;
@@ -216,4 +219,111 @@ async function reportBack(bot: Bot, job: string, outcome: { done: string } | { f
   );
   const text = reply?.content?.trim();
   return text ? text : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bots asking each other (ask_bot)
+
+/**
+ * One of their bots asking another, as colleagues do: between the two of them, not in either's
+ * conversation with their owner. The one asked answers straight away, as itself (what it knows of
+ * its channels, its computer and what it was asked before); work that needs its computer is taken
+ * there as a job, whose result goes back to the one that asked. Both remember it (talksLine).
+ */
+export async function askBot(
+  admin: Admin,
+  asker: Bot,
+  asked: Bot,
+  input: { request: string; project?: string | null; askedInChatId: string },
+): Promise<{ ok: true; answer: string } | { ok: true; job: BotJob } | { ok: false; error: string }> {
+  const request = input.request.trim().slice(0, 6000);
+  if (!request) return { ok: false, error: "Say what you are asking." };
+  const [{ serverChatCall }, bots, computer] = await Promise.all([import("@/lib/tensor-helper-call"), import("@/lib/tensor-bots"), import("@/lib/tensor-bot-computer")]);
+  const [channels, projects, talks] = await Promise.all([
+    bots.botChannels(admin, asked).catch(() => null),
+    computer.projectsOn(admin, asked).catch(() => []),
+    talksLine(admin, asked).catch(() => ""),
+  ]);
+  const facts = [
+    channels?.whatsapp.available
+      ? channels.whatsapp.connected
+        ? `Your WhatsApp: number ${channels.whatsapp.number ?? "(unknown)"}, ${channels.whatsapp.live ? "answering customers" : "switched off"}${channels.whatsapp.owner ? `; their own WhatsApp (${channels.whatsapp.owner}) is linked to you` : ""}.`
+        : "No WhatsApp number is connected to you."
+      : "",
+    computer.computerLines(projects, asked.current_task_id),
+    talks,
+  ].filter(Boolean).join("\n\n");
+  const reply = await serverChatCall(
+    asked.user_id,
+    {
+      model: REPORT_MODEL,
+      max_tokens: 900,
+      messages: [
+        { role: "system", content: `${bots.botInstructions(asked, true, "conversation")}\n\n${facts}` },
+        {
+          role: "user",
+          content: `[${asker.name}, another of their bots, is asking you this. It is between the two of you, not in your conversation with them.] ${request}${input.project ? ` (about the project ${input.project})` : ""}\n\n[Answer ${asker.name} directly, as yourself, in a few lines, with what you know. If it needs real work on your computer (code, files, building, publishing, checking something only there), answer with only WORK: and then the job, complete.]`,
+        },
+      ],
+    },
+    { route: "bot-ask" },
+  );
+  const text = reply?.content?.trim() ?? "";
+  if (!text) return { ok: false, error: `${asked.name} did not answer just now.` };
+
+  if (/^WORK:/i.test(text)) {
+    const job = text.replace(/^WORK:\s*/i, "").trim() || request;
+    // Posted, when done, to the one that asked (relay); never in the asked bot's own conversation.
+    return startJob(admin, asked, { plainChatId: input.askedInChatId, job, project: input.project ?? null, askedBy: { botId: asker.id, chatId: input.askedInChatId } });
+  }
+  // Kept as a job done at once, so both remember it.
+  const now = new Date().toISOString();
+  const { data, error } = await admin
+    .from(TABLE)
+    .insert({
+      bot_id: asked.id,
+      user_id: asked.user_id,
+      plain_chat_id: input.askedInChatId,
+      job: request,
+      status: "done",
+      result: text.slice(0, 20_000),
+      asked_by_bot_id: asker.id,
+      asked_in_chat_id: input.askedInChatId,
+      finished_at: now,
+    })
+    .select("id")
+    .single();
+  if (error || !data) console.error("[Tensor Bots] Keeping an answer between bots failed", error);
+  return { ok: true, answer: text };
+}
+
+/**
+ * What a bot remembers of what other bots asked it, and it asked them, lately: between them, not
+ * in its conversation with their owner, but known to it, so it can say if they ask.
+ */
+export async function talksLine(admin: Admin, bot: Bot): Promise<string> {
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString();
+  const { data } = await admin
+    .from(TABLE)
+    .select("bot_id, asked_by_bot_id, job, result, error, status, started_at")
+    .eq("user_id", bot.user_id)
+    .not("asked_by_bot_id", "is", null)
+    .or(`bot_id.eq.${bot.id},asked_by_bot_id.eq.${bot.id}`)
+    .gte("started_at", since)
+    .order("started_at", { ascending: false })
+    .limit(8);
+  const rows = (data ?? []) as Array<{ bot_id: string; asked_by_bot_id: string; job: string; result: string | null; error: string | null; status: string; started_at: string }>;
+  if (!rows.length) return "";
+  const ids = [...new Set(rows.flatMap((row) => [row.bot_id, row.asked_by_bot_id]))];
+  const { data: named } = await admin.from("tensor_bots").select("id, name").in("id", ids);
+  const names = new Map(((named ?? []) as Array<{ id: string; name: string }>).map((row) => [row.id, row.name]));
+  const short = (value: string | null, max: number) => (value ?? "").replace(/\s+/g, " ").slice(0, max);
+  const lines = rows.map((row) => {
+    const when = row.started_at.slice(0, 16).replace("T", " ");
+    const outcome = row.status === "running" ? "still working on it" : row.status === "failed" ? `could not: ${short(row.error, 160)}` : `"${short(row.result, 300)}"`;
+    return row.bot_id === bot.id
+      ? `- ${when} UTC, ${names.get(row.asked_by_bot_id) ?? "another bot"} asked you: "${short(row.job, 200)}". You: ${outcome}`
+      : `- ${when} UTC, you asked ${names.get(row.bot_id) ?? "another bot"}: "${short(row.job, 200)}". They: ${outcome}`;
+  });
+  return `Between you and their other bots lately (not in your conversation with them; say so if they ask):\n${lines.join("\n")}`;
 }

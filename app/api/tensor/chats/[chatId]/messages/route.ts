@@ -354,7 +354,7 @@ const ASK_BOT_TOOL = {
   function: {
     name: "ask_bot",
     description:
-      "Ask another of their bots for work that is more theirs than yours, as you would ask a colleague. It runs on that bot's computer; the bot tells them in its own conversation when it is done, and you are told too, here, to pass it on. Give the bot's name, the request with everything it needs, and the project when there is one. Say in one line who you asked.",
+      "Ask another of their bots something, or for work that is more theirs than yours, as you would ask a colleague. It is between the two of you, not in that bot's conversation with them: a question is answered to you at once; work is done on that bot's computer, and its result comes back to you here, to pass on. Give the bot's name, the request with everything it needs, and the project when there is one. Several bots can be asked one after another.",
     parameters: {
       type: "object",
       properties: {
@@ -673,7 +673,9 @@ export async function POST(request: NextRequest, context: Context) {
   const colleagueLine = colleagues.length
     ? `\n\nTheir other bots, each with a computer of its own: ${colleagues.map((one) => (one.role ? `${one.name} (${one.role})` : one.name)).join(", ")}. When work is more one of theirs than yours, ask them with ask_bot rather than doing it yourself.`
     : "";
-  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}` : "");
+  // What it and their other bots have asked each other lately: between them, but known to it.
+  const talks = chatBot ? await (await import("@/lib/tensor-bot-jobs")).talksLine(admin, chatBot).catch(() => "") : "";
+  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}` : "");
   const systemPrompt = (state: typeof research) =>
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${botInstructions(chatBot, true, "conversation")}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
@@ -982,30 +984,29 @@ export async function POST(request: NextRequest, context: Context) {
                 result = left.ok ? { left: `${left.name} is off ${target!.id === chatBot.id ? "your" : `${target!.name}'s`} computer; its work is in its shared copy. Say so in a line.` } : { error: left.error };
               }
             } else if (action.name === "ask_bot") {
+              // Between the two bots: the one asked answers this one, here, never in its own conversation.
               const other = chatBot ? colleagues.find((one) => sameName(one.name, action.input.bot)) : null;
-              let asked: Awaited<ReturnType<typeof import("@/lib/tensor-bot-jobs").startJob>> | null = null;
+              let asked: Awaited<ReturnType<typeof import("@/lib/tensor-bot-jobs").askBot>> | null = null;
               if (other && chatBot) {
-                const { startJob } = await import("@/lib/tensor-bot-jobs");
-                const { readBot, ensureBotThread } = await import("@/lib/tensor-bots");
+                const { askBot } = await import("@/lib/tensor-bot-jobs");
+                const { readBot } = await import("@/lib/tensor-bots");
                 const found = await readBot(admin, user.id, other.id).catch(() => null);
                 asked = found
-                  ? await startJob(admin, found, {
-                      plainChatId: await ensureBotThread(admin, found),
-                      job: action.input.request ?? "",
-                      project: action.input.project || null,
-                      askedBy: { botId: chatBot.id, chatId: chat.id },
-                    }).catch((failure) => {
+                  ? await askBot(admin, chatBot, found, { request: action.input.request ?? "", project: action.input.project || null, askedInChatId: chat.id }).catch((failure) => {
                       console.error("[Tensor Bots] Asking another bot failed", failure);
                       return { ok: false as const, error: "It could not be asked just now." };
                     })
                   : null;
               }
+              const request = (action.input.request ?? "").slice(0, 300);
               step = asked?.ok
-                ? { type: "action", ...action, input: { bot: other!.name, request: (action.input.request ?? "").slice(0, 300), jobId: asked.job.id }, status: "done" }
+                ? { type: "action", ...action, input: { bot: other!.name, request, ...("job" in asked ? { jobId: asked.job.id } : {}) }, status: "done" }
                 : { type: "action", ...action, status: "failed", error: asked && !asked.ok ? asked.error : "No bot by that name." };
-              result = asked?.ok
-                ? { asked: `${other!.name} has it, on their computer. When they are done they tell them in their own conversation, and you hear here too, to pass it on. Say in one line that you asked ${other!.name}.` }
-                : { error: asked && !asked.ok ? asked.error : `There is no bot named "${action.input.bot}". Their bots: ${colleagues.map((one) => one.name).join(", ") || "none besides you"}.` };
+              result = !asked?.ok
+                ? { error: asked && !asked.ok ? asked.error : `There is no bot named "${action.input.bot}". Their bots: ${colleagues.map((one) => one.name).join(", ") || "none besides you"}.` }
+                : "answer" in asked
+                  ? { answered: `${other!.name} answered you (between the two of you): ${asked.answer}`, next: "Tell them what matters from it, in your own words." }
+                  : { asked: `${other!.name} is doing it on their computer. When it is done, they tell you, here, and you pass it on. Say in one line that ${other!.name} is on it.` };
             } else if (action.name === "open_panel") {
               // A project on the bot's computer, by name, or the one it worked on last; the page opens it as this arrives.
               const named = action.input.project ? onComputer.find((item) => sameName(item.name, action.input.project)) : null;

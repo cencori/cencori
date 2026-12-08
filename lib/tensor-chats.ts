@@ -432,7 +432,7 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
       case "pass_project":
         return `moved ${action.input.project ?? "a project"} onto ${action.input.to ?? "a bot"}'s computer`;
       case "ask_bot":
-        return `asked ${action.input.bot ?? "another bot"} for work: "${(action.input.request ?? "").slice(0, 120)}"`;
+        return `asked ${action.input.bot ?? "another bot"}, between the two of you: "${(action.input.request ?? "").slice(0, 120)}"${action.input.jobId ? " (work on their computer; its result comes back here)" : ""}`;
       case "open_panel":
         return `opened the panel beside the conversation on ${action.input.name ? `"${action.input.name}"` : "your computer"} (${action.input.view ?? "preview"})`;
       case "check_usage":
