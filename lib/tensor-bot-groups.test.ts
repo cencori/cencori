@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answeredThisRound, groupContext, groupInstructions, mentioned, type Group } from "@/lib/tensor-bot-groups";
+import { answeredThisRound, groupContext, groupInstructions, mentioned, repliedTo, type Group } from "@/lib/tensor-bot-groups";
 import type { Bot } from "@/lib/tensor-bots";
 
 const group: Group = {
@@ -58,5 +58,16 @@ describe("groups of bots", () => {
     expect(mentioned(group, "@all thoughts?")).toEqual(["eve", "gen"]);
     expect(mentioned(group, "Eve and Gen, sort it out")).toBeNull();
     expect(mentioned(group, "mail me at bola@eve.com")).toBeNull();
+  });
+
+  it("answers a reply with the bot whose message it quotes", () => {
+    const recent = [
+      { role: "user" as const, content: "Hey everyone", bot_id: null },
+      { role: "assistant" as const, content: "Hey. What are we doing?", bot_id: "eve" },
+      { role: "assistant" as const, content: "Morning. What do you need?", bot_id: "gen" },
+    ];
+    expect(repliedTo(group, "> Hey. What are we doing?\n\nOkay so we want to plan", recent)).toBe("eve");
+    expect(repliedTo(group, "Okay so we want to plan", recent)).toBeNull();
+    expect(repliedTo(group, "> Something nobody said\n\nhm", recent)).toBeNull();
   });
 });

@@ -158,7 +158,7 @@ export function groupInstructions(
     answered.length
       ? `Already answered what they just said: ${answered.map((one) => `${one.name}: "${one.text.replace(/\s+/g, " ").slice(0, 300)}"`).join("; ")}. Build on it, as people do in a group: react to them by name, agree or disagree, add what is yours, or hand off. Never say again what they said, in other words or the same ones.`
       : "You are the first to answer what they just said.",
-    "Be brief, as people are in a group chat: a line or two, unless there is real work to report. Do not mention your computer, your status or what is running unless they ask. When there is nothing for you to add, a few words are enough.",
+    "Be brief, as people are in a group chat: a line or two, unless there is real work to report. Do not mention your computer, your status or what is running unless they ask. When there is nothing for you to add, a few words are enough. When what they said is unfinished or unclear (\"we want to plan\"), ask the one short question that moves it on rather than guess.",
     "To hand something to another bot here, say it to them by name (\"Gen, can you take the payments?\"); they answer next. Do not speak for them.",
   ].join("\n\n");
 }
@@ -205,10 +205,34 @@ export function mentioned(group: Group, text: string): string[] | null {
   return found.length ? found.sort((a, b) => a.at - b.at).map((one) => one.id) : null;
 }
 
-/** Which bots answer what they said, in order: those @'d, those it is for in plain words, or the one best placed. */
+/**
+ * The bot whose message they replied to: a reply starts with the message quoted ("> …", the apps'
+ * reply), matched to the latest message of a bot in the group that begins the same way. Null when
+ * it is not a reply to one of the bots.
+ */
+export function repliedTo(group: Group, text: string, recent: Turn[]): string | null {
+  const quote = /^((?:>[^\n]*\n?)+)/.exec(text)?.[1];
+  if (!quote) return null;
+  const said = quote
+    .split("\n")
+    .map((line) => line.replace(/^>\s?/, ""))
+    .join("\n")
+    .replace(/…$/, "")
+    .trim()
+    .slice(0, 80);
+  if (!said) return null;
+  const members = new Set(group.members.map((member) => member.id));
+  const match = [...recent].reverse().find((turn) => turn.role === "assistant" && turn.bot_id && members.has(turn.bot_id) && turn.content.trim().startsWith(said));
+  return match?.bot_id ?? null;
+}
+
+/** Which bots answer what they said, in order: those @'d, the one replied to, those it is for in plain words, or the one best placed. */
 async function chooseSpeakers(userId: string, group: Group, text: string, recent: Turn[]): Promise<string[]> {
   const tagged = mentioned(group, text);
   if (tagged) return [...new Set(tagged)].slice(0, MAX_TURNS);
+  // A reply to one of them: that one answers, as a person replied to does.
+  const replied = repliedTo(group, text, recent);
+  if (replied) return [replied];
   const { serverChatCall } = await import("@/lib/tensor-helper-call");
   const names = new Map(group.members.map((member) => [member.id, member.name]));
   const roster = group.members.map((member) => `- ${member.name}${member.role ? `: ${member.role}` : ""}`).join("\n");
