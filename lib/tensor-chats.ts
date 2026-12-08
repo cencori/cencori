@@ -373,6 +373,8 @@ export type ChatAction =
   | "open_panel"
   | "ask_bot"
   | "pass_project"
+  | "share_project"
+  | "leave_project"
   | "tensor_actions"
   | "tensor_do"
   | "use_project";
@@ -423,6 +425,10 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return action.input.confirm
           ? `asked them before doing ${action.input.action ?? "something"} in Tensor; when they say yes, call tensor_do with confirm "${action.input.confirm}"`
           : `did ${action.input.action ?? "something"} in Tensor for them${action.input.summary ? `: ${action.input.summary}` : ""}`;
+      case "share_project":
+        return `put ${action.input.project ?? "a project"} on ${action.input.to ?? "a bot"}'s computer too`;
+      case "leave_project":
+        return `took ${action.input.project ?? "a project"} off ${action.input.bot ?? "a bot"}'s computer`;
       case "pass_project":
         return `moved ${action.input.project ?? "a project"} onto ${action.input.to ?? "a bot"}'s computer`;
       case "ask_bot":

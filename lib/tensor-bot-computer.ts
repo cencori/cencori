@@ -13,6 +13,13 @@ type Admin = ReturnType<typeof createAdminClient>;
  * (their files carried over), from an upload, or started there. A project keeps its row, so its
  * chats, publishing and GitHub stay its own; the row says where its files are now. Several bots
  * each have a computer of their own, and can each hold many projects.
+ *
+ * A project is shared the way a team shares a repository: it has one shared copy (its GitHub
+ * repository when it is connected to one, else one Tensor keeps on the gateway, cloud/gateway/src/
+ * git.ts), and every bot working on it has its own working copy on its own computer, cloned from
+ * there. On GitHub each bot works on a branch of its own and opens pull requests; on Tensor's they
+ * all work on main, pulling before and pushing after, as a small team does. The first computer a
+ * project came to is its row's host; the others are its copies (6700_tensor_project_copies.sql).
  */
 
 const TASKS = "tensor_cloud_tasks";
@@ -29,6 +36,8 @@ export type HostedProject = {
   repository: string | null;
   /** A copy of a project living on another bot's computer: the branch this bot works on. */
   branch?: string | null;
+  /** Where its shared copy is: their GitHub repository, or Tensor's. */
+  shared?: "github" | "tensor";
 };
 
 const COPIES = "tensor_project_copies";
@@ -81,6 +90,7 @@ export async function projectsOn(admin: Admin, bot: Bot): Promise<HostedProject[
     name: row.project_name ?? "Untitled project",
     folder: row.folder ?? `projects/${folderName(row.project_name ?? row.id)}`,
     repository: repos.get(row.id) ?? null,
+    shared: repos.has(row.id) ? ("github" as const) : ("tensor" as const),
   }));
   // Its own copies of projects that live on other bots' computers.
   const { data: copies } = await admin.from(COPIES).select("project_id, folder, branch").eq("host_task_id", bot.task_id);
@@ -92,7 +102,14 @@ export async function projectsOn(admin: Admin, bot: Bot): Promise<HostedProject[
     ...homes,
     ...copied
       .filter((copy) => names.has(copy.project_id))
-      .map((copy) => ({ id: copy.project_id, name: names.get(copy.project_id)!, folder: copy.folder, repository: repos.get(copy.project_id) ?? null, branch: copy.branch })),
+      .map((copy) => ({
+        id: copy.project_id,
+        name: names.get(copy.project_id)!,
+        folder: copy.folder,
+        repository: repos.get(copy.project_id) ?? null,
+        branch: copy.branch,
+        shared: repos.has(copy.project_id) ? ("github" as const) : ("tensor" as const),
+      })),
   ];
 }
 
@@ -140,6 +157,67 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+// ---------------------------------------------------------------------------------------------
+// A project's shared copy on Tensor (for one not on GitHub)
+
+/** The shared copy's address, with a fresh token for this project in it. */
+async function tensorRemote(userId: string, projectId: string): Promise<string> {
+  const { readTensorCloudConfig, gatewayHttpUrl, signGitToken } = await import("@/lib/tensor-cloud");
+  const config = readTensorCloudConfig();
+  if (!config) throw new Error("Computers are not available here yet.");
+  const base = new URL(gatewayHttpUrl(config.gatewayUrl));
+  return `${base.protocol}//tensor:${signGitToken(userId, projectId, config.ticketSecret)}@${base.host}/v1/git/${projectId}.git`;
+}
+
+const IDENTITY = `git config user.email >/dev/null || git config user.email bots@tensorade.app; git config user.name >/dev/null || git config user.name Tensor`;
+
+/**
+ * Makes sure a project's shared copy on Tensor has its work in it: pushed from a folder that holds
+ * it (made a git repository, and what is there committed, first) when the shared copy is still
+ * empty. The folder's origin becomes the shared copy, so whoever works there pushes to it.
+ */
+async function shareFrom(admin: Admin, userId: string, projectId: string, holder: { taskId: string; path: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const remote = await tensorRemote(userId, projectId);
+  const done = await onComputer(admin, userId, holder.taskId, (client) =>
+    run(
+      client,
+      [
+        "sh",
+        "-c",
+        [
+          `set -e; cd ${shellQuote(holder.path)}`,
+          `[ -d .git ] || git init -q -b main`,
+          IDENTITY,
+          `(git remote get-url origin >/dev/null 2>&1 && git remote set-url origin ${shellQuote(remote)}) || git remote add origin ${shellQuote(remote)}`,
+          // Already shared: nothing to seed. Otherwise what is there goes up as the first of it.
+          `if [ -z "$(git ls-remote --heads origin 2>/dev/null)" ]; then git add -A; git commit -qm "Shared on Tensor" >/dev/null 2>&1 || git rev-parse -q --verify HEAD >/dev/null || git commit --allow-empty -qm "Shared on Tensor"; git branch -M main; git push -q origin main 2>&1; fi`,
+        ].join("; "),
+      ],
+      300_000,
+    ),
+  ).catch((failure: unknown) => ({ exitCode: 1, stdout: "", stderr: failure instanceof Error ? failure.message : "" }));
+  if (done.exitCode !== 0) return { ok: false, error: `Its work could not be shared: ${(done.stdout || done.stderr).replace(/tensor:[^@]+@/g, "").slice(-300)}` };
+  return { ok: true };
+}
+
+/** Clones a project's shared copy on Tensor into a folder on the bot's computer, on main. */
+async function cloneShared(admin: Admin, bot: Bot, projectId: string, folder: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const remote = await tensorRemote(bot.user_id, projectId);
+  const done = await onComputer(admin, bot.user_id, bot.task_id!, (client) =>
+    run(client, ["sh", "-c", `set -e; mkdir -p projects; git clone -q ${shellQuote(remote)} ${shellQuote(folder)} 2>&1; cd ${shellQuote(folder)}; ${IDENTITY}`], 300_000),
+  );
+  if (done.exitCode !== 0) return { ok: false, error: `Its shared copy could not be cloned: ${(done.stdout || done.stderr).replace(/tensor:[^@]+@/g, "").slice(-300)}` };
+  return { ok: true };
+}
+
+/** A working copy's way to the shared copy, its token renewed (on Tensor's; GitHub's is given per push). */
+async function renewRemote(admin: Admin, bot: Bot, projectId: string, folder: string): Promise<void> {
+  const remote = await tensorRemote(bot.user_id, projectId);
+  await onComputer(admin, bot.user_id, bot.task_id!, (client) =>
+    run(client, ["sh", "-c", `cd ${shellQuote(folder)} 2>/dev/null && ([ -d .git ] || git init -q -b main) && ${IDENTITY} && ((git remote get-url origin >/dev/null 2>&1 && git remote set-url origin ${shellQuote(remote)}) || git remote add origin ${shellQuote(remote)})`]),
+  ).catch(() => undefined);
+}
+
 export type MoveIn =
   | { project: string }
   | { repository: number | string }
@@ -168,7 +246,10 @@ export async function moveIn(admin: Admin, bot: Bot, what: MoveIn): Promise<{ ok
       .single();
     if (error) throw error;
     await onComputer(admin, bot.user_id, host, (client) => run(client, ["mkdir", "-p", folder]));
-    return { ok: true, project: { id: (data as { id: string }).id, name, folder, repository: null }, moved: true };
+    const id = (data as { id: string }).id;
+    // A git repository from the start, its shared copy on Tensor as origin, for other bots to join.
+    await renewRemote(admin, bot, id, folder);
+    return { ok: true, project: { id, name, folder, repository: null, shared: "tensor" }, moved: true };
   }
 
   // One of their GitHub repositories: the project made from it before, or a new one cloned here.
@@ -196,23 +277,29 @@ export async function moveIn(admin: Admin, bot: Bot, what: MoveIn): Promise<{ ok
 
   if (row.host_task_id === host && row.folder) {
     const repository = await repositoryOf(admin, row.id);
-    return { ok: true, project: { id: row.id, name, folder: row.folder, repository }, moved: false };
+    if (!repository) await renewRemote(admin, bot, row.id, row.folder);
+    return { ok: true, project: { id: row.id, name, folder: row.folder, repository, shared: repository ? "github" : "tensor" }, moved: false };
   }
   if (row.host_task_id) {
-    // On another bot's computer: this bot works on its own copy, through GitHub, on a branch of its own.
+    // On another bot's computer too: this bot works on its own copy, cloned from the shared one.
     const { data: kept } = await admin.from(COPIES).select("folder, branch").eq("project_id", row.id).eq("host_task_id", host).maybeSingle();
     const repository = await repositoryOf(admin, row.id);
     if (kept) {
       const copy = kept as { folder: string; branch: string };
-      return { ok: true, project: { id: row.id, name, folder: copy.folder, repository, branch: copy.branch }, moved: false };
+      if (!repository) await renewRemote(admin, bot, row.id, copy.folder);
+      return { ok: true, project: { id: row.id, name, folder: copy.folder, repository, branch: copy.branch, shared: repository ? "github" : "tensor" }, moved: false };
     }
-    const { data: holder } = await admin.from("tensor_bots").select("name").eq("task_id", row.host_task_id).maybeSingle();
-    const holderName = (holder as { name: string } | null)?.name ?? "another bot";
     if (!repository) {
-      return {
-        ok: false,
-        error: `${name} is on ${holderName}'s computer and is not on GitHub, so it cannot be shared. ${holderName} can pass it over (pass_project), or it can be connected to GitHub first, and then each bot works on its own copy.`,
-      };
+      // Its shared copy on Tensor: seeded from the computer it is on, the first time, then cloned here.
+      if (!row.folder) return { ok: false, error: `${name} has no files to share yet.` };
+      const shared = await shareFrom(admin, bot.user_id, row.id, { taskId: row.host_task_id, path: `${WORKSPACE}/${row.folder}` });
+      if (!shared.ok) return shared;
+      const folder = await freeFolder(admin, host, name);
+      const cloned = await cloneShared(admin, bot, row.id, folder);
+      if (!cloned.ok) return cloned;
+      const { error } = await admin.from(COPIES).insert({ project_id: row.id, host_task_id: host, bot_id: bot.id, user_id: bot.user_id, folder, branch: "main" });
+      if (error) throw error;
+      return { ok: true, project: { id: row.id, name, folder, repository: null, branch: "main", shared: "tensor" }, moved: true };
     }
     const folder = await freeFolder(admin, host, name);
     const branch = `tensor/${folderName(bot.name)}`;
@@ -224,7 +311,7 @@ export async function moveIn(admin: Admin, bot: Bot, what: MoveIn): Promise<{ ok
     );
     const { error } = await admin.from(COPIES).insert({ project_id: row.id, host_task_id: host, bot_id: bot.id, user_id: bot.user_id, folder, branch });
     if (error) throw error;
-    return { ok: true, project: { id: row.id, name, folder, repository, branch }, moved: true };
+    return { ok: true, project: { id: row.id, name, folder, repository, branch, shared: "github" }, moved: true };
   }
 
   // On a machine of its own: from GitHub when it is connected (the code as pushed), else its files
@@ -235,13 +322,23 @@ export async function moveIn(admin: Admin, bot: Bot, what: MoveIn): Promise<{ ok
     const cloned = await cloneInto(admin, bot, row.id, folder);
     if (!cloned.ok) return cloned;
   } else {
-    if (!row.machine_id) return { ok: false, error: `${name} has no files to move yet.` };
-    const carried = await carry(admin, bot, row.id, folder);
-    if (!carried.ok) return carried;
+    // Its shared copy on Tensor first: once it has work in it, that is the project (every bot may
+    // have left it since). Only a project never shared is carried from a machine of its own.
+    const cloned = await cloneShared(admin, bot, row.id, folder);
+    if (!cloned.ok) return cloned;
+    const empty = await onComputer(admin, bot.user_id, host, (client) => run(client, ["sh", "-c", `git -C ${shellQuote(folder)} rev-parse -q --verify HEAD >/dev/null || echo empty`]));
+    if (empty.stdout.includes("empty") && row.machine_id) {
+      await onComputer(admin, bot.user_id, host, (client) => run(client, ["rm", "-rf", folder]));
+      const carried = await carry(admin, bot, row.id, folder);
+      if (!carried.ok) return carried;
+      // Shared from here on: its work goes up as the shared copy's first.
+      const shared = await shareFrom(admin, bot.user_id, row.id, { taskId: host, path: `${WORKSPACE}/${folder}` });
+      if (!shared.ok) return shared;
+    }
   }
   const { error } = await admin.from(TASKS).update({ host_task_id: host, folder, status: "stopped", updated_at: new Date().toISOString() }).eq("id", row.id);
   if (error) throw error;
-  return { ok: true, project: { id: row.id, name, folder, repository }, moved: true };
+  return { ok: true, project: { id: row.id, name, folder, repository, shared: repository ? "github" : "tensor" }, moved: true };
 }
 
 async function keptLimit(admin: Admin, userId: string): Promise<{ ok: false; error: string; code: string } | null> {
@@ -326,59 +423,82 @@ export function computerLines(projects: HostedProject[], focus: string | null): 
   const list = projects
     .map(
       (project) =>
-        `- ${project.name}: ${WORKSPACE}/${project.folder}${project.repository ? ` (GitHub ${project.repository})` : ""}${project.branch ? `, your own copy on branch ${project.branch}: it lives on another bot's computer, so you push this branch and open a pull request` : ""}${project.id === focus ? " (the one you worked on last)" : ""}`,
+        `- ${project.name}: ${WORKSPACE}/${project.folder}${
+          project.repository
+            ? ` (GitHub ${project.repository})${project.branch ? `, your own copy on branch ${project.branch}: other bots work on it too, so you push this branch and open a pull request` : ""}`
+            : ", shared through Tensor with any other bot on it: git pull --rebase origin main before you start, commit and git push origin main when done"
+        }${project.id === focus ? " (the one you worked on last)" : ""}`,
     )
     .join("\n");
-  return `The projects on your computer, each in its own folder:\n${list}\nTo work on one, name it in work_on_computer's project; one of theirs not here yet (a Tensor project or a GitHub repository) is moved onto your computer first. For something new, give new_project.`;
+  return `The projects on your computer, each in its own folder:\n${list}\nTo work on one, name it in work_on_computer's project; one of theirs not here yet (a Tensor project or a GitHub repository) is put on your computer first (your own copy of it; other bots can have theirs). For something new, give new_project.`;
 }
 
-/**
- * Passes a project from wherever it is to another bot's computer: its files and git history
- * carried over (a project on GitHub that is too big to carry is cloned instead), the project's
- * home changed, and its folder on the old computer removed. The receiving bot's own copy of it, if
- * it had one, gives way.
- */
-export async function passProject(admin: Admin, to: Bot, which: string): Promise<{ ok: true; project: HostedProject; from: string | null } | { ok: false; error: string }> {
-  if (!to.task_id) return { ok: false, error: `${to.name} has no computer yet.` };
-  const query = admin.from(TASKS).select("id, user_id, project_name, status, archived_at, machine_id, host_task_id, folder").eq("user_id", to.user_id).is("archived_at", null);
+/** One of their projects by id or name. */
+async function findProject(admin: Admin, userId: string, which: string): Promise<ProjectRow | null> {
+  const query = admin.from(TASKS).select("id, user_id, project_name, status, archived_at, machine_id, host_task_id, folder").eq("user_id", userId).is("archived_at", null);
   const isId = /^[0-9a-f-]{36}$/i.test(which);
   const { data } = isId
     ? await query.eq("id", which).maybeSingle()
     : await query.ilike("project_name", which.trim().replace(/[%_]/g, "")).not("status", "in", "(deleted,failed,spare)").limit(1).maybeSingle();
-  const row = data as ProjectRow | null;
+  return (data as ProjectRow | null) ?? null;
+}
+
+/**
+ * Puts a project on another bot's computer as well, as a team adds someone to a repository: that
+ * bot gets its own working copy, cloned from the shared one, and the bots already on it keep theirs.
+ */
+export async function shareProject(admin: Admin, to: Bot, which: string): Promise<{ ok: true; project: HostedProject } | { ok: false; error: string }> {
+  if (!to.task_id) return { ok: false, error: `${to.name} has no computer yet.` };
+  const row = await findProject(admin, to.user_id, which);
   if (!row) return { ok: false, error: "No project by that name." };
-  if (row.host_task_id === to.task_id && row.folder) {
-    return { ok: true, project: { id: row.id, name: row.project_name ?? "Untitled project", folder: row.folder, repository: await repositoryOf(admin, row.id) }, from: null };
-  }
-  // On a machine of its own: moved in as any project is.
-  if (!row.host_task_id) {
-    const moved = await moveIn(admin, { ...to, current_task_id: null } as Bot, { project: row.id });
-    return moved.ok ? { ok: true, project: moved.project, from: null } : moved;
-  }
+  const moved = await moveIn(admin, to, { project: row.id });
+  return moved.ok ? { ok: true, project: moved.project } : moved;
+}
 
+/**
+ * Takes a project off a bot's computer: its working copy goes, after what it had is in the shared
+ * copy (pushed first on Tensor's; on GitHub, its branch is there already when it pushed). The
+ * project stays, with the other bots on it, or in its shared copy alone when none are left.
+ */
+export async function leaveProject(admin: Admin, bot: Bot, which: string): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+  if (!bot.task_id) return { ok: false, error: `${bot.name} has no computer.` };
+  const row = await findProject(admin, bot.user_id, which);
+  if (!row) return { ok: false, error: "No project by that name." };
   const name = row.project_name ?? "Untitled project";
-  const { data: holder } = await admin.from("tensor_bots").select("name").eq("task_id", row.host_task_id).maybeSingle();
-  const fromName = (holder as { name: string } | null)?.name ?? null;
-  const folder = await freeFolder(admin, to.task_id, name);
-  let carried = await carryBetween(admin, to.user_id, { taskId: row.host_task_id, path: `${WORKSPACE}/${row.folder}` }, { taskId: to.task_id, folder });
   const repository = await repositoryOf(admin, row.id);
-  if (!carried.ok && repository && /too big/i.test(carried.error)) carried = await cloneInto(admin, to, row.id, folder);
-  if (!carried.ok) return carried;
+  const { data: kept } = await admin.from(COPIES).select("folder").eq("project_id", row.id).eq("host_task_id", bot.task_id).maybeSingle();
+  const folder = row.host_task_id === bot.task_id ? row.folder : ((kept as { folder: string } | null)?.folder ?? null);
+  if (!folder) return { ok: false, error: `${name} is not on ${bot.name}'s computer.` };
 
-  const oldHost = row.host_task_id;
-  const oldFolder = row.folder;
-  const { error } = await admin.from(TASKS).update({ host_task_id: to.task_id, folder, updated_at: new Date().toISOString() }).eq("id", row.id);
-  if (error) throw error;
-  // Its copy there, if it had one, gives way to the project itself.
-  const { data: copy } = await admin.from(COPIES).select("folder").eq("project_id", row.id).eq("host_task_id", to.task_id).maybeSingle();
-  if (copy) {
-    await admin.from(COPIES).delete().eq("project_id", row.id).eq("host_task_id", to.task_id);
-    await onComputer(admin, to.user_id, to.task_id, (client) => run(client, ["rm", "-rf", (copy as { folder: string }).folder])).catch(() => undefined);
+  // What is there goes into the shared copy first, so nothing is lost with the folder.
+  if (repository) {
+    // On GitHub: its work must be pushed already (pushes need the project's GitHub access, given per push).
+    const state = await onComputer(admin, bot.user_id, bot.task_id, (client) =>
+      run(client, ["sh", "-c", `cd ${shellQuote(folder)} && git status --porcelain | head -1 && git log --oneline @{u}..HEAD 2>/dev/null | head -1`]),
+    ).catch(() => null);
+    if (state && state.stdout.trim()) return { ok: false, error: `${bot.name} has work on ${name} that is not on GitHub yet. Push it first (the github tool's push_access), then it can leave.` };
+  } else {
+    const shared = await shareFrom(admin, bot.user_id, row.id, { taskId: bot.task_id, path: `${WORKSPACE}/${folder}` });
+    if (!shared.ok) return shared;
+    const pushed = await onComputer(admin, bot.user_id, bot.task_id, (client) =>
+      run(client, ["sh", "-c", `cd ${shellQuote(folder)} && ${IDENTITY} && git add -A && (git commit -qm "Work from ${bot.name.replace(/[^A-Za-z0-9 ]/g, "")}" >/dev/null 2>&1 || true) && git pull -q --rebase origin main 2>&1 && git push -q origin HEAD:main 2>&1`], 300_000),
+    ).catch((failure: unknown) => ({ exitCode: 1, stdout: "", stderr: failure instanceof Error ? failure.message : "" }));
+    if (pushed.exitCode !== 0) return { ok: false, error: `Its last work could not be put in the shared copy, so it stays: ${(pushed.stdout || pushed.stderr).replace(/tensor:[^@]+@/g, "").slice(-300)}` };
   }
-  // The old computer's folder goes; what was in it is on the new one now.
-  if (oldFolder && /^projects\/[a-z0-9-]+$/.test(oldFolder)) {
-    await onComputer(admin, to.user_id, oldHost, (client) => run(client, ["rm", "-rf", oldFolder])).catch(() => undefined);
+
+  if (row.host_task_id === bot.task_id) {
+    // Another bot on it becomes where it is; with none, it lives in its shared copy alone.
+    const { data: others } = await admin.from(COPIES).select("host_task_id, folder").eq("project_id", row.id).limit(1);
+    const next = ((others ?? []) as Array<{ host_task_id: string; folder: string }>)[0];
+    const { error } = await admin.from(TASKS).update({ host_task_id: next?.host_task_id ?? null, folder: next?.folder ?? null, updated_at: new Date().toISOString() }).eq("id", row.id);
+    if (error) throw error;
+    if (next) await admin.from(COPIES).delete().eq("project_id", row.id).eq("host_task_id", next.host_task_id);
+  } else {
+    await admin.from(COPIES).delete().eq("project_id", row.id).eq("host_task_id", bot.task_id);
   }
-  await admin.from("tensor_bots").update({ current_task_id: row.id }).eq("id", to.id);
-  return { ok: true, project: { id: row.id, name, folder, repository }, from: fromName };
+  if (/^projects\/[a-z0-9-]+$/.test(folder)) {
+    await onComputer(admin, bot.user_id, bot.task_id, (client) => run(client, ["rm", "-rf", folder])).catch(() => undefined);
+  }
+  await admin.from("tensor_bots").update({ current_task_id: null }).eq("id", bot.id).eq("current_task_id", row.id);
+  return { ok: true, name };
 }

@@ -700,6 +700,15 @@ export function signScheduleToken(
   );
 }
 
+/**
+ * What a bot's computer pushes to and pulls from a project's shared copy on the gateway with
+ * (cloud/gateway/src/git.ts): that one project, as its owner, for 30 days. Renewed whenever a bot
+ * works on the project, so a computer left alone stops being able to reach it.
+ */
+export function signGitToken(userId: string, projectId: string, secret: string, now: number = Math.floor(Date.now() / 1000)): string {
+  return signJwt({ aud: "tensor-git", sub: userId, project: projectId, iat: now, exp: now + 30 * 24 * 60 * 60 }, secret);
+}
+
 export const ACTING_TOKEN_PREFIX = "tac_";
 const ACTING_TOKEN_AUDIENCE = "tensor-bot-acting";
 const ACTING_TOKEN_TTL_SECONDS = 2 * 60;

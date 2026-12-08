@@ -42,10 +42,14 @@ export async function readJob(admin: Admin, userId: string, id: string): Promise
 }
 
 /** What a job is told on the computer: the work, from its conversation, and how to answer. */
-function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string; moved: boolean; branch?: string | null } | null, askedBy: string | null = null): string {
+function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string; moved: boolean; branch?: string | null; shared?: "github" | "tensor" } | null, askedBy: string | null = null): string {
   const place = where
-    ? `your computer, in their project ${where.name} at /data/repo/${where.folder}${where.moved ? " (just moved onto your computer)" : ""}: work inside that folder, and give project "${where.name}" to the github tool${
-        where.branch
+    ? `your computer, in their project ${where.name} at /data/repo/${where.folder}${where.moved ? " (just put on your computer)" : ""}: work inside that folder${
+        where.shared === "tensor"
+          ? `. It is shared through Tensor with any other bot on it: git pull --rebase origin main first, and when the work is done commit it and git push origin main (pull --rebase again if the push is refused, and settle any conflict)`
+          : `, and give project "${where.name}" to the github tool`
+      }${
+        where.shared !== "tensor" && where.branch
           ? `. This is your own copy: the project lives on another bot's computer, so work on your branch ${where.branch}, commit, push that branch (the github tool's push_access, with project "${where.name}"), and open a pull request (open_pull_request, the same project) into the default branch when the work is ready; give its link`
           : ""
       }`
@@ -110,7 +114,7 @@ async function runJob(
   target: { taskId: string; chatId: string; project: { create: string } | { project: string } | null },
 ): Promise<void> {
   // The project onto the computer first, when it is not there yet (cloned, or its files carried over).
-  let where: { name: string; folder: string; moved: boolean; branch?: string | null } | null = null;
+  let where: { name: string; folder: string; moved: boolean; branch?: string | null; shared?: "github" | "tensor" } | null = null;
   if (target.project) {
     const { moveIn } = await import("@/lib/tensor-bot-computer");
     const placed = await moveIn(admin, bot, target.project).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "It could not be moved." }));
@@ -122,7 +126,7 @@ async function runJob(
       await relay(admin, bot, job, { failed: placed.error });
       return;
     }
-    where = { name: placed.project.name, folder: placed.project.folder, moved: placed.moved, branch: placed.project.branch ?? null };
+    where = { name: placed.project.name, folder: placed.project.folder, moved: placed.moved, branch: placed.project.branch ?? null, shared: placed.project.shared };
     // What the panel opens on: the project it worked on last.
     await admin.from("tensor_bots").update({ current_task_id: placed.project.id }).eq("id", bot.id);
   }
