@@ -151,8 +151,24 @@ export function groupInstructions(group: Group, bot: Bot): string {
 
 type Turn = { role: "user" | "assistant"; content: string; bot_id?: string | null };
 
-/** Which bots answer what they said, in order: those it is for, in plain words, or the one best placed. */
+/**
+ * Those they @ by name, in the order written: @all (or @everyone) for every bot, @Eve for Eve. Null
+ * when nobody is @'d, and what they said is read as plain words.
+ */
+export function mentioned(group: Group, text: string): string[] | null {
+  if (/(^|\s)@(all|everyone|everybody)\b/i.test(text)) return group.members.map((member) => member.id).slice(0, MAX_TURNS);
+  const found: { at: number; id: string }[] = [];
+  for (const member of group.members) {
+    const at = text.search(new RegExp(`(^|[\\s(])@${escape(member.name)}\\b`, "i"));
+    if (at >= 0) found.push({ at, id: member.id });
+  }
+  return found.length ? found.sort((a, b) => a.at - b.at).map((one) => one.id) : null;
+}
+
+/** Which bots answer what they said, in order: those @'d, those it is for in plain words, or the one best placed. */
 async function chooseSpeakers(userId: string, group: Group, text: string, recent: Turn[]): Promise<string[]> {
+  const tagged = mentioned(group, text);
+  if (tagged) return [...new Set(tagged)].slice(0, MAX_TURNS);
   const { serverChatCall } = await import("@/lib/tensor-helper-call");
   const names = new Map(group.members.map((member) => [member.id, member.name]));
   const roster = group.members.map((member) => `- ${member.name}${member.role ? `: ${member.role}` : ""}`).join("\n");

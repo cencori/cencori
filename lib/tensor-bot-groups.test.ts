@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupContext, groupInstructions, type Group } from "@/lib/tensor-bot-groups";
+import { groupContext, groupInstructions, mentioned, type Group } from "@/lib/tensor-bot-groups";
 import type { Bot } from "@/lib/tensor-bots";
 
 const group: Group = {
@@ -36,5 +36,12 @@ describe("groups of bots", () => {
     expect(said).toContain("Gen (Engineer)");
     expect(said).not.toContain("Eve (Designer)");
     expect(said).toMatch(/only for your part/);
+  });
+
+  it("answers those @'d, in the order written, and everyone for @all", () => {
+    expect(mentioned(group, "@gen then @Eve, check this")).toEqual(["gen", "eve"]);
+    expect(mentioned(group, "@all thoughts?")).toEqual(["eve", "gen"]);
+    expect(mentioned(group, "Eve and Gen, sort it out")).toBeNull();
+    expect(mentioned(group, "mail me at bola@eve.com")).toBeNull();
   });
 });
