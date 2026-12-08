@@ -27,6 +27,8 @@ export type PlainChatMessageRow = {
   status: "complete" | "stopped" | "failed";
   model: string | null;
   created_at: string;
+  /** In a group of bots, which bot said it (6900_tensor_bot_groups.sql). */
+  bot_id?: string | null;
 };
 
 /** How many chats a list returns; the sidebar shows the most recent. */
@@ -38,7 +40,7 @@ const CONTEXT_MESSAGES = 40;
 const CONTEXT_CHARACTERS = 120_000;
 
 const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at";
-const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at";
+const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id";
 
 export function plainChatJson(row: PlainChatRow) {
   return {
@@ -58,6 +60,7 @@ export function plainMessageJson(row: PlainChatMessageRow) {
     content: row.content,
     status: row.status,
     createdAt: row.created_at,
+    ...(row.bot_id ? { botId: row.bot_id } : {}),
   };
 }
 
@@ -143,6 +146,8 @@ export async function addPlainMessage(
     content: string;
     status?: "complete" | "stopped" | "failed";
     model?: string | null;
+    /** In a group of bots, the bot saying it. */
+    botId?: string | null;
   },
 ): Promise<PlainChatMessageRow> {
   const { data, error } = await admin
@@ -154,6 +159,7 @@ export async function addPlainMessage(
       content: message.content,
       status: message.status ?? "complete",
       model: message.model ?? null,
+      ...(message.botId ? { bot_id: message.botId } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single();

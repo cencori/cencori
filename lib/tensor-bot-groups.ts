@@ -1,0 +1,289 @@
+import "server-only";
+
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+import type { Bot } from "@/lib/tensor-bots";
+import type { PlainChatMessageRow } from "@/lib/tensor-chats";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/*
+ * Groups of bots (database/brimble/6900_tensor_bot_groups.sql): a conversation of the person's
+ * with several of their bots at once. Nobody leads: what they say is answered by the bots it is
+ * for, in plain words ("Eve and Gen, sort out the landing page"; "everyone"); with nobody named,
+ * by the one best placed to. Each bot answers as itself, through the conversation's own route
+ * (its tools, its computer), seeing what the others said there, and its message says it is its.
+ * A bot that hands something to another member by name is answered by that one next.
+ */
+
+const GROUPS = "tensor_bot_groups";
+const MEMBERS = "tensor_bot_group_members";
+/** The most bots that answer one message, follow-ups included. */
+const MAX_TURNS = 4;
+const ROUTER_MODEL = "maximo-atlas-1.5";
+
+export type GroupMember = { id: string; name: string; role: string | null; avatar: unknown; kind: string };
+export type Group = { id: string; name: string; chatId: string; members: GroupMember[]; updatedAt: string };
+
+async function membersOf(admin: Admin, groupIds: string[]): Promise<Map<string, GroupMember[]>> {
+  const out = new Map<string, GroupMember[]>();
+  if (!groupIds.length) return out;
+  const { data } = await admin.from(MEMBERS).select("group_id, bot_id, added_at").in("group_id", groupIds).order("added_at", { ascending: true });
+  const rows = (data ?? []) as Array<{ group_id: string; bot_id: string }>;
+  const ids = [...new Set(rows.map((row) => row.bot_id))];
+  const { data: bots } = ids.length
+    ? await admin.from("tensor_bots").select("id, name, role, avatar, kind").in("id", ids).is("archived_at", null)
+    : { data: [] };
+  const byId = new Map(((bots ?? []) as GroupMember[]).map((bot) => [bot.id, bot]));
+  for (const row of rows) {
+    const bot = byId.get(row.bot_id);
+    if (bot) out.set(row.group_id, [...(out.get(row.group_id) ?? []), bot]);
+  }
+  return out;
+}
+
+type GroupRow = { id: string; name: string; chat_id: string; updated_at: string };
+
+function groupOf(row: GroupRow, members: Map<string, GroupMember[]>): Group {
+  return { id: row.id, name: row.name, chatId: row.chat_id, members: members.get(row.id) ?? [], updatedAt: row.updated_at };
+}
+
+export async function listGroups(admin: Admin, userId: string): Promise<Group[]> {
+  const { data, error } = await admin.from(GROUPS).select("id, name, chat_id, updated_at").eq("user_id", userId).is("archived_at", null).order("updated_at", { ascending: false });
+  if (error) throw error;
+  const rows = (data ?? []) as GroupRow[];
+  const members = await membersOf(admin, rows.map((row) => row.id));
+  return rows.map((row) => groupOf(row, members));
+}
+
+export async function readGroup(admin: Admin, userId: string, id: string): Promise<Group | null> {
+  const { data } = await admin.from(GROUPS).select("id, name, chat_id, updated_at").eq("user_id", userId).eq("id", id).is("archived_at", null).maybeSingle();
+  if (!data) return null;
+  return groupOf(data as GroupRow, await membersOf(admin, [(data as GroupRow).id]));
+}
+
+/** The group whose conversation a chat is, if it is one. */
+export async function groupOfChat(admin: Admin, userId: string, chatId: string): Promise<Group | null> {
+  const { data } = await admin.from(GROUPS).select("id, name, chat_id, updated_at").eq("user_id", userId).eq("chat_id", chatId).is("archived_at", null).maybeSingle();
+  if (!data) return null;
+  return groupOf(data as GroupRow, await membersOf(admin, [(data as GroupRow).id]));
+}
+
+/** Only their own bots, of those named. */
+async function theirBots(admin: Admin, userId: string, ids: unknown): Promise<string[]> {
+  const wanted = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string").slice(0, 20) : [];
+  if (!wanted.length) return [];
+  const { data } = await admin.from("tensor_bots").select("id").eq("user_id", userId).is("archived_at", null).in("id", wanted);
+  return ((data ?? []) as Array<{ id: string }>).map((row) => row.id);
+}
+
+export async function createGroup(admin: Admin, userId: string, input: { name: unknown; bots: unknown }): Promise<{ ok: true; group: Group } | { ok: false; error: string }> {
+  const name = typeof input.name === "string" ? input.name.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  if (!name) return { ok: false, error: "Give the group a name." };
+  const bots = await theirBots(admin, userId, input.bots);
+  if (bots.length < 2) return { ok: false, error: "A group needs at least two of their bots." };
+  const { createPlainChat } = await import("@/lib/tensor-chats");
+  const chat = await createPlainChat(admin, userId, name);
+  const { data, error } = await admin.from(GROUPS).insert({ user_id: userId, name, chat_id: chat.id }).select("id, name, chat_id, updated_at").single();
+  if (error) throw error;
+  const row = data as GroupRow;
+  const { error: added } = await admin.from(MEMBERS).insert(bots.map((bot) => ({ group_id: row.id, bot_id: bot })));
+  if (added) throw added;
+  return { ok: true, group: groupOf(row, await membersOf(admin, [row.id])) };
+}
+
+export async function updateGroup(admin: Admin, userId: string, id: string, input: { name?: unknown; add?: unknown; remove?: unknown }): Promise<{ ok: true; group: Group } | { ok: false; error: string }> {
+  const group = await readGroup(admin, userId, id);
+  if (!group) return { ok: false, error: "That group was not found." };
+  if (typeof input.name === "string") {
+    const name = input.name.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!name) return { ok: false, error: "Give the group a name." };
+    await admin.from(GROUPS).update({ name, updated_at: new Date().toISOString() }).eq("id", id);
+    await admin.from("tensor_chats").update({ title: name }).eq("id", group.chatId);
+  }
+  const add = await theirBots(admin, userId, input.add);
+  if (add.length) await admin.from(MEMBERS).upsert(add.map((bot) => ({ group_id: id, bot_id: bot })), { onConflict: "group_id,bot_id" });
+  const remove = Array.isArray(input.remove) ? input.remove.filter((one): one is string => typeof one === "string") : [];
+  if (remove.length) {
+    const left = group.members.filter((member) => !remove.includes(member.id)).length + add.length;
+    if (left < 2) return { ok: false, error: "A group needs at least two bots." };
+    await admin.from(MEMBERS).delete().eq("group_id", id).in("bot_id", remove);
+  }
+  return { ok: true, group: (await readGroup(admin, userId, id))! };
+}
+
+export async function deleteGroup(admin: Admin, userId: string, id: string): Promise<boolean> {
+  const group = await readGroup(admin, userId, id);
+  if (!group) return false;
+  await admin.from(GROUPS).update({ archived_at: new Date().toISOString() }).eq("id", id);
+  await admin.from("tensor_chats").delete().eq("id", group.chatId).eq("user_id", userId);
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// A bot's turn in the group
+
+/**
+ * The group's conversation as one bot sees it: their words as theirs, its own as its answers, and
+ * each other bot's with its name, as something said to it in the group.
+ */
+export function groupContext<T extends Pick<PlainChatMessageRow, "role" | "content" | "status"> & { bot_id?: string | null }>(
+  messages: T[],
+  group: Group,
+  selfId: string,
+): Pick<PlainChatMessageRow, "role" | "content" | "status">[] {
+  const names = new Map(group.members.map((member) => [member.id, member.name]));
+  return messages.map((message) => {
+    if (message.role === "user") return { role: "user" as const, content: message.content, status: message.status };
+    if (message.bot_id === selfId) return { role: "assistant" as const, content: message.content, status: message.status };
+    return { role: "user" as const, content: `[${names.get(message.bot_id ?? "") ?? "Another bot"}, in the group:] ${message.content}`, status: message.status };
+  });
+}
+
+/** What a bot is told about the group it is answering in. */
+export function groupInstructions(group: Group, bot: Bot): string {
+  const others = group.members.filter((member) => member.id !== bot.id).map((member) => (member.role ? `${member.name} (${member.role})` : member.name));
+  return [
+    `This is a group conversation, "${group.name}": them, you, and their other bots ${others.join(", ")}. Each of you answers as yourself; what the others said is shown with their names.`,
+    "Answer only for your part of what was said: what is yours to do or know. Leave the rest to the others, and do not repeat what they said.",
+    "To hand something to another bot here, say it to them by name (\"Gen, can you take the payments?\"); they answer next. Do not speak for them.",
+  ].join(" ");
+}
+
+type Turn = { role: "user" | "assistant"; content: string; bot_id?: string | null };
+
+/** Which bots answer what they said, in order: those it is for, in plain words, or the one best placed. */
+async function chooseSpeakers(userId: string, group: Group, text: string, recent: Turn[]): Promise<string[]> {
+  const { serverChatCall } = await import("@/lib/tensor-helper-call");
+  const names = new Map(group.members.map((member) => [member.id, member.name]));
+  const roster = group.members.map((member) => `- ${member.name}${member.role ? `: ${member.role}` : ""}`).join("\n");
+  const transcript = recent
+    .slice(-6)
+    .map((turn) => `${turn.role === "user" ? "Them" : (names.get(turn.bot_id ?? "") ?? "A bot")}: ${turn.content.replace(/\s+/g, " ").slice(0, 300)}`)
+    .join("\n");
+  const reply = await serverChatCall(
+    userId,
+    {
+      model: ROUTER_MODEL,
+      max_tokens: 120,
+      messages: [
+        {
+          role: "system",
+          content: `You decide which bots in a group conversation answer the person's newest message. The bots:\n${roster}\n\nAnswer with JSON only: {"answer": ["Name", ...]}. Those it names or is clearly said to, in the order said; everyone for "all of you", "everyone", "guys" and the like; with nobody named, the one bot best placed to answer, from their roles and the conversation so far (whoever was just talking to them, for a reply). At most ${MAX_TURNS}.`,
+        },
+        { role: "user", content: `${transcript ? `Conversation so far:\n${transcript}\n\n` : ""}Newest message from them: ${text.slice(0, 2000)}` },
+      ],
+    },
+    { route: "bot-group-route" },
+  ).catch(() => null);
+  const byName = new Map(group.members.map((member) => [member.name.toLowerCase(), member.id]));
+  let chosen: string[] = [];
+  try {
+    const parsed = JSON.parse((reply?.content ?? "").replace(/^[^{]*/, "").replace(/[^}]*$/, "")) as { answer?: unknown };
+    chosen = (Array.isArray(parsed.answer) ? parsed.answer : [])
+      .map((name) => (typeof name === "string" ? byName.get(name.trim().toLowerCase()) : undefined))
+      .filter((id): id is string => Boolean(id));
+  } catch {
+    // Unreadable: whoever is named in the message, else the first of them.
+  }
+  if (!chosen.length) chosen = group.members.filter((member) => new RegExp(`\\b${escape(member.name)}\\b`, "i").test(text)).map((member) => member.id);
+  if (!chosen.length && group.members[0]) chosen = [group.members[0].id];
+  return [...new Set(chosen)].slice(0, MAX_TURNS);
+}
+
+function escape(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Members a bot's answer hands something to by name ("Gen, can you…", "@Gen"), not yet heard this round. */
+function handedTo(group: Group, answer: string, selfId: string, heard: Set<string>): string[] {
+  return group.members
+    .filter((member) => member.id !== selfId && !heard.has(member.id))
+    .filter((member) => new RegExp(`(^|[\\s(])@?${escape(member.name)}[,:!?]|@${escape(member.name)}\\b`, "i").test(answer))
+    .map((member) => member.id);
+}
+
+export type GroupEvent =
+  | { type: "message"; message: ReturnType<typeof import("@/lib/tensor-chats").plainMessageJson> }
+  | { type: "turn"; botId: string }
+  | { type: "delta"; botId: string; text: string }
+  | { type: "done"; botId: string; message: unknown }
+  | { type: "error"; botId?: string; error: string };
+
+/**
+ * What they said in the group, kept, and answered: each bot it is for in turn, through the
+ * conversation's own route as that bot, its words passed on as they come.
+ */
+export async function answerInGroup(admin: Admin, userId: string, group: Group, text: string, emit: (event: GroupEvent) => void): Promise<void> {
+  const [{ addPlainMessage, plainMessageJson, readPlainMessages, updatePlainChat }, { readTensorCloudConfig, signGroupToken }, { NextRequest }, route] = await Promise.all([
+    import("@/lib/tensor-chats"),
+    import("@/lib/tensor-cloud"),
+    import("next/server"),
+    import("@/app/api/tensor/chats/[chatId]/messages/route"),
+  ]);
+  const cloud = readTensorCloudConfig();
+  if (!cloud) return emit({ type: "error", error: "Groups are not available here yet." });
+  const before = await readPlainMessages(admin, group.chatId);
+  const saved = await addPlainMessage(admin, { chatId: group.chatId, userId, role: "user", content: text });
+  emit({ type: "message", message: plainMessageJson(saved) });
+  await updatePlainChat(admin, group.chatId, { touch: true }).catch(() => undefined);
+  await admin.from(GROUPS).update({ updated_at: new Date().toISOString() }).eq("id", group.id);
+
+  const queue = await chooseSpeakers(userId, group, text, before);
+  const heard = new Set<string>();
+  while (queue.length && heard.size < MAX_TURNS) {
+    const botId = queue.shift()!;
+    if (heard.has(botId)) continue;
+    heard.add(botId);
+    emit({ type: "turn", botId });
+    const token = signGroupToken({ userId, chatId: group.chatId, botId }, cloud.taskTokenSecret);
+    const response = await route.POST(
+      new NextRequest(`http://localhost/api/tensor/chats/${group.chatId}/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ content: "(group)" }),
+      }),
+      { params: Promise.resolve({ chatId: group.chatId }) },
+    ).catch(() => null);
+    if (!response?.ok || !response.body) {
+      emit({ type: "error", botId, error: "It could not answer just now." });
+      continue;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffered = "";
+    let answer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffered += decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffered.indexOf("\n")) >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (!line) continue;
+        try {
+          const event = JSON.parse(line) as { type?: string; text?: string; message?: { content?: string }; error?: string };
+          if (event.type === "delta" && typeof event.text === "string") emit({ type: "delta", botId, text: event.text });
+          else if (event.type === "done") {
+            answer = event.message?.content ?? "";
+            emit({ type: "done", botId, message: event.message });
+          } else if (event.type === "error") emit({ type: "error", botId, error: event.error ?? "It could not answer." });
+        } catch {
+          // Not a line of the stream's.
+        }
+      }
+    }
+    // Handed to another member by name: that one answers next.
+    if (answer) queue.push(...handedTo(group, answer, botId, heard));
+  }
+}
+
+export function groupJson(group: Group) {
+  return {
+    id: group.id,
+    name: group.name,
+    chatId: group.chatId,
+    members: group.members.map((member) => ({ id: member.id, name: member.name, role: member.role, avatar: member.avatar, kind: member.kind })),
+    updatedAt: group.updatedAt,
+  };
+}

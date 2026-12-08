@@ -36,7 +36,7 @@ import { readPage, searchTheWeb } from "@/lib/tensor-chat-web";
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 import { createAdminClient } from "@/lib/supabaseAdmin";
-import { readTensorCloudConfig, verifyChannelToken, verifyScheduleToken } from "@/lib/tensor-cloud";
+import { readTensorCloudConfig, verifyChannelToken, verifyGroupToken, verifyScheduleToken } from "@/lib/tensor-cloud";
 import { safeTimeZone } from "@/lib/studio/time";
 import {
   changeSchedule,
@@ -458,11 +458,13 @@ function json(body: unknown, status = 200) {
 export async function POST(request: NextRequest, context: Context) {
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
-  const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") ? readTensorCloudConfig() : null;
+  const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") || authorization?.startsWith("Bearer tgp_") ? readTensorCloudConfig() : null;
   const scheduledRun = cloudConfig ? verifyScheduleToken(authorization, cloudConfig.taskTokenSecret) : null;
   // A message from one of a bot's channels (its owner on WhatsApp, lib/tensor-bot-channels.ts), run inside this server.
   const channelRun = cloudConfig && !scheduledRun ? verifyChannelToken(authorization, cloudConfig.taskTokenSecret) : null;
-  const serverRun = scheduledRun ?? channelRun;
+  // One bot's turn in a group of bots (lib/tensor-bot-groups.ts), run inside this server as its owner.
+  const groupRun = cloudConfig && !scheduledRun && !channelRun ? verifyGroupToken(authorization, cloudConfig.taskTokenSecret) : null;
+  const serverRun = scheduledRun ?? channelRun ?? groupRun;
   const session = serverRun
     ? { admin: createAdminClient(), user: { id: serverRun.userId } }
     : await authenticateTensorDataRequest(authorization);
@@ -497,6 +499,8 @@ export async function POST(request: NextRequest, context: Context) {
   if (images.some((image) => image.length > MAX_IMAGE_CHARS)) return json({ error: "One of the images is too large. Keep each under 5 MB." }, 413);
   // A scheduled run's words are its task, read once its schedule is.
   if (scheduledRun) text = "(scheduled)";
+  // A group turn answers what is already in the group's conversation: nothing new is said by them.
+  if (groupRun) text = "(group)";
   if (greeting) {
     text = GREETING_NOTE;
     images = [];
@@ -512,12 +516,18 @@ export async function POST(request: NextRequest, context: Context) {
   const chat = await readPlainChat(admin, user.id, (await context.params).chatId).catch(() => null);
   if (!chat) return json({ error: "That chat does not exist." }, 404);
   if (channelRun && channelRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
+  if (groupRun && groupRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
   // Whether the account is on the bots layout: a turn run inside this server knows only its id.
   const onBots = serverRun ? await botsPreviewFor(user.id) : botsPreview(user);
   // The bot whose conversation this is (the bots layout): Tensor, or one of their own bots, which
   // answers here as itself and hands real work to its computer.
+  // In a group, the bot whose turn it is (a member of the group whose conversation this is).
+  const group = groupRun ? await (await import("@/lib/tensor-bot-groups")).groupOfChat(admin, user.id, chat.id).catch(() => null) : null;
+  if (groupRun && !group?.members.some((member) => member.id === groupRun.botId)) return json({ error: "That bot is not in this group." }, 404);
   const chatBot = onBots
-    ? (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("plain_chat_id", chat.id).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
+    ? groupRun
+      ? (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("id", groupRun.botId).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
+      : (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("plain_chat_id", chat.id).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
     : null;
   // Saying hello first: only in a bot's own conversation.
   if (greeting && !chatBot) return json({ error: "A bot says hello first only in its own conversation." }, 403);
@@ -592,7 +602,7 @@ export async function POST(request: NextRequest, context: Context) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
-    if (!schedule && !greeting) {
+    if (!schedule && !greeting && !groupRun) {
       saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
@@ -676,6 +686,8 @@ export async function POST(request: NextRequest, context: Context) {
   // What it and their other bots have asked each other lately: between them, but known to it.
   const talks = chatBot ? await (await import("@/lib/tensor-bot-jobs")).talksLine(admin, chatBot).catch(() => "") : "";
   const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}` : "");
+  // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
+  const groups = group ? await import("@/lib/tensor-bot-groups") : null;
   const systemPrompt = (state: typeof research) =>
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${botInstructions(chatBot, true, "conversation")}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
@@ -686,6 +698,7 @@ export async function POST(request: NextRequest, context: Context) {
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
+    (group && chatBot && groups ? `\n\n${groups.groupInstructions(group, chatBot)}` : "") +
     // From WhatsApp: answered as a WhatsApp text.
     (channelRun ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full)." : "") +
     (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +
@@ -694,7 +707,10 @@ export async function POST(request: NextRequest, context: Context) {
     { role: "system", content: systemPrompt(research) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
     // it, so the model knows the cards under its answers are there.
-    ...contextMessages(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id))),
+    ...(group && chatBot && groups
+      ? // A group: what was said there, each bot's words with its name; this bot's own as its answers.
+        contextMessages(groups.groupContext(withActionNotes(history, traces, Boolean(chat.project_task_id)), group, chatBot.id))
+      : contextMessages(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id)))),
   ];
   /**
    * Once a run has started in this answer, the instructions say so: written for the state before
@@ -1193,6 +1209,8 @@ export async function POST(request: NextRequest, context: Context) {
             content: answer,
             status,
             model,
+            // In a group, which bot this is.
+            ...(groupRun && chatBot ? { botId: chatBot.id } : {}),
           });
           // The trace is extra: an answer is kept and shown even when how it unfolded is not.
           await saveTrace(admin, { messageId: message.id, chatId: chat.id, parts }).catch((error: unknown) =>

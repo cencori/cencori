@@ -733,6 +733,32 @@ export function verifyActingToken(token: string, secret: string, now: number = M
   return sub;
 }
 
+export const GROUP_TOKEN_PREFIX = "tgp_";
+const GROUP_TOKEN_AUDIENCE = "tensor-group-turn";
+const GROUP_TOKEN_TTL_SECONDS = 10 * 60;
+
+export type GroupTokenClaims = { userId: string; chatId: string; botId: string };
+
+/**
+ * What one bot's turn in a group of bots runs as (lib/tensor-bot-groups.ts): its owner, in the
+ * group's conversation, answering as that bot. Made and used inside this server only.
+ */
+export function signGroupToken(input: GroupTokenClaims, secret: string, now: number = Math.floor(Date.now() / 1000)): string {
+  return GROUP_TOKEN_PREFIX + signJwt({ aud: GROUP_TOKEN_AUDIENCE, sub: input.userId, chat: input.chatId, bot: input.botId, iat: now, exp: now + GROUP_TOKEN_TTL_SECONDS }, secret);
+}
+
+/** A bearer's claims when it is a group token this app signed and it has not expired; otherwise null. */
+export function verifyGroupToken(authorization: string | null, secret: string, now: number = Math.floor(Date.now() / 1000)): GroupTokenClaims | null {
+  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!token.startsWith(GROUP_TOKEN_PREFIX) || token.split(".").length !== 3 || token.length > 2048) return null;
+  const claims = verifyJwt(token.slice(GROUP_TOKEN_PREFIX.length), secret);
+  if (!claims || claims.aud !== GROUP_TOKEN_AUDIENCE) return null;
+  const { sub, chat, bot, exp } = claims;
+  if (typeof sub !== "string" || !sub || typeof chat !== "string" || !chat || typeof bot !== "string" || !bot) return null;
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
+  return { userId: sub, chatId: chat, botId: bot };
+}
+
 export const CHANNEL_TOKEN_PREFIX = "tch_";
 const CHANNEL_TOKEN_AUDIENCE = "tensor-channel-message";
 const CHANNEL_TOKEN_TTL_SECONDS = 10 * 60;
