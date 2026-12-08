@@ -944,7 +944,7 @@ export async function POST(request: NextRequest, context: Context) {
               } catch {
                 // Not an object: the action says what it needs.
               }
-              const done = await doAction(admin, user.id, chat.id, { action: action.input.action, input: given, confirm: action.input.confirm || undefined });
+              const done = await doAction(admin, user.id, chat.id, { action: action.input.action, input: given, confirm: action.input.confirm || undefined }, chatBot?.id ?? null);
               // Kept on the message: the action's name, and a confirmation waiting for their yes (never the input itself).
               step =
                 "error" in done

@@ -21,7 +21,8 @@ type Admin = ReturnType<typeof createAdminClient>;
  */
 
 type Input = Record<string, string | boolean | undefined>;
-type Context = { admin: Admin; userId: string };
+/** Who is asking: the person, and the bot whose conversation it is (a bot left unnamed is that one). */
+type Context = { admin: Admin; userId: string; self?: string | null };
 type Param = { type: "string" | "boolean"; description: string; enum?: string[] };
 
 type Action = {
@@ -109,7 +110,13 @@ async function project(context: Context, input: Input, archived = false): Promis
 
 async function bot(context: Context, input: Input): Promise<{ id: string; name: string }> {
   const { data } = await context.admin.from("tensor_bots").select("id, name").eq("user_id", context.userId).is("archived_at", null);
-  return byName((data ?? []) as Array<{ id: string; name: string }>, input.bot as string | undefined, "bot");
+  const rows = (data ?? []) as Array<{ id: string; name: string }>;
+  // Unnamed: the bot whose conversation this is ("set yourself up on WhatsApp").
+  if (!String(input.bot ?? "").trim() && context.self) {
+    const self = rows.find((row) => row.id === context.self);
+    if (self) return self;
+  }
+  return byName(rows, input.bot as string | undefined, "bot");
 }
 
 /** One of their bots, whole (for its business and channels). */
@@ -122,12 +129,25 @@ async function fullBot(context: Context, input: Input): Promise<import("@/lib/te
 }
 
 /** The business a bot runs (its computer's), which is what goes on WhatsApp. */
-async function botBusiness(context: Context, input: Input) {
+async function botBusiness(context: Context, input: Input, setUp = false) {
   const found = await fullBot(context, input);
   if (!found.task_id) throw new ActionError(`${found.name} has no computer, so no business to put on WhatsApp.`);
-  const { readProjectBusiness } = await import("@/lib/tensor-business");
-  const business = await readProjectBusiness(context.admin, found.task_id).catch(() => null);
-  if (!business) throw new ActionError(`${found.name} has no business set up yet to put on WhatsApp.`);
+  const { readProjectBusiness, setUpBusiness } = await import("@/lib/tensor-business");
+  let business = await readProjectBusiness(context.admin, found.task_id).catch(() => null);
+  if (!business && setUp) {
+    // Any bot can go on WhatsApp: the business behind it (what customers see) is set up first,
+    // named for it, with it as the one who answers there.
+    const { readUserTimeZone } = await import("@/lib/tensor-schedules");
+    const made = await setUpBusiness(context.admin, {
+      userId: context.userId,
+      taskId: found.task_id,
+      timeZone: await readUserTimeZone(context.admin, context.userId).catch(() => "Africa/Lagos"),
+      args: { name: String(input.business_name ?? "").trim() || found.name, kind: "other", offer: found.role ?? "", employee_name: found.name },
+    });
+    if (made.isError) throw new ActionError(made.text);
+    business = await readProjectBusiness(context.admin, found.task_id).catch(() => null);
+  }
+  if (!business) throw new ActionError(`${found.name} is not on WhatsApp yet: whatsapp.connect puts it there.`);
   return { business, found };
 }
 
@@ -339,12 +359,12 @@ const ACTIONS: Action[] = [
     area: "bots",
     description: "Change one of their bots: its name, role or personality (how it talks and works). Yourself included.",
     params: {
-      bot: { type: "string", description: "The bot, by name." },
+      bot: { type: "string", description: "The bot, by name. Leave out for yourself." },
       name: { type: "string", description: "A new name." },
       role: { type: "string", description: "A new role, a few words." },
       personality: { type: "string", description: "A new personality, in a few sentences." },
     },
-    required: ["bot"],
+    required: [],
     run: async (context, input) => {
       const found = await bot(context, input);
       const r = await routes();
@@ -430,28 +450,29 @@ const ACTIONS: Action[] = [
     name: "whatsapp.status",
     area: "channels",
     description: "Whether a bot is on WhatsApp: its number, whether it answers customers there, and whether their own WhatsApp is linked to it (so they can text it).",
-    params: { bot: { type: "string", description: "The bot, by name." } },
-    required: ["bot"],
+    params: { bot: { type: "string", description: "The bot, by name. Leave out for yourself." } },
+    required: [],
     run: async (context, input) => {
       const found = await fullBot(context, input);
       const { botChannels } = await import("@/lib/tensor-bots");
       const channels = await botChannels(context.admin, found);
-      return { bot: found.name, whatsapp: channels.whatsapp.available ? channels.whatsapp : "This bot has no business set up to put on WhatsApp." };
+      return { bot: found.name, whatsapp: channels.whatsapp.available ? channels.whatsapp : "Not on WhatsApp yet; whatsapp.connect puts it there with one of their numbers." };
     },
   },
   {
     name: "whatsapp.connect",
     area: "channels",
     description:
-      "Put a bot on WhatsApp with one of their numbers. Meta then texts (or calls, with voice) that number a code: ask them for it and give it to whatsapp.verify. A number still on the WhatsApp Business app gives back a link instead, to sign in with Meta (their app keeps working on the number); send it to them.",
+      "Put a bot (yourself, or another of theirs) on WhatsApp with one of their numbers; any bot can go on WhatsApp. Meta then texts (or calls, with voice) that number a code: ask them for it and give it to whatsapp.verify. A number still on the WhatsApp Business app gives back a link instead, to sign in with Meta (their app keeps working on the number); send it to them.",
     params: {
-      bot: { type: "string", description: "The bot, by name." },
+      bot: { type: "string", description: "The bot, by name. Leave out for yourself." },
       phone: { type: "string", description: "The number, with its country code (+234…)." },
+      business_name: { type: "string", description: "The name customers see on WhatsApp, when it has none yet. Leave out for the bot's own name." },
       voice: { type: "boolean", description: "Call the number with the code instead of texting it." },
     },
-    required: ["bot", "phone"],
+    required: ["phone"],
     run: async (context, input) => {
-      const { business, found } = await botBusiness(context, input);
+      const { business, found } = await botBusiness(context, input, true);
       const { connectWhatsapp } = await import("@/lib/tensor-business-whatsapp");
       const step = await connectWhatsapp(context.admin, business, { userId: context.userId, phone: String(input.phone ?? "").trim(), voice: input.voice === true });
       if (step.step === "failed") throw new ActionError(step.message);
@@ -464,8 +485,8 @@ const ACTIONS: Action[] = [
     name: "whatsapp.verify",
     area: "channels",
     description: "Finish putting a bot on WhatsApp: with the code Meta sent to the number, or with no code after they signed in with Meta through the link.",
-    params: { bot: { type: "string", description: "The bot, by name." }, code: { type: "string", description: "The code Meta sent, when there was one." } },
-    required: ["bot"],
+    params: { bot: { type: "string", description: "The bot, by name. Leave out for yourself." }, code: { type: "string", description: "The code Meta sent, when there was one." } },
+    required: [],
     run: async (context, input) => {
       const { business, found } = await botBusiness(context, input);
       const { finishWhatsapp } = await import("@/lib/tensor-business-whatsapp");
@@ -479,8 +500,8 @@ const ACTIONS: Action[] = [
     name: "whatsapp.owner_link",
     area: "channels",
     description: "A link that opens their WhatsApp to a bot's number, so they can text that bot from their own WhatsApp (its messages come into their conversation with it). For a bot already on WhatsApp.",
-    params: { bot: { type: "string", description: "The bot, by name." } },
-    required: ["bot"],
+    params: { bot: { type: "string", description: "The bot, by name. Leave out for yourself." } },
+    required: [],
     run: async (context, input) => {
       const { business, found } = await botBusiness(context, input);
       const { ownerTapLink } = await import("@/lib/tensor-business-whatsapp");
@@ -575,6 +596,7 @@ export async function doAction(
   userId: string,
   chatId: string,
   request: { action?: unknown; input?: unknown; confirm?: unknown },
+  self: string | null = null,
 ): Promise<Record<string, unknown>> {
   const cloud = readTensorCloudConfig();
   if (!cloud) return { error: "Tensor on the web is not available just now." };
@@ -590,7 +612,7 @@ export async function doAction(
     input = pending.input;
     const action = ACTIONS.find((one) => one.name === name);
     if (!action) return { error: "That action is gone." };
-    return perform(action, { admin, userId }, input);
+    return perform(action, { admin, userId, self }, input);
   }
 
   const action = ACTIONS.find((one) => one.name === name);
@@ -606,7 +628,7 @@ export async function doAction(
       note: "Not done yet: this one waits for their yes. Ask them plainly, saying what it will do. When they say yes in their next message, call tensor_do with only this confirm.",
     };
   }
-  return perform(action, { admin, userId }, input);
+  return perform(action, { admin, userId, self }, input);
 }
 
 async function perform(action: Action, context: Context, input: Input): Promise<Record<string, unknown>> {
