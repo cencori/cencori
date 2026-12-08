@@ -688,7 +688,14 @@ export async function POST(request: NextRequest, context: Context) {
   const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}` : "");
   // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
   const groups = group ? await import("@/lib/tensor-bot-groups") : null;
+  // Told first in a group turn: where it is, with whom, and who has answered already (lib/tensor-bot-groups.ts).
+  const groupFraming =
+    group && chatBot && groups
+      ? groups.groupInstructions(group, chatBot, { owner: await groups.ownerName(admin, user.id).catch(() => null), answered: groups.answeredThisRound(history, group, chatBot.id) })
+      : "";
   const systemPrompt = (state: typeof research) =>
+    // A group first: where it is and with whom, before anything written for a one-to-one conversation.
+    (groupFraming ? `${groupFraming}\n\n` : "") +
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${botInstructions(chatBot, true, "conversation")}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
     plainChatInstructions(projects, new Date(), memory.context, state, finished, bots) +
@@ -698,7 +705,8 @@ export async function POST(request: NextRequest, context: Context) {
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
-    (group && chatBot && groups ? `\n\n${groups.groupInstructions(group, chatBot)}` : "") +
+    // In a group, the framing again last, as the words closest to its answer.
+    (groupFraming ? `\n\n${groupFraming}` : "") +
     // From WhatsApp: answered as a WhatsApp text.
     (channelRun ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full)." : "") +
     (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +

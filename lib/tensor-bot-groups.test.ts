@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupContext, groupInstructions, mentioned, type Group } from "@/lib/tensor-bot-groups";
+import { answeredThisRound, groupContext, groupInstructions, mentioned, type Group } from "@/lib/tensor-bot-groups";
 import type { Bot } from "@/lib/tensor-bots";
 
 const group: Group = {
@@ -31,11 +31,26 @@ describe("groups of bots", () => {
     ]);
   });
 
-  it("tells a bot who else is in the group and to answer only for its part", () => {
-    const said = groupInstructions(group, { id: "eve", name: "Eve" } as Bot);
-    expect(said).toContain("Gen (Engineer)");
-    expect(said).not.toContain("Eve (Designer)");
-    expect(said).toMatch(/only for your part/);
+  it("tells a bot where it is, with whom, by their owner's name, and who has answered already", () => {
+    const first = groupInstructions(group, { id: "eve", name: "Eve" } as Bot, { owner: "Bola" });
+    expect(first).toContain("Gen (Engineer)");
+    expect(first).not.toContain("Eve (Designer)");
+    expect(first).toContain("Their name is Bola");
+    expect(first).toMatch(/first to answer/);
+    const after = groupInstructions(group, { id: "gen", name: "Gen" } as Bot, { owner: "Bola", answered: [{ name: "Eve", text: "Hey. What are we doing?" }] });
+    expect(after).toContain('Eve: "Hey. What are we doing?"');
+    expect(after).toMatch(/Never say again what they said/);
+  });
+
+  it("finds the others' answers to the last thing said, not its own or earlier ones", () => {
+    const history = [
+      { role: "user", content: "Hi", bot_id: null },
+      { role: "assistant", content: "Old", bot_id: "eve" },
+      { role: "user", content: "Hey everyone", bot_id: null },
+      { role: "assistant", content: "Hey. What are we doing?", bot_id: "eve" },
+      { role: "assistant", content: "Mine", bot_id: "gen" },
+    ];
+    expect(answeredThisRound(history, group, "gen")).toEqual([{ name: "Eve", text: "Hey. What are we doing?" }]);
   });
 
   it("answers those @'d, in the order written, and everyone for @all", () => {

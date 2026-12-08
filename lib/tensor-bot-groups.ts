@@ -139,14 +139,54 @@ export function groupContext<T extends Pick<PlainChatMessageRow, "role" | "conte
   });
 }
 
-/** What a bot is told about the group it is answering in. */
-export function groupInstructions(group: Group, bot: Bot): string {
+/**
+ * What a bot is told first, answering in a group: where it is and with whom (their owner by name,
+ * the other bots and what they do), who has already answered what was just said and how, and how a
+ * group chat goes. Without it a bot answers as in its one-to-one conversation, beside the others,
+ * saying what they said.
+ */
+export function groupInstructions(
+  group: Group,
+  bot: Bot,
+  context: { owner?: string | null; answered?: { name: string; text: string }[] } = {},
+): string {
   const others = group.members.filter((member) => member.id !== bot.id).map((member) => (member.role ? `${member.name} (${member.role})` : member.name));
+  const owner = context.owner?.trim() || null;
+  const answered = context.answered ?? [];
   return [
-    `This is a group conversation, "${group.name}": them, you, and their other bots ${others.join(", ")}. Each of you answers as yourself; what the others said is shown with their names.`,
-    "Answer only for your part of what was said: what is yours to do or know. Leave the rest to the others, and do not repeat what they said.",
+    `You are ${bot.name}, in a group chat called "${group.name}" with ${owner ?? "the person you all work for"} and their other bots: ${others.join(", ")}. It is a group text among colleagues, not your one-to-one conversation with them.${owner ? ` Their name is ${owner}; call them that and nothing else.` : ""}`,
+    answered.length
+      ? `Already answered what they just said: ${answered.map((one) => `${one.name}: "${one.text.replace(/\s+/g, " ").slice(0, 300)}"`).join("; ")}. Build on it, as people do in a group: react to them by name, agree or disagree, add what is yours, or hand off. Never say again what they said, in other words or the same ones.`
+      : "You are the first to answer what they just said.",
+    "Be brief, as people are in a group chat: a line or two, unless there is real work to report. Do not mention your computer, your status or what is running unless they ask. When there is nothing for you to add, a few words are enough.",
     "To hand something to another bot here, say it to them by name (\"Gen, can you take the payments?\"); they answer next. Do not speak for them.",
-  ].join(" ");
+  ].join("\n\n");
+}
+
+/** Their first name, as their profile has it, for the bots to call them by in a group. */
+export async function ownerName(admin: Admin, userId: string): Promise<string | null> {
+  const { readProfileRow } = await import("@/lib/tensor-profile");
+  const row = await readProfileRow(admin, userId).catch(() => null);
+  const first = typeof row?.first_name === "string" ? row.first_name.trim() : "";
+  if (first) return first;
+  const { adminUsers } = await import("@/lib/auth/admin-users");
+  const { data } = await adminUsers.getUserById(userId).catch(() => ({ data: null }));
+  const meta = (data?.user?.user_metadata ?? {}) as Record<string, unknown>;
+  const full = typeof meta.full_name === "string" ? meta.full_name : typeof meta.name === "string" ? meta.name : "";
+  return full.trim().split(/\s+/)[0] || null;
+}
+
+/** The other bots' answers to what they said last, in this group: who said what this round. */
+export function answeredThisRound(history: { role: string; content: string; bot_id?: string | null }[], group: Group, selfId: string): { name: string; text: string }[] {
+  const names = new Map(group.members.map((member) => [member.id, member.name]));
+  let last = -1;
+  history.forEach((message, index) => {
+    if (message.role === "user") last = index;
+  });
+  return history
+    .slice(last + 1)
+    .filter((message) => message.role === "assistant" && message.bot_id && message.bot_id !== selfId && message.content.trim())
+    .map((message) => ({ name: names.get(message.bot_id!) ?? "Another bot", text: message.content }));
 }
 
 type Turn = { role: "user" | "assistant"; content: string; bot_id?: string | null };
