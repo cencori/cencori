@@ -308,12 +308,10 @@ export async function answerInGroup(admin: Admin, userId: string, group: Group, 
   await updatePlainChat(admin, group.chatId, { touch: true }).catch(() => undefined);
   await admin.from(GROUPS).update({ updated_at: new Date().toISOString() }).eq("id", group.id);
 
-  const queue = await chooseSpeakers(userId, group, text, before);
+  // Those it is for answer together, as people in a group do: each as soon as it has something,
+  // in the order they finish. Whoever they hand something to by name answers next, together too.
   const heard = new Set<string>();
-  while (queue.length && heard.size < MAX_TURNS) {
-    const botId = queue.shift()!;
-    if (heard.has(botId)) continue;
-    heard.add(botId);
+  const turn = async (botId: string): Promise<string> => {
     emit({ type: "turn", botId });
     const token = signGroupToken({ userId, chatId: group.chatId, botId }, cloud.taskTokenSecret);
     const response = await route.POST(
@@ -332,7 +330,7 @@ export async function answerInGroup(admin: Admin, userId: string, group: Group, 
       const said = response ? ((await response.json().catch(() => null)) as { error?: string; code?: string } | null) : null;
       console.error(`[Tensor Groups] A turn of bot ${botId} was refused (${response?.status ?? "no answer"}): ${said?.code ?? ""} ${said?.error ?? ""}`);
       emit({ type: "error", botId, error: said?.error ?? "It could not answer just now." });
-      continue;
+      return "";
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -362,8 +360,17 @@ export async function answerInGroup(admin: Admin, userId: string, group: Group, 
         }
       }
     }
-    // Handed to another member by name: that one answers next.
-    if (answer) queue.push(...handedTo(group, answer, botId, heard));
+    return answer;
+  };
+
+  let wave = await chooseSpeakers(userId, group, text, before);
+  while (wave.length && heard.size < MAX_TURNS) {
+    const now = [...new Set(wave)].filter((botId) => !heard.has(botId)).slice(0, MAX_TURNS - heard.size);
+    if (!now.length) break;
+    for (const botId of now) heard.add(botId);
+    const answers = await Promise.all(now.map((botId) => turn(botId)));
+    // Handed to another member by name: those answer next.
+    wave = answers.flatMap((answer, index) => (answer ? handedTo(group, answer, now[index]!, heard) : []));
   }
 }
 
