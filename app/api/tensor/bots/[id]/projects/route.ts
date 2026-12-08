@@ -34,17 +34,30 @@ function projectJson(project: HostedProject) {
 export async function GET(request: NextRequest, context: Context) {
   const asked = await bot(request, context);
   if ("error" in asked) return asked.error;
-  const [projects, { data: machine }] = await Promise.all([
+  const [projects, { data: machine }, { data: job }] = await Promise.all([
     projectsOn(asked.session.admin, asked.found),
     asked.found.task_id
       ? asked.session.admin.from("tensor_cloud_tasks").select("status").eq("id", asked.found.task_id).maybeSingle()
       : Promise.resolve({ data: null }),
+    // Work running on it now; one started long ago and never finished is not counted (its run broke off).
+    asked.session.admin
+      .from("tensor_bot_jobs")
+      .select("id")
+      .eq("bot_id", asked.found.id)
+      .eq("status", "running")
+      .gte("started_at", new Date(Date.now() - 45 * 60_000).toISOString())
+      .limit(1)
+      .maybeSingle(),
   ]);
   const focus = projects.find((one) => one.id === asked.found.current_task_id) ?? projects[0] ?? null;
-  // Whether its computer is awake, asleep (it sleeps with its memory kept), or on its way up.
+  // How its computer is: working (a job of the bot's running on it), idle (awake, nothing
+  // happening), asleep (it sleeps with its memory kept), or booting (on its way up).
   const status = (machine as { status: string } | null)?.status ?? null;
-  const state = status === "ready" ? "awake" : status === "stopped" || status === "failed" ? "asleep" : status ? "booting" : "asleep";
-  return json({ computer: asked.found.task_id, state, projects: projects.map(projectJson), focus: focus?.id ?? null });
+  const awake = status === "ready";
+  const state = job ? "working" : awake ? "idle" : status === "stopped" || status === "failed" || !status ? "asleep" : "booting";
+  // What it is working on: the project the job is in, when it is in one.
+  const workingOn = job ? (projects.find((one) => one.id === asked.found.current_task_id)?.name ?? null) : null;
+  return json({ computer: asked.found.task_id, state, workingOn, projects: projects.map(projectJson), focus: focus?.id ?? null });
 }
 
 export async function POST(request: NextRequest, context: Context) {
