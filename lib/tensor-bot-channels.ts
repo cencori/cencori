@@ -1,0 +1,66 @@
+import "server-only";
+
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+import type { Bot } from "@/lib/tensor-bots";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/*
+ * A bot's owner texting it on one of its channels (WhatsApp, today): the message is theirs in the
+ * bot's one conversation, the same one the apps show, answered as any message there is (its
+ * memory, its computer, its other bots), through the conversation's own route as them. Only the
+ * answer goes back on the channel; the app shows both.
+ */
+
+/** The bot a business is, when its owner is on the bots layout: where their WhatsApp goes. */
+export async function botOfBusiness(admin: Admin, userId: string, taskId: string): Promise<Bot | null> {
+  const { botsPreviewFor } = await import("@/lib/tensor-bots");
+  if (!(await botsPreviewFor(userId))) return null;
+  const { data } = await admin.from("tensor_bots").select("*").eq("user_id", userId).eq("task_id", taskId).is("archived_at", null).maybeSingle();
+  const bot = data as Bot | null;
+  return bot?.plain_chat_id ? bot : null;
+}
+
+/** The owner's message in the bot's conversation, and the bot's answer to it; null when there is none. */
+export async function answerOnChannel(admin: Admin, bot: Bot, text: string): Promise<string | null> {
+  const [{ readTensorCloudConfig, signChannelToken }, { NextRequest }, route] = await Promise.all([
+    import("@/lib/tensor-cloud"),
+    import("next/server"),
+    import("@/app/api/tensor/chats/[chatId]/messages/route"),
+  ]);
+  const cloud = readTensorCloudConfig();
+  if (!cloud || !bot.plain_chat_id) return null;
+  const chatId = bot.plain_chat_id;
+  const token = signChannelToken({ userId: bot.user_id, chatId, channel: "whatsapp" }, cloud.taskTokenSecret);
+  const response = await route.POST(
+    new NextRequest(`http://localhost/api/tensor/chats/${chatId}/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ content: text }),
+    }),
+    { params: Promise.resolve({ chatId }) },
+  );
+  if (!response.ok || !response.body) return null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  let answer: string | null = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffered += decoder.decode(value, { stream: true });
+    let newline: number;
+    while ((newline = buffered.indexOf("\n")) >= 0) {
+      const line = buffered.slice(0, newline).trim();
+      buffered = buffered.slice(newline + 1);
+      if (!line) continue;
+      try {
+        const event = JSON.parse(line) as { type?: string; message?: { content?: string } };
+        if (event.type === "done" && typeof event.message?.content === "string") answer = event.message.content;
+      } catch {
+        // Not a line of the stream's.
+      }
+    }
+  }
+  return answer?.trim() || null;
+}

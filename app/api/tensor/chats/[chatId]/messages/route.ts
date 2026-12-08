@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { botInstructions, botsPreview, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, type Bot } from "@/lib/tensor-bots";
+import { botInstructions, botsPreview, botsPreviewFor, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, type Bot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -36,7 +36,7 @@ import { readPage, searchTheWeb } from "@/lib/tensor-chat-web";
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 import { createAdminClient } from "@/lib/supabaseAdmin";
-import { readTensorCloudConfig, verifyScheduleToken } from "@/lib/tensor-cloud";
+import { readTensorCloudConfig, verifyChannelToken, verifyScheduleToken } from "@/lib/tensor-cloud";
 import { safeTimeZone } from "@/lib/studio/time";
 import {
   changeSchedule,
@@ -413,10 +413,13 @@ function json(body: unknown, status = 200) {
 export async function POST(request: NextRequest, context: Context) {
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
-  const cloudConfig = authorization?.startsWith("Bearer tsr_") ? readTensorCloudConfig() : null;
+  const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") ? readTensorCloudConfig() : null;
   const scheduledRun = cloudConfig ? verifyScheduleToken(authorization, cloudConfig.taskTokenSecret) : null;
-  const session = scheduledRun
-    ? { admin: createAdminClient(), user: { id: scheduledRun.userId } }
+  // A message from one of a bot's channels (its owner on WhatsApp, lib/tensor-bot-channels.ts), run inside this server.
+  const channelRun = cloudConfig && !scheduledRun ? verifyChannelToken(authorization, cloudConfig.taskTokenSecret) : null;
+  const serverRun = scheduledRun ?? channelRun;
+  const session = serverRun
+    ? { admin: createAdminClient(), user: { id: serverRun.userId } }
     : await authenticateTensorDataRequest(authorization);
   if (!session || !authorization) return json({ error: "Your Cencori session is invalid." }, 401);
 
@@ -433,7 +436,7 @@ export async function POST(request: NextRequest, context: Context) {
   try {
     const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown };
     text = typeof body.content === "string" ? body.content.trim() : "";
-    greeting = body.greeting === true && !scheduledRun;
+    greeting = body.greeting === true && !serverRun;
     if (typeof body.timeZone === "string" && body.timeZone.length < 64) {
       timeZone = safeTimeZone(body.timeZone);
       toldTimeZone = timeZone === body.timeZone;
@@ -463,9 +466,12 @@ export async function POST(request: NextRequest, context: Context) {
   const { admin, user } = session;
   const chat = await readPlainChat(admin, user.id, (await context.params).chatId).catch(() => null);
   if (!chat) return json({ error: "That chat does not exist." }, 404);
+  if (channelRun && channelRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
+  // Whether the account is on the bots layout: a turn run inside this server knows only its id.
+  const onBots = serverRun ? await botsPreviewFor(user.id) : botsPreview(user);
   // The bot whose conversation this is (the bots layout): Tensor, or one of their own bots, which
   // answers here as itself and hands real work to its computer.
-  const chatBot = botsPreview(user)
+  const chatBot = onBots
     ? (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("plain_chat_id", chat.id).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
     : null;
   // Saying hello first: only in a bot's own conversation.
@@ -602,7 +608,7 @@ export async function POST(request: NextRequest, context: Context) {
     !schedule &&
     ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
   // Only accounts on the bots layout are told of bots and can make them.
-  const bots = botsPreview(user);
+  const bots = onBots;
   // How they want Tensor to talk, set in its profile (the bots layout).
   const personality = bots
     ? (((await admin.from("tensor_bots").select("personality").eq("user_id", user.id).eq("kind", "tensor").maybeSingle()).data as { personality: string | null } | null)?.personality ?? null)
@@ -633,6 +639,8 @@ export async function POST(request: NextRequest, context: Context) {
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
+    // From WhatsApp: answered as a WhatsApp text.
+    (channelRun ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full)." : "") +
     (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
   const conversation: ChatMessage[] = [

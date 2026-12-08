@@ -125,6 +125,23 @@ export async function answerOwnerThroughTensor(
   business: OwnerBusiness,
   input: { text: string; justLinked: boolean; name: string | null; files?: OwnerFile[] },
 ): Promise<string | null> {
+  // On the bots layout, the business is a bot: a message with no files is the owner's in the bot's
+  // one conversation, the one the apps show (lib/tensor-bot-channels.ts). Files still go to the
+  // project, where they are saved.
+  if (!input.files?.length && input.text.trim()) {
+    const channels = await import("@/lib/tensor-bot-channels");
+    const bot = await channels.botOfBusiness(admin, business.userId, business.taskId).catch(() => null);
+    if (bot) {
+      const answered = await channels.answerOnChannel(admin, bot, input.text).catch((failure) => {
+        console.warn("[Tensor Business] Answering the owner in the bot's conversation failed", failure);
+        return null;
+      });
+      if (answered) {
+        const { text, pictures } = picturesIn(answered);
+        return [toWhatsApp(text).slice(0, 3500), ...pictures].filter(Boolean).join("\n");
+      }
+    }
+  }
   const { runInProjectChat } = await import("@/lib/tensor-schedules");
   const now = new Date();
   const files = (input.files ?? []).map((file) => ({ ...file, path: uploadPath(file, now) }));

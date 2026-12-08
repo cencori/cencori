@@ -700,6 +700,36 @@ export function signScheduleToken(
   );
 }
 
+export const CHANNEL_TOKEN_PREFIX = "tch_";
+const CHANNEL_TOKEN_AUDIENCE = "tensor-channel-message";
+const CHANNEL_TOKEN_TTL_SECONDS = 10 * 60;
+
+export type ChannelTokenClaims = { userId: string; chatId: string; channel: "whatsapp" };
+
+/**
+ * What a message from one of a bot's channels runs as (lib/tensor-bot-channels.ts): its owner,
+ * texting on WhatsApp, in the bot's own conversation, for a few minutes. Made and used inside this
+ * server only (the turn is called in-process), never sent anywhere.
+ */
+export function signChannelToken(input: ChannelTokenClaims, secret: string, now: number = Math.floor(Date.now() / 1000)): string {
+  return (
+    CHANNEL_TOKEN_PREFIX +
+    signJwt({ aud: CHANNEL_TOKEN_AUDIENCE, sub: input.userId, chat: input.chatId, channel: input.channel, iat: now, exp: now + CHANNEL_TOKEN_TTL_SECONDS }, secret)
+  );
+}
+
+/** A bearer's claims when it is a channel token this app signed and it has not expired; otherwise null. */
+export function verifyChannelToken(authorization: string | null, secret: string, now: number = Math.floor(Date.now() / 1000)): ChannelTokenClaims | null {
+  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!token.startsWith(CHANNEL_TOKEN_PREFIX) || token.split(".").length !== 3 || token.length > 2048) return null;
+  const claims = verifyJwt(token.slice(CHANNEL_TOKEN_PREFIX.length), secret);
+  if (!claims || claims.aud !== CHANNEL_TOKEN_AUDIENCE) return null;
+  const { sub, chat, channel, exp } = claims;
+  if (typeof sub !== "string" || !sub || typeof chat !== "string" || !chat || channel !== "whatsapp") return null;
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
+  return { userId: sub, chatId: chat, channel };
+}
+
 /** A bearer's claims when it is a schedule token this app signed and it has not expired; otherwise null. */
 export function verifyScheduleToken(
   authorization: string | null,
