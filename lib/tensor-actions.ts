@@ -361,6 +361,38 @@ const ACTIONS: Action[] = [
     },
   },
   {
+    name: "connection.start",
+    area: "connections",
+    description:
+      "Connect an app for them (Gmail, Slack, Stripe, Paystack…), by its name. An app they sign in to gives back a link: send it to them to tap. An app that takes keys (an API key, a token) gives back what it needs: their app shows them a field for each above their message box, and the keys go straight to the app, never through this conversation; tell them in a line to fill them in there. Never ask them to type a key in a message.",
+    params: { app: { type: "string", description: "The app, by name." } },
+    required: ["app"],
+    run: async (context, input) => {
+      const asked = String(input.app ?? "").trim();
+      const slugish = asked.toLowerCase().replace(/[^a-z0-9]+/g, "");
+      const { data } = await context.admin
+        .from("connectors")
+        .select("slug, name")
+        .eq("status", "active")
+        .not("composio_toolkit", "is", null)
+        .or(`slug.eq.${slugish},name.ilike.${asked.replace(/[%,()]/g, "")}`)
+        .limit(5);
+      const found = ((data ?? []) as Array<{ slug: string; name: string }>)[0];
+      if (!found) throw new ActionError(`There is no app called "${asked}" to connect. connections.list shows theirs; the catalog may call it something else.`);
+      const { tensorConnectorKeys } = await import("@/lib/tensor-connectors");
+      const keys = await tensorConnectorKeys(context.admin, found.slug).catch(() => null);
+      if (keys) return { app: found.name, needs_keys: keys };
+      const r = await routes();
+      const started = await call(context.userId, r.connectors.POST, {
+        method: "POST",
+        path: "/api/tensor/connectors",
+        body: { connector: found.slug, site: "https://tensorade.app", path: "/chat" },
+      });
+      if (!started.authorize_url) return { app: found.name, connected: true };
+      return { app: found.name, link: started.authorize_url, note: "Send them this link to sign in; it is connected once they have." };
+    },
+  },
+  {
     name: "connection.disconnect",
     area: "connections",
     description: "Disconnect one of their connected apps (its id from connections.list).",

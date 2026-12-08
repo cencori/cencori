@@ -419,6 +419,7 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
       case "tensor_actions":
         return "looked up what you can do in Tensor for them";
       case "tensor_do":
+        if (action.input.keys) return `asked them for ${action.input.action === "connection.start" ? "an app's" : "the"} keys, in fields above their message box (they never type them here)`;
         return action.input.confirm
           ? `asked them before doing ${action.input.action ?? "something"} in Tensor; when they say yes, call tensor_do with confirm "${action.input.confirm}"`
           : `did ${action.input.action ?? "something"} in Tensor for them${action.input.summary ? `: ${action.input.summary}` : ""}`;

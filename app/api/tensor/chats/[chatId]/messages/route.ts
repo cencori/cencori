@@ -931,7 +931,17 @@ export async function POST(request: NextRequest, context: Context) {
               step =
                 "error" in done
                   ? { type: "action", name: action.name, input: { action: action.input.action }, status: "failed", error: String(done.error) }
-                  : { type: "action", name: action.name, input: { action: String(done.done ?? action.input.action), ...(typeof done.confirm === "string" ? { confirm: done.confirm } : {}) }, status: "done" };
+                  : {
+                      type: "action",
+                      name: action.name,
+                      input: {
+                        action: String(done.done ?? action.input.action),
+                        ...(typeof done.confirm === "string" ? { confirm: done.confirm } : {}),
+                        // An app that takes keys: what to ask for, in fields above their message box (the apps draw them).
+                        ...(keysAsked(done) ? { keys: JSON.stringify(keysAsked(done)) } : {}),
+                      },
+                      status: "done",
+                    };
               result = done;
             } else if (action.name === "pass_project" && chatBot) {
               const toName = action.input.to?.trim();
@@ -1245,6 +1255,15 @@ async function readUsage(admin: Parameters<typeof readPlainMessages>[0], userId:
 }
 
 /** A tool call as one of the chat's actions, with what it was asked, or null when it is not one. */
+/** The keys an app asked for, when tensor_do's connection.start answered with them. */
+function keysAsked(done: Record<string, unknown>): { slug: string; name: string; fields: unknown[] } | null {
+  const result = done.result as { needs_keys?: { slug?: unknown; name?: unknown; fields?: unknown } } | undefined;
+  const keys = result?.needs_keys;
+  return keys && typeof keys.slug === "string" && typeof keys.name === "string" && Array.isArray(keys.fields)
+    ? { slug: keys.slug, name: keys.name, fields: keys.fields.slice(0, 8) }
+    : null;
+}
+
 function readAction(call: ToolCall): { name: ChatAction; input: Record<string, string> } | null {
   const args = readArguments(call.function.arguments);
   if (!args) return null;

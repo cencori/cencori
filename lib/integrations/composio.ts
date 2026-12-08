@@ -458,6 +458,34 @@ export async function createOwnerAppLink(owner: ConnectionOwner, app: ComposioAp
     return { url: link.redirect_url, accountId: link.connected_account_id };
 }
 
+/**
+ * Connect a key app for an owner (a Tensor user) with the keys they typed into the fields their
+ * app showed them. As for an agent's: the values go straight to Composio, which keeps them
+ * encrypted; Cencori doesn't store or log them.
+ */
+export async function connectOwnerAppWithKey(owner: ConnectionOwner, app: ComposioApp, values: Record<string, unknown>): Promise<{ accountId: string }> {
+    if (app.auth !== 'key' || !app.scheme) throw new ComposioError(`${app.name} connects by signing in.`, 400);
+    const fields = await appKeyFields(app);
+    if (fields.length === 0) throw new ComposioError(`${app.name} can't be connected here yet.`, 422);
+    const val: Record<string, string> = {};
+    for (const field of fields) {
+        const raw = values[field.name];
+        const value = typeof raw === 'string' ? raw.trim() : '';
+        if (value.length > 8_000) throw new ComposioError(`${field.label} is too long.`, 400);
+        if (!value) {
+            if (field.required) throw new ComposioError(`Enter the ${field.label}.`, 400);
+            continue;
+        }
+        val[field.name] = value;
+    }
+    const created = await composio<{ id?: string }>('POST', '/connected_accounts', {
+        auth_config: { id: await authConfigFor(app.id, app.scheme) },
+        connection: { user_id: ownerUser(owner), state: { authScheme: app.scheme, val: { status: 'ACTIVE', ...val } } },
+    });
+    if (!created.id) throw new ComposioError(`Couldn't connect ${app.name}.`, 502);
+    return { accountId: created.id };
+}
+
 /** One connected account, if it is this owner's; null when it is gone or someone else's. */
 export async function ownerAccount(owner: ConnectionOwner, accountId: string): Promise<ComposioConnection | null> {
     const user = ownerUser(owner);

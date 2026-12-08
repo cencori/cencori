@@ -61,9 +61,23 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await authenticateTensorBillingRequest(req);
   if (!session) return json({ error: "Sign in to Tensor to continue.", code: "unauthenticated" }, 401);
-  const body = await req.json().catch(() => ({})) as { connector?: unknown; site?: unknown; path?: unknown };
+  const body = await req.json().catch(() => ({})) as { connector?: unknown; site?: unknown; path?: unknown; keys?: unknown };
   const slug = typeof body.connector === "string" ? body.connector.trim().toLowerCase().slice(0, 128) : "";
   if (!slug) return json({ error: "Say which app to connect.", code: "invalid_request" }, 400);
+  // An app that takes keys, with the keys typed into the fields the app showed: straight to Composio.
+  if (body.keys && typeof body.keys === "object" && !Array.isArray(body.keys)) {
+    try {
+      const { connectTensorWithKeys } = await import("@/lib/tensor-connectors");
+      const made = await connectTensorWithKeys(session.admin, session.user.id, slug, body.keys as Record<string, unknown>);
+      return json({ connection_id: made.connectionId, authorize_url: null, status: made.status }, 201);
+    } catch (error) {
+      const { ComposioError } = await import("@/lib/integrations/composio");
+      if (error instanceof TensorConnectorError) return json({ error: error.message, code: "not_found" }, error.status);
+      if (error instanceof ComposioError && error.status < 500) return json({ error: error.message, code: "invalid_keys" }, 400);
+      console.error("[Tensor Connectors] Connecting with keys failed");
+      return json({ error: "That app could not be connected right now. Try again.", code: "unavailable" }, 502);
+    }
+  }
   const site = tensorSiteOrigin(body.site);
   const returnUrl = site ? new URL(tensorSitePath(body.path), site).toString() : null;
   try {

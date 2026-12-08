@@ -111,6 +111,45 @@ export async function startTensorConnection(admin: Admin, userId: string, slug: 
   return { connectionId, authorizeUrl: link.url, status: "pending" };
 }
 
+async function keyApp(admin: Admin, slug: string) {
+  const { data: connector } = await admin.from("connectors")
+    .select("id, slug, name, status, composio_toolkit, composio_auth, composio_scheme").eq("slug", slug).maybeSingle();
+  const { isManagedConnector, managedApp } = await import("@/lib/embedded/managed-connectors");
+  if (!connector || (connector as { status?: string }).status !== "active" || !isManagedConnector(connector)) {
+    throw new TensorConnectorError("That app cannot be connected.", 404);
+  }
+  return { connector: connector as { id: string; slug: string; name: string; composio_toolkit: string }, app: managedApp(connector as never) };
+}
+
+/** What an app asks for to connect when it takes keys (its key, a token, an account id), or null when it signs in instead. */
+export async function tensorConnectorKeys(admin: Admin, slug: string): Promise<{ slug: string; name: string; fields: Array<{ name: string; label: string; description: string; secret: boolean; required: boolean; placeholder?: string }> } | null> {
+  const { connector, app } = await keyApp(admin, slug);
+  if (app.auth !== "key") return null;
+  const { appKeyFields } = await import("@/lib/integrations/composio");
+  const fields = await appKeyFields(app);
+  return fields.length ? { slug: connector.slug, name: connector.name, fields } : null;
+}
+
+/** Connects a key app for this user with the keys they typed. The keys go to Composio only. */
+export async function connectTensorWithKeys(admin: Admin, userId: string, slug: string, values: Record<string, unknown>): Promise<{ connectionId: string; status: string }> {
+  const projectId = await projectOf(admin);
+  const { connector, app } = await keyApp(admin, slug);
+  if (app.auth !== "key") throw new TensorConnectorError(`${connector.name} connects by signing in.`, 400);
+  const { connectOwnerAppWithKey } = await import("@/lib/integrations/composio");
+  const { accountId } = await connectOwnerAppWithKey({ projectId, externalUserId: userId }, app, values);
+  // Any half-started connection to it gives way to this one.
+  await admin.from("tool_connections").update({ status: "revoked" })
+    .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
+    .eq("connector_slug", slug).eq("status", "pending");
+  const { data, error } = await admin.from("tool_connections").insert({
+    project_id: projectId, owner_type: "user", tenant_id: null, external_user_id: userId,
+    connector_id: connector.id, connector_slug: slug, status: "active",
+    metadata: { managed: { toolkit: connector.composio_toolkit, account_id: accountId } },
+  }).select("id").single();
+  if (error || !data) throw new Error(error?.message ?? "Could not connect that app.");
+  return { connectionId: (data as { id: string }).id, status: "active" };
+}
+
 /** Removes the user's connection, and the account at the app with it. */
 export async function removeTensorConnection(admin: Admin, userId: string, connectionId: string): Promise<boolean> {
   const projectId = await projectOf(admin);
