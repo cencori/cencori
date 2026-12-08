@@ -26,7 +26,7 @@ type Param = { type: "string" | "boolean"; description: string; enum?: string[] 
 
 type Action = {
   name: string;
-  area: "projects" | "bots" | "connections" | "memory";
+  area: "projects" | "bots" | "connections" | "memory" | "channels";
   description: string;
   params: Record<string, Param>;
   required?: string[];
@@ -110,6 +110,25 @@ async function project(context: Context, input: Input, archived = false): Promis
 async function bot(context: Context, input: Input): Promise<{ id: string; name: string }> {
   const { data } = await context.admin.from("tensor_bots").select("id, name").eq("user_id", context.userId).is("archived_at", null);
   return byName((data ?? []) as Array<{ id: string; name: string }>, input.bot as string | undefined, "bot");
+}
+
+/** One of their bots, whole (for its business and channels). */
+async function fullBot(context: Context, input: Input): Promise<import("@/lib/tensor-bots").Bot> {
+  const named = await bot(context, input);
+  const { readBot } = await import("@/lib/tensor-bots");
+  const found = await readBot(context.admin, context.userId, named.id);
+  if (!found) throw new ActionError(`No bot of theirs is called "${input.bot}".`);
+  return found;
+}
+
+/** The business a bot runs (its computer's), which is what goes on WhatsApp. */
+async function botBusiness(context: Context, input: Input) {
+  const found = await fullBot(context, input);
+  if (!found.task_id) throw new ActionError(`${found.name} has no computer, so no business to put on WhatsApp.`);
+  const { readProjectBusiness } = await import("@/lib/tensor-business");
+  const business = await readProjectBusiness(context.admin, found.task_id).catch(() => null);
+  if (!business) throw new ActionError(`${found.name} has no business set up yet to put on WhatsApp.`);
+  return { business, found };
 }
 
 const PROJECT: Param = { type: "string", description: "The project, by name." };
@@ -405,6 +424,69 @@ const ACTIONS: Action[] = [
       const r = await routes();
       await call(context.userId, r.connector.DELETE, { method: "DELETE", path: `/api/tensor/connectors/${id}`, params: { connectionId: id } });
       return { disconnected: id };
+    },
+  },
+  {
+    name: "whatsapp.status",
+    area: "channels",
+    description: "Whether a bot is on WhatsApp: its number, whether it answers customers there, and whether their own WhatsApp is linked to it (so they can text it).",
+    params: { bot: { type: "string", description: "The bot, by name." } },
+    required: ["bot"],
+    run: async (context, input) => {
+      const found = await fullBot(context, input);
+      const { botChannels } = await import("@/lib/tensor-bots");
+      const channels = await botChannels(context.admin, found);
+      return { bot: found.name, whatsapp: channels.whatsapp.available ? channels.whatsapp : "This bot has no business set up to put on WhatsApp." };
+    },
+  },
+  {
+    name: "whatsapp.connect",
+    area: "channels",
+    description:
+      "Put a bot on WhatsApp with one of their numbers. Meta then texts (or calls, with voice) that number a code: ask them for it and give it to whatsapp.verify. A number still on the WhatsApp Business app gives back a link instead, to sign in with Meta (their app keeps working on the number); send it to them.",
+    params: {
+      bot: { type: "string", description: "The bot, by name." },
+      phone: { type: "string", description: "The number, with its country code (+234…)." },
+      voice: { type: "boolean", description: "Call the number with the code instead of texting it." },
+    },
+    required: ["bot", "phone"],
+    run: async (context, input) => {
+      const { business, found } = await botBusiness(context, input);
+      const { connectWhatsapp } = await import("@/lib/tensor-business-whatsapp");
+      const step = await connectWhatsapp(context.admin, business, { userId: context.userId, phone: String(input.phone ?? "").trim(), voice: input.voice === true });
+      if (step.step === "failed") throw new ActionError(step.message);
+      return step.step === "code"
+        ? { bot: found.name, code_sent_to: step.phone, by: input.voice === true ? "call" : "text", next: "Ask them for the code, then whatsapp.verify." }
+        : { bot: found.name, link: step.url, next: "Send them this link to sign in with Meta; when they are back, whatsapp.verify with no code finishes it." };
+    },
+  },
+  {
+    name: "whatsapp.verify",
+    area: "channels",
+    description: "Finish putting a bot on WhatsApp: with the code Meta sent to the number, or with no code after they signed in with Meta through the link.",
+    params: { bot: { type: "string", description: "The bot, by name." }, code: { type: "string", description: "The code Meta sent, when there was one." } },
+    required: ["bot"],
+    run: async (context, input) => {
+      const { business, found } = await botBusiness(context, input);
+      const { finishWhatsapp } = await import("@/lib/tensor-business-whatsapp");
+      const code = typeof input.code === "string" ? input.code.replace(/\s+/g, "") : "";
+      const done = await finishWhatsapp(context.admin, business, { userId: context.userId, ...(code ? { code } : {}) });
+      if (!done.ok) throw new ActionError(done.message);
+      return { bot: found.name, whatsapp: done.status };
+    },
+  },
+  {
+    name: "whatsapp.owner_link",
+    area: "channels",
+    description: "A link that opens their WhatsApp to a bot's number, so they can text that bot from their own WhatsApp (its messages come into their conversation with it). For a bot already on WhatsApp.",
+    params: { bot: { type: "string", description: "The bot, by name." } },
+    required: ["bot"],
+    run: async (context, input) => {
+      const { business, found } = await botBusiness(context, input);
+      const { ownerTapLink } = await import("@/lib/tensor-business-whatsapp");
+      const link = await ownerTapLink(context.admin, business, context.userId);
+      if (!link.ok) throw new ActionError(link.message);
+      return { bot: found.name, link: link.url, number: link.number, next: "Send them the link: one tap and a message, and their WhatsApp is linked." };
     },
   },
   {
