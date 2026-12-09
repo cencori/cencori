@@ -426,8 +426,9 @@ const ACTIONS: Action[] = [
         method: "POST",
         path: "/api/tensor/connectors",
         // Back from signing in: a page that closes itself, leaving them in this conversation, where
-        // the card sees it connected and the bot carries on.
-        body: { connector: found.slug, site: "https://tensorade.app", path: context.chatId ? `/connected?to=${encodeURIComponent(`/chat/c/${context.chatId}`)}` : "/connected" },
+        // the card sees it connected and the bot carries on. The page is in the path: the app's
+        // sign-in replaces the address's query with its own.
+        body: { connector: found.slug, site: "https://tensorade.app", path: context.chatId ? `/connected/chat/c/${context.chatId}` : "/connected/chat" },
       });
       if (!started.authorize_url) return { app: found.name, connected: true };
       return { app: found.name, link: started.authorize_url, logo: found.logo_url ?? undefined, note: "Their app shows this as a card with a Connect button under your message; it is connected once they have signed in." };
