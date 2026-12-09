@@ -483,13 +483,43 @@ const USE_APP_TOOL = {
     },
   },
 } as const;
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL];
+/** Documents it writes for them (lib/tensor-documents.ts): a card in the conversation, the page in its panel. */
+const WRITE_DOCUMENT_TOOL = {
+  type: "function",
+  function: {
+    name: "write_document",
+    description:
+      "Write a document for them: a letter, a proposal, a brief, a plan, notes, an essay, a report that is not deep research. The whole of it, in Markdown, starting with a # title. It opens as a card under your message, which they tap to read, edit and download (Word, PDF) in your panel; never paste the document into the conversation, say in a line what it is. To change one they already have, read it first with read_document (they may have edited it), then write it again whole, with its document id.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Its title, short." },
+        body: { type: "string", description: "The whole document, in Markdown." },
+        document: { type: "string", description: "Only to change one they have: its document id. Leave out for a new one." },
+      },
+      required: ["title", "body"],
+    },
+  },
+} as const;
+const READ_DOCUMENT_TOOL = {
+  type: "function",
+  function: {
+    name: "read_document",
+    description: "Read one of the documents you wrote for them, as it is now (with their edits): by its document id, or its title.",
+    parameters: {
+      type: "object",
+      properties: { document: { type: "string", description: "Its document id, or its title." } },
+      required: ["document"],
+    },
+  },
+} as const;
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 // Their apps too: a reminder can go out from their own Gmail.
-const SCHEDULED_TOOLS = [...TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name)), APPS_TOOL, USE_APP_TOOL];
+const SCHEDULED_TOOLS = [...TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name)), APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
 
 export const maxDuration = 300;
 
@@ -768,7 +798,11 @@ export async function POST(request: NextRequest, context: Context) {
   const talks = chatBot ? await (await import("@/lib/tensor-bot-jobs")).talksLine(admin, chatBot).catch(() => "") : "";
   // What it is doing and has done lately, as it truly stands (stalled work settled on the way).
   const work = chatBot ? await (await import("@/lib/tensor-bot-jobs")).workLine(admin, chatBot).catch(() => "") : "";
-  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}` : "");
+  // The documents it has written here, to change one by name (lib/tensor-documents.ts).
+  const docsHere = chatBot
+    ? await import("@/lib/tensor-documents").then((docs) => docs.listDocuments(admin, user.id, { chatId: chat.id, limit: 8 }).then(docs.documentsLine)).catch(() => "")
+    : "";
+  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}${docsHere ? `\n\n${docsHere}` : ""}` : "");
   // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
   const groups = group ? await import("@/lib/tensor-bot-groups") : null;
   // Told first in a group turn: where it is, with whom, and who has answered already (lib/tensor-bot-groups.ts).
@@ -1043,7 +1077,14 @@ export async function POST(request: NextRequest, context: Context) {
               conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: capped }) });
               continue;
             }
-            send({ type: "action", name: action.name, input: action.input });
+            // Shown while it runs: what it is about, never a document's text or what goes to an app.
+            const startedWith =
+              action.name === "write_document"
+                ? { title: action.input.title ?? "" }
+                : action.name === "use_app"
+                  ? { app: action.input.app ?? "", action: action.input.action ?? "" }
+                  : action.input;
+            send({ type: "action", name: action.name, input: startedWith });
             let step: TracePart;
             let result: unknown;
             if (action.name === "web_search") {
@@ -1082,6 +1123,31 @@ export async function POST(request: NextRequest, context: Context) {
               result = started.ok
                 ? { started: "It is under way in the background. Say in one short line that you are on it, and answer anything else they asked now; you come back to them here when it is done." }
                 : { error: started.error };
+            } else if (action.name === "write_document" || action.name === "read_document") {
+              const docs = await import("@/lib/tensor-documents");
+              try {
+                if (action.name === "read_document") {
+                  const found = await docs.findDocument(admin, user.id, chat.id, action.input.document ?? "");
+                  step = found
+                    ? { type: "action", name: action.name, input: { documentId: found.id, title: found.title }, status: "done" }
+                    : { type: "action", name: action.name, input: { document: action.input.document ?? "" }, status: "failed", error: "There is no such document." };
+                  result = found ? { document: found.id, title: found.title, body: found.body } : { error: `There is no document called ${action.input.document}.` };
+                } else {
+                  const existing = action.input.document ? await docs.findDocument(admin, user.id, chat.id, action.input.document) : null;
+                  if (action.input.document && !existing) throw new docs.DocumentError(`There is no document called ${action.input.document}. Leave document out to write a new one.`);
+                  const written = existing
+                    ? await docs.updateDocument(admin, user.id, existing.id, { title: action.input.title || existing.title, body: action.input.body })
+                    : await docs.createDocument(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title, body: action.input.body });
+                  // Kept on the message: the document's id and title, for its card (never its text).
+                  step = { type: "action", name: action.name, input: { documentId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
+                  result = { written: true, document: written.id, title: written.title, note: "A card for it shows under your message; say in a line what it is, do not paste it." };
+                }
+              } catch (error) {
+                const message = error instanceof docs.DocumentError ? error.message : "The document could not be saved just now.";
+                if (!(error instanceof docs.DocumentError)) console.error("[Tensor Chats] Writing a document failed", error);
+                step = { type: "action", name: action.name, input: { title: action.input.title ?? "" }, status: "failed", error: message };
+                result = { error: message };
+              }
             } else if (action.name === "connected_apps" || action.name === "use_app") {
               const apps = await import("@/lib/tensor-chat-apps");
               const { servedTensorConnections, runTensorTool } = await import("@/lib/tensor-connectors");
@@ -1531,6 +1597,14 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "in_background") {
     const task = text("task", 4000);
     return task ? { name: "in_background", input: { task } } : null;
+  }
+  if (call.function.name === "write_document") {
+    const body = typeof args.body === "string" ? args.body : "";
+    return body.trim() ? { name: "write_document", input: { title: text("title", 200), body, document: text("document", 200) } } : null;
+  }
+  if (call.function.name === "read_document") {
+    const document = text("document", 200);
+    return document ? { name: "read_document", input: { document } } : null;
   }
   if (call.function.name === "connected_apps") return { name: "connected_apps", input: { app: text("app", 60), action: text("action", 80) } };
   if (call.function.name === "use_app") {

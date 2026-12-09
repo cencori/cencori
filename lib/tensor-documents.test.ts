@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest";
+import { cleanBody, cleanTitle, documentsLine, DocumentError, MAX_DOCUMENT_CHARS, titleFromBody, type TensorDocument } from "@/lib/tensor-documents";
+
+describe("documents", () => {
+  it("keeps a title to one trimmed line, never empty", () => {
+    expect(cleanTitle("  A  proposal\nfor   Lagos ")).toBe("A proposal for Lagos");
+    expect(cleanTitle("   ")).toBe("Untitled");
+    expect(cleanTitle(undefined, "Notes")).toBe("Notes");
+    expect(cleanTitle("x".repeat(300))).toHaveLength(200);
+  });
+
+  it("keeps the text as Markdown with plain line ends, within the limit", () => {
+    expect(cleanBody("# Hi\r\n\r\nThere  ")).toBe("# Hi\n\nThere");
+    expect(() => cleanBody(42)).toThrow(DocumentError);
+    expect(() => cleanBody("x".repeat(MAX_DOCUMENT_CHARS + 1))).toThrow(DocumentError);
+  });
+
+  it("takes a title from the first heading when none is given", () => {
+    expect(titleFromBody("Intro\n\n## The **plan** for Q1\n\ntext")).toBe("The plan for Q1");
+    expect(titleFromBody("no heading")).toBeNull();
+  });
+
+  it("tells the bot its documents here, newest first, at most eight", () => {
+    const doc = (n: number): TensorDocument => ({ id: `id-${n}`, user_id: "u", bot_id: null, chat_id: "c", title: `Doc ${n}`, body: "", created_at: "2026-12-09T00:00:00Z", updated_at: "2026-12-09T10:00:00Z" });
+    const line = documentsLine(Array.from({ length: 10 }, (_, n) => doc(n)));
+    expect(line).toContain('"Doc 0" (document id-0), last changed 2026-12-09');
+    expect(line).not.toContain("Doc 8");
+    expect(documentsLine([])).toBe("");
+  });
+});

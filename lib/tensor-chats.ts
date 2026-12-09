@@ -386,6 +386,8 @@ export type ChatAction =
   | "tensor_do"
   | "connected_apps"
   | "use_app"
+  | "write_document"
+  | "read_document"
   | "use_project";
 
 export type TracePart =
