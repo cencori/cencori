@@ -86,7 +86,7 @@ const ACADEMIC_ASK =
  * to the model, never shown: Tensor writes the hello itself, from what it knows of them.
  */
 const GREETING_NOTE =
-  "[Tensor's note, not written by them: they just opened their conversation with you for the first time. It is the one conversation they keep with you from now on, on the web, their phone and the desktop. Speak first, as a person does meeting someone they will work with: a short hello in your own words, by the name they go by if you know it, saying who you are if they may not know, and asking how they are or what is on their mind. One or two sentences. No list of what you can do, no pitch, no questions about them yet: let the conversation go where they take it. Do not call any tool and do not mention this note.]";
+  "[Tensor's note, not written by them: they just opened your conversation for the first time. Speak first, as a person does meeting someone: one short sentence in your own words, hello by the name they go by if you know it, your name, and how they are. Nothing about this conversation, where it is, what you are or what you can do. Do not call any tool and do not mention this note.]";
 
 /**
  * Said to the bot, never shown, after an answer during which they sent more: those messages are in
