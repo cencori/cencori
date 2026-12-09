@@ -123,7 +123,7 @@ async function runJob(
       // Asked by another bot: the answer is between the two of them, told to the one that asked.
       const said = job.asked_by_bot_id ? null : await reportBack(bot, job.job, { failed: `The project could not be brought onto your computer: ${placed.error}` });
       const { addPlainMessage } = await import("@/lib/tensor-chats");
-      const message = said ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete", botId: bot.id }) : null;
+      const message = said ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete", botId: bot.id, notify: true }) : null;
       await admin.from(TABLE).update({ status: "failed", error: placed.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: new Date().toISOString() }).eq("id", job.id);
       await relay(admin, bot, job, { failed: placed.error });
       return;
@@ -151,7 +151,7 @@ async function runJob(
   const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
   const content = asked ? null : (said ?? (result.ok ? result.message.content : null));
   const message = content
-    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content, status: "complete", botId: bot.id })
+    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content, status: "complete", botId: bot.id, notify: true })
     : null;
   if (message) await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
   if (!result.ok) {
@@ -182,7 +182,7 @@ async function relay(admin: Admin, worker: Bot, job: BotJob, outcome: { done: st
     const said = await reportBack(asker, `${worker.name} (another of their bots) was asked: ${job.job}`, "done" in outcome ? { done: `What ${worker.name} came back with:\n${outcome.done}` } : { failed: `${worker.name} could not finish: ${outcome.failed}` }, worker.name);
     if (!said) return;
     const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
-    await addPlainMessage(admin, { chatId: job.asked_in_chat_id, userId: asker.user_id, role: "assistant", content: said, status: "complete", botId: asker.id });
+    await addPlainMessage(admin, { chatId: job.asked_in_chat_id, userId: asker.user_id, role: "assistant", content: said, status: "complete", botId: asker.id, notify: true });
     await updatePlainChat(admin, job.asked_in_chat_id, { touch: true }).catch(() => undefined);
   } catch (failure) {
     console.error(`[Tensor Bots] Relaying job ${job.id} failed`, failure);
@@ -449,7 +449,7 @@ export async function settleIfStalled(admin: Admin, job: BotJob): Promise<boolea
   const said = await reportBack(bot, task, { failed: `${why} Offer to try it again; do not say it is still going.` });
   if (said) {
     const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
-    const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete", botId: bot.id });
+    const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete", botId: bot.id, notify: true });
     await admin.from(TABLE).update({ result_message_id: message.id }).eq("id", job.id);
     await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
   }

@@ -148,6 +148,8 @@ export async function addPlainMessage(
     model?: string | null;
     /** In a group of bots, the bot saying it. */
     botId?: string | null;
+    /** Said with nobody waiting (work it finished): their phone is told (lib/tensor-push.ts). */
+    notify?: boolean;
   },
 ): Promise<PlainChatMessageRow> {
   const { data, error } = await admin
@@ -164,6 +166,14 @@ export async function addPlainMessage(
     .select(MESSAGE_COLUMNS)
     .single();
   if (error) throw error;
+  if (message.notify && message.role === "assistant" && message.botId && message.content.trim()) {
+    const { data: bot } = await admin.from("tensor_bots").select("id, name, kind").eq("id", message.botId).maybeSingle();
+    const said = bot as { id: string; name: string; kind: string } | null;
+    if (said) {
+      const { pushToPerson } = await import("@/lib/tensor-push");
+      void pushToPerson(admin, { userId: message.userId, botId: said.id, botName: said.kind === "tensor" ? "Tensor" : said.name, chatId: message.chatId, text: message.content });
+    }
+  }
   return data as PlainChatMessageRow;
 }
 

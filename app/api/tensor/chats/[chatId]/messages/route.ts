@@ -1,4 +1,5 @@
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
+import { stopTurns, trackTurn } from "@/lib/tensor-turns";
 import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
 import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { randomUUID } from "node:crypto";
@@ -550,6 +551,15 @@ function json(body: unknown, status = 200) {
  * then `{type:"delta", text}` as the answer arrives, then `{type:"done", message}`, or
  * `{type:"error", code, error}`. The answer is saved as far as it got, even when the reader leaves.
  */
+/** Stop: ends the answer being written in this conversation, where it is (it is kept so far). */
+export async function DELETE(request: NextRequest, context: Context) {
+  const session = await authenticateTensorDataRequest(request.headers.get("authorization"));
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  const chat = await readPlainChat(session.admin, session.user.id, (await context.params).chatId).catch(() => null);
+  if (!chat) return json({ error: "That chat does not exist." }, 404);
+  return json({ stopped: stopTurns(chat.id) });
+}
+
 export async function POST(request: NextRequest, context: Context) {
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
@@ -915,9 +925,9 @@ export async function POST(request: NextRequest, context: Context) {
           open = false;
         }
       };
-      // The reader leaving stops the answer where it is: nothing more is generated or billed.
-      const onAbort = () => upstreamAbort.abort();
-      request.signal.addEventListener("abort", onAbort);
+      // The reader leaving does not stop the answer: they may close the app and come back to it,
+      // or be told it is done. Only Stop does (DELETE below, lib/tensor-turns.ts).
+      const untrack = trackTurn(chat.id, upstreamAbort);
 
       if (saved) send({ type: "message", message: plainMessageJson(saved) });
 
@@ -1515,7 +1525,7 @@ export async function POST(request: NextRequest, context: Context) {
           failure = { code: "answer_interrupted", error: "The answer was cut short. Try again." };
         }
       }
-      request.signal.removeEventListener("abort", onAbort);
+      untrack();
 
       try {
         if (answer || status !== "failed") {
@@ -1542,6 +1552,14 @@ export async function POST(request: NextRequest, context: Context) {
               recordTurn(admin, turn).then((kept) =>
                 kept && !schedule && !greeting && !connectedApp ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: more.length ? more.join("\n\n") : text, answer, source: "plain-chat" }) : undefined,
               ),
+            );
+          }
+          // Done while they were away (they left, or nobody was waiting: a schedule, work in the
+          // background): their phone is told. Not a group's turn (its page reads it), nor WhatsApp's.
+          const away = !open || request.signal.aborted || Boolean(scheduledRun || backgroundRun);
+          if (chatBot && status === "complete" && answer.trim() && away && !groupRun && !channelRun) {
+            waitUntil(
+              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: chatBot.id, botName: chatBot.kind === "tensor" ? "Tensor" : chatBot.name, chatId: chat.id, text: noDashes(answer) }),
             );
           }
           const shown = { ...plainMessageJson(message), parts: parts.some((part) => part.type === "action") ? parts : null };
