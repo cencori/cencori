@@ -93,7 +93,7 @@ const GREETING_NOTE =
  */
 function followNote(messages: string[]): string {
   const listed = messages.map((one) => `"${one.replace(/\s+/g, " ").trim().slice(0, 600)}"`).join(", ");
-  return `[Tensor's note, not written by them: while you were answering they sent more: ${listed}. Your last answer did not see ${messages.length === 1 ? "it" : "them"}. Answer now, as a person texting does: one answer for them together when they go together, or answer each in turn, starting that answer with the message it answers quoted on its own line ("> " then their words), then a blank line, then your answer. Do not repeat what you already said. Do not mention this note.]`;
+  return `[Tensor's note, not written by them: while you were writing your last answer they sent ${messages.length === 1 ? "this" : "these"}, now just above: ${listed}. Your last answer did not see ${messages.length === 1 ? "it" : "them"}. Answer now, as a person texting does: one answer for all of it when it goes together, or answer each in turn, starting that answer with the message it answers quoted on its own line ("> " then their words), then a blank line, then your answer. Do not repeat what you already said. Do not mention this note.]`;
 }
 
 /** Said to the bot, never shown, when they connect an app from its card: it carries on. */
@@ -578,14 +578,20 @@ export async function POST(request: NextRequest, context: Context) {
   let greeting = false;
   /** An app they just connected from a bot's Connect card: the bot carries on with what it waited for. */
   let connectedApp = "";
-  /** Sent while it was still answering: kept now, answered once it is done (`follow`). */
-  let hold = false;
-  /** Their messages that came in while it answered, answered now (no new message of theirs). */
-  let followIds: string[] = [];
+  /**
+   * What they sent while it was still answering, in order, sent once that answer was done: kept
+   * after it, then answered together (or each in turn) in one answer.
+   */
+  let more: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; hold?: unknown; follow?: unknown };
-    hold = body.hold === true && !serverRun;
-    if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
+    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown };
+    if (Array.isArray(body.more) && !serverRun) {
+      more = body.more
+        .filter((one): one is string => typeof one === "string")
+        .map((one) => one.trim())
+        .filter((one) => one.length > 0 && one.length <= PLAIN_CHAT_MESSAGE_MAX)
+        .slice(0, 10);
+    }
     text = typeof body.content === "string" ? body.content.trim() : "";
     greeting = body.greeting === true && !serverRun;
     if (typeof body.connected === "string" && !serverRun) connectedApp = body.connected.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60);
@@ -615,9 +621,9 @@ export async function POST(request: NextRequest, context: Context) {
     text = connectedNote(connectedApp);
     images = [];
   }
-  // Its words come once the chat is read: what they sent meanwhile.
-  if (followIds.length) {
-    text = "(follow)";
+  // Its words are what they sent meanwhile, said to it in a note; each message is kept as theirs.
+  if (more.length) {
+    text = followNote(more);
     images = [];
   }
   // A picture alone is a message too.
@@ -666,24 +672,6 @@ export async function POST(request: NextRequest, context: Context) {
     timeZone = schedule.time_zone;
     images = [];
     model = CHAT_MODEL;
-  }
-
-  // Sent while it was answering: kept now, in order, and answered when that answer is done.
-  if (hold && !scheduledRun && !greeting && !connectedApp && !followIds.length) {
-    try {
-      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
-      await updatePlainChat(admin, chat.id, { touch: true });
-      return json({ held: true, message: { id: kept.id, createdAt: kept.created_at } });
-    } catch (error) {
-      console.error("[Tensor Chats] Keeping a message sent mid-answer failed", error);
-      return json({ error: "Tensor could not save your message." }, 503);
-    }
-  }
-  if (followIds.length) {
-    const { data: came } = await admin.from("tensor_chat_messages").select("id, content").eq("chat_id", chat.id).eq("role", "user").in("id", followIds);
-    const said = ((came ?? []) as Array<{ id: string; content: string }>).sort((a, b) => followIds.indexOf(a.id) - followIds.indexOf(b.id));
-    if (!said.length) return json({ error: "Those messages are not here." }, 404);
-    text = followNote(said.map((one) => one.content));
   }
 
   // The turn first: a message that cannot be answered is not kept.
@@ -743,7 +731,11 @@ export async function POST(request: NextRequest, context: Context) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
-    if (!schedule && !greeting && !connectedApp && !followIds.length && !groupRun && !backgroundRun) {
+    if (more.length && !schedule && !groupRun && !backgroundRun) {
+      // What they sent meanwhile, each kept as theirs, in order, after the answer it came during.
+      for (const one of more) saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: one });
+      await updatePlainChat(admin, chat.id, { touch: true });
+    } else if (!schedule && !greeting && !connectedApp && !groupRun && !backgroundRun) {
       saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
@@ -1489,12 +1481,12 @@ export async function POST(request: NextRequest, context: Context) {
           );
           // Kept for other chats to find, and read for anything worth remembering, after the answer.
           if (status === "complete" && answer.trim()) {
-            const turnKey = saved ? `plain:${saved.id}` : greeting ? `hello:${message.id}` : connectedApp ? `connected:${message.id}` : followIds.length ? `follow:${message.id}` : `schedule:${schedule?.id}:${message.id}`;
-            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : greeting ? "(opened the conversation)" : connectedApp ? `(connected ${connectedApp})` : followIds.length ? "(answered what they sent meanwhile)" : text, answer };
+            const turnKey = saved ? `plain:${saved.id}` : greeting ? `hello:${message.id}` : connectedApp ? `connected:${message.id}` : more.length ? `more:${message.id}` : `schedule:${schedule?.id}:${message.id}`;
+            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : greeting ? "(opened the conversation)" : connectedApp ? `(connected ${connectedApp})` : more.length ? more.join("\n\n") : text, answer };
             // A scheduled run is recorded for other chats to find; there is nothing from them in it to learn.
             waitUntil(
               recordTurn(admin, turn).then((kept) =>
-                kept && !schedule && !greeting ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: text, answer, source: "plain-chat" }) : undefined,
+                kept && !schedule && !greeting && !connectedApp ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: more.length ? more.join("\n\n") : text, answer, source: "plain-chat" }) : undefined,
               ),
             );
           }
