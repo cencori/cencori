@@ -445,12 +445,46 @@ const DO_TOOL = {
   },
 } as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL];
+/** Their connected apps, used right here (lib/tensor-chat-apps.ts): what there is, then doing it. */
+const APPS_TOOL = {
+  type: "function",
+  function: {
+    name: "connected_apps",
+    description:
+      "Their connected apps (Gmail, Google Calendar, Slack, GitHub, Notion…) and what you can do in each, right here in the conversation, no computer needed. With no app: their apps and each one's most-used actions. With an app: all its actions. With an app and an action: exactly what it takes. Look here whenever they ask for something an app of theirs can do (their email, calendar, messages, repos), before saying it cannot be done or handing it to your computer.",
+    parameters: {
+      type: "object",
+      properties: {
+        app: { type: "string", description: "The app, by name. Leave out for all their apps." },
+        action: { type: "string", description: "One of the app's actions, for what it takes." },
+      },
+    },
+  },
+} as const;
+const USE_APP_TOOL = {
+  type: "function",
+  function: {
+    name: "use_app",
+    description:
+      "Do one of a connected app's actions for them, as them: read their email, send or draft one, make a calendar event with a call link and invite people, post a message, and the like. Check what the action takes with connected_apps first. An action that reads is yours to do. One that acts in their name where others see it (sends, invites, posts) is done only when they asked for that, with what it says and who it goes to plain from the conversation; if any of that is your guess, show them in a line and ask first. One that removes something waits for their yes.",
+    parameters: {
+      type: "object",
+      properties: {
+        app: { type: "string", description: "The app, by name." },
+        action: { type: "string", description: "The action, as connected_apps names it." },
+        input: { type: "object", description: "What it takes, as connected_apps describes it." },
+      },
+      required: ["app", "action"],
+    },
+  },
+} as const;
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
-const SCHEDULED_TOOLS = TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name));
+// Their apps too: a reminder can go out from their own Gmail.
+const SCHEDULED_TOOLS = [...TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name)), APPS_TOOL, USE_APP_TOOL];
 
 export const maxDuration = 300;
 
@@ -891,6 +925,8 @@ export async function POST(request: NextRequest, context: Context) {
         }
         // What one message may spend is kept to in code: near its ceiling, the work stops and the
         // answer says what it has, in its own words, instead of being cut off by a refusal.
+        // Their connected apps, read once a turn when it first uses them.
+        let connections: Promise<import("@/lib/connectors/mcp-endpoint").ServedConnection[]> | null = null;
         let wrapping = false;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           if (round > 0 && !wrapping && (await nearCeiling(admin, turnKey))) {
@@ -1030,6 +1066,37 @@ export async function POST(request: NextRequest, context: Context) {
               result = started.ok
                 ? { started: "It is under way in the background. Say in one short line that you are on it, and answer anything else they asked now; you come back to them here when it is done." }
                 : { error: started.error };
+            } else if (action.name === "connected_apps" || action.name === "use_app") {
+              const apps = await import("@/lib/tensor-chat-apps");
+              const { servedTensorConnections, runTensorTool } = await import("@/lib/tensor-connectors");
+              connections ??= servedTensorConnections(admin, user.id).catch((error) => {
+                console.error("[Tensor Chats] Reading connected apps failed", error);
+                return [];
+              });
+              const served = await connections;
+              if (action.name === "connected_apps") {
+                step = { type: "action", ...action, status: "done" };
+                result = apps.describeApps(served, action.input.app, action.input.action);
+              } else {
+                const connection = apps.findConnection(served, action.input.app ?? "");
+                const tool = connection ? apps.findTool(connection, action.input.action ?? "") : null;
+                let given: Record<string, unknown> = {};
+                try {
+                  const parsed = JSON.parse(action.input.input || "{}") as unknown;
+                  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) given = parsed as Record<string, unknown>;
+                } catch {
+                  // Not an object: the app says what it needs.
+                }
+                const ran = !connection
+                  ? { ok: false as const, error: `${action.input.app} is not connected. To connect it, use connection.start through tensor_do.` }
+                  : !tool
+                    ? { ok: false as const, error: `${connection.name} has no action called ${action.input.action}. Ask connected_apps for its actions.` }
+                    : await runTensorTool(admin, user.id, tool, given, turnKey);
+                // Kept on the message: which app and action, never what was sent or read.
+                const kept = { app: connection?.name ?? action.input.app ?? "", action: tool?.operation.name ?? action.input.action ?? "" };
+                step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
+                result = ran.ok ? { done: true, result: apps.resultText(ran.data) } : { error: ran.error };
+              }
             } else if (action.name === "tensor_actions") {
               const { listActions } = await import("@/lib/tensor-actions");
               step = { type: "action", ...action, status: "done" };
@@ -1448,6 +1515,13 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "in_background") {
     const task = text("task", 4000);
     return task ? { name: "in_background", input: { task } } : null;
+  }
+  if (call.function.name === "connected_apps") return { name: "connected_apps", input: { app: text("app", 60), action: text("action", 80) } };
+  if (call.function.name === "use_app") {
+    const input = args.input && typeof args.input === "object" ? JSON.stringify(args.input).slice(0, 20000) : "{}";
+    const app = text("app", 60);
+    const what = text("action", 80);
+    return app && what ? { name: "use_app", input: { app, action: what, input } } : null;
   }
   if (call.function.name === "tensor_actions") return { name: "tensor_actions", input: { area: text("area", 20) } };
   if (call.function.name === "tensor_do") {

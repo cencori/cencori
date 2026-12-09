@@ -200,8 +200,16 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
  * turn (allowance first, then credits), as a model call would be. Nothing is charged for a call
  * that fails.
  */
-export async function runTensorTool(admin: Admin, userId: string, tool: ServedTool, args: Record<string, unknown>): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
-  const { data: access, error: accessError } = await admin.rpc("basecode_gateway_access", { p_user_id: userId });
+export async function runTensorTool(
+  admin: Admin,
+  userId: string,
+  tool: ServedTool,
+  args: Record<string, unknown>,
+  /** The turn it is part of, when known (a conversation's): charged to that turn, not the newest open one. */
+  turnKey?: string,
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const turn = turnKey ? { p_turn_key: turnKey } : {};
+  const { data: access, error: accessError } = await admin.rpc("basecode_gateway_access", { p_user_id: userId, ...turn });
   const allowed = (access as { allowed?: boolean } | null)?.allowed === true;
   if (accessError || !allowed) {
     const reason = (access as { reason?: string } | null)?.reason;
@@ -224,6 +232,7 @@ export async function runTensorTool(admin: Admin, userId: string, tool: ServedTo
       p_user_id: userId,
       p_gateway_request_id: `connector:${randomUUID()}`,
       p_cost_microusd: TENSOR_CONNECTOR_CALL_MICROUSD,
+      ...turn,
     });
     if (error) console.error("[Tensor Connectors] Recording a tool call failed", error);
     return { ok: true, data: result.data };
