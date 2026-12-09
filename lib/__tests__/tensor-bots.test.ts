@@ -56,7 +56,7 @@ describe("bots", () => {
     expect(botInstructions({ ...base, greeting: "Hey, I'm Amanda." }, true)).toContain("do not greet them again");
     expect(botInstructions({ ...base, abilities: ["research"] }, true)).not.toContain("WhatsApp");
     expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji Answer like a person texting: as long as the message needs, no longer.");
-    expect(first).toContain("Match the length of what they sent");
+    expect(first).toContain("Straight to the point");
   });
 
   it("keeps a face's plain choices and refuses anything else", () => {

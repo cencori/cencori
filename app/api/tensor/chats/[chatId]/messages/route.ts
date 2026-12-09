@@ -731,9 +731,12 @@ export async function POST(request: NextRequest, context: Context) {
   // Only accounts on the bots layout are told of bots and can make them.
   const bots = onBots;
   // How they want Tensor to talk, set in its profile (the bots layout).
-  const personality = bots
-    ? (((await admin.from("tensor_bots").select("personality").eq("user_id", user.id).eq("kind", "tensor").maybeSingle()).data as { personality: string | null } | null)?.personality ?? null)
-    : null;
+  // How they want this one to be, in their words: the bot's own, or Tensor's outside a bot's conversation.
+  const personality = chatBot
+    ? chatBot.personality?.trim() || null
+    : bots
+      ? (((await admin.from("tensor_bots").select("personality").eq("user_id", user.id).eq("kind", "tensor").maybeSingle()).data as { personality: string | null } | null)?.personality ?? null)
+      : null;
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
   // What is on the bot's computer: its projects, each a folder (lib/tensor-bot-computer.ts).
   const botComputer = chatBot ? await import("@/lib/tensor-bot-computer") : null;
@@ -774,11 +777,10 @@ export async function POST(request: NextRequest, context: Context) {
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
-    (chatBot?.kind === "bot" ? `${botInstructions(chatBot, true, "conversation")}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
+    (chatBot?.kind === "bot" ? `${withoutVoice(botInstructions(chatBot, true, "conversation"))}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
     plainChatInstructions(projects, new Date(), memory.context, state, finished, bots) +
     // Tensor's conversation on the bots layout: its own computer, and texting short.
     (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
-    (bots && chatBot?.kind !== "bot" ? `\n\n${TEXTING_STYLE}` : "") +
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
@@ -788,8 +790,10 @@ export async function POST(request: NextRequest, context: Context) {
     (groupFraming ? `\n\n${groupFraming}` : "") +
     // From WhatsApp: answered as a WhatsApp text.
     (channelRun ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full)." : "") +
-    (personality ? `\n\nHow they want you to talk and work, in their words (this comes before the style above where they differ): ${personality}` : "") +
-    (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`);
+    (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
+    // Last, as the words closest to its answer: how it talks, then who they want it to be.
+    (bots || chatBot ? `\n\n${TEXTING_STYLE}` : "") +
+    (personality ? `\n\nWho they want you to be, in their words. This wins over everything above where they differ, in how you talk and how you work: ${personality}` : "");
   const conversation: ChatMessage[] = [
     { role: "system", content: systemPrompt(research) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
@@ -1663,4 +1667,14 @@ async function githubNames(admin: Parameters<typeof readPlainMessages>[0], userI
   if (!found) return {};
   if (!found.connected) return { github: "GitHub is not connected: they install Tensor's GitHub app on their repositories (from a project's settings or the panel's project list) to work on them here." };
   return { github_repositories: found.repositories.slice(0, 40).map((repo) => repo.fullName) };
+}
+
+/** A bot's instructions without how it talks and its personality: those come last (systemPrompt). */
+function withoutVoice(instructions: string): string {
+  return instructions
+    .replace(TEXTING_STYLE, "")
+    .split("\n")
+    .filter((line) => !line.startsWith("How they want you to talk and work, in their words"))
+    .join("\n")
+    .trim();
 }
