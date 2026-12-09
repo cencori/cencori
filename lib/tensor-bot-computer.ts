@@ -344,9 +344,7 @@ export async function moveIn(admin: Admin, bot: Bot, what: MoveIn): Promise<{ ok
 async function keptLimit(admin: Admin, userId: string): Promise<{ ok: false; error: string; code: string } | null> {
   const tasks = await import("@/lib/tensor-cloud-tasks");
   if (!(await tasks.readCloudAccess(admin, userId)).tasks) return { ok: false, error: "Projects are part of Tensor's paid plans.", code: "plan_required" };
-  const kept = (await tasks.listTasks(admin, userId)).filter((row) => !["failed", "deleted", "spare"].includes(row.status));
-  if (kept.length >= tasks.MAX_KEPT_TASKS) return { ok: false, error: "They have reached the number of projects they can keep. Delete one first.", code: "kept_limit" };
-  return null;
+  return tasks.activeProjectLimit(admin, userId);
 }
 
 async function repositoryOf(admin: Admin, taskId: string): Promise<string | null> {

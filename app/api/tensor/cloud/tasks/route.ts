@@ -142,7 +142,8 @@ export async function POST(request: NextRequest) {
     }
     const fly = new SandboxMachines(config);
     const existing = await reconcileTasks(session.admin, fly, await listTasks(session.admin, owner));
-    if (existing.length >= MAX_KEPT_TASKS) {
+    // Bots' computers are the bots', not chats of theirs.
+    if (existing.filter((row) => (row.kind ?? "project") !== "computer").length >= MAX_KEPT_TASKS) {
       return json(
         { error: "You have reached the number of chats you can keep. Delete one to start another.", code: "kept_limit" },
         409,

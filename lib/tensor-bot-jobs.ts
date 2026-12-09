@@ -128,6 +128,8 @@ async function runJob(
       await relay(admin, bot, job, { failed: placed.error });
       return;
     }
+    // Worked on: in use again.
+    await (await import("@/lib/tensor-cloud-tasks")).touchProject(admin, placed.project.id);
     where = { name: placed.project.name, folder: placed.project.folder, moved: placed.moved, branch: placed.project.branch ?? null, shared: placed.project.shared };
     // What the panel opens on: the project it worked on last.
     await admin.from("tensor_bots").update({ current_task_id: placed.project.id }).eq("id", bot.id);

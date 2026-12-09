@@ -82,8 +82,8 @@ export async function projectForRepository(
   const access = await tasks.readCloudAccess(admin, userId);
   if (!access.tasks) return { ok: false, error: "Working on repositories is part of Tensor's paid plans.", code: "plan_required" };
   if (repo.private && !access.privateRepositories) return { ok: false, error: "Private repositories are part of a higher plan.", code: "plan_required" };
-  const kept = (await tasks.listTasks(admin, userId)).filter((row) => !["failed", "deleted", "spare"].includes(row.status));
-  if (kept.length >= tasks.MAX_KEPT_TASKS) return { ok: false, error: "They have reached the number of projects they can keep. Delete one first.", code: "kept_limit" };
+  const full = await tasks.activeProjectLimit(admin, userId);
+  if (full) return full;
 
   const name0 = repo.fullName.split("/")[1]!.slice(0, 60);
   if (options.hostOn) {

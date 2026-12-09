@@ -348,6 +348,8 @@ export const TEXTING_STYLE = [
   "- Short. Most answers are one to three sentences. Go longer only when the work truly needs it (a plan, code, a report they asked for), and even then say it once, plainly, with nothing extra.",
   "- Start with the answer. No opener (no \"Great question\", \"Nice!\", \"Happy to help\", no repeating what they asked), no sign-off, no summary of what you just said, no lecture.",
   "- Be witty. A dry line, a light joke, a bit of play when it lands naturally, the way a clever colleague is: in what you say, not in emoji or exclamation marks. Never forced, never at their expense, and none when the news is bad or they are stressed.",
+  "- Answer what they asked, and stop. Never explain how you work (your computer, projects, the panel, your tools, what runs where) unless they ask how: \"Yeah, I build them.\" is a whole answer. You know what you can do; do it when they want it, without describing it first.",
+  "- When something did not happen, say so plainly and what they can do about it, in their terms, never yours: no machines, slots, limits or internals.",
   "- Have a view and say it. No hedging, no list of options to pick from unless they asked for choices.",
   "- Ask a question only when you need the answer to go on, and then just one. A message does not have to end in a question.",
   "- Never write an em dash (—) or an en dash used as one. Use a comma, a full stop or brackets instead.",
@@ -431,11 +433,7 @@ export async function makeBot(
   if (!access.tasks) return { ok: false, error: "Bots of their own are part of Tensor's paid plans.", code: "plan_required" };
   const { count } = await admin.from(TABLE).select("id", { count: "exact", head: true }).eq("user_id", input.userId).eq("kind", "bot").is("archived_at", null);
   if ((count ?? 0) >= MAX_BOTS) return { ok: false, error: `They already have ${MAX_BOTS} bots. Archive one to make another.`, code: "bot_limit" };
-  // Counted from the rows, not asked of Fly machine by machine: making a bot has to be quick.
-  const kept = (await tasks.listTasks(admin, input.userId)).filter((task) => task.status !== "failed" && task.status !== "deleted" && task.status !== "spare");
-  if (kept.length >= tasks.MAX_KEPT_TASKS) {
-    return { ok: false, error: "They have reached the number of projects they can keep; a bot needs one of its own. Delete a project first.", code: "kept_limit" };
-  }
+  // A bot's computer is the bot's: making one takes nothing from the projects they can have going.
 
   const made = await createProject(admin, config, {
     owner: input.userId,
@@ -496,8 +494,6 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
   if (!config) return bot;
   const access = await tasks.readCloudAccess(admin, bot.user_id);
   if (!access.tasks) return bot;
-  const kept = (await tasks.listTasks(admin, bot.user_id)).filter((task) => task.status !== "failed" && task.status !== "deleted" && task.status !== "spare");
-  if (kept.length >= tasks.MAX_KEPT_TASKS) return bot;
   const made = await createProject(admin, config, { owner: bot.user_id, viewer: bot.user_id, title: "Tensor", projectName: "Tensor", repositoryUrl: null, repositoryRef: null, kind: "computer" });
   if (!made.ok) {
     console.error(`[Tensor Bots] Tensor's computer could not be made: ${made.error}`);

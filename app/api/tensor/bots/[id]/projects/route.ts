@@ -72,6 +72,8 @@ export async function POST(request: NextRequest, context: Context) {
     const on = await projectsOn(admin, asked.found);
     if (!on.some((one) => one.id === body.focus)) return json({ error: "That project is not on this bot's computer." }, 404);
     await admin.from("tensor_bots").update({ current_task_id: body.focus }).eq("id", asked.found.id);
+    // Opened: in use again.
+    await (await import("@/lib/tensor-cloud-tasks")).touchProject(admin, body.focus);
     return json({ focus: body.focus });
   }
   if (typeof body?.create === "string") {

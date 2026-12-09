@@ -66,6 +66,8 @@ export type TensorCloudTask = {
   running_for?: string | null;
   /** A bot's own computer, or a project (6800_tensor_computers_apart_from_projects.sql). */
   kind?: "project" | "computer";
+  /** When it was last in use: opened, moved onto a computer, worked on (7400_tensor_projects_active.sql). */
+  active_at?: string | null;
   /**
    * What it is for: a project (the default), or the hidden workspace of a research run started
    * from a plain chat (lib/tensor-research.ts), which is never listed as a project or a chat.
@@ -117,6 +119,38 @@ function isUniqueViolation(error: { code?: string } | null): boolean {
 }
 /** How many tasks, running or stopped, an account may keep. Each stopped one still holds a disk. */
 export const MAX_KEPT_TASKS = 10;
+
+/**
+ * How many projects an account can have going at once: projects in use in the last week. A bot's
+ * own computer is the bot's (its bots have their own limit), and a project untouched for a week is
+ * inactive and does not count until it is used again.
+ */
+export const MAX_ACTIVE_PROJECTS = 10;
+export const ACTIVE_FOR_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Whether a project counts toward what they can have going: a project, kept, and used this week. */
+export function isActiveProject(row: { status: string; created_at: string; kind?: string | null; active_at?: string | null; updated_at?: string | null }, now = Date.now()): boolean {
+  if ((row.kind ?? "project") !== "project" || ["failed", "deleted", "spare"].includes(row.status)) return false;
+  const used = Date.parse(row.active_at ?? row.updated_at ?? row.created_at);
+  return Number.isFinite(used) && used > now - ACTIVE_FOR_MS;
+}
+
+/** Refused, with why, when they already have as many projects going as they can; else null. */
+export async function activeProjectLimit(admin: Admin, userId: string): Promise<{ ok: false; error: string; code: string } | null> {
+  const going = (await listTasks(admin, userId)).filter((row) => isActiveProject(row));
+  if (going.length < MAX_ACTIVE_PROJECTS) return null;
+  return {
+    ok: false,
+    error: `They already have ${MAX_ACTIVE_PROJECTS} projects in use this week. One not worked on for 7 days becomes inactive on its own and stops counting; or they can say which to set aside now (archive it), and this one can start.`,
+    code: "active_limit",
+  };
+}
+
+/** Marks a project in use now: it counts again, and is not set aside for another week. */
+export async function touchProject(admin: Admin, taskId: string): Promise<void> {
+  const { error } = await admin.from(TABLE).update({ active_at: new Date().toISOString() }).eq("id", taskId);
+  if (error) console.error("[Tensor Cloud] Marking a project in use failed", error);
+}
 
 /** What this account's plan includes of Tensor in the cloud, read fresh: plans lapse. */
 export async function readCloudAccess(admin: Admin, userId: string): Promise<TensorCloudAccess> {
@@ -286,7 +320,7 @@ export async function listTasks(admin: Admin, userId: string): Promise<TensorClo
     .neq("status", "spare")
     .neq("purpose", "research")
     .order("created_at", { ascending: false })
-    .limit(MAX_KEPT_TASKS * 2);
+    .limit(200);
   if (error) throw error;
   return (data ?? []) as TensorCloudTask[];
 }
@@ -340,7 +374,7 @@ export async function listAccessibleTasks(admin: Admin, userId: string): Promise
     .neq("status", "spare")
     .neq("purpose", "research")
     .order("created_at", { ascending: false })
-    .limit(MAX_KEPT_TASKS * 2);
+    .limit(200);
   const others = shared.length
     ? admin.from(TABLE).select("*").in("id", shared).neq("status", "deleted")
     : Promise.resolve({ data: [], error: null });

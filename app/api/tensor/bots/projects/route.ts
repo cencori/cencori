@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     const [{ data: tasks }, { data: bots }, { data: copies }, { data: deployments }, { data: git }] = await Promise.all([
       admin
         .from("tensor_cloud_tasks")
-        .select("id, project_name, host_task_id, updated_at")
+        .select("id, project_name, host_task_id, updated_at, created_at, status, kind, active_at")
         .eq("user_id", userId)
         .not("project_name", "is", null)
         .is("archived_at", null)
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
       onCopies.set(copy.project_id, [...(onCopies.get(copy.project_id) ?? []), copy.host_task_id]);
     }
     const { readTensorCloudConfig } = await import("@/lib/tensor-cloud");
-    const { sitesDomainOf } = await import("@/lib/tensor-cloud-tasks");
+    const { sitesDomainOf, isActiveProject } = await import("@/lib/tensor-cloud-tasks");
     const config = readTensorCloudConfig();
     const domain = config ? await sitesDomainOf(config).catch(() => null) : null;
     const live = new Map(
@@ -49,7 +49,8 @@ export async function GET(request: NextRequest) {
         .map((row) => [row.task_id, domain ? `${row.name}.${domain}` : row.name]),
     );
     const repos = new Map(((git ?? []) as Array<{ task_id: string; repository: string }>).map((row) => [row.task_id, row.repository]));
-    const projects = ((tasks ?? []) as Array<{ id: string; project_name: string; host_task_id: string | null; updated_at: string }>)
+    type Row = { id: string; project_name: string; host_task_id: string | null; updated_at: string; created_at: string; status: string; kind: string | null; active_at: string | null };
+    const projects = ((tasks ?? []) as Row[])
       // A bot's own computer is not a project.
       .filter((row) => !botByComputer.has(row.id))
       .map((row) => {
@@ -61,6 +62,8 @@ export async function GET(request: NextRequest) {
           published: live.get(row.id) ?? null,
           repository: repos.get(row.id) ?? null,
           updatedAt: row.updated_at,
+          // Not used for a week: set aside, not counted, in use again once opened or worked on.
+          active: isActiveProject(row),
         };
       });
     return json({ projects });
