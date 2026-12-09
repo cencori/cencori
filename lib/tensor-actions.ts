@@ -22,7 +22,7 @@ type Admin = ReturnType<typeof createAdminClient>;
 
 type Input = Record<string, string | boolean | undefined>;
 /** Who is asking: the person, and the bot whose conversation it is (a bot left unnamed is that one). */
-type Context = { admin: Admin; userId: string; self?: string | null };
+type Context = { admin: Admin; userId: string; self?: string | null; /** The conversation it is done from. */ chatId?: string };
 type Param = { type: "string" | "boolean"; description: string; enum?: string[] };
 
 type Action = {
@@ -425,7 +425,9 @@ const ACTIONS: Action[] = [
       const started = await call(context.userId, r.connectors.POST, {
         method: "POST",
         path: "/api/tensor/connectors",
-        body: { connector: found.slug, site: "https://tensorade.app", path: "/chat" },
+        // Back from signing in: a page that closes itself, leaving them in this conversation, where
+        // the card sees it connected and the bot carries on.
+        body: { connector: found.slug, site: "https://tensorade.app", path: context.chatId ? `/connected?to=${encodeURIComponent(`/chat/c/${context.chatId}`)}` : "/connected" },
       });
       if (!started.authorize_url) return { app: found.name, connected: true };
       return { app: found.name, link: started.authorize_url, logo: found.logo_url ?? undefined, note: "Their app shows this as a card with a Connect button under your message; it is connected once they have signed in." };
@@ -612,7 +614,7 @@ export async function doAction(
     input = pending.input;
     const action = ACTIONS.find((one) => one.name === name);
     if (!action) return { error: "That action is gone." };
-    return perform(action, { admin, userId, self }, input);
+    return perform(action, { admin, userId, self, chatId }, input);
   }
 
   const action = ACTIONS.find((one) => one.name === name);
@@ -628,7 +630,7 @@ export async function doAction(
       note: "Not done yet: this one waits for their yes. Ask them plainly, saying what it will do. When they say yes in their next message, call tensor_do with only this confirm.",
     };
   }
-  return perform(action, { admin, userId, self }, input);
+  return perform(action, { admin, userId, self, chatId }, input);
 }
 
 async function perform(action: Action, context: Context, input: Input): Promise<Record<string, unknown>> {

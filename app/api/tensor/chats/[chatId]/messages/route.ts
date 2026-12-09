@@ -87,6 +87,11 @@ const ACADEMIC_ASK =
 const GREETING_NOTE =
   "[Tensor's note, not written by them: they just opened their conversation with you for the first time. It is the one conversation they keep with you from now on, on the web, their phone and the desktop. Speak first, as a person does meeting someone they will work with: a short hello in your own words, by the name they go by if you know it, saying who you are if they may not know, and asking how they are or what is on their mind. One or two sentences. No list of what you can do, no pitch, no questions about them yet: let the conversation go where they take it. Do not call any tool and do not mention this note.]";
 
+/** Said to the bot, never shown, when they connect an app from its card: it carries on. */
+function connectedNote(app: string): string {
+  return `[Tensor's note, not written by them: they just connected ${app} from the card under your message. If you were waiting on it to do something for them, do it now, with it, and tell them it is done. If not, say in a few words that it is connected and what it lets you do. Do not mention this note.]`;
+}
+
 /** Rounds of answering, then acting, that one message may take. */
 const MAX_ROUNDS = 5;
 
@@ -532,10 +537,13 @@ export async function POST(request: NextRequest, context: Context) {
   let toldTimeZone = false;
   /** Tensor saying hello first, in a conversation with them that has nothing in it yet (the bots layout). */
   let greeting = false;
+  /** An app they just connected from a bot's Connect card: the bot carries on with what it waited for. */
+  let connectedApp = "";
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown };
     text = typeof body.content === "string" ? body.content.trim() : "";
     greeting = body.greeting === true && !serverRun;
+    if (typeof body.connected === "string" && !serverRun) connectedApp = body.connected.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60);
     if (typeof body.timeZone === "string" && body.timeZone.length < 64) {
       timeZone = safeTimeZone(body.timeZone);
       toldTimeZone = timeZone === body.timeZone;
@@ -556,6 +564,10 @@ export async function POST(request: NextRequest, context: Context) {
   if (backgroundRun) text = "(background)";
   if (greeting) {
     text = GREETING_NOTE;
+    images = [];
+  }
+  if (connectedApp) {
+    text = connectedNote(connectedApp);
     images = [];
   }
   // A picture alone is a message too.
@@ -663,7 +675,7 @@ export async function POST(request: NextRequest, context: Context) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
-    if (!schedule && !greeting && !groupRun && !backgroundRun) {
+    if (!schedule && !greeting && !connectedApp && !groupRun && !backgroundRun) {
       saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
@@ -1373,8 +1385,8 @@ export async function POST(request: NextRequest, context: Context) {
           );
           // Kept for other chats to find, and read for anything worth remembering, after the answer.
           if (status === "complete" && answer.trim()) {
-            const turnKey = saved ? `plain:${saved.id}` : greeting ? `hello:${message.id}` : `schedule:${schedule?.id}:${message.id}`;
-            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : greeting ? "(opened the conversation)" : text, answer };
+            const turnKey = saved ? `plain:${saved.id}` : greeting ? `hello:${message.id}` : connectedApp ? `connected:${message.id}` : `schedule:${schedule?.id}:${message.id}`;
+            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : greeting ? "(opened the conversation)" : connectedApp ? `(connected ${connectedApp})` : text, answer };
             // A scheduled run is recorded for other chats to find; there is nothing from them in it to learn.
             waitUntil(
               recordTurn(admin, turn).then((kept) =>
