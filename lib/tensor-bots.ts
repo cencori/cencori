@@ -402,8 +402,11 @@ export function botInstructions(bot: Bot, first: boolean, where: "computer" | "c
     .join("\n");
 }
 
-/** Limits a person's bots: Tensor and up to this many of their own. */
-export const MAX_BOTS = 10;
+/**
+ * A ceiling on a person's bots, only against something making them by the thousand: a bot costs
+ * next to nothing until it has a computer, and gets one only when it has real work.
+ */
+export const MAX_BOTS = 100;
 
 export type MadeBot = { ok: true; bot: Bot } | { ok: false; error: string; code?: string };
 
@@ -422,31 +425,15 @@ export async function makeBot(
   const abilities = cleanAbilities(input.abilities) ?? DEFAULT_ABILITIES;
   const brief = text(input.brief, 4000);
 
-  const [{ readTensorCloudConfig }, tasks, { createProject }] = await Promise.all([
-    import("@/lib/tensor-cloud"),
-    import("@/lib/tensor-cloud-tasks"),
-    import("@/lib/tensor-cloud-projects"),
-  ]);
+  const [{ readTensorCloudConfig }, tasks] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-tasks")]);
   const config = readTensorCloudConfig();
   if (!config) return { ok: false, error: "Bots are not available here yet." };
   const access = await tasks.readCloudAccess(admin, input.userId);
   if (!access.tasks) return { ok: false, error: "Bots of their own are part of Tensor's paid plans.", code: "plan_required" };
   const { count } = await admin.from(TABLE).select("id", { count: "exact", head: true }).eq("user_id", input.userId).eq("kind", "bot").is("archived_at", null);
-  if ((count ?? 0) >= MAX_BOTS) return { ok: false, error: `They already have ${MAX_BOTS} bots. Archive one to make another.`, code: "bot_limit" };
-  // A bot's computer is the bot's: making one takes nothing from the projects they can have going.
-
-  const made = await createProject(admin, config, {
-    owner: input.userId,
-    viewer: input.userId,
-    title: name,
-    projectName: name,
-    repositoryUrl: null,
-    repositoryRef: null,
-    // Its own computer, running beside the others.
-    kind: "computer",
-  });
-  if (!made.ok) return { ok: false, error: made.error, ...(made.code ? { code: made.code } : {}) };
-  const chat = made.chat ?? (await tasks.insertChat(admin, { taskId: made.task.id, userId: input.userId, title: name }));
+  if ((count ?? 0) >= MAX_BOTS) return { ok: false, error: `They already have ${MAX_BOTS} bots, the most an account can keep. Archive one to make another.`, code: "bot_limit" };
+  // No computer yet: it gets one the first time it has real work (ensureBotComputer), so a bot that
+  // only talks, researches, writes or uses their apps costs next to nothing.
   const { data, error } = await admin
     .from(TABLE)
     .insert({
@@ -456,8 +443,6 @@ export async function makeBot(
       role: text(input.role, 120) || null,
       personality: text(input.personality, 1200) || null,
       abilities,
-      task_id: made.task.id,
-      chat_id: chat.id,
       // Its face, when it was chosen as it was made (the app's New bot); plain values only.
       ...(input.avatar !== undefined && cleanAvatar(input.avatar) ? { avatar: cleanAvatar(input.avatar) } : {}),
     })
@@ -485,6 +470,12 @@ export async function makeBot(
  */
 export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot> {
   if (bot.kind !== "tensor" || (bot.task_id && bot.chat_id)) return bot;
+  return makeComputer(admin, bot);
+}
+
+/** Makes a bot's computer, once: two asking at once get the one that was made first. */
+async function makeComputer(admin: Admin, bot: Bot): Promise<Bot> {
+  const name = bot.kind === "tensor" ? "Tensor" : bot.name;
   const [{ readTensorCloudConfig }, tasks, { createProject }] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("@/lib/tensor-cloud-tasks"),
@@ -494,12 +485,12 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
   if (!config) return bot;
   const access = await tasks.readCloudAccess(admin, bot.user_id);
   if (!access.tasks) return bot;
-  const made = await createProject(admin, config, { owner: bot.user_id, viewer: bot.user_id, title: "Tensor", projectName: "Tensor", repositoryUrl: null, repositoryRef: null, kind: "computer" });
+  const made = await createProject(admin, config, { owner: bot.user_id, viewer: bot.user_id, title: name, projectName: name, repositoryUrl: null, repositoryRef: null, kind: "computer" });
   if (!made.ok) {
-    console.error(`[Tensor Bots] Tensor's computer could not be made: ${made.error}`);
+    console.error(`[Tensor Bots] ${name}'s computer could not be made: ${made.error}`);
     return bot;
   }
-  const chat = made.chat ?? (await tasks.insertChat(admin, { taskId: made.task.id, userId: bot.user_id, title: "Tensor" }));
+  const chat = made.chat ?? (await tasks.insertChat(admin, { taskId: made.task.id, userId: bot.user_id, title: name }));
   const { data } = await admin
     .from(TABLE)
     .update({ task_id: made.task.id, chat_id: chat.id, updated_at: new Date().toISOString() })
@@ -515,15 +506,21 @@ export async function ensureTensorComputer(admin: Admin, bot: Bot): Promise<Bot>
   return data as Bot;
 }
 
-/** A bot's computer, made if it has none yet (Tensor's, on a plan with computers). */
+/** A bot's computer, made if it has none yet (on a plan with computers): when it has real work. */
 export async function ensureBotComputer(admin: Admin, bot: Bot): Promise<Bot> {
   if (bot.task_id && bot.chat_id) return bot;
   if (bot.kind === "tensor") return ensureTensorComputer(admin, bot);
-  return ensureBotChat(admin, bot);
+  // An older bot made with its computer, missing only that computer's chat.
+  if (bot.task_id) return ensureBotChat(admin, bot);
+  return makeComputer(admin, bot);
 }
 
-/** Wakes a bot's computer while its conversation is open, so work handed to it starts quickly. */
+/**
+ * Wakes a bot's computer while its conversation is open, so work handed to it starts quickly. One
+ * with no computer yet is left so: opening a conversation is not work.
+ */
 export async function warmBotComputer(admin: Admin, bot: Bot): Promise<void> {
+  if (!bot.task_id) return;
   const ready = await ensureBotComputer(admin, bot);
   // Its own computer: every project it works on is a folder there (lib/tensor-bot-computer.ts).
   const target = ready.task_id ? { taskId: ready.task_id } : null;

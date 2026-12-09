@@ -228,8 +228,10 @@ export type MoveIn =
  * or name (its files carried over from its own machine), one of their GitHub repositories (cloned,
  * and connected for pushing), or a new one (an empty folder). Says where it is.
  */
-export async function moveIn(admin: Admin, bot: Bot, what: MoveIn): Promise<{ ok: true; project: HostedProject; moved: boolean } | { ok: false; error: string; code?: string }> {
-  if (!bot.task_id) return { ok: false, error: "This bot has no computer yet." };
+export async function moveIn(admin: Admin, given: Bot, what: MoveIn): Promise<{ ok: true; project: HostedProject; moved: boolean } | { ok: false; error: string; code?: string }> {
+  // A bot gets its computer the first time it has something to put on it.
+  const bot = given.task_id ? given : await (await import("@/lib/tensor-bots")).ensureBotComputer(admin, given);
+  if (!bot.task_id) return { ok: false, error: "Computers are part of Tensor's paid plans.", code: "plan_required" };
   const host = bot.task_id;
 
   // A new project: an empty folder on the computer.
@@ -446,7 +448,8 @@ async function findProject(admin: Admin, userId: string, which: string): Promise
  * bot gets its own working copy, cloned from the shared one, and the bots already on it keep theirs.
  */
 export async function shareProject(admin: Admin, to: Bot, which: string): Promise<{ ok: true; project: HostedProject } | { ok: false; error: string }> {
-  if (!to.task_id) return { ok: false, error: `${to.name} has no computer yet.` };
+  if (!to.task_id) to = await (await import("@/lib/tensor-bots")).ensureBotComputer(admin, to);
+  if (!to.task_id) return { ok: false, error: "Computers are part of Tensor's paid plans." };
   const row = await findProject(admin, to.user_id, which);
   if (!row) return { ok: false, error: "No project by that name." };
   const moved = await moveIn(admin, to, { project: row.id });
