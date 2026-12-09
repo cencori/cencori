@@ -46,6 +46,14 @@ export function cleanBody(value: unknown): string {
   return body;
 }
 
+/** The text without a first heading that only repeats its title: the title is shown above it. */
+export function withoutTitle(body: string, title: string): string {
+  const first = body.match(/^#\s+(.+)\n*/);
+  if (!first) return body;
+  const plain = (value: string) => value.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  return plain(first[1]!) === plain(title) ? body.slice(first[0].length).trimStart() : body;
+}
+
 /** A title from the document's first heading, when none was given. */
 export function titleFromBody(body: string): string | null {
   const heading = body.match(/^#{1,3}\s+(.+)$/m)?.[1];
@@ -56,8 +64,9 @@ export async function createDocument(
   admin: Admin,
   input: { userId: string; botId: string | null; chatId: string | null; title: unknown; body: unknown },
 ): Promise<TensorDocument> {
-  const body = cleanBody(input.body);
-  const title = cleanTitle(input.title, titleFromBody(body) ?? "Untitled");
+  const written = cleanBody(input.body);
+  const title = cleanTitle(input.title, titleFromBody(written) ?? "Untitled");
+  const body = withoutTitle(written, title);
   const { data, error } = await admin
     .from(TABLE)
     .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title, body })
@@ -101,6 +110,8 @@ export async function updateDocument(admin: Admin, userId: string, id: string, c
   const patch: Record<string, string> = { updated_at: new Date().toISOString() };
   if (change.title !== undefined) patch.title = cleanTitle(change.title);
   if (change.body !== undefined) patch.body = cleanBody(change.body);
+  // A bot's rewrite that starts with the title again: the title is shown above the text.
+  if (patch.body && patch.title) patch.body = withoutTitle(patch.body, patch.title);
   const { data, error } = await admin.from(TABLE).update(patch).eq("id", id).eq("user_id", userId).is("archived_at", null).select(COLUMNS).maybeSingle();
   if (error) throw error;
   if (!data) throw new DocumentError("That document does not exist.", 404);

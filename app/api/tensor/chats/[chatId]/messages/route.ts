@@ -489,7 +489,7 @@ const WRITE_DOCUMENT_TOOL = {
   function: {
     name: "write_document",
     description:
-      "Write a document for them: a letter, a proposal, a brief, a plan, notes, an essay, a report that is not deep research. The whole of it, in Markdown, starting with a # title. It opens as a card under your message, which they tap to read, edit and download (Word, PDF) in your panel; never paste the document into the conversation, say in a line what it is. To change one they already have, read it first with read_document (they may have edited it), then write it again whole, with its document id.",
+      "Write a document for them: a letter, a proposal, a brief, a plan, notes, an essay, a report that is not deep research. The whole of it, in Markdown; its title goes in title, not again as a heading at the top. It opens as a card under your message, which they tap to read, edit and download (Word, PDF) in your panel; never paste the document into the conversation, say in a line what it is. To change one they already have, read it first with read_document (they may have edited it), then write it again whole, with its document id.",
     parameters: {
       type: "object",
       properties: {

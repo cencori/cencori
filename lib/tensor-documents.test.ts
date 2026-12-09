@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanBody, cleanTitle, documentsLine, DocumentError, MAX_DOCUMENT_CHARS, titleFromBody, type TensorDocument } from "@/lib/tensor-documents";
+import { cleanBody, cleanTitle, withoutTitle, documentsLine, DocumentError, MAX_DOCUMENT_CHARS, titleFromBody, type TensorDocument } from "@/lib/tensor-documents";
 
 describe("documents", () => {
   it("keeps a title to one trimmed line, never empty", () => {
@@ -13,6 +13,12 @@ describe("documents", () => {
     expect(cleanBody("# Hi\r\n\r\nThere  ")).toBe("# Hi\n\nThere");
     expect(() => cleanBody(42)).toThrow(DocumentError);
     expect(() => cleanBody("x".repeat(MAX_DOCUMENT_CHARS + 1))).toThrow(DocumentError);
+  });
+
+  it("drops a first heading that only repeats the title, and keeps any other", () => {
+    expect(withoutTitle("# The **Plan**\n\nBody", "The plan")).toBe("Body");
+    expect(withoutTitle("# Another\n\nBody", "The plan")).toBe("# Another\n\nBody");
+    expect(withoutTitle("Body", "The plan")).toBe("Body");
   });
 
   it("takes a title from the first heading when none is given", () => {
