@@ -543,6 +543,15 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
 }
 
+/** Stop: ends the answer being written in this conversation, where it is (it is kept so far). */
+export async function DELETE(request: NextRequest, context: Context) {
+  const session = await authenticateTensorDataRequest(request.headers.get("authorization"));
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  const chat = await readPlainChat(session.admin, session.user.id, (await context.params).chatId).catch(() => null);
+  if (!chat) return json({ error: "That chat does not exist." }, 404);
+  return json({ stopped: stopTurns(chat.id) });
+}
+
 /**
  * Sends a message in a plain chat and streams the answer.
  *
@@ -554,15 +563,6 @@ function json(body: unknown, status = 200) {
  * then `{type:"delta", text}` as the answer arrives, then `{type:"done", message}`, or
  * `{type:"error", code, error}`. The answer is saved as far as it got, even when the reader leaves.
  */
-/** Stop: ends the answer being written in this conversation, where it is (it is kept so far). */
-export async function DELETE(request: NextRequest, context: Context) {
-  const session = await authenticateTensorDataRequest(request.headers.get("authorization"));
-  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
-  const chat = await readPlainChat(session.admin, session.user.id, (await context.params).chatId).catch(() => null);
-  if (!chat) return json({ error: "That chat does not exist." }, 404);
-  return json({ stopped: stopTurns(chat.id) });
-}
-
 export async function POST(request: NextRequest, context: Context) {
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
@@ -1117,7 +1117,6 @@ export async function POST(request: NextRequest, context: Context) {
             console.warn("[Tensor Chats] A tool call came out as text on the last round", { chat: chat.id, round });
             if (!said.trim() && !askedForWords) {
               askedForWords = true;
-              conversation.push({ role: "assistant", content: null });
               conversation.push({ role: "user", content: "[Tensor's note, not written by them: you cannot use tools now. Answer them in words: what you found or did, and what is left. Do not mention this note.]" });
               round -= 1;
               continue;
@@ -1130,7 +1129,8 @@ export async function POST(request: NextRequest, context: Context) {
             if (meant.length) calls.push(...meant);
             else if (!askedForCall) {
               askedForCall = true;
-              conversation.push({ role: "assistant", content: said || null });
+              // An answer with no words and no calls is refused by some models: only words are kept.
+              if (said.trim()) conversation.push({ role: "assistant", content: said });
               conversation.push({ role: "user", content: "[Tensor's note, not written by them: your last tool call came out as text instead of a call. Make it again, as a proper tool call. Do not mention this note.]" });
               round -= 1;
               continue;
@@ -1623,9 +1623,9 @@ export async function POST(request: NextRequest, context: Context) {
         }
       }
     },
-    cancel() {
-      upstreamAbort.abort();
-    },
+    // The reader leaving (the app closed, the line dropped) does not stop the answer: it is
+    // finished and kept, and they are told. Only Stop does (DELETE, lib/tensor-turns.ts).
+    cancel() {},
   });
 
   return new Response(stream, {

@@ -129,7 +129,8 @@ export function resultText(data: unknown): string {
 /** Something an app answered with, by the IDs another action needs to reach it, and what it is. */
 export type FoundItem = { label: string | null; ids: Record<string, string> };
 
-const ID_KEY = /^(id|uid|key|[a-z]*_id|[a-z]*Id|[a-z]*ID)$/;
+// IDs only: never a field named for a secret (key, token, secret), even when it looks like one.
+const ID_KEY = /^(id|uid|[a-z]*_id|[a-z]*Id|[a-z]*ID)$/;
 const LABEL_KEYS = ["subject", "title", "name", "summary", "fileName", "filename", "displayName", "fromAddress", "from", "sender", "email", "emailAddress"];
 const MAX_FOUND = 15;
 const MAX_IDS_EACH = 6;
