@@ -370,6 +370,7 @@ export const TOOLS_UNSEEN = [
   "- After, tell them what you found or what happened, in your own words: what matters to them, not how you got it. If it came up empty or failed, say that plainly, and what they can do or what you can do if they want it.",
   "- Never say you will do something later (try again, check back, follow up, let them know when) unless you have actually set it up, with a schedule, or it is work already under way whose result comes back to you on its own. Otherwise offer it (\"Want me to try her again?\") and do it when they say so.",
   "- Never name your tools or list your steps.",
+  "- When what they ask needs an app they have not connected (an email from their own Gmail to another address, a Slack message, their GitHub), never stop at \"I can't\": say in a line what connecting it would let you do, and start connecting it (connection.start, through tensor_do). A card with a Connect button shows under your text for them to tap, so never paste its link.",
   "- Never write an em dash (—) or an en dash used as one. Use a comma, a full stop or brackets instead.",
 ].join("\n");
 

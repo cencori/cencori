@@ -727,6 +727,15 @@ export async function POST(request: NextRequest, context: Context) {
     group && chatBot && groups
       ? groups.groupInstructions(group, chatBot, { owner: await groups.ownerName(admin, user.id).catch(() => null), answered: groups.answeredThisRound(history, group, chatBot.id) })
       : "";
+  // Their own account's email, for a bot to know (a server-run turn knows the account by its id only).
+  const ownerEmail = !chatBot
+    ? null
+    : "email" in user && typeof user.email === "string" && user.email
+      ? user.email
+      : await import("@/lib/auth/admin-users")
+          .then(({ adminUsers }) => adminUsers.getUserById(user.id))
+          .then(({ data }) => data?.user?.email ?? null)
+          .catch(() => null);
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
@@ -739,6 +748,8 @@ export async function POST(request: NextRequest, context: Context) {
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
+    // Their own account's email: where reminders and schedule emails go.
+    (ownerEmail ? `\n\nTheir Tensor account's email, where your reminders and schedule emails go: ${ownerEmail}.` : "") +
     // In a group, the framing again last, as the words closest to its answer.
     (groupFraming ? `\n\n${groupFraming}` : "") +
     // From WhatsApp: answered as a WhatsApp text.
@@ -1044,6 +1055,8 @@ export async function POST(request: NextRequest, context: Context) {
                         ...(typeof done.confirm === "string" ? { confirm: done.confirm } : {}),
                         // An app that takes keys: what to ask for, in fields above their message box (the apps draw them).
                         ...(keysAsked(done) ? { keys: JSON.stringify(keysAsked(done)) } : {}),
+                        // An app they sign in to: a card with a Connect button, to its sign-in (the apps draw it).
+                        ...(connectAsked(done) ? { connect: JSON.stringify(connectAsked(done)) } : {}),
                       },
                       status: "done",
                     };
@@ -1390,6 +1403,13 @@ function keysAsked(done: Record<string, unknown>): { slug: string; name: string;
   return keys && typeof keys.slug === "string" && typeof keys.name === "string" && Array.isArray(keys.fields)
     ? { slug: keys.slug, name: keys.name, fields: keys.fields.slice(0, 8) }
     : null;
+}
+
+/** An app to sign in to, when tensor_do's connection.start answered with its link. */
+function connectAsked(done: Record<string, unknown>): { app: string; url: string; logo?: string } | null {
+  const result = done.result as { app?: unknown; link?: unknown; logo?: unknown } | undefined;
+  if (typeof result?.app !== "string" || typeof result.link !== "string" || !/^https:\/\//.test(result.link)) return null;
+  return { app: result.app, url: result.link, ...(typeof result.logo === "string" && /^https:\/\//.test(result.logo) ? { logo: result.logo } : {}) };
 }
 
 function readAction(call: ToolCall): { name: ChatAction; input: Record<string, string> } | null {
