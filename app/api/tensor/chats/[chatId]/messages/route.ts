@@ -103,8 +103,11 @@ function connectedNote(app: string): string {
   return `[Tensor's note, not written by them: they just connected ${app} from the card under your message. If you were waiting on it to do something for them, do it now, with it, and tell them it is done. If not, say in a few words that it is connected and what it lets you do. Do not mention this note.]`;
 }
 
+/** Steps that show nothing in a bot's conversation: an answer made only of these has said nothing. */
+const QUIET_STEPS = new Set(["use_app", "connected_apps", "read_document", "web_search", "read_page", "remember", "search_chats", "read_chat", "tensor_actions", "check_usage", "project_status"]);
+
 /** Rounds of answering, then acting, that one message may take. */
-const MAX_ROUNDS = 5;
+const MAX_ROUNDS = 10;
 
 /** What Tensor can do in a plain chat. Each shows in the answer's trace as it happens. */
 const TOOLS = [
@@ -1021,6 +1024,9 @@ export async function POST(request: NextRequest, context: Context) {
         let wrapping = false;
         // Asked once a turn to make a call properly, when one came out as unreadable markup.
         let askedForCall = false;
+        // Told once that its last round has no tools; asked once for words when it wrote none there.
+        let toldLast = false;
+        let askedForWords = false;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           if (round > 0 && !wrapping && (await nearCeiling(admin, turnKey))) {
             wrapping = true;
@@ -1030,7 +1036,17 @@ export async function POST(request: NextRequest, context: Context) {
                 "[Tensor's note, not written by them: this answer has used nearly all one message may spend, so stop working now and use no more tools. Tell them, in your own words, what you have found or done so far, and offer to carry on if there is more (in another message, or in the background). Do not mention this note or any limit.]",
             });
           }
-          const upstream = await callModel(conversation, !wrapping && round < MAX_ROUNDS - 1);
+          // The last round has no tools: it is told so, and says where things stand.
+          const lastRound = wrapping || round === MAX_ROUNDS - 1;
+          if (lastRound && !wrapping && !toldLast) {
+            toldLast = true;
+            conversation.push({
+              role: "user",
+              content:
+                "[Tensor's note, not written by them: this answer has taken many steps, so stop working now and use no more tools. Tell them, in your own words, what you have found or done so far, and offer to carry on. Do not mention this note or any limit.]",
+            });
+          }
+          const upstream = await callModel(conversation, !lastRound);
           if (!upstream || !upstream.ok || !upstream.body) {
             status = "failed";
             failure = await upstreamFailure(upstream);
@@ -1096,6 +1112,18 @@ export async function POST(request: NextRequest, context: Context) {
           }
           // Its call came out as markup: run as the calls it meant; unreadable, it is asked once to
           // make the call properly.
+          if (leak !== null && lastRound) {
+            // Markup with no tools to run it: it is not run, and it is asked once more for words.
+            console.warn("[Tensor Chats] A tool call came out as text on the last round", { chat: chat.id, round });
+            if (!said.trim() && !askedForWords) {
+              askedForWords = true;
+              conversation.push({ role: "assistant", content: null });
+              conversation.push({ role: "user", content: "[Tensor's note, not written by them: you cannot use tools now. Answer them in words: what you found or did, and what is left. Do not mention this note.]" });
+              round -= 1;
+              continue;
+            }
+            leak = null;
+          }
           if (leak !== null) {
             const meant = dsmlCalls(leak, `dsml_${round}`) as ToolCall[];
             console.warn("[Tensor Chats] A tool call came out as text", { chat: chat.id, round, read: meant.map((call) => call.function.name) });
@@ -1526,6 +1554,13 @@ export async function POST(request: NextRequest, context: Context) {
         }
       }
       untrack();
+      // Never silent: an answer with no words and nothing shown (only quiet steps: searches, reading
+      // apps or documents) says that it could not finish, rather than nothing at all.
+      if (status === "complete" && !answer.trim() && parts.every((part) => part.type !== "action" || QUIET_STEPS.has(part.name as string))) {
+        console.warn("[Tensor Chats] An answer ended with no words", { chat: chat.id });
+        status = "failed";
+        failure = { code: "no_answer", error: `${chatBot?.kind === "bot" ? chatBot.name : "Tensor"} could not finish that. Ask again, or in smaller steps.` };
+      }
 
       try {
         if (answer || status !== "failed") {
