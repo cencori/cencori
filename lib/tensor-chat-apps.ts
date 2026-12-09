@@ -125,3 +125,47 @@ export function resultText(data: unknown): string {
   const text = typeof data === "string" ? compactText(data) : JSON.stringify(compactResult(data ?? null));
   return text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}… (cut short: ask for fewer, or narrower)` : text;
 }
+
+/** Something an app answered with, by the IDs another action needs to reach it, and what it is. */
+export type FoundItem = { label: string | null; ids: Record<string, string> };
+
+const ID_KEY = /^(id|uid|key|[a-z]*_id|[a-z]*Id|[a-z]*ID)$/;
+const LABEL_KEYS = ["subject", "title", "name", "summary", "fileName", "filename", "displayName", "fromAddress", "from", "sender", "email", "emailAddress"];
+const MAX_FOUND = 15;
+const MAX_IDS_EACH = 6;
+
+/**
+ * The IDs in an app's answer, each with what it is (an email's subject, an event's title, a file's
+ * name): kept with the bot's message, so the next message can act on them (reply to that email)
+ * without searching for it again.
+ */
+export function foundIds(data: unknown): FoundItem[] {
+  const found: FoundItem[] = [];
+  const seen = new Set<string>();
+  const walk = (value: unknown, depth: number) => {
+    if (found.length >= MAX_FOUND || depth > 6 || value === null || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item, depth + 1);
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    const ids: Record<string, string> = {};
+    for (const [key, item] of Object.entries(record)) {
+      if (Object.keys(ids).length >= MAX_IDS_EACH) break;
+      if (!ID_KEY.test(key)) continue;
+      if ((typeof item === "string" && item.length > 0 && item.length <= 100 && !/\s/.test(item)) || (typeof item === "number" && Number.isFinite(item))) ids[key] = String(item);
+    }
+    if (Object.keys(ids).length) {
+      const labelKey = LABEL_KEYS.find((key) => typeof record[key] === "string" && (record[key] as string).trim());
+      const label = labelKey ? (record[labelKey] as string).replace(/\s+/g, " ").trim().slice(0, 70) : null;
+      const key = JSON.stringify(ids);
+      if (!seen.has(key)) {
+        seen.add(key);
+        found.push({ label, ids });
+      }
+    }
+    for (const item of Object.values(record)) if (item && typeof item === "object") walk(item, depth + 1);
+  };
+  walk(data, 0);
+  return found;
+}

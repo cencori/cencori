@@ -485,7 +485,7 @@ const USE_APP_TOOL = {
   function: {
     name: "use_app",
     description:
-      "Do one of a connected app's actions for them, as them: read their email, send or draft one, make a calendar event with a call link and invite people, post a message, and the like. Check what the action takes with connected_apps first. An action that reads is yours to do. One that acts in their name where others see it (sends, invites, posts) is done only when they asked for that, with what it says and who it goes to plain from the conversation; if any of that is your guess, show them in a line and ask first. One that removes something waits for their yes. For a question over a stretch of time (their mail this week, their calendar this month), ask for enough at once (a search by date, a large enough number of results) and fetch the next page when the answer says there is more; never conclude there is little or nothing from one small page.",
+      "Do one of a connected app's actions for them, as them: read their email, send or draft one, make a calendar event with a call link and invite people, post a message, and the like. Check what the action takes with connected_apps first. An action that reads is yours to do. One that acts in their name where others see it (sends, invites, posts) is done only when they asked for that, with what it says and who it goes to plain from the conversation; if any of that is your guess, show them in a line and ask first. One that removes something waits for their yes. What your earlier messages found (an email's messageId, an event's id) is in the notes on the conversation: use those IDs directly rather than searching again. For a question over a stretch of time (their mail this week, their calendar this month), ask for enough at once (a search by date, a large enough number of results) and fetch the next page when the answer says there is more; never conclude there is little or nothing from one small page.",
     parameters: {
       type: "object",
       properties: {
@@ -1284,8 +1284,14 @@ export async function POST(request: NextRequest, context: Context) {
                   : !tool
                     ? { ok: false as const, error: `${connection.name} has no action called ${action.input.action}. Ask connected_apps for its actions.` }
                     : await runTensorTool(admin, user.id, tool, given, turnKey);
-                // Kept on the message: which app and action, never what was sent or read.
-                const kept = { app: connection?.name ?? action.input.app ?? "", action: tool?.operation.name ?? action.input.action ?? "" };
+                // Kept on the message: which app and action, and the IDs it answered with (each with
+                // what it is), never what was sent or read: the next message acts on them directly.
+                const found = ran.ok ? apps.foundIds(ran.data) : [];
+                const kept = {
+                  app: connection?.name ?? action.input.app ?? "",
+                  action: tool?.operation.name ?? action.input.action ?? "",
+                  ...(found.length ? { found: JSON.stringify(found) } : {}),
+                };
                 step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
                 const shown = ran.ok ? apps.resultText(ran.data) : "";
                 // Diagnosis: what was asked and how much came back (field names and sizes, never content).
@@ -1293,6 +1299,7 @@ export async function POST(request: NextRequest, context: Context) {
                   chat: chat.id,
                   app: kept.app,
                   action: kept.action,
+                  found: found.length,
                   asked: Object.keys(given),
                   ok: ran.ok,
                   rawChars: ran.ok ? JSON.stringify(ran.data ?? null).length : 0,

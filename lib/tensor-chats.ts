@@ -460,6 +460,22 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `opened the panel beside the conversation on ${action.input.name ? `"${action.input.name}"` : "your computer"} (${action.input.view ?? "preview"})`;
       case "check_usage":
         return "checked the person's usage";
+      case "use_app": {
+        let found = "";
+        try {
+          const items = JSON.parse(action.input.found ?? "[]") as Array<{ label: string | null; ids: Record<string, string> }>;
+          found = items
+            .slice(0, 15)
+            .map((item) => `${item.label ? `"${item.label}" ` : ""}(${Object.entries(item.ids).map(([key, id]) => `${key} ${id}`).join(", ")})`)
+            .join("; ")
+            .slice(0, 1500);
+        } catch {
+          // No IDs kept: what it did is still said.
+        }
+        return `used ${action.input.app ?? "an app"} (${action.input.action ?? "an action"})${found ? `; it found: ${found}` : ""}`;
+      }
+      case "write_document":
+        return `wrote the document "${action.input.title ?? "a document"}" (document ${action.input.documentId ?? ""})`;
       case "remember":
         return `saved to memory: "${action.input.fact ?? ""}"`;
       case "search_chats":

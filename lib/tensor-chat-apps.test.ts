@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServedConnection } from "@/lib/connectors/mcp-endpoint";
-import { compactResult, describeApps, findConnection, findTool, resultText, MAX_RESULT_CHARS } from "@/lib/tensor-chat-apps";
+import { compactResult, describeApps, foundIds, findConnection, findTool, resultText, MAX_RESULT_CHARS } from "@/lib/tensor-chat-apps";
 
 const op = (name: string, method: "GET" | "POST" | "DELETE", important = false) => ({
   name,
@@ -72,5 +72,25 @@ describe("connected apps in a conversation", () => {
   it("cuts a long answer short and says so", () => {
     expect(resultText(Array.from({ length: 50 }, () => "y ".repeat(800)))).toContain("cut");
     expect(resultText({ a: 1 })).toBe('{"a":1}');
+  });
+
+  it("keeps the IDs an app answered with, each with what it is", () => {
+    const answer = {
+      data: [
+        { messageId: "1765", folderId: "22", subject: "Big Tech This Week: you are on", fromAddress: "ngozi@bigtech.ng", summary: "x".repeat(300) },
+        { messageId: "1766", folderId: "22", subject: "Jotform reminder" },
+      ],
+      accountId: "3578310000000008002",
+    };
+    expect(foundIds(answer)).toEqual([
+      { label: null, ids: { accountId: "3578310000000008002" } },
+      { label: "Big Tech This Week: you are on", ids: { messageId: "1765", folderId: "22" } },
+      { label: "Jotform reminder", ids: { messageId: "1766", folderId: "22" } },
+    ]);
+  });
+
+  it("leaves out text that is not an ID, and keeps at most fifteen", () => {
+    expect(foundIds({ id: "has spaces in it", name: "n" })).toEqual([]);
+    expect(foundIds(Array.from({ length: 40 }, (_, n) => ({ id: `m${n}` })))).toHaveLength(15);
   });
 });
