@@ -1249,7 +1249,19 @@ export async function POST(request: NextRequest, context: Context) {
                 // Kept on the message: which app and action, never what was sent or read.
                 const kept = { app: connection?.name ?? action.input.app ?? "", action: tool?.operation.name ?? action.input.action ?? "" };
                 step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
-                result = ran.ok ? { done: true, result: apps.resultText(ran.data) } : { error: ran.error };
+                const shown = ran.ok ? apps.resultText(ran.data) : "";
+                // Diagnosis: what was asked and how much came back (field names and sizes, never content).
+                console.info("[Tensor Chats] App call", {
+                  chat: chat.id,
+                  app: kept.app,
+                  action: kept.action,
+                  asked: Object.keys(given),
+                  ok: ran.ok,
+                  rawChars: ran.ok ? JSON.stringify(ran.data ?? null).length : 0,
+                  shownChars: shown.length,
+                  cut: shown.endsWith("ask for fewer, or narrower)"),
+                });
+                result = ran.ok ? { done: true, result: shown } : { error: ran.error };
               }
             } else if (action.name === "tensor_actions") {
               const { listActions } = await import("@/lib/tensor-actions");
