@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ServedConnection } from "@/lib/connectors/mcp-endpoint";
-import { describeApps, findConnection, findTool, resultText, MAX_RESULT_CHARS } from "@/lib/tensor-chat-apps";
+import { compactResult, describeApps, findConnection, findTool, resultText, MAX_RESULT_CHARS } from "@/lib/tensor-chat-apps";
 
 const op = (name: string, method: "GET" | "POST" | "DELETE", important = false) => ({
   name,
@@ -53,8 +53,24 @@ describe("connected apps in a conversation", () => {
     expect(describeApps([])).toMatchObject({ apps: [] });
   });
 
+  it("makes an inbox compact: HTML as text, long bodies trimmed, attachments out, every email kept", () => {
+    const email = (n: number) => ({ from: `p${n}@x.com`, subject: `Hello ${n}`, body: `<html><body><p>Hi&nbsp;there ${n}</p>${"<div>more</div>".repeat(400)}</body></html>`, attachment: "QUJD".repeat(200) });
+    const out = compactResult({ messages: Array.from({ length: 25 }, (_, n) => email(n)) }) as { messages: Array<{ subject: string; body: string; attachment: string }> };
+    expect(out.messages).toHaveLength(25);
+    expect(out.messages[3]!.body.startsWith("Hi there 3 more more")).toBe(true);
+    expect(out.messages[3]!.body.length).toBeLessThan(1600);
+    expect(out.messages[3]!.attachment).toBe("[binary data, left out]");
+    expect(resultText({ messages: Array.from({ length: 25 }, (_, n) => email(n)) })).toContain("Hello 24");
+  });
+
+  it("keeps fifty of a long list and counts the rest", () => {
+    const out = compactResult(Array.from({ length: 60 }, (_, n) => n)) as unknown[];
+    expect(out).toHaveLength(51);
+    expect(out.at(-1)).toBe("… and 10 more");
+  });
+
   it("cuts a long answer short and says so", () => {
-    expect(resultText("x".repeat(MAX_RESULT_CHARS + 50))).toContain("cut short");
+    expect(resultText(Array.from({ length: 50 }, () => "y ".repeat(800)))).toContain("cut");
     expect(resultText({ a: 1 })).toBe('{"a":1}');
   });
 });

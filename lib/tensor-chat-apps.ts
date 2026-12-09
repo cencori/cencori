@@ -6,8 +6,12 @@
  */
 import type { ServedConnection, ServedTool } from "@/lib/connectors/mcp-endpoint";
 
-/** The longest an app's answer goes back to the model: an inbox can be very long. */
-export const MAX_RESULT_CHARS = 14_000;
+/** The longest an app's answer goes back to the model, once made compact (compactResult). */
+export const MAX_RESULT_CHARS = 40_000;
+/** Each text in it at most this long: an email's body, a page's content. */
+const MAX_TEXT_CHARS = 1_500;
+/** Each list in it at most this many: 50 emails, 50 events. */
+const MAX_ITEMS = 50;
 
 function same(a: string, b: string): boolean {
   const plain = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -78,8 +82,46 @@ export function describeApps(connections: ServedConnection[], app?: string, acti
   };
 }
 
-/** An app's answer, cut to what the model can take in. */
+/**
+ * An app's answer made compact, so many records fit where a few whole ones would: HTML as its text,
+ * long texts trimmed, binary data left out, long lists to their first items with the rest counted.
+ * An inbox's 25 emails come back with sender, subject and the start of each, not two whole ones.
+ */
+export function compactResult(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return compactText(value);
+  if (value === null || typeof value !== "object") return value;
+  if (depth > 10) return "…";
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, MAX_ITEMS).map((item) => compactResult(item, depth + 1));
+    return value.length > MAX_ITEMS ? [...kept, `… and ${value.length - MAX_ITEMS} more`] : kept;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = compactResult(item, depth + 1);
+  return out;
+}
+
+function compactText(text: string): string {
+  // Binary data (an attachment, an image) as base64: nothing to read in it.
+  if (text.length > 300 && /^[A-Za-z0-9+/=_-]+$/.test(text)) return "[binary data, left out]";
+  let plain = text;
+  if (/<(html|body|div|table|p|br|span|td)\b/i.test(plain)) {
+    plain = plain
+      .replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  return plain.length > MAX_TEXT_CHARS ? `${plain.slice(0, MAX_TEXT_CHARS)}… (cut)` : plain;
+}
+
+/** An app's answer, compact, then cut to what the model can take in. */
 export function resultText(data: unknown): string {
-  const text = typeof data === "string" ? data : JSON.stringify(data ?? null);
+  const text = typeof data === "string" ? compactText(data) : JSON.stringify(compactResult(data ?? null));
   return text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}… (cut short: ask for fewer, or narrower)` : text;
 }

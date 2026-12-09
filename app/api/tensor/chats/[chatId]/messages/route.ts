@@ -1,3 +1,4 @@
+import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
 import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
 import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { randomUUID } from "node:crypto";
@@ -480,7 +481,7 @@ const USE_APP_TOOL = {
   function: {
     name: "use_app",
     description:
-      "Do one of a connected app's actions for them, as them: read their email, send or draft one, make a calendar event with a call link and invite people, post a message, and the like. Check what the action takes with connected_apps first. An action that reads is yours to do. One that acts in their name where others see it (sends, invites, posts) is done only when they asked for that, with what it says and who it goes to plain from the conversation; if any of that is your guess, show them in a line and ask first. One that removes something waits for their yes.",
+      "Do one of a connected app's actions for them, as them: read their email, send or draft one, make a calendar event with a call link and invite people, post a message, and the like. Check what the action takes with connected_apps first. An action that reads is yours to do. One that acts in their name where others see it (sends, invites, posts) is done only when they asked for that, with what it says and who it goes to plain from the conversation; if any of that is your guess, show them in a line and ask first. One that removes something waits for their yes. For a question over a stretch of time (their mail this week, their calendar this month), ask for enough at once (a search by date, a large enough number of results) and fetch the next page when the answer says there is more; never conclude there is little or nothing from one small page.",
     parameters: {
       type: "object",
       properties: {
@@ -1008,6 +1009,8 @@ export async function POST(request: NextRequest, context: Context) {
         // Their connected apps, read once a turn when it first uses them.
         let connections: Promise<import("@/lib/connectors/mcp-endpoint").ServedConnection[]> | null = null;
         let wrapping = false;
+        // Asked once a turn to make a call properly, when one came out as unreadable markup.
+        let askedForCall = false;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           if (round > 0 && !wrapping && (await nearCeiling(admin, turnKey))) {
             wrapping = true;
@@ -1027,12 +1030,32 @@ export async function POST(request: NextRequest, context: Context) {
           let said = "";
           let cut = false;
           head = "";
+          // A tool call the model wrote as text in DeepSeek's markup (lib/tensor-dsml.ts): never
+          // shown, and run as the call it meant. `held` is what might be its start, still arriving.
+          let leak: string | null = null;
+          let held = "";
           const seen: StreamSeen = { chunks: 0, toolPieces: 0, finish: null, model: null };
           try {
             for await (const event of readStream(upstream.body, upstreamAbort.signal, seen)) {
               if (event.kind === "text") {
-                said += event.text;
-                write(event.text);
+                if (leak !== null) {
+                  leak += event.text;
+                  continue;
+                }
+                const piece = held + event.text;
+                held = "";
+                const at = dsmlStart(piece);
+                if (at >= 0) {
+                  said += piece.slice(0, at);
+                  write(piece.slice(0, at));
+                  leak = piece.slice(at);
+                  continue;
+                }
+                const maybe = dsmlMaybe(piece);
+                held = maybe ? piece.slice(piece.length - maybe) : "";
+                const shown = maybe ? piece.slice(0, piece.length - maybe) : piece;
+                said += shown;
+                write(shown);
               } else if (event.kind === "cut") {
                 cut = true;
               } else {
@@ -1040,6 +1063,11 @@ export async function POST(request: NextRequest, context: Context) {
               }
             }
           } finally {
+            if (held && leak === null) {
+              said += held;
+              write(held);
+            }
+            held = "";
             flushHead();
             // Diagnosis (Dec 2026): pairs with the gateway's "Stream with tools finished" line.
             console.info("[Tensor Chats] Round read", {
@@ -1055,6 +1083,20 @@ export async function POST(request: NextRequest, context: Context) {
               calls: calls.map((call) => call.function.name),
               saidChars: said.length,
             });
+          }
+          // Its call came out as markup: run as the calls it meant; unreadable, it is asked once to
+          // make the call properly.
+          if (leak !== null) {
+            const meant = dsmlCalls(leak, `dsml_${round}`) as ToolCall[];
+            console.warn("[Tensor Chats] A tool call came out as text", { chat: chat.id, round, read: meant.map((call) => call.function.name) });
+            if (meant.length) calls.push(...meant);
+            else if (!askedForCall) {
+              askedForCall = true;
+              conversation.push({ role: "assistant", content: said || null });
+              conversation.push({ role: "user", content: "[Tensor's note, not written by them: your last tool call came out as text instead of a call. Make it again, as a proper tool call. Do not mention this note.]" });
+              round -= 1;
+              continue;
+            }
           }
           // Stopped at the length limit mid-answer: it carries on from where it stopped, in the
           // same answer, so nobody sees a sentence end halfway.
