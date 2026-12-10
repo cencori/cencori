@@ -617,6 +617,8 @@ export async function POST(request: NextRequest, context: Context) {
   let followIds: string[] = [];
   /** What those messages said: what this turn is learned from, not the note about them. */
   let heldTexts: string[] = [];
+  /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
+  const keptNow: string[] = [];
   try {
     const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown };
     hold = body.hold === true && !serverRun;
@@ -718,6 +720,14 @@ export async function POST(request: NextRequest, context: Context) {
   // Sent while it was answering: kept now, where it was sent (after their last message, before the
   // answer being written), and answered when that answer is done (`follow`).
   if (hold && !scheduledRun && !greeting && !connectedApp && !more.length && !followIds.length) {
+    // Kept without a turn, so not billed: never more than a person could type in a minute.
+    const { count } = await admin
+      .from("tensor_chat_messages")
+      .select("id", { count: "exact", head: true })
+      .eq("chat_id", chat.id)
+      .eq("role", "user")
+      .gte("created_at", new Date(Date.now() - 60_000).toISOString());
+    if ((count ?? 0) >= 20) return json({ error: "That is a lot at once. Give it a moment." }, 429);
     try {
       const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
       await updatePlainChat(admin, chat.id, { touch: true });
@@ -761,7 +771,12 @@ export async function POST(request: NextRequest, context: Context) {
   const entitlement = gatewayEntitlementFrom(reserved);
   if (entitlement) await setCachedTensorAccess(user.id, entitlement);
 
+  // Once: the turn is let go before the page hears the answer is done, so a message it then sends
+  // (what was held mid-answer) is not refused as another answer still being written.
+  let turnFinished = false;
   const finish = async () => {
+    if (turnFinished) return;
+    turnFinished = true;
     const { error } = await admin.rpc("basecode_finish_turn", {
       p_user_id: user.id,
       p_client_turn_key: turnKey,
@@ -797,7 +812,10 @@ export async function POST(request: NextRequest, context: Context) {
       await updatePlainChat(admin, chat.id, { touch: true });
     } else if (more.length && !schedule && !groupRun && !backgroundRun) {
       // What they sent meanwhile, each kept as theirs, in order, after the answer it came during.
-      for (const one of more) saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: one });
+      for (const one of more) {
+        saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: one });
+        keptNow.push(saved.id);
+      }
       await updatePlainChat(admin, chat.id, { touch: true });
     } else if (!schedule && !greeting && !connectedApp && !groupRun && !backgroundRun) {
       saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
@@ -1079,7 +1097,7 @@ export async function POST(request: NextRequest, context: Context) {
         let askedForWords = false;
         // Their messages that arrive while this answer is being written (sent mid-answer, kept at
         // once): read in between steps and before it ends, so it can answer them too, at once.
-        const seenHere = new Set<string>([...history.map((one) => one.id), ...(saved ? [saved.id] : []), ...followIds]);
+        const seenHere = new Set<string>([...history.map((one) => one.id), ...(saved ? [saved.id] : []), ...keptNow, ...followIds]);
         const answeringSince = new Date(Date.now() - 2000).toISOString();
         const takeArrived = async (): Promise<boolean> => {
           if (serverRun) return false;
@@ -1688,13 +1706,16 @@ export async function POST(request: NextRequest, context: Context) {
             );
           }
           const shown = { ...plainMessageJson(message), parts: parts.some((part) => part.type === "action") ? parts : null };
+          await finish();
           if (status === "failed" && failure) send({ type: "error", ...failure, message: shown });
           else send({ type: "done", message: shown });
         } else if (failure) {
+          await finish();
           send({ type: "error", ...failure });
         }
       } catch (error) {
         console.error("[Tensor Chats] Saving an answer failed", error);
+        await finish();
         send({ type: "error", code: "save_failed", error: "Tensor could not save its answer." });
       }
       await finish();
