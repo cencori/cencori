@@ -37,6 +37,10 @@ const DEFAULT_MODEL = "maximo-atlas-1.5";
 const ORIGIN = (process.env.TENSOR_WEB_ORIGIN?.trim() || "https://tensorade.app").replace(/\/+$/, "");
 /** Longest a turn is followed before it is interrupted. */
 const TURN_TIMEOUT_MS = 30 * 60_000;
+/** A computer still booting is asked again this often, this many times (about 90 seconds). */
+const BOOT_WAIT_MS = 2_000;
+const BOOT_TRIES = 45;
+
 /** How often a dropped connection is opened again within one turn. */
 const RECONNECTS = 5;
 
@@ -230,7 +234,22 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
   };
 
   try {
-    await client.ready;
+    // A computer just woken may be up before the runtime on it listens: the gateway refuses until it
+    // does. That is waited out (a fresh ticket each time), not taken as the job failing.
+    for (let tries = 0; ; tries += 1) {
+      try {
+        await client.ready;
+        break;
+      } catch (error) {
+        const refused = error instanceof Error && /could not be opened/i.test(error.message);
+        if (!refused || tries >= BOOT_TRIES) throw error;
+        client.close();
+        await sleep(deps.reconnectDelayMs ?? BOOT_WAIT_MS);
+        const again = await deps.connect();
+        if (!again.ok) return failed(again.error, threadId, turnId);
+        client = deps.open(again.url);
+      }
+    }
     client.listen(hear);
 
     if (input.resume) {

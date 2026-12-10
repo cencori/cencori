@@ -99,6 +99,27 @@ describe("Tensor turns with no page open", () => {
     expect(spies.started).toHaveBeenCalledWith({ threadId: "thr_1", turnId: "turn_1", turnKey: key });
   });
 
+  it("waits out a computer still booting: a refused connection is opened again with a fresh ticket", async () => {
+    const booting = new FakeRuntime({});
+    booting.ready = Promise.reject(new Error("The connection could not be opened."));
+    booting.ready.catch(() => undefined);
+    const up = new FakeRuntime({ "thread/start": () => THREAD, "turn/start": finishingTurn });
+    const { all } = deps([booting, up]);
+    const result = await driveBackgroundTurn({ prompt: "Preview it", taskId: "task", userId: "user" }, all);
+    expect(result.status).toBe("completed");
+    expect(all.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it("still fails at once on anything but a refused connection", async () => {
+    const broken = new FakeRuntime({});
+    broken.ready = Promise.reject(new Error("Something else broke."));
+    broken.ready.catch(() => undefined);
+    const { all } = deps([broken]);
+    const result = await driveBackgroundTurn({ prompt: "x", taskId: "t", userId: "u" }, all);
+    expect(result).toMatchObject({ status: "failed", error: "Something else broke." });
+    expect(all.connect).toHaveBeenCalledTimes(1);
+  });
+
   it("carries on the project's background conversation, or starts one if it is gone", async () => {
     const kept = new FakeRuntime({ "thread/resume": () => ({ ...THREAD, thread: { id: "thr_1", turns: [] } }), "turn/start": finishingTurn });
     await driveBackgroundTurn({ prompt: "x", taskId: "t", threadId: "thr_1", userId: "u" }, deps([kept]).all);
