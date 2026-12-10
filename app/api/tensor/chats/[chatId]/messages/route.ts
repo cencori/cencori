@@ -776,7 +776,10 @@ export async function POST(request: NextRequest, context: Context) {
   }
 
   // The turn first: a message that cannot be answered is not kept.
-  const turnKey = randomUUID();
+  // The answer's turn; a long answer that outgrows one goes on in a fresh one (renewTurn), each
+  // billed as any message is, and all of them let go when it ends.
+  let turnKey = randomUUID();
+  const turnKeys = [turnKey];
   const { data: reservation, error: reserveError } = await admin.rpc("basecode_reserve_turn", {
     p_user_id: user.id,
     p_client_turn_key: turnKey,
@@ -807,13 +810,32 @@ export async function POST(request: NextRequest, context: Context) {
   const finish = async () => {
     if (turnFinished) return;
     turnFinished = true;
-    const { error } = await admin.rpc("basecode_finish_turn", {
-      p_user_id: user.id,
-      p_client_turn_key: turnKey,
-      p_runtime_turn_id: null,
-    });
-    if (error) console.error("[Tensor Chats] Finishing a chat turn failed", error);
+    for (const key of turnKeys) {
+      const { error } = await admin.rpc("basecode_finish_turn", {
+        p_user_id: user.id,
+        p_client_turn_key: key,
+        p_runtime_turn_id: null,
+      });
+      if (error) console.error("[Tensor Chats] Finishing a chat turn failed", error);
+    }
     await invalidateTensorAccess(user.id);
+  };
+  /**
+   * An answer that has outgrown its turn (what one message may spend, or how long a turn is held)
+   * goes on in a fresh one, billed as any message is: never stopped for that alone. False when
+   * there is no allowance left for another.
+   */
+  let renewals = 0;
+  const renewTurn = async (): Promise<boolean> => {
+    if (renewals >= MAX_RENEWALS) return false;
+    const next = randomUUID();
+    const { data, error } = await admin.rpc("basecode_reserve_turn", { p_user_id: user.id, p_client_turn_key: next, p_model: model, p_kind: "chat" });
+    if (error || !(data as { allowed?: boolean } | null)?.allowed) return false;
+    renewals += 1;
+    turnKeys.push(next);
+    turnKey = next;
+    console.info("[Tensor Chats] An answer went on in a fresh turn", { chat: chat.id, renewals });
+    return true;
   };
 
   let history: Awaited<ReturnType<typeof readPlainMessages>>;
@@ -1152,7 +1174,8 @@ export async function POST(request: NextRequest, context: Context) {
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           // Between steps: anything they sent since is read in before the next one.
           if (round > 0 && !wrapping && round < MAX_ROUNDS - 1) await takeArrived().catch(() => false);
-          if (round > 0 && !wrapping && (await nearCeiling(admin, turnKey))) {
+          // Near what it may spend, once it can no longer go on in a fresh turn: it wraps up.
+          if (round > 0 && !wrapping && renewals >= MAX_RENEWALS && (await nearCeiling(admin, turnKey))) {
             wrapping = true;
             conversation.push({
               role: "user",
@@ -1172,8 +1195,14 @@ export async function POST(request: NextRequest, context: Context) {
           }
           const upstream = await callModel(conversation, !lastRound);
           if (!upstream || !upstream.ok || !upstream.body) {
+            const refused = await upstreamFailure(upstream);
+            // Outgrew its turn: it goes on in a fresh one, this same step again.
+            if (OUTGROWN_TURN.has(refused.code) && (await renewTurn())) {
+              round -= 1;
+              continue;
+            }
             status = "failed";
-            failure = await upstreamFailure(upstream);
+            failure = refused;
             break;
           }
           const calls: ToolCall[] = [];
@@ -1794,6 +1823,10 @@ export async function POST(request: NextRequest, context: Context) {
 
 /** How much of its ceiling a turn may spend before it stops working and says what it has. */
 const WRAP_UP_SHARE = 0.7;
+/** How many fresh turns one long answer may go on in: a ceiling, so nothing runs away. */
+const MAX_RENEWALS = 5;
+/** What the allowance check says when an answer has outgrown its turn, not the month's allowance. */
+const OUTGROWN_TURN = new Set(["task_cost_limit", "turn_not_reserved"]);
 
 /** Whether this turn has spent most of what one message may (its reservation, by its key). */
 async function nearCeiling(admin: Parameters<typeof readPlainMessages>[0], turnKey: string): Promise<boolean> {
@@ -1820,7 +1853,9 @@ async function upstreamFailure(response: Response | null): Promise<{ code: strin
   // Each refusal says what it was: only a used-up allowance is the month's.
   if (code === "basecode_task_limit") return { code, error: "That answer needed more than one message can use. Ask for it in smaller steps." };
   if (code === "basecode_concurrency_limit") return { code, error: "Another answer is still being written. Try again in a moment." };
-  if (code === "basecode_usage_limited" || response.status === 402) return { code, error: "You have used this month's allowance." };
+  if (code === "basecode_usage_limited" || code === "pass_budget_limit" || code === "usage_limited" || response.status === 402) return { code, error: "You have used this month's allowance." };
+  if (code === "trial_limit") return { code, error: "You have used the trial's allowance." };
+  if (OUTGROWN_TURN.has(code)) return { code, error: "That answer ran long. Send a message and it carries on from here." };
   if (response.status === 429) return { code, error: "Too many requests at once just now. Try again in a moment." };
   return { code, error: "Tensor could not answer just now. Try again." };
 }
