@@ -75,10 +75,11 @@ export async function reportHtml(markdown: string, fallbackTitle: string): Promi
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(titleOf(tree, fallbackTitle))}</title>
 <style>
+  /* Signs the first fonts lack (the naira, ₦) come from DejaVu, installed with the server (deploy/app/Dockerfile). */
   @page { size: A4; margin: 22mm 20mm 24mm; }
-  html { font-family: Georgia, "Times New Roman", serif; font-size: 11pt; line-height: 1.55; color: #111; }
+  html { font-family: Georgia, "Times New Roman", "Liberation Serif", "DejaVu Serif", serif; font-size: 11pt; line-height: 1.55; color: #111; }
   body { margin: 0; }
-  h1, h2, h3, h4 { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; line-height: 1.25; page-break-after: avoid; }
+  h1, h2, h3, h4 { font-family: -apple-system, "Segoe UI", Helvetica, Arial, "Liberation Sans", "DejaVu Sans", sans-serif; line-height: 1.25; page-break-after: avoid; }
   h1 { font-size: 20pt; margin: 0 0 14pt; }
   h2 { font-size: 14pt; margin: 20pt 0 8pt; }
   h3 { font-size: 12pt; margin: 16pt 0 6pt; }
