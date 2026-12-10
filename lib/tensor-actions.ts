@@ -404,11 +404,13 @@ const ACTIONS: Action[] = [
     name: "connection.start",
     area: "connections",
     description:
-      "Connect an app for them (Gmail, Slack, GitHub, Stripe, Paystack…), by its name. An app they sign in to gives back a link: their app shows it as a card with a Connect button under your message, so do not paste the link; tell them in a line to tap Connect. An app that takes keys (an API key, a token) gives back what it needs: their app shows them a field for each above their message box, and the keys go straight to the app, never through this conversation; tell them in a line to fill them in there. Never ask them to type a key in a message.",
+      "Connect an app for them (Gmail, Slack, GitHub, Stripe, Paystack…), by its name. Say nothing about connecting until this answers: an app may not be available. An app they sign in to gives back a link: their app shows it as a card with a Connect button under your message, so do not paste the link; tell them in a line to tap Connect. An app that is not there to connect: say so plainly, once. An app that takes keys (an API key, a token) gives back what it needs: their app shows them a field for each above their message box, and the keys go straight to the app, never through this conversation; tell them in a line to fill them in there. Never ask them to type a key in a message.",
     params: { app: { type: "string", description: "The app, by name." } },
     required: ["app"],
     run: async (context, input) => {
-      const asked = String(input.app ?? "").trim();
+      // An app by the name people use for it, when the catalog has its older or longer one.
+      const said = String(input.app ?? "").trim();
+      const asked = APP_ALIASES[said.toLowerCase()] ?? said;
       const slugish = asked.toLowerCase().replace(/[^a-z0-9]+/g, "");
       const { data } = await context.admin
         .from("connectors")
@@ -554,6 +556,20 @@ const ACTIONS: Action[] = [
 // What the bot sees
 
 /** The actions, for tensor_actions: optionally one area's. */
+/** What people call an app, when the catalog knows it by another name. */
+const APP_ALIASES: Record<string, string> = {
+  x: "twitter",
+  "x (twitter)": "twitter",
+  "x.com": "twitter",
+  "google mail": "gmail",
+  "google calendar": "googlecalendar",
+  "google drive": "googledrive",
+  "google sheets": "googlesheets",
+  "google docs": "googledocs",
+  "microsoft teams": "microsoft_teams",
+  outlook: "outlook",
+};
+
 export function listActions(area?: string): Array<{ name: string; description: string; params: Record<string, Param>; required: string[]; asks_first: boolean }> {
   return ACTIONS.filter((action) => !area || action.area === area).map((action) => ({
     name: action.name,
