@@ -542,3 +542,74 @@ export async function leaveProject(admin: Admin, bot: Bot, which: string): Promi
   await admin.from("tensor_bots").update({ current_task_id: null }).eq("id", bot.id).eq("current_task_id", row.id);
   return { ok: true, name };
 }
+
+// ---------------------------------------------------------------------------------------------
+// The bot at its own computer: a quick look or command, answered in the same reply.
+
+/** The longest a quick command may run: anything longer is real work, done as a job. */
+const QUICK_MS = 60_000;
+/** How much of what it printed comes back. */
+const QUICK_OUTPUT = 8_000;
+
+/**
+ * Runs one quick command on a bot's own computer, as the bot would at its own machine: in a
+ * project's folder when one is named, else at the computer's top level (where its projects'
+ * folders are). Waits for a computer still waking. Never for long work: that is a job.
+ */
+export async function useComputer(
+  admin: Admin,
+  given: Bot,
+  input: { command: string; project?: string | null },
+): Promise<{ ok: true; exitCode: number; output: string; where: string } | { ok: false; error: string }> {
+  const { ensureBotComputer } = await import("@/lib/tensor-bots");
+  const bot = await ensureBotComputer(admin, given);
+  if (!bot.task_id) return { ok: false, error: "You have no computer on this plan." };
+  let cwd = WORKSPACE;
+  if (input.project?.trim()) {
+    const wanted = input.project.trim().toLowerCase();
+    const found = (await projectsOn(admin, bot)).find((one) => one.name.toLowerCase() === wanted || one.folder === wanted || one.folder.endsWith(`/${wanted}`));
+    if (!found) return { ok: false, error: `${input.project} is not on your computer. Work on it (work_on_computer) and it is brought over.` };
+    cwd = `${WORKSPACE}/${found.folder}`;
+  }
+  for (let tries = 0; ; tries += 1) {
+    try {
+      const done = await onComputer(admin, bot.user_id, bot.task_id, (client) =>
+        client.request<Exec>("command/exec", { command: ["bash", "-lc", input.command], cwd, timeoutMs: QUICK_MS }, QUICK_MS + 15_000),
+      );
+      const output = [done.stdout, done.stderr].filter(Boolean).join(done.stdout && done.stderr ? "\n" : "").trim();
+      return {
+        ok: true,
+        exitCode: done.exitCode,
+        output: output.length > QUICK_OUTPUT ? `…${output.slice(-QUICK_OUTPUT)}` : output,
+        where: cwd,
+      };
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : "It could not be reached.";
+      // Still waking: asked again shortly, a few times.
+      if (/could not be opened|getting ready|ECONNREFUSED/i.test(message) && tries < 8) {
+        await new Promise((done) => setTimeout(done, 3_000));
+        continue;
+      }
+      return { ok: false, error: message };
+    }
+  }
+}
+
+/** A bot's own recent jobs on its computer, newest first: what it set off, and how each stands. */
+export async function recentJobs(admin: Admin, botId: string, limit = 8) {
+  const { data } = await admin
+    .from("tensor_bot_jobs")
+    .select("id, job, status, error, started_at, finished_at")
+    .eq("bot_id", botId)
+    .order("started_at", { ascending: false })
+    .limit(limit);
+  const now = Date.now();
+  const minutes = (at: string) => Math.max(0, Math.round((now - new Date(at).getTime()) / 60_000));
+  return ((data ?? []) as Array<{ id: string; job: string; status: string; error: string | null; started_at: string; finished_at: string | null }>).map((row) => ({
+    job: row.job.slice(0, 200),
+    status: row.status,
+    ...(row.error ? { error: row.error.slice(0, 300) } : {}),
+    started_minutes_ago: minutes(row.started_at),
+    ...(row.finished_at ? { took_minutes: Math.round((new Date(row.finished_at).getTime() - new Date(row.started_at).getTime()) / 60_000) } : {}),
+  }));
+}

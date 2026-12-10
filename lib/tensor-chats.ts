@@ -378,6 +378,8 @@ export function isUuid(value: unknown): value is string {
 /** What Tensor can do in a plain chat; each shows in the answer's trace as it happens. */
 export type ChatAction =
   | "web_search"
+  | "use_computer"
+  | "my_jobs"
   | "read_page"
   | "project_status"
   | "check_usage"

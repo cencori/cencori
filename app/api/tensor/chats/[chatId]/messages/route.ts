@@ -118,7 +118,7 @@ function connectedNote(app: string): string {
 }
 
 /** Steps that show nothing in a bot's conversation: an answer made only of these has said nothing. */
-const QUIET_STEPS = new Set(["use_app", "connected_apps", "read_document", "web_search", "read_page", "remember", "search_chats", "read_chat", "tensor_actions", "check_usage", "project_status"]);
+const QUIET_STEPS = new Set(["use_computer", "my_jobs", "use_app", "connected_apps", "read_document", "web_search", "read_page", "remember", "search_chats", "read_chat", "tensor_actions", "check_usage", "project_status"]);
 
 /** Rounds of answering, then acting, that one message may take. */
 const MAX_ROUNDS = 10;
@@ -355,7 +355,7 @@ const WORK_TOOL = {
   function: {
     name: "work_on_computer",
     description:
-      "Hand real work to your own computer: writing or changing code, files, building, previewing or publishing a site or app, anything that needs a computer. Your computer holds their projects, each in a folder of its own. Name the project the work is on in project: one already on your computer, or one of theirs (a Tensor project or a GitHub repository) that is moved onto it first. For something new, give new_project instead, named for what it is (never your own name). Every job is on one or the other. It runs in the background, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use, and where it goes. Say in one line that you are on it.",
+      "Do real work on your own computer, in the background while the conversation goes on: writing or changing code, files, building, previewing or publishing a site or app, anything long. It is your computer and you are the one doing the work: speak of it as yourself working, never as handing it over or waiting on it. Something quick (a look at files, a short command) is use_computer instead, answered at once. Your computer holds their projects, each in a folder of its own. Name the project the work is on in project: one already on your computer, or one of theirs (a Tensor project or a GitHub repository) that is moved onto it first. For something new, give new_project instead, named for what it is (never your own name). Every job is on one or the other. It runs in the background, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use, and where it goes. Say in a few words of your own that you are on it.",
     parameters: {
       type: "object",
       properties: {
@@ -529,6 +529,35 @@ const WRITE_DOCUMENT_TOOL = {
     },
   },
 } as const;
+
+/** The bot at its own computer for something quick, answered in the same reply (lib/tensor-bot-computer.ts). */
+const COMPUTER_TOOL = {
+  type: "function",
+  function: {
+    name: "use_computer",
+    description:
+      "Use your own computer directly for something quick, and have the answer now, in this reply: look at what is in a folder, read a file, check what is running or how much space is left, run a short command (under a minute). Name a project to work in its folder; without one you are at the top of your computer, where each project has a folder under projects/. Never for real work (building, changing a site, installing, anything long): that is work_on_computer. Tell them what you found in plain words, not the raw output, unless they asked for it exactly.",
+    parameters: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "A shell command (bash), short and quick." },
+        project: { type: "string", description: "The project whose folder to run it in, by name." },
+      },
+      required: ["command"],
+    },
+  },
+} as const;
+
+/** What a bot has going on its computer, and how each stands. */
+const JOBS_TOOL = {
+  type: "function",
+  function: {
+    name: "my_jobs",
+    description: "What you have set going on your computer, newest first: each job, whether it is running, done or failed (and why), and how long ago. Look here before saying how a job is going.",
+    parameters: { type: "object", properties: {} },
+  },
+} as const;
+
 const READ_DOCUMENT_TOOL = {
   type: "function",
   function: {
@@ -541,9 +570,9 @@ const READ_DOCUMENT_TOOL = {
     },
   },
 } as const;
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 // Their apps too: a reminder can go out from their own Gmail.
@@ -1337,6 +1366,25 @@ export async function POST(request: NextRequest, context: Context) {
               result = started.ok
                 ? { started: "It is under way in the background. Say in one short line that you are on it, and answer anything else they asked now; you come back to them here when it is done." }
                 : { error: started.error };
+            } else if ((action.name as string) === "use_computer" || (action.name as string) === "my_jobs") {
+              const computer = await import("@/lib/tensor-bot-computer");
+              if (!chatBot) {
+                step = { type: "action", ...action, status: "failed", error: "Only a bot's own conversation has a computer." };
+                result = { error: "Only a bot's own conversation has a computer." };
+              } else if ((action.name as string) === "my_jobs") {
+                const jobs = await computer.recentJobs(admin, chatBot.id).catch(() => []);
+                step = { type: "action", ...action, status: "done" };
+                result = { jobs, note: jobs.length ? "Times are in minutes." : "Nothing set going yet." };
+              } else {
+                const used = await computer.useComputer(admin, chatBot, { command: action.input.command ?? "", project: action.input.project || null }).catch((failure: unknown) => ({
+                  ok: false as const,
+                  error: failure instanceof Error ? failure.message : "Your computer could not be reached.",
+                }));
+                // Kept on the message: what was run, never what it printed.
+                const kept = { command: (action.input.command ?? "").slice(0, 200), project: action.input.project ?? "" };
+                step = used.ok ? { type: "action", ...action, input: kept, status: "done" } : { type: "action", ...action, input: kept, status: "failed", error: used.error };
+                result = used.ok ? { exit_code: used.exitCode, output: used.output || "(nothing printed)", where: used.where } : { error: used.error };
+              }
             } else if (action.name === "write_document" || action.name === "read_document") {
               const docs = await import("@/lib/tensor-documents");
               try {
@@ -1611,7 +1659,7 @@ export async function POST(request: NextRequest, context: Context) {
                 ? { type: "action", ...action, input: { job: started.job.job.slice(0, 300), jobId: started.job.id, project: action.input.new_project || action.input.project || "" }, status: "done" }
                 : { type: "action", ...action, status: "failed", error: started.error };
               result = started.ok
-                ? { started: "It is under way on your computer; they see it as a card under your answer, and its result will come into this conversation when it is done. Say in one short line that you are on it; do not do the work here." }
+                ? { started: "You are on it, on your computer, in the background; they see it as a card under your answer, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }
                 : { error: started.error };
             } else if (action.name === "make_bot" && !bots) {
               step = { type: "action", ...action, status: "failed", error: "Bots are not available on this account yet." };
@@ -1853,6 +1901,11 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const body = typeof args.body === "string" ? args.body : "";
     return body.trim() ? { name: "write_document", input: { title: text("title", 200), body, document: text("document", 200) } } : null;
   }
+  if (call.function.name === "use_computer") {
+    const command = text("command", 2000);
+    return command ? { name: "use_computer", input: { command, project: text("project", 120) } } : null;
+  }
+  if (call.function.name === "my_jobs") return { name: "my_jobs", input: {} };
   if (call.function.name === "read_document") {
     const document = text("document", 200);
     return document ? { name: "read_document", input: { document } } : null;
