@@ -15,7 +15,19 @@ export async function GET(request: NextRequest) {
   if (!botsPreview(session.user)) return json({ bots: [], layout: "classic" });
   try {
     const bots = await listBots(session.admin, session.user.id);
-    return json({ bots: bots.map(botJson), layout: "bots" });
+    // Each conversation at a glance, for the list: its newest message, and what is unread.
+    const { glanceChats } = await import("@/lib/tensor-chat-reads");
+    const glances = await glanceChats(session.admin, session.user.id, bots.flatMap((bot) => (bot.plain_chat_id ? [bot.plain_chat_id] : []))).catch((error) => {
+      console.error("[Tensor Bots] Reading what is unread failed", error);
+      return new Map();
+    });
+    return json({
+      bots: bots.map((bot) => {
+        const glance = bot.plain_chat_id ? glances.get(bot.plain_chat_id) : undefined;
+        return { ...botJson(bot), last: glance?.last ?? null, unread: glance?.unread ?? 0 };
+      }),
+      layout: "bots",
+    });
   } catch (error) {
     console.error("[Tensor Bots] Listing bots failed", error);
     return json({ error: "Tensor could not load your bots." }, 503);
