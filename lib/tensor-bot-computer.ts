@@ -278,6 +278,10 @@ export async function moveIn(admin: Admin, given: Bot, what: MoveIn): Promise<{ 
   const name = row.project_name ?? "Untitled project";
 
   if (row.host_task_id === host && row.folder) {
+    // Put here before projects had folders: its files are gathered into the folder on record.
+    await gatherIntoFolder(admin, bot.user_id, host, row.id, row.folder).catch((failure: unknown) => {
+      console.error(`[Tensor Bots] Gathering project ${row.id} into ${row.folder} failed`, failure);
+    });
     const repository = await repositoryOf(admin, row.id);
     if (!repository) await renewRemote(admin, bot, row.id, row.folder);
     return { ok: true, project: { id: row.id, name, folder: row.folder, repository, shared: repository ? "github" : "tensor" }, moved: false };
@@ -341,6 +345,41 @@ export async function moveIn(admin: Admin, given: Bot, what: MoveIn): Promise<{ 
   const { error } = await admin.from(TASKS).update({ host_task_id: host, folder, status: "stopped", updated_at: new Date().toISOString() }).eq("id", row.id);
   if (error) throw error;
   return { ok: true, project: { id: row.id, name, folder, repository, shared: repository ? "github" : "tensor" }, moved: true };
+}
+
+/** What on a computer's top level is never a project's: the computer's own, and the folders of projects. */
+const COMPUTER_OWN = new Set([".", "..", ".agents", ".tensor", ".codex", ".cache", ".config", ".npm", "projects"]);
+
+/** Whether a top-level name, left loose, belongs to a project rather than to the computer. */
+export function isLooseProjectFile(name: string): boolean {
+  return !COMPUTER_OWN.has(name);
+}
+
+/**
+ * A project whose folder on record is not on its computer, while its files lie loose at the
+ * computer's top level (put there before projects had folders): they are moved into the folder,
+ * nothing removed. Only when it is the computer's one project, so the loose files can only be its.
+ */
+async function gatherIntoFolder(admin: Admin, userId: string, host: string, projectId: string, folder: string): Promise<void> {
+  const [{ count: homes }, { count: copies }] = await Promise.all([
+    admin.from(TASKS).select("id", { count: "exact", head: true }).eq("host_task_id", host).neq("id", projectId).not("status", "in", "(deleted,failed)"),
+    admin.from(COPIES).select("project_id", { count: "exact", head: true }).eq("host_task_id", host),
+  ]);
+  if ((homes ?? 0) > 0 || (copies ?? 0) > 0) return;
+  const keep = [...COMPUTER_OWN].filter((name) => name !== "." && name !== "..").map((name) => `-e ${shellQuote(`^${name.replace(/\./g, "\\.")}$`)}`).join(" ");
+  const script = [
+    "set -e",
+    `[ -d ${shellQuote(folder)} ] && exit 0`,
+    // Something of a project lies loose: a package, a page, sources or its history.
+    "[ -e package.json ] || [ -e index.html ] || [ -d src ] || [ -d .git ] || exit 0",
+    `mkdir -p ${shellQuote(folder)}`,
+    `ls -A | grep -v ${keep} | while IFS= read -r name; do mv -- "$name" ${shellQuote(folder)}/; done`,
+    "chown -R tensor:tensor projects 2>/dev/null || true",
+    "echo gathered",
+  ].join("\n");
+  const done = await onComputer(admin, userId, host, (client) => run(client, ["sh", "-c", script]));
+  if (done.exitCode !== 0) throw new Error(done.stderr.slice(-300) || "It could not be gathered.");
+  if (done.stdout.includes("gathered")) console.info(`[Tensor Bots] Gathered project ${projectId}'s loose files into ${folder}`);
 }
 
 async function keptLimit(admin: Admin, userId: string): Promise<{ ok: false; error: string; code: string } | null> {
