@@ -33,6 +33,7 @@ import {
   sitesDomainOf,
   type SiteUsage,
   type TensorCloudTask,
+  siteNameHolder,
 } from "@/lib/tensor-cloud-tasks";
 
 // Publishing a project: its site, at <name>.<sites domain>.
@@ -190,6 +191,19 @@ export async function POST(request: NextRequest, context: Context) {
 
     const claimed = await claimSiteName(session.admin, task, name);
     if (claimed === "taken") {
+      // Held by another of their own projects (often this same site, worked on from a bot's
+      // computer): said so, so it is updated from that project, never taken down to free the name.
+      const holder = await siteNameHolder(session.admin, name, task.user_id).catch(() => null);
+      if (holder) {
+        return json(
+          {
+            error: `${name} is the live site of their project "${holder.name}". To update it, publish that project (from its own folder), not this one. Never unpublish it to free the name: its live data would go with it.`,
+            code: "name_taken",
+            heldBy: holder,
+          },
+          409,
+        );
+      }
       return json({ error: "That name is taken. Try another.", code: "name_taken" }, 409);
     }
 

@@ -3,6 +3,15 @@ import { createAdminClient } from "@/lib/supabaseAdmin";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { authenticateTensorCloudTask } from "@/lib/tensor-cloud-tasks";
 
+/** Whether a project lives on (or has a copy on) a given computer of the same person. */
+export async function hostedOn(admin: ReturnType<typeof createAdminClient>, projectId: string, computerId: string, userId: string): Promise<boolean> {
+  const [{ data: home }, { data: copy }] = await Promise.all([
+    admin.from("tensor_cloud_tasks").select("id").eq("id", projectId).eq("host_task_id", computerId).eq("user_id", userId).maybeSingle(),
+    admin.from("tensor_project_copies").select("project_id").eq("project_id", projectId).eq("host_task_id", computerId).maybeSingle(),
+  ]);
+  return Boolean(home || copy);
+}
+
 /**
  * Who is asking about a project: its owner, signed in, or the project's own agent.
  *
@@ -23,7 +32,10 @@ export async function authenticateProjectRequest(
   const agent = await authenticateTensorCloudTask(admin, request.headers.get("authorization"));
   if (agent === null) return null;
   if (agent) {
-    if (agent.taskId !== taskId || !agentMethods.includes(request.method)) return "forbidden";
+    if (!agentMethods.includes(request.method)) return "forbidden";
+    // Its own project, or one its computer holds: a bot's computer works on projects in folders,
+    // and publishes and pushes each as that project, never as itself.
+    if (agent.taskId !== taskId && !(await hostedOn(admin, taskId, agent.taskId, agent.userId))) return "forbidden";
     return { admin, user: { id: agent.userId }, agent: true };
   }
   const session = await authenticateTensorBillingRequest(request);

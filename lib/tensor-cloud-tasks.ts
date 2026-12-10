@@ -45,6 +45,9 @@ export type TensorCloudTaskStatus =
 export type TensorCloudTask = {
   id: string;
   user_id: string;
+  /** A project living on a bot's computer: that computer, and the project's folder there (lib/tensor-bot-computer.ts). */
+  host_task_id?: string | null;
+  folder?: string | null;
   title: string | null;
   project_name: string | null;
   repository_url: string | null;
@@ -595,6 +598,8 @@ export function chatJson(chat: TensorCloudChat, task: TensorCloudTask) {
     threadId: chat.thread_id,
     archivedAt: chat.archived_at ?? null,
     projectName: task.project_name,
+    // On a bot's computer: its folder there, where its files, preview and publishing are.
+    projectFolder: task.host_task_id && task.folder ? task.folder : null,
     repositoryUrl: task.repository_url,
     status: task.status,
     createdAt: chat.created_at,
@@ -814,6 +819,16 @@ export async function readDeployment(admin: Admin, taskId: string): Promise<Tens
   const { data, error } = await admin.from(DEPLOYMENTS).select("*").eq("task_id", taskId).maybeSingle();
   if (error) throw error;
   return (data as TensorCloudDeployment | null) ?? null;
+}
+
+/** The project holding a site's name, when it is one of this person's: its id and name. */
+export async function siteNameHolder(admin: Admin, name: string, userId: string): Promise<{ id: string; name: string } | null> {
+  const { data } = await admin.from(DEPLOYMENTS).select("task_id, user_id").eq("name", name).maybeSingle();
+  const row = data as { task_id: string; user_id: string } | null;
+  if (!row || row.user_id !== userId) return null;
+  const { data: task } = await admin.from(TABLE).select("id, project_name").eq("id", row.task_id).maybeSingle();
+  const found = task as { id: string; project_name: string | null } | null;
+  return found ? { id: found.id, name: found.project_name ?? "Untitled project" } : null;
 }
 
 /** Whether a name is free, or already this project's own. */

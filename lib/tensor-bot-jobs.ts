@@ -45,7 +45,7 @@ export async function readJob(admin: Admin, userId: string, id: string): Promise
 /** What a job is told on the computer: the work, from its conversation, and how to answer. */
 function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string; moved: boolean; branch?: string | null; shared?: "github" | "tensor" } | null, askedBy: string | null = null): string {
   const place = where
-    ? `your computer, in their project ${where.name} at /data/repo/${where.folder}${where.moved ? " (just put on your computer)" : ""}: work inside that folder${
+    ? `your computer, in their project ${where.name} at /data/repo/${where.folder}${where.moved ? " (just put on your computer)" : ""}: work inside that folder, and run the tensor command (publish, status, env) from it, so it acts for this project and updates its own live site${
         where.shared === "tensor"
           ? `. It is shared through Tensor with any other bot on it: git pull --rebase origin main first, and when the work is done commit it and git push origin main (pull --rebase again if the push is refused, and settle any conflict)`
           : `, and give project "${where.name}" to the github tool`

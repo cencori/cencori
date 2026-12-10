@@ -316,7 +316,8 @@ const ACTIONS: Action[] = [
   {
     name: "project.unpublish",
     area: "projects",
-    description: "Take a project's live site down. A published app's live data goes with it.",
+    description:
+      "Take a project's live site down, when they want it offline. A published app's live data goes with it. Never to free a site's name: a name held by one of their projects is updated by publishing that project, not by taking it down.",
     params: { project: PROJECT },
     required: ["project"],
     confirm: true,
