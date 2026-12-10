@@ -500,6 +500,24 @@ export async function ownerAccount(owner: ConnectionOwner, accountId: string): P
     return { connectionId: item.id, toolkit: item.toolkit?.slug ?? '', status: item.status ?? '', createdAt: item.created_at ?? '' };
 }
 
+/**
+ * The OAuth access token of one of an owner's accounts, for something of theirs that speaks the
+ * app's own protocol rather than its tools (git, on their bot's computer). Null unless the account
+ * is this owner's, active, and signed in with OAuth.
+ */
+export async function ownerAccessToken(owner: ConnectionOwner, accountId: string): Promise<string | null> {
+    let item: { id?: string; status?: string; user_id?: string; state?: { val?: { access_token?: unknown } }; data?: { access_token?: unknown } };
+    try {
+        item = await composio('GET', `/connected_accounts/${encodeURIComponent(accountId)}`);
+    } catch (error) {
+        if (error instanceof ComposioError && error.status === 404) return null;
+        throw error;
+    }
+    if (!item?.id || item.user_id !== ownerUser(owner) || item.status !== 'ACTIVE') return null;
+    const token = item.state?.val?.access_token ?? item.data?.access_token;
+    return typeof token === 'string' && token.length > 10 && !/^[*.]+$/.test(token) ? token : null;
+}
+
 /** Where an owner's account stands, in the connectors API's terms. */
 export function connectionStatusOf(account: ComposioConnection | null): 'pending' | 'active' | 'expired' | 'revoked' | 'error' {
     if (!account) return 'revoked';

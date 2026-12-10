@@ -561,6 +561,9 @@ export async function refreshTools(client: import("@/lib/tensor-runtime-client")
       await client.request("fs/createDirectory", { path: file.path.slice(0, file.path.lastIndexOf("/")), recursive: true });
       await client.request("fs/writeFile", { path: file.path, dataBase64: Buffer.from(file.text).toString("base64") });
     }
+    // One GitHub: git here signs in to github.com with the GitHub they connected, asked for when
+    // needed through the tensor command (lib/tensor-git-credential.ts), never stored here.
+    await run(client, ["git", "config", "--global", "credential.https://github.com.helper", "!node /data/home/tools/tensor.mjs git-credential"]);
   } catch (failure) {
     console.error("[Tensor Bots] Refreshing a computer's tools failed", failure);
   }
