@@ -544,6 +544,36 @@ export async function leaveProject(admin: Admin, bot: Bot, which: string): Promi
 }
 
 // ---------------------------------------------------------------------------------------------
+// The bot's tools on its computer, kept current.
+
+/**
+ * Writes the current guide, project command and skills onto a computer (the web's app/api/tools,
+ * what a project's page writes as it connects): a bot's computer is rarely opened in a page, so
+ * without this it would keep an old command. Best effort: the work goes on either way.
+ */
+export async function refreshTools(client: import("@/lib/tensor-runtime-client").RuntimeClient, computerId: string): Promise<void> {
+  try {
+    const response = await fetch(`${ORIGIN}/api/tools?project=${encodeURIComponent(computerId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) return;
+    const { files } = (await response.json()) as { files?: Array<{ path: string; text: string }> };
+    for (const file of files ?? []) {
+      if (!file.path.startsWith("/data/home/")) continue;
+      await client.request("fs/createDirectory", { path: file.path.slice(0, file.path.lastIndexOf("/")), recursive: true });
+      await client.request("fs/writeFile", { path: file.path, dataBase64: Buffer.from(file.text).toString("base64") });
+    }
+  } catch (failure) {
+    console.error("[Tensor Bots] Refreshing a computer's tools failed", failure);
+  }
+}
+
+/** Refreshes a bot's computer's tools, on a connection of its own (before a job starts). */
+export async function refreshComputerTools(admin: Admin, userId: string, computerId: string): Promise<void> {
+  await onComputer(admin, userId, computerId, (client) => refreshTools(client, computerId)).catch((failure: unknown) => {
+    console.error("[Tensor Bots] Reaching a computer to refresh its tools failed", failure);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
 // The bot at its own computer: a quick look or command, answered in the same reply.
 
 /** The longest a quick command may run: anything longer is real work, done as a job. */
@@ -573,9 +603,11 @@ export async function useComputer(
   }
   for (let tries = 0; ; tries += 1) {
     try {
-      const done = await onComputer(admin, bot.user_id, bot.task_id, (client) =>
-        client.request<Exec>("command/exec", { command: ["bash", "-lc", input.command], cwd, timeoutMs: QUICK_MS }, QUICK_MS + 15_000),
-      );
+      const computerId = bot.task_id;
+      const done = await onComputer(admin, bot.user_id, computerId, async (client) => {
+        await refreshTools(client, computerId);
+        return client.request<Exec>("command/exec", { command: ["bash", "-lc", input.command], cwd, timeoutMs: QUICK_MS }, QUICK_MS + 15_000);
+      });
       const output = [done.stdout, done.stderr].filter(Boolean).join(done.stdout && done.stderr ? "\n" : "").trim();
       return {
         ok: true,

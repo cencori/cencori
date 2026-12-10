@@ -134,6 +134,8 @@ async function runJob(
     // What the panel opens on: the project it worked on last.
     await admin.from("tensor_bots").update({ current_task_id: placed.project.id }).eq("id", bot.id);
   }
+  // Its tools current before it works: the project command, the guide, the skills.
+  await (await import("@/lib/tensor-bot-computer")).refreshComputerTools(admin, bot.user_id, target.taskId);
   const { runInProjectChat } = await import("@/lib/tensor-schedules");
   const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", target.chatId).maybeSingle();
   const result = await runInProjectChat(admin, {
