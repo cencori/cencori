@@ -47,6 +47,11 @@ export interface PushMessage {
     url: string;
     /** Same tag replaces the earlier notification instead of stacking. */
     tag?: string;
+    /**
+     * Who it is from, for the phone to show as a message from them (their picture, with the app's
+     * icon small), through the app's notification extension; given only on the mobile app's.
+     */
+    sender?: { id: string; name: string; image: string | null; conversation: string };
 }
 
 export function pushConfigured(): boolean {
@@ -129,7 +134,13 @@ export async function sendExpo(devices: ExpoPushDevice[], message: PushMessage, 
                 to: device.token,
                 title: message.title,
                 body: message.body,
-                data: { url: message.url, tag: message.tag },
+                data: {
+                    url: message.url,
+                    tag: message.tag,
+                    ...(message.sender ? { senderId: message.sender.id, senderName: message.sender.name, senderImage: message.sender.image, conversationId: message.sender.conversation } : {}),
+                },
+                // The app's notification extension sees it first, to show it as a message from them.
+                ...(message.sender ? { mutableContent: true } : {}),
                 sound: "default",
                 priority: "high",
                 ttl: TTL_SECONDS,

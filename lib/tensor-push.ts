@@ -38,6 +38,24 @@ export function pushBody(text: string): string {
   return plain.length > BODY_CHARS ? `${plain.slice(0, BODY_CHARS - 1).trimEnd()}…` : plain;
 }
 
+/** Where the web draws a bot's face as a picture, for its notifications. */
+const SITE = "https://www.tensorade.app";
+
+/** A bot's face as a picture's address: its chosen face, or the one it starts with, or Tensor's. */
+export function faceUrlFor(bot: { id: string; kind: string; avatar: unknown }): string {
+  const spec = bot.avatar && typeof bot.avatar === "object" ? (bot.avatar as Record<string, unknown>) : null;
+  if (spec && typeof spec.person === "string") {
+    const query = new URLSearchParams({ person: spec.person, tone: typeof spec.tone === "string" ? spec.tone : "", bg: typeof spec.background === "string" ? spec.background : "" });
+    return `${SITE}/api/face/avatar?${query}`;
+  }
+  return bot.kind === "tensor" ? `${SITE}/api/face/avatar?tensor=1` : `${SITE}/api/face/avatar?seed=${encodeURIComponent(bot.id)}`;
+}
+
+async function faceUrl(admin: Admin, botId: string): Promise<string | null> {
+  const { data } = await admin.from("tensor_bots").select("id, kind, avatar").eq("id", botId).maybeSingle();
+  return data ? faceUrlFor(data as { id: string; kind: string; avatar: unknown }) : null;
+}
+
 /** Tells their phones: the bot's name over the start of what it said. Best effort, never throws. */
 export async function pushToPerson(admin: Admin, push: BotPush): Promise<void> {
   try {
@@ -50,6 +68,8 @@ export async function pushToPerson(admin: Admin, push: BotPush): Promise<void> {
     const gone = await sendExpo(devices, {
       title: push.botName,
       body,
+      // From the bot, as a message: its face (web's /api/face/avatar), and its conversation.
+      sender: { id: push.botId ?? push.chatId, name: push.botName, image: push.botId ? await faceUrl(admin, push.botId) : null, conversation: push.chatId },
       // Where tapping it opens in the app: this bot's conversation.
       url: push.botId ? `tensor://bot/${push.botId}` : `tensor://chat/${push.chatId}`,
       // One notification per conversation: a newer message replaces the older.
