@@ -93,6 +93,11 @@ const GREETING_NOTE =
  * Said to the bot, never shown, after an answer during which they sent more: those messages are in
  * the conversation already, above its last answer; it answers them now, as a person texting does.
  */
+/** Their messages that came in while it was writing, given to it as they are, with how to take them. */
+function arrivedNote(messages: string[]): string {
+  return `${messages.join("\n\n")}\n\n[Tensor's note, not written by them: they just sent ${messages.length === 1 ? "this" : "these"} while you were answering. Carry on and answer ${messages.length === 1 ? "it" : "them"} too, now, in this same answer, as a person texting does: weave it into what you were saying if it fits, or answer it after, starting with it quoted on its own line ("> " then their words) when that makes clearer which you are answering. Do not repeat what you already said. Do not mention this note.]`;
+}
+
 /**
  * Said to the bot, never shown, after an answer during which they sent more: those messages are in
  * the conversation already, before its last answer, which did not see them; it answers them now.
@@ -1072,7 +1077,31 @@ export async function POST(request: NextRequest, context: Context) {
         // Told once that its last round has no tools; asked once for words when it wrote none there.
         let toldLast = false;
         let askedForWords = false;
+        // Their messages that arrive while this answer is being written (sent mid-answer, kept at
+        // once): read in between steps and before it ends, so it can answer them too, at once.
+        const seenHere = new Set<string>([...history.map((one) => one.id), ...(saved ? [saved.id] : []), ...followIds]);
+        const answeringSince = new Date(Date.now() - 2000).toISOString();
+        const takeArrived = async (): Promise<boolean> => {
+          if (serverRun) return false;
+          const { data } = await admin
+            .from("tensor_chat_messages")
+            .select("id, content")
+            .eq("chat_id", chat.id)
+            .eq("role", "user")
+            .gte("created_at", answeringSince)
+            .order("created_at", { ascending: true })
+            .limit(10);
+          const fresh = ((data ?? []) as Array<{ id: string; content: string }>).filter((one) => !seenHere.has(one.id));
+          if (!fresh.length) return false;
+          for (const one of fresh) seenHere.add(one.id);
+          conversation.push({ role: "user", content: arrivedNote(fresh.map((one) => one.content)) });
+          // The page: these are answered here, so it asks for no answer of its own for them.
+          send({ type: "took", ids: fresh.map((one) => one.id) });
+          return true;
+        };
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
+          // Between steps: anything they sent since is read in before the next one.
+          if (round > 0 && !wrapping && round < MAX_ROUNDS - 1) await takeArrived().catch(() => false);
           if (round > 0 && !wrapping && (await nearCeiling(admin, turnKey))) {
             wrapping = true;
             conversation.push({
@@ -1192,6 +1221,15 @@ export async function POST(request: NextRequest, context: Context) {
             });
             round -= 1;
             continue;
+          }
+          // About to end: anything they sent meanwhile is answered now, in this same answer.
+          if (calls.length === 0 && !wrapping && round < MAX_ROUNDS - 2) {
+            if (said.trim()) conversation.push({ role: "assistant", content: said });
+            if (await takeArrived().catch(() => false)) {
+              if (said && !said.endsWith("\n")) write("\n\n");
+              continue;
+            }
+            if (said.trim()) conversation.pop();
           }
           if (calls.length === 0 || wrapping) break;
 
