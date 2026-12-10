@@ -537,7 +537,7 @@ const COMPUTER_TOOL = {
   function: {
     name: "use_computer",
     description:
-      "Use your own computer directly for something quick, and have the answer now, in this reply: look at what is in a folder, read a file, check what is running or how much space is left, run a short command (under a minute). Name a project to work in its folder; without one you are at the top of your computer, where each project has a folder under projects/. Never for real work (building, changing a site, installing, anything long): that is work_on_computer. Tell them what you found in plain words, not the raw output, unless they asked for it exactly.",
+      "Use your own computer directly for something quick, and have the answer now, in this reply: look at what is in a folder, read a file, check what is running or how much space is left, run a short command (under a minute). Name a project to work in its folder; without one you are at the top of your computer, where each project has a folder under projects/. Each project has its own command there: node /data/home/tools/tensor.mjs status, publish, push or env, run with project named. It publishes the project's own site and pushes to its connected GitHub repository with the project's own credentials (plain git push has none; never push through a connected app instead). Never for real work (building, changing a site, installing, anything long): that is work_on_computer. Tell them what you found in plain words, not the raw output, unless they asked for it exactly.",
     parameters: {
       type: "object",
       properties: {
