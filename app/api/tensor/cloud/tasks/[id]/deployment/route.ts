@@ -136,6 +136,13 @@ export async function POST(request: NextRequest, context: Context) {
     if (task.archived_at) {
       return json({ error: "This project is archived. Unarchive it to publish.", code: "archived" }, 409);
     }
+    // A bot's computer is never a site: its projects are, each from its own folder.
+    if (task.kind === "computer") {
+      return json(
+        { error: "This is a computer, not a project: publish one of its projects, from that project's folder (projects/<name>), and it updates that project's own site.", code: "computer" },
+        409,
+      );
+    }
     // Publishing is part of building on the web: a plan that has lapsed cannot publish.
     const access = await readCloudAccess(session.admin, task.user_id);
     if (!access.tasks) {

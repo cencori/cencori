@@ -317,12 +317,22 @@ const ACTIONS: Action[] = [
     name: "project.unpublish",
     area: "projects",
     description:
-      "Take a project's live site down, when they want it offline. A published app's live data goes with it. Never to free a site's name: a name held by one of their projects is updated by publishing that project, not by taking it down.",
-    params: { project: PROJECT },
-    required: ["project"],
+      "Take a live site down, when they want it offline: a project's (by project), or any site of theirs by its address (by site, e.g. name.cencori.app, also one a bot's computer holds). A published app's live data goes with it. Never to free a site's name: a name held by one of their projects is updated by publishing that project, not by taking it down.",
+    params: { project: PROJECT, site: { type: "string", description: "The site's address or name, instead of a project." } },
+    required: [],
     confirm: true,
     run: async (context, input) => {
-      const found = await project(context, input);
+      const site = String(input.site ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").split(/[./]/)[0] ?? "";
+      let found: { id: string; name: string };
+      if (site) {
+        // Any site of theirs by its name, whatever holds it: a project, or a bot's computer.
+        const { data } = await context.admin.from("tensor_cloud_deployments").select("task_id").eq("name", site).eq("user_id", context.userId).maybeSingle();
+        const holder = data as { task_id: string } | null;
+        if (!holder) throw new ActionError(`They have no site called ${site}.`);
+        found = { id: holder.task_id, name: site };
+      } else {
+        found = await project(context, input);
+      }
       const r = await routes();
       const done = await call(context.userId, r.deployment.DELETE, { method: "DELETE", path: `/api/tensor/cloud/tasks/${found.id}/deployment`, params: { id: found.id } });
       const remove = done.remove as { url?: string } | null;
