@@ -1,3 +1,4 @@
+import { imagesNote } from "@/lib/tensor-chat-images";
 import { MAKING_BOTS } from "@/lib/tensor-bots";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -29,6 +30,8 @@ export type PlainChatMessageRow = {
   created_at: string;
   /** In a group of bots, which bot said it (6900_tensor_bot_groups.sql). */
   bot_id?: string | null;
+  /** Pictures they sent with it, kept (7700, lib/tensor-chat-images.ts): their addresses. */
+  images?: string[] | null;
 };
 
 /** How many chats a list returns; the sidebar shows the most recent. */
@@ -40,7 +43,7 @@ const CONTEXT_MESSAGES = 40;
 const CONTEXT_CHARACTERS = 120_000;
 
 const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at";
-const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id";
+const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id, images";
 
 export function plainChatJson(row: PlainChatRow) {
   return {
@@ -150,6 +153,8 @@ export async function addPlainMessage(
     botId?: string | null;
     /** Said with nobody waiting (work it finished): their phone is told (lib/tensor-push.ts). */
     notify?: boolean;
+    /** Pictures they sent with it, kept: their addresses. */
+    images?: string[];
   },
 ): Promise<PlainChatMessageRow> {
   const { data, error } = await admin
@@ -162,6 +167,7 @@ export async function addPlainMessage(
       status: message.status ?? "complete",
       model: message.model ?? null,
       ...(message.botId ? { bot_id: message.botId } : {}),
+      ...(message.images?.length ? { images: message.images } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single();
@@ -343,7 +349,7 @@ export function plainChatInstructions(
 
 /** The conversation to send, newest messages kept first when it is long. */
 export function contextMessages(
-  messages: Pick<PlainChatMessageRow, "role" | "content" | "status">[],
+  messages: (Pick<PlainChatMessageRow, "role" | "content" | "status"> & { images?: string[] | null })[],
 ): { role: "user" | "assistant"; content: string }[] {
   const kept: { role: "user" | "assistant"; content: string }[] = [];
   let characters = 0;
@@ -352,7 +358,9 @@ export function contextMessages(
     if (!message.content) continue;
     characters += message.content.length;
     if (characters > CONTEXT_CHARACTERS && kept.length > 0) break;
-    kept.unshift({ role: message.role, content: message.content });
+    // Pictures they sent: where each is kept, so the bot can hand one to its computer.
+    const pictures = message.role === "user" && Array.isArray(message.images) ? imagesNote(message.images) : "";
+    kept.unshift({ role: message.role, content: pictures ? `${message.content}\n\n${pictures}` : message.content });
   }
   // A conversation sent to a model starts with the person, not with an answer.
   while (kept[0]?.role === "assistant") kept.shift();

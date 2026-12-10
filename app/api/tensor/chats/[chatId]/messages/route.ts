@@ -355,7 +355,7 @@ const WORK_TOOL = {
   function: {
     name: "work_on_computer",
     description:
-      "Hand real work to your own computer: writing or changing code, files, building, previewing or publishing a site or app, anything that needs a computer. Your computer holds their projects, each in a folder of its own. Name the project the work is on in project: one already on your computer, or one of theirs (a Tensor project or a GitHub repository) that is moved onto it first. For something new, give new_project instead, named for what it is (never your own name). Every job is on one or the other. It runs in the background, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made). Say in one line that you are on it.",
+      "Hand real work to your own computer: writing or changing code, files, building, previewing or publishing a site or app, anything that needs a computer. Your computer holds their projects, each in a folder of its own. Name the project the work is on in project: one already on your computer, or one of theirs (a Tensor project or a GitHub repository) that is moved onto it first. For something new, give new_project instead, named for what it is (never your own name). Every job is on one or the other. It runs in the background, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use, and where it goes. Say in one line that you are on it.",
     parameters: {
       type: "object",
       properties: {
@@ -729,7 +729,8 @@ export async function POST(request: NextRequest, context: Context) {
       .gte("created_at", new Date(Date.now() - 60_000).toISOString());
     if ((count ?? 0) >= 20) return json({ error: "That is a lot at once. Give it a moment." }, 429);
     try {
-      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
+      const { keepChatImages } = await import("@/lib/tensor-chat-images");
+      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images) });
       await updatePlainChat(admin, chat.id, { touch: true });
       return json({ held: true, message: plainMessageJson(kept) });
     } catch (error) {
@@ -818,7 +819,9 @@ export async function POST(request: NextRequest, context: Context) {
       }
       await updatePlainChat(admin, chat.id, { touch: true });
     } else if (!schedule && !greeting && !connectedApp && !groupRun && !backgroundRun) {
-      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text });
+      // Their pictures kept too, so one can go into a project (lib/tensor-chat-images.ts).
+      const { keepChatImages } = await import("@/lib/tensor-chat-images");
+      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images) });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
       // A scheduled run brings its chat to the top of their list, as a message from them would.
