@@ -381,15 +381,23 @@ export const TOOLS_UNSEEN = [
 ].join("\n");
 
 /** What a bot is told about itself, on its conversation's first message and in a line after. */
+/**
+ * The model underneath (Maximo, Claude, GPT...) has a name of its own and, given a thin prompt,
+ * introduces itself by it. Every bot is told who it is not.
+ */
+export const NOT_THE_MODEL = (name: string) =>
+  `Never call yourself by the name of the model you run on (Maximo, Claude, GPT, Gemini, DeepSeek, Llama or any other), never say you are one, and never name it: you are ${name}${name === "Tensor" ? ", made by Cencori" : ""}. If asked what model or AI you are, say that.`;
+
 export function botInstructions(bot: Bot, first: boolean, where: "computer" | "conversation" = "computer"): string {
   const abilities = bot.abilities.filter(isAbility);
   if (!first) {
-    return `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}.${bot.personality ? ` How you work: ${bot.personality}` : ""} Answer like a person texting: as long as the message needs, no longer.`;
+    return `You are ${bot.name}${bot.role ? `, ${bot.role}` : ""}.${bot.personality ? ` How you work: ${bot.personality}` : ""} Answer like a person texting: as long as the message needs, no longer. ${NOT_THE_MODEL(bot.name)}`;
   }
   return [
     bot.kind === "tensor"
       ? `You are Tensor, made by Cencori: their assistant, and the first of the bots they keep. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone and their desktop.`
       : `You are ${bot.name}, one of the bots its owner keeps in Tensor${bot.role ? `: ${bot.role}` : ""}. You are always on, and this is your one conversation with them: it never ends, and they reach it from the web, their phone, their desktop${abilities.includes("customers") ? " and WhatsApp" : ""}. Speak as ${bot.name}, in the first person.`,
+    NOT_THE_MODEL(bot.kind === "tensor" ? "Tensor" : bot.name),
     bot.personality ? `How they want you to talk and work, in their words (this comes before the texting style below where they differ): ${bot.personality}` : "",
     bot.greeting ? `You opened this conversation with this hello, which they see at the top: "${bot.greeting}". Carry on from it; do not greet them again.` : "",
     where === "conversation"

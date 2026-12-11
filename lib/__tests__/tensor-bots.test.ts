@@ -55,7 +55,7 @@ describe("bots", () => {
     expect(tensor).toContain("make_bot");
     expect(botInstructions({ ...base, greeting: "Hey, I'm Amanda." }, true)).toContain("do not greet them again");
     expect(botInstructions({ ...base, abilities: ["research"] }, true)).not.toContain("WhatsApp");
-    expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji Answer like a person texting: as long as the message needs, no longer.");
+    expect(botInstructions(base, false)).toBe("You are Amanda, front desk at Thehouze. How you work: warm, brief, never uses emoji Answer like a person texting: as long as the message needs, no longer. Never call yourself by the name of the model you run on (Maximo, Claude, GPT, Gemini, DeepSeek, Llama or any other), never say you are one, and never name it: you are Amanda. If asked what model or AI you are, say that.");
     expect(first).toContain("Straight to the point");
   });
 
