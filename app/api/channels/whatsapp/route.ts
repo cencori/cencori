@@ -66,7 +66,15 @@ async function route(messages: InboundMessage[], echoes: OwnerEcho[]): Promise<v
     const db = createAdminClient();
     const numbers = new Set([...messages.map((m) => m.phoneNumberId), ...echoes.map((e) => e.phoneNumberId)]);
     const { handleInboundMessages, handleOwnerEchoes } = await import('@/lib/channels/whatsapp-runner');
+    // Tensor's own number, shared by everyone: each message to the bot of whoever linked it.
+    const shared = await import('@/lib/tensor-shared-whatsapp');
+    const sharedNumber = await shared.liveSharedNumber(db);
     await Promise.all([...numbers].map(async (phoneNumberId) => {
+        if (sharedNumber && phoneNumberId === sharedNumber.phoneNumberId) {
+            const list = messages.filter((m) => m.phoneNumberId === phoneNumberId);
+            if (list.length) await shared.handleSharedMessages(db, phoneNumberId, list);
+            return;
+        }
         const channel = await getManagedChannelByPhoneNumberId(db, phoneNumberId);
         if (!channel || !channel.metadata.enabled || channel.status !== 'active') return;
         await handleOwnerEchoes(db, channel, echoes.filter((e) => e.phoneNumberId === phoneNumberId));

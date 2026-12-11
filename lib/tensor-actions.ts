@@ -426,7 +426,7 @@ const ACTIONS: Action[] = [
       // bot put on a number of theirs.
       if (/whats\s*app|^waba$/i.test(asked)) {
         throw new ActionError(
-          "WhatsApp is not connected as an app. To text a bot from their own WhatsApp: whatsapp.status, then whatsapp.owner_link (a link that opens WhatsApp with a message typed in; they send it and they are linked). A bot not on WhatsApp yet goes on with whatsapp.connect and one of their numbers first. Never ask them for a WhatsApp Business Account id or to use Meta Business Suite.",
+          "WhatsApp is not connected as an app. To text their bots from their own WhatsApp: whatsapp.link (a link that opens WhatsApp with a message typed in; they send it and they are linked). A business's own number for its customers is whatsapp.connect. Never ask them for a WhatsApp Business Account id or to use Meta Business Suite.",
         );
       }
       const slugish = asked.toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -518,6 +518,50 @@ const ACTIONS: Action[] = [
       const done = await finishWhatsapp(context.admin, business, { userId: context.userId, ...(code ? { code } : {}) });
       if (!done.ok) throw new ActionError(done.message);
       return { bot: found.name, whatsapp: done.status };
+    },
+  },
+  {
+    name: "whatsapp.link",
+    area: "channels",
+    description:
+      "The way for them to text you (and their other bots) from their own WhatsApp: a link that opens WhatsApp to Tensor's number with a message typed in; they send it and they are linked. On their phone it opens WhatsApp at once; on a computer they can open it on their phone. After that, what they text there comes to you, here in this conversation too, and \"@Name\" at the start talks to another of their bots. Give them the link as it is, with a line on what to do. For a business's own number for its customers, that is whatsapp.connect instead.",
+    params: {},
+    required: [],
+    run: async (context) => {
+      const { linkWhatsapp, linkedWhatsapp } = await import("@/lib/tensor-shared-whatsapp");
+      const made = await linkWhatsapp(context.admin, { userId: context.userId, botId: context.self ?? null });
+      if (!made.ok) throw new ActionError(made.message);
+      const already = await linkedWhatsapp(context.admin, context.userId).catch(() => null);
+      return { link: made.url, number: made.number, ...(already ? { already_linked: already } : {}), next: "Send them the link; it works for 30 minutes." };
+    },
+  },
+  {
+    name: "whatsapp.shared_setup",
+    area: "channels",
+    description:
+      "Cencori staff only: put Tensor's own shared WhatsApp number on WhatsApp. First with the phone number (Meta texts it a 6-digit code, or calls with voice), then again with the code.",
+    params: {
+      phone: { type: "string", description: "The number, with its country code." },
+      code: { type: "string", description: "Meta's 6-digit code, on the second call." },
+      voice: { type: "boolean", description: "Call the number with the code instead of texting it." },
+    },
+    required: [],
+    run: async (context, input) => {
+      const [{ adminUsers }, { checkInternalAccess }] = await Promise.all([import("@/lib/auth/admin-users"), import("@/lib/internal-access")]);
+      const { data } = await adminUsers.getUserById(context.userId);
+      if (!(await checkInternalAccess(context.userId, data?.user?.email ?? undefined))) throw new ActionError("Only Cencori staff can do this.");
+      const shared = await import("@/lib/tensor-shared-whatsapp");
+      const code = String(input.code ?? "").trim();
+      if (code) {
+        const done = await shared.finishSharedNumber(context.admin, { code });
+        if (!done.ok) throw new ActionError(done.message);
+        return { live: true, number: done.phone };
+      }
+      const phone = String(input.phone ?? "").trim();
+      if (!phone) throw new ActionError("Give the phone number first.");
+      const sent = await shared.startSharedNumber(context.admin, { phone, voice: input.voice === true });
+      if (!sent.ok) throw new ActionError(sent.message);
+      return { code_sent_to: sent.phone, by: input.voice === true ? "call" : "text", next: "Ask them for Meta's 6-digit code, then whatsapp.shared_setup with code." };
     },
   },
   {

@@ -1,0 +1,243 @@
+import "server-only";
+
+import { randomInt } from "crypto";
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+import type { Bot } from "@/lib/tensor-bots";
+import type { InboundMessage, WhatsAppChannel } from "@/lib/channels/whatsapp";
+
+/*
+ * Tensor's own WhatsApp number, shared by everyone (database/brimble/8000_tensor_shared_whatsapp.sql).
+ *
+ * - The number goes on Cencori's WhatsApp Business Account as a business's own number does
+ *   (lib/channels/whatsapp-own-number.ts): Meta texts it a code, someone at Cencori gives the code
+ *   to Tensor (whatsapp.shared_setup), and it is registered. Done once.
+ * - Anyone links their WhatsApp with one tap: a link that opens WhatsApp to the number with
+ *   "Hi! Link 123456" typed in (whatsapp.link). Sending it links that WhatsApp to them.
+ * - From a linked WhatsApp, each message goes to the bot they last talked to there, Tensor first;
+ *   "@Eve" at the start goes to Eve and stays with her. The bot answers in its one conversation
+ *   (lib/tensor-bot-channels.ts answerOnChannel), so the apps show both, and the answer goes back
+ *   on WhatsApp under the bot's name.
+ */
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+const DISPLAY_NAME = "Tensor";
+const CODE_TTL_MS = 30 * 60_000;
+/** Key label for the registration PIN (encryptApiKey derives its key from it). */
+const PIN_LABEL = "tensor-shared-whatsapp";
+
+type SharedRow = { phone: string; phone_number_id: string; status: "pending" | "live"; pin_encrypted: string | null; code_sent_at: string | null };
+
+async function sharedRow(admin: Admin): Promise<SharedRow | null> {
+  const { data } = await admin.from("tensor_shared_whatsapp").select("phone, phone_number_id, status, pin_encrypted, code_sent_at").eq("id", 1).maybeSingle();
+  return (data as SharedRow | null) ?? null;
+}
+
+/** The number, once it is live: its Meta id and how people dial it. */
+export async function liveSharedNumber(admin: Admin): Promise<{ phone: string; phoneNumberId: string } | null> {
+  const row = await sharedRow(admin).catch(() => null);
+  return row?.status === "live" ? { phone: row.phone, phoneNumberId: row.phone_number_id } : null;
+}
+
+function account(): { wabaId: string; token: string } | null {
+  const wabaId = process.env.STUDIO_WABA_ID;
+  const token = process.env.META_SYSTEM_USER_TOKEN;
+  return wabaId && token ? { wabaId, token } : null;
+}
+
+/** The number as a channel, for the sending helpers (it belongs to no project). */
+function channelFor(phoneNumberId: string): WhatsAppChannel {
+  return {
+    id: "tensor-shared-whatsapp",
+    projectId: "",
+    status: "active",
+    accessTokenEncrypted: null,
+    metadata: { kind: "whatsapp_channel", phone_number_id: phoneNumberId, enabled: true } as WhatsAppChannel["metadata"],
+  };
+}
+
+/* ---------------------------------------------------------------------------
+   Setting the number up (once)
+   --------------------------------------------------------------------------- */
+
+/** Step one: the number on Cencori's WhatsApp account, and Meta's code sent to it. */
+export async function startSharedNumber(admin: Admin, input: { phone: string; voice?: boolean }): Promise<{ ok: true; phone: string } | { ok: false; message: string }> {
+  const meta = account();
+  if (!meta) return { ok: false, message: "Cencori's WhatsApp account is not set up on this server (STUDIO_WABA_ID, META_SYSTEM_USER_TOKEN)." };
+  const { readNumber, explainMetaError } = await import("@/lib/channels/whatsapp-own-number");
+  const { addPhoneNumber, findPhoneNumber, requestVerificationCode } = await import("@/lib/channels/whatsapp");
+  const number = readNumber(input.phone);
+  if (!number) return { ok: false, message: "That is not a phone number." };
+  try {
+    const found = await findPhoneNumber(meta.wabaId, meta.token, number.e164);
+    const phoneNumberId = found?.id ?? (await addPhoneNumber(meta.wabaId, meta.token, { cc: number.cc, phoneNumber: number.national, verifiedName: DISPLAY_NAME }));
+    await requestVerificationCode(phoneNumberId, meta.token, input.voice ? "VOICE" : "SMS");
+    const { error } = await admin
+      .from("tensor_shared_whatsapp")
+      .upsert({ id: 1, phone: number.e164, phone_number_id: phoneNumberId, status: "pending", code_sent_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "id" });
+    if (error) return { ok: false, message: "The number could not be saved." };
+    return { ok: true, phone: number.pretty };
+  } catch (error) {
+    return { ok: false, message: explainMetaError(error).message };
+  }
+}
+
+/** Step two: Meta's code, and the number registered and live. */
+export async function finishSharedNumber(admin: Admin, input: { code: string }): Promise<{ ok: true; phone: string } | { ok: false; message: string }> {
+  const meta = account();
+  if (!meta) return { ok: false, message: "Cencori's WhatsApp account is not set up on this server." };
+  const row = await sharedRow(admin);
+  if (!row) return { ok: false, message: "Send the code first (whatsapp.shared_setup with the phone number)." };
+  if (row.status === "live") return { ok: true, phone: `+${row.phone}` };
+  const code = input.code.replace(/\D/g, "");
+  if (code.length !== 6) return { ok: false, message: "Meta's code is 6 digits." };
+  const { explainMetaError } = await import("@/lib/channels/whatsapp-own-number");
+  const { registerPhoneNumber, subscribeAppToWaba, verifyPhoneCode } = await import("@/lib/channels/whatsapp");
+  try {
+    await verifyPhoneCode(row.phone_number_id, meta.token, code);
+  } catch (error) {
+    if (!/already verified/i.test(error instanceof Error ? error.message : "")) return { ok: false, message: explainMetaError(error).message };
+  }
+  // On for the Cloud API, with a two-step PIN kept (needed to move or register it again).
+  const pin = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  try {
+    await registerPhoneNumber(row.phone_number_id, meta.token, pin);
+  } catch (error) {
+    if (!/already registered/i.test(error instanceof Error ? error.message : "")) return { ok: false, message: explainMetaError(error).message };
+  }
+  await subscribeAppToWaba(meta.wabaId, meta.token).catch((error) => console.error("[Tensor WhatsApp] Subscribing the app failed", error instanceof Error ? error.message : error));
+  const { encryptApiKey } = await import("@/lib/encryption");
+  await admin.from("tensor_shared_whatsapp").update({ status: "live", pin_encrypted: encryptApiKey(pin, PIN_LABEL), updated_at: new Date().toISOString() }).eq("id", 1);
+  return { ok: true, phone: `+${row.phone}` };
+}
+
+/* ---------------------------------------------------------------------------
+   Linking someone's WhatsApp
+   --------------------------------------------------------------------------- */
+
+/** A one-tap link: WhatsApp opens to Tensor's number with "Hi! Link 123456" typed in. */
+export async function linkWhatsapp(admin: Admin, input: { userId: string; botId?: string | null }): Promise<{ ok: true; url: string; number: string } | { ok: false; message: string }> {
+  const live = await liveSharedNumber(admin);
+  if (!live) return { ok: false, message: "Tensor's WhatsApp number is not live yet." };
+  // One code at a time for them; an old one stops working.
+  await admin.from("tensor_whatsapp_link_codes").delete().eq("user_id", input.userId);
+  let code = "";
+  for (let tries = 0; tries < 5 && !code; tries++) {
+    const candidate = String(randomInt(100_000, 1_000_000));
+    const { error } = await admin
+      .from("tensor_whatsapp_link_codes")
+      .insert({ code: candidate, user_id: input.userId, bot_id: input.botId ?? null, expires_at: new Date(Date.now() + CODE_TTL_MS).toISOString() });
+    if (!error) code = candidate;
+  }
+  if (!code) return { ok: false, message: "A link could not be made just now." };
+  return { ok: true, url: `https://wa.me/${live.phone}?text=${encodeURIComponent(`Hi! Link ${code}`)}`, number: `+${live.phone}` };
+}
+
+/** Whether they have linked a WhatsApp, and which. */
+export async function linkedWhatsapp(admin: Admin, userId: string): Promise<string | null> {
+  const { data } = await admin.from("tensor_whatsapp_links").select("phone").eq("user_id", userId).order("linked_at", { ascending: false }).limit(1).maybeSingle();
+  return (data?.phone as string | undefined) ? `+${data!.phone as string}` : null;
+}
+
+/* ---------------------------------------------------------------------------
+   Messages to the number
+   --------------------------------------------------------------------------- */
+
+const LINK_CODE = /\blink\s*(\d{6})\b/i;
+
+async function theirBots(admin: Admin, userId: string): Promise<Bot[]> {
+  const { data } = await admin.from("tensor_bots").select("*").eq("user_id", userId).is("archived_at", null).order("position", { ascending: true });
+  return ((data ?? []) as Bot[]).filter((bot) => bot.plain_chat_id);
+}
+
+/** "@Eve what's next" → Eve, "what's next". A name that is none of theirs is left in the text. */
+function addressed(text: string, bots: Bot[]): { bot: Bot | null; rest: string } {
+  const match = /^@([\p{L}\p{N}_-]+)[\s,:]*/u.exec(text);
+  if (!match) return { bot: null, rest: text };
+  const wanted = match[1]!.toLowerCase();
+  const bot = bots.find((one) => one.name.toLowerCase() === wanted) ?? bots.find((one) => one.name.toLowerCase().startsWith(wanted)) ?? null;
+  return bot ? { bot, rest: text.slice(match[0].length).trim() } : { bot: null, rest: text };
+}
+
+/** Each message to Tensor's number: linking, or one of their bots answering. */
+export async function handleSharedMessages(admin: Admin, phoneNumberId: string, messages: InboundMessage[]): Promise<void> {
+  const token = process.env.META_SYSTEM_USER_TOKEN;
+  if (!token) return;
+  const channel = channelFor(phoneNumberId);
+  const { markReadAndTyping, sendText } = await import("@/lib/channels/whatsapp");
+  // One sender's messages in order; different senders side by side.
+  const bySender = new Map<string, InboundMessage[]>();
+  for (const message of messages) bySender.set(message.from, [...(bySender.get(message.from) ?? []), message]);
+  await Promise.all(
+    [...bySender.entries()].map(async ([from, theirs]) => {
+      for (const message of theirs) {
+        try {
+          await answerOne(admin, channel, token, from, message, { markReadAndTyping, sendText });
+        } catch (error) {
+          console.error("[Tensor WhatsApp] A message could not be answered", error instanceof Error ? error.message : error);
+        }
+      }
+    }),
+  );
+}
+
+async function answerOne(
+  admin: Admin,
+  channel: WhatsAppChannel,
+  token: string,
+  from: string,
+  message: InboundMessage,
+  send: Pick<typeof import("@/lib/channels/whatsapp"), "markReadAndTyping" | "sendText">,
+): Promise<void> {
+  void send.markReadAndTyping(channel, token, message.id).catch(() => {});
+  let text = message.text ?? "";
+
+  // Linking: the code they were given, in the message the link typed for them.
+  const code = LINK_CODE.exec(text)?.[1];
+  if (code) {
+    const { data } = await admin.from("tensor_whatsapp_link_codes").select("user_id, bot_id, expires_at").eq("code", code).maybeSingle();
+    const found = data as { user_id: string; bot_id: string | null; expires_at: string } | null;
+    if (found && Date.parse(found.expires_at) > Date.now()) {
+      await admin.from("tensor_whatsapp_link_codes").delete().eq("code", code);
+      await admin
+        .from("tensor_whatsapp_links")
+        .upsert({ phone: from, user_id: found.user_id, bot_id: found.bot_id, linked_at: new Date().toISOString() }, { onConflict: "phone" });
+      // What else they wrote ("Hi!") is their first message to the bot.
+      text = text.replace(LINK_CODE, "").trim() || "Hi!";
+    } else if (!found || Date.parse(found.expires_at) <= Date.now()) {
+      await send.sendText(channel, token, from, "That link has expired. Ask any of your bots in Tensor for a new one.", message.id);
+      return;
+    }
+  }
+
+  const { data: link } = await admin.from("tensor_whatsapp_links").select("user_id, bot_id").eq("phone", from).maybeSingle();
+  if (!link) {
+    await send.sendText(channel, token, from, "This is Tensor. To text your bots here, open Tensor and ask any of them to link your WhatsApp.", message.id);
+    return;
+  }
+  const userId = link.user_id as string;
+  if (!text) {
+    // Voice notes, pictures and files: not read on this number yet.
+    await send.sendText(channel, token, from, "Only text messages reach your bots here for now.", message.id);
+    return;
+  }
+
+  const bots = await theirBots(admin, userId);
+  const asked = addressed(text, bots);
+  const bot = asked.bot ?? bots.find((one) => one.id === link.bot_id) ?? bots.find((one) => one.kind === "tensor") ?? bots[0] ?? null;
+  if (!bot) {
+    await send.sendText(channel, token, from, "There is no bot on your Tensor account to answer here yet.", message.id);
+    return;
+  }
+  await admin
+    .from("tensor_whatsapp_links")
+    .update({ bot_id: bot.id, last_message_at: new Date().toISOString() })
+    .eq("phone", from);
+
+  const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
+  const answer = await answerOnChannel(admin, bot, asked.rest || text);
+  if (!answer?.trim()) return;
+  // Under its name, so they know who is talking when they have several.
+  const named = bots.length > 1 ? `*${bot.name}*\n${answer}` : answer;
+  await send.sendText(channel, token, from, named, message.id);
+}
