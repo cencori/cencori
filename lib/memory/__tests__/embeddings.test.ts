@@ -31,6 +31,11 @@ vi.mock('@/lib/providers/base', () => ({
     calculateProviderTokenCost: vi.fn(() => 0),
 }));
 
+// No project OpenAI key: memory falls back to managed Google embeddings.
+vi.mock('@/lib/providers/byok-store', () => ({
+    resolveProviderKeyRow: vi.fn(async () => null),
+}));
+
 import { clearEmbeddingCachesForTests, embedForMemory, isEmbedRetryable } from '../embeddings';
 
 const googleError = (status: number, label: string) =>
