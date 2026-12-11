@@ -421,6 +421,14 @@ const ACTIONS: Action[] = [
       // An app by the name people use for it, when the catalog has its older or longer one.
       const said = String(input.app ?? "").trim();
       const asked = APP_ALIASES[said.toLowerCase()] ?? said;
+      // WhatsApp is never an app to connect: the catalog's asks for a Meta business account id
+      // nobody has to hand. Tensor's own WhatsApp is the way: a one-tap link to text a bot, or a
+      // bot put on a number of theirs.
+      if (/whats\s*app|^waba$/i.test(asked)) {
+        throw new ActionError(
+          "WhatsApp is not connected as an app. To text a bot from their own WhatsApp: whatsapp.status, then whatsapp.owner_link (a link that opens WhatsApp with a message typed in; they send it and they are linked). A bot not on WhatsApp yet goes on with whatsapp.connect and one of their numbers first. Never ask them for a WhatsApp Business Account id or to use Meta Business Suite.",
+        );
+      }
       const slugish = asked.toLowerCase().replace(/[^a-z0-9]+/g, "");
       const { data } = await context.admin
         .from("connectors")
