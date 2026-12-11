@@ -40,12 +40,14 @@ export function computeNextRun(cron: string, timezone: string, after = new Date(
 export async function runDueSchedules(db: Admin, deadline: number): Promise<{ started: number; skipped: number; failed: number }> {
     const counts = { started: 0, skipped: 0, failed: 0 };
     const now = new Date();
-    const { data } = await db.from('agent_run_schedules')
+    const { data, error } = await db.from('agent_run_schedules')
         .select('*')
         .eq('enabled', true)
         .lte('next_run_at', now.toISOString())
         .order('next_run_at', { ascending: true })
         .limit(TICK_BATCH);
+    // A failed read (say, the table isn't there) must fail the tick, not look like nothing due.
+    if (error) throw new Error(`Could not read due schedules: ${error.message}`);
     const due = (data ?? []) as ScheduleRow[];
     const queue = [...due];
     await Promise.all(Array.from({ length: Math.min(TICK_CONCURRENCY, queue.length) }, async () => {
