@@ -376,7 +376,7 @@ export interface KnowledgeBase {
 export interface KnowledgeSource {
     id: string;
     knowledge_base_id: string;
-    source_type: 'inline' | 'file';
+    source_type: 'inline' | 'file' | 'url';
     mime: string | null;
     bytes: number | null;
     /**
@@ -410,6 +410,17 @@ export class KnowledgeNamespace {
     }
     addInlineSource(kbId: string, text: string, metadata?: Record<string, unknown>): Promise<KnowledgeSource> {
         return request(this.config, 'POST', `/v1/knowledge-bases/${kbId}/sources`, { text, metadata });
+    }
+    /**
+     * Add a web page. Cencori reads it now and, with `refresh`, again daily or
+     * weekly; a re-read that finds the same text changes nothing. `syncSource`
+     * on it reads it again at once.
+     *
+     * @example
+     * await cencori.knowledge.addUrlSource(kb.id, 'https://github.com/someone', { refresh: 'weekly' });
+     */
+    addUrlSource(kbId: string, url: string, options?: { refresh?: 'daily' | 'weekly' | null; metadata?: Record<string, unknown> }): Promise<KnowledgeSource> {
+        return request(this.config, 'POST', `/v1/knowledge-bases/${kbId}/sources`, { url, refresh: options?.refresh ?? null, metadata: options?.metadata });
     }
     /**
      * Upload a file (PDF, DOCX, Markdown, HTML, CSV, JSON or plain text, up

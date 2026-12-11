@@ -44,6 +44,8 @@ export interface TurnParams {
     response_format?: Record<string, unknown>;
     user?: string;
     pause_on_tool_calls?: boolean;
+    /** How long a reasoning model thinks before answering. Ignored by models that don't reason; an installed agent's own setting wins. */
+    reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
 }
 
 export interface ApproveRejectParams {

@@ -5,6 +5,8 @@ export interface AgentConfig {
     system_prompt: string | null;
     tools: string[];
     temperature: number | null;
+    /** Per-tool approval rules for this agent's sessions (see UpdateAgentParams). */
+    approval_policy?: { default?: 'auto' | 'required' | 'deny'; tools?: Record<string, 'auto' | 'required' | 'deny'> } | null;
 }
 
 export interface Agent {
@@ -48,6 +50,12 @@ export interface UpdateAgentParams {
         system_prompt?: string;
         tools?: string[];
         temperature?: number;
+        /**
+         * Per-tool rules for this agent's sessions, null to clear:
+         * `{ default?: 'auto' | 'required' | 'deny', tools?: { send_email: 'required', 'search_*': 'auto' } }`.
+         * `required` pauses for a person's approval on every call.
+         */
+        approval_policy?: { default?: 'auto' | 'required' | 'deny'; tools?: Record<string, 'auto' | 'required' | 'deny'> } | null;
     };
 }
 

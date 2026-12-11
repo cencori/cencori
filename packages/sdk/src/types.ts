@@ -399,6 +399,8 @@ export interface ResponsesRequest {
     temperature?: number;
     max_output_tokens?: number;
     top_p?: number;
+    /** How long a reasoning model thinks before answering. Ignored by models that don't reason. */
+    reasoning?: { effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' };
     store?: boolean;
     metadata?: Record<string, string>;
     previous_response_id?: string;
