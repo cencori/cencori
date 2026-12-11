@@ -12,6 +12,13 @@ const MAX_REQUESTS_PER_WINDOW = 60; // 60 requests per minute
 export const MAX_READ_REQUESTS_PER_WINDOW = 300; // 300 reads per minute
 export const READ_BUCKET_SUFFIX = ':read';
 
+/** Writes (model calls, turns, runs) a minute per project, by plan. Free keeps 60; paid plans get 300. */
+const WRITE_REQUESTS_PER_WINDOW_BY_TIER: Record<string, number> = { pro: 300, team: 300, enterprise: 300 };
+
+export function writeLimitForTier(tier: string | null | undefined): number {
+    return WRITE_REQUESTS_PER_WINDOW_BY_TIER[tier ?? ''] ?? MAX_REQUESTS_PER_WINDOW;
+}
+
 /** Which quota bucket a request consumes. */
 export type RateLimitTier = 'write' | 'read' | 'cancel_exempt';
 

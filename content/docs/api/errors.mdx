@@ -104,5 +104,5 @@ try {
 - **`credit_balance_exhausted` (403)** — top up in `Organization → Billing`. Free/Enterprise tiers aren't credit-gated.
 - **`byok_required` (402)** — the project has no active BYOK key for the `auto` task (chat, embeddings, images, or speech). Add the provider key in Models → BYOK; the error message lists the available BYOK providers. An image prompt with only text-model keys 402s the same way.
 - **`budget_exceeded` (402)** — the call overspent its per-request `max_cost_usd`. Lower the budget pressure (smaller `max_tokens`, cheaper model) or raise the budget; agent loops should stop on this code, not retry into it.
-- **`rate_limit_exceeded` (429)** — 60 requests/min per project for all tiers. Back off for `Retry-After` seconds or use a second project.
+- **`rate_limit_exceeded` (429)** — 60 requests/min per project on Free, 300 on Pro and Enterprise. Back off for `Retry-After` seconds or use a second project.
 - **`provider_error` (400)** — read the `message`; the truncated upstream body is included.

@@ -5,6 +5,7 @@ import { embeddedError, dePrefixId, withPrefix } from '@/lib/embedded/http';
 import { detectMime, extractKnowledgeText, isSupportedKnowledgeMime, KNOWLEDGE_MAX_FILE_BYTES } from '@/lib/embedded/knowledge';
 import { ingestSourceText } from '@/lib/embedded/knowledge-ingest';
 import crypto from 'crypto';
+import { isWebRefreshEvery, readWebPage, stampRefresh } from '@/lib/embedded/knowledge-web';
 
 export async function OPTIONS() {
     return handleCorsPreFlight();
@@ -37,7 +38,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
 
     const contentType = req.headers.get('content-type') ?? '';
     let text = '';
-    let sourceType: 'inline' | 'file' = 'inline';
+    let sourceType: 'inline' | 'file' | 'url' = 'inline';
+    let contentRef: string | null = null;
     let mime = 'text/plain';
     let bytes: number | null = null;
     let filename = 'inline.txt';
@@ -73,13 +75,35 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
             text = extracted.text;
             metadata = { ...metadata, filename, pages: extracted.pages ?? null };
         } else {
-            const body = (await req.json()) as { text?: string; content?: string; metadata?: Record<string, unknown>; mime?: string };
-            text = (body.text ?? body.content ?? '').toString();
-            if (!text.trim()) {
-                return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'text is required', { requestId }), { requestId });
+            const body = (await req.json()) as { text?: string; content?: string; url?: string; refresh?: unknown; metadata?: Record<string, unknown>; mime?: string };
+            if (typeof body.url === 'string' && body.url.trim()) {
+                // A web page: read now, and re-read on the schedule asked for (daily or
+                // weekly); a re-read that finds the same text changes nothing.
+                const refresh = body.refresh ?? null;
+                if (refresh !== null && !isWebRefreshEvery(refresh)) {
+                    return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'refresh must be "daily", "weekly" or null', { requestId }), { requestId });
+                }
+                const page = await readWebPage(body.url.trim());
+                text = page.text;
+                sourceType = 'url';
+                mime = page.mime;
+                bytes = page.bytes;
+                contentRef = page.url;
+                filename = page.title || page.url;
+                metadata = stampRefresh({
+                    ...(body.metadata ?? {}),
+                    name: page.title, url: page.url,
+                    auto_refresh: refresh !== null,
+                    ...(refresh !== null ? { refresh_every: refresh } : {}),
+                }, new Date().toISOString());
+            } else {
+                text = (body.text ?? body.content ?? '').toString();
+                if (!text.trim()) {
+                    return addGatewayHeaders(embeddedError(400, 'invalid_request_error', 'text or url is required', { requestId }), { requestId });
+                }
+                mime = body.mime ?? 'text/plain';
+                metadata = body.metadata ?? {};
             }
-            mime = body.mime ?? 'text/plain';
-            metadata = body.metadata ?? {};
         }
     } catch (e) {
         const message = e instanceof Error ? e.message : 'Failed to read source';
@@ -88,7 +112,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
 
     const { data: source, error } = await supabase
         .from('knowledge_sources')
-        .insert({ knowledge_base_id: kb.id, source_type: sourceType, mime, bytes, status: 'queued', metadata: { ...metadata, filename } })
+        .insert({ knowledge_base_id: kb.id, source_type: sourceType, mime, bytes, status: 'queued', metadata: { ...metadata, filename }, content_ref: contentRef })
         .select('*')
         .single();
     if (error || !source) {

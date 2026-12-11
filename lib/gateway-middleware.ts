@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import crypto from 'crypto';
 import { ipAddress, waitUntil } from '@vercel/functions';
-import { checkRateLimit, classifyRateLimitTier, MAX_READ_REQUESTS_PER_WINDOW, READ_BUCKET_SUFFIX, type RateLimitResult } from '@/lib/rate-limit';
+import { checkRateLimit, classifyRateLimitTier, MAX_READ_REQUESTS_PER_WINDOW, READ_BUCKET_SUFFIX, writeLimitForTier, type RateLimitResult } from '@/lib/rate-limit';
 import { checkSpendCap } from '@/lib/budgets';
 import { deductCredits, isCreditBalanceExhausted } from '@/lib/credits';
 import { extractCencoriApiKeyFromHeaders } from '@/lib/api-keys';
@@ -436,7 +436,7 @@ async function authenticateGatewayRequest(
                                 return deny(403, 'credit_balance_exhausted', 'Credit balance exhausted', 'Your organization has run out of credits. Top up to continue.');
                             }
                         }
-                        const sessionRateLimit = await checkRateLimit(project.id, { requestId, route });
+                        const sessionRateLimit = await checkRateLimit(project.id, { requestId, route }, { limit: writeLimitForTier(tier) });
                         if (!sessionRateLimit.allowed) {
                             return sessionRateLimit.reason === 'backend_unavailable'
                                 ? deny(503, 'rate_limit_unavailable', 'Rate limit unavailable', 'Try again shortly.')
@@ -705,7 +705,7 @@ async function authenticateGatewayRequest(
                 { requestId, route },
                 rateLimitTier === 'read'
                     ? { limit: MAX_READ_REQUESTS_PER_WINDOW, keySuffix: READ_BUCKET_SUFFIX }
-                    : undefined,
+                    : { limit: writeLimitForTier(tier) },
             );
     const [networkDenial, creditsBalance, rateLimitResult, spendCapResult, tensorAccess] = await Promise.all([
         timed('auth_ingress', enforceProjectIngressPolicy({

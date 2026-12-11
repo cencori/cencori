@@ -28,6 +28,20 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
     const { data: row } = await supabase.from('knowledge_sources').select('*').eq('knowledge_base_id', (kb.id as string)).eq('id', dePrefixId(sourceId)).maybeSingle();
     if (!row) return addGatewayHeaders(embeddedError(404, 'invalid_request_error', 'Knowledge source not found', { requestId }), { requestId });
 
+    if (!body.text && (row as { source_type?: string }).source_type === 'url') {
+        // A web page: read it again now; the same text changes nothing.
+        const { refreshWebPage } = await import('@/lib/embedded/knowledge-web');
+        const { data: kbTenant } = await supabase.from('knowledge_bases').select('tenant_id').eq('id', (kb.id as string)).single();
+        const outcome = await refreshWebPage(supabase as never, row as never, {
+            projectId: validation.context.projectId,
+            organizationId: validation.context.organizationId,
+            tenantId: (kbTenant?.tenant_id ?? null) as string | null,
+        });
+        const { data: after } = await supabase.from('knowledge_sources').select('id, status, checksum, error').eq('id', row.id as string).single();
+        const status = outcome === 'failed' ? 502 : 200;
+        return addGatewayHeaders(NextResponse.json({ id: row.id, status: after?.status ?? (row as { status: string }).status, checksum: after?.checksum ?? null, outcome, error: after?.error ?? null }, { status }), { requestId });
+    }
+
     if (!body.text) {
         // No new content supplied: report current status (checksum-based idempotency happens at ingest).
         return addGatewayHeaders(NextResponse.json({ id: row.id, status: (row as { status: string }).status, checksum: (row as { checksum?: string }).checksum ?? null }), { requestId });

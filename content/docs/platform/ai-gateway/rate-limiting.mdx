@@ -15,7 +15,7 @@ Cencori enforces a per-project rate limit (per-minute). There is no monthly requ
 
 | Traffic | Scope | Value |
 |---------|-------|-------|
-| Writes (run creation, chat, completions, embeddings, …) | Per project | **60 requests** (fixed 60s window) |
+| Writes (run creation, chat, completions, embeddings, …) | Per project | **60 requests** on Free, **300** on Pro and Enterprise (fixed 60s window) |
 | Control-plane reads (run status, run events) | Per project | **300 requests** (fixed 60s window, separate bucket) |
 | Run cancellation | Per project | **Exempt** — never rate limited |
 

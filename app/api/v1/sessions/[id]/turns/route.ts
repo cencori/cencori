@@ -786,9 +786,14 @@ export async function POST(
             }
         }
 
-        // The installation's approval rules, over what survived the allowlist:
+        // A session started with agent_id (no installation) takes the agent's own rules.
+        if (!installedManifest && agentId && tools.length > 0) {
+            const { data: rules } = await adminClient.from('agent_configs').select('approval_policy').eq('agent_id', agentId).maybeSingle();
+            installationApprovalPolicy = (rules as { approval_policy?: unknown } | null)?.approval_policy ?? null;
+        }
+        // The installation's (or agent's) approval rules, over what survived the allowlist:
         // denied tools are not offered, "required" ones wait for a person.
-        if (installedManifest && installationApprovalPolicy) {
+        if (installationApprovalPolicy) {
             const { applyApprovalPolicy, readApprovalPolicy } = await import('@/lib/embedded/approval-policy');
             const ruled = applyApprovalPolicy(tools as Array<{ type?: string; function?: { name?: string }; needsApproval?: boolean }>, readApprovalPolicy(installationApprovalPolicy));
             if (ruled !== tools) {

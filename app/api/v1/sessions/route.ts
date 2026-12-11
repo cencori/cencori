@@ -289,8 +289,16 @@ export async function POST(req: NextRequest) {
                 if ((tenantRow.status as string) !== 'active') return respondError(403, 'Tenant is not active', 'tenant_suspended');
                 tenantId = (tenantRow as { id: string }).id;
             }
+            if (body.external_user_id && !tenantId && !body.installation_id) {
+                // One-tenant apps: no tenant named means the project's default tenant,
+                // with the end user created under it on first use.
+                const { resolveDefaultTenantUser } = await import('@/lib/embedded/default-tenant');
+                const scope = await resolveDefaultTenantUser(adminClient as never, gatewayCtx.projectId, ((gatewayCtx as { tier?: string }).tier ?? 'free') as never, body.external_user_id);
+                if (!scope.ok) return respondError(scope.status, scope.message, scope.code);
+                tenantId = scope.tenantId;
+            }
             if (body.external_user_id) {
-                if (!tenantId) return respondError(400, 'tenant_id is required with external_user_id', 'tenant_scope_mismatch');
+                if (!tenantId) return respondError(400, 'tenant_id is required with external_user_id and installation_id', 'tenant_scope_mismatch');
                 const { data: user } = await adminClient.from('platform_users').select('id, status').eq('project_id', gatewayCtx.projectId).eq('tenant_id', tenantId).eq('external_id', body.external_user_id).maybeSingle();
                 if (!user) return respondError(404, 'User not found for tenant', 'user_not_found');
                 if ((user.status as string) !== 'active') return respondError(403, 'User is not active', 'user_not_found');

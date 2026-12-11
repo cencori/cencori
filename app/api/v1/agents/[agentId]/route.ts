@@ -128,7 +128,7 @@ export async function GET(
 
         const { data: agentConfig } = await adminClient
             .from('agent_configs')
-            .select('model, system_prompt, tools, temperature')
+            .select('model, system_prompt, tools, temperature, approval_policy')
             .eq('agent_id', agentId)
             .single();
 
@@ -145,6 +145,7 @@ export async function GET(
                 system_prompt: agentConfig?.system_prompt ?? null,
                 ...presentAgentTools(agentConfig?.tools as string[] | null),
                 temperature: agentConfig?.temperature ?? null,
+                approval_policy: (agentConfig as { approval_policy?: unknown } | null)?.approval_policy ?? null,
             },
         });
     } catch (error: unknown) {
@@ -198,6 +199,8 @@ export async function PATCH(
                 temperature?: number;
                 /** Answer with UI: stored as 'render_ui' in tools. */
                 widgets?: boolean;
+                /** Per-tool rules (auto, required, deny) for this agent's sessions; null clears them. */
+                approval_policy?: Record<string, unknown> | null;
             };
         };
 
@@ -237,6 +240,11 @@ export async function PATCH(
             )) {
                 return respondError(400, 'config.temperature must be between 0 and 2', 'invalid_temperature');
             }
+            if (body.config.approval_policy !== undefined) {
+                const { validateApprovalPolicy } = await import('@/lib/embedded/approval-policy');
+                const checked = validateApprovalPolicy(body.config.approval_policy);
+                if (!checked.ok) return respondError(400, `config.${checked.message}`, 'invalid_approval_policy');
+            }
         }
 
         const agentUpdate: Record<string, unknown> = {};
@@ -258,7 +266,7 @@ export async function PATCH(
         }
 
         if (body.config) {
-            const { model, system_prompt, tools, temperature, widgets } = body.config;
+            const { model, system_prompt, tools, temperature, widgets, approval_policy } = body.config;
             const configUpdate: Record<string, unknown> = {};
             if (model !== undefined) configUpdate.model = model;
             if (system_prompt !== undefined) configUpdate.system_prompt = system_prompt;
@@ -269,6 +277,7 @@ export async function PATCH(
                 configUpdate.tools = withWidgets(tools ?? stored.tools, widgets ?? stored.widgets);
             }
             if (temperature !== undefined) configUpdate.temperature = temperature;
+            if (approval_policy !== undefined) configUpdate.approval_policy = approval_policy;
 
             if (Object.keys(configUpdate).length > 0) {
                 const { error: configError } = await adminClient
@@ -295,7 +304,7 @@ export async function PATCH(
 
         const { data: agentConfig } = await adminClient
             .from('agent_configs')
-            .select('model, system_prompt, tools, temperature')
+            .select('model, system_prompt, tools, temperature, approval_policy')
             .eq('agent_id', agentId)
             .single();
 
@@ -312,6 +321,7 @@ export async function PATCH(
                 system_prompt: agentConfig?.system_prompt ?? null,
                 ...presentAgentTools(agentConfig?.tools as string[] | null),
                 temperature: agentConfig?.temperature ?? null,
+                approval_policy: (agentConfig as { approval_policy?: unknown } | null)?.approval_policy ?? null,
             },
         });
     } catch (error: unknown) {

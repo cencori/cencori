@@ -192,6 +192,11 @@ async function drainRemainingBalance(
     console.warn(`[Credits] Org ${organizationId} exhausted: charged remaining $${remaining} of $${attemptedAmount}.`);
 }
 
+/** After a usage charge: email and webhook once when the balance falls to the alert level. */
+function warnIfLow(organizationId: string): void {
+    void import('@/lib/billing/low-credit-alert').then(({ checkLowCredit }) => checkLowCredit(organizationId)).catch(() => undefined);
+}
+
 async function applyCreditDelta(
     organizationId: string,
     delta: number,
@@ -229,6 +234,7 @@ async function applyCreditDelta(
             if (Number(charged.shortfall) > 0) {
                 console.warn(`[Credits] Org ${organizationId} went into debt by $${charged.shortfall}; next request will be blocked until top-up.`);
             }
+            warnIfLow(organizationId);
             return true;
         }
 
@@ -272,6 +278,7 @@ async function applyCreditDelta(
         // Concurrent RPCs can return out of order. Writing each returned value
         // to cache can resurrect an older, higher balance after a newer debit.
         await invalidateCreditsBalance(organizationId);
+        warnIfLow(organizationId);
         return true;
     }
 

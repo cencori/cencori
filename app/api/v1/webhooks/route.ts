@@ -15,6 +15,8 @@ const M1_EVENT_FAMILIES = [
     // Backward-compat concrete events:
     'request.completed', 'request.failed', 'run.queued', 'run.started', 'run.completed', 'run.failed', 'run.cancelled',
     'knowledge_source.queued', 'knowledge_source.ready', 'knowledge_source.failed',
+    // Money: the project's monthly budget, and the organization's credit balance.
+    'cost.threshold', 'credits.*', 'credits.low',
 ];
 
 function serialize(row: Record<string, unknown>) {

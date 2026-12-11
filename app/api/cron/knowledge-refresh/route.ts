@@ -39,20 +39,24 @@ async function run(req: NextRequest) {
             .eq('source_type', 'url')
             .eq('status', 'ready')
             .eq('metadata->>auto_refresh', 'true')
+            // Pages read since the per-page schedule carry next_refresh_at; a weekly page
+            // not yet due is left out here, so it can't take a daily page's slot in the batch.
+            .or(`metadata->>next_refresh_at.is.null,metadata->>next_refresh_at.lte.${new Date().toISOString()}`)
             .order('updated_at', { ascending: true })
             .limit(REFRESH_BATCH);
         const cutoff = Date.now() - WEB_REFRESH_INTERVAL_MS;
         const due = ((data ?? []) as UrlSource[]).filter((source) => {
+            if (source.metadata?.next_refresh_at) return true;
             const last = Date.parse(String(source.metadata?.refreshed_at ?? ''));
             return !Number.isFinite(last) || last < cutoff;
         });
 
-        const contexts = new Map<string, { projectId: string; organizationId: string } | null>();
+        const contexts = new Map<string, { projectId: string; organizationId: string; tenantId: string | null } | null>();
         const contextFor = async (source: UrlSource) => {
             if (contexts.has(source.knowledge_base_id)) return contexts.get(source.knowledge_base_id)!;
-            const { data: kb } = await db.from('knowledge_bases').select('project_id, projects(organization_id)').eq('id', source.knowledge_base_id).maybeSingle();
-            const row = kb as { project_id?: string; projects?: { organization_id?: string } | null } | null;
-            const ctx = row?.project_id && row.projects?.organization_id ? { projectId: row.project_id, organizationId: row.projects.organization_id } : null;
+            const { data: kb } = await db.from('knowledge_bases').select('project_id, tenant_id, projects(organization_id)').eq('id', source.knowledge_base_id).maybeSingle();
+            const row = kb as { project_id?: string; tenant_id?: string | null; projects?: { organization_id?: string } | null } | null;
+            const ctx = row?.project_id && row.projects?.organization_id ? { projectId: row.project_id, organizationId: row.projects.organization_id, tenantId: row.tenant_id ?? null } : null;
             contexts.set(source.knowledge_base_id, ctx);
             return ctx;
         };

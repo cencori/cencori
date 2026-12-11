@@ -276,7 +276,7 @@ Errors use the shared flat envelope — see the [Error Reference](/docs/api/erro
 - `402 byok_required` — `model: 'auto'` with no usable BYOK voice model (no key, or none priced for the task)
 - `400 provider_error` / `502` — upstream provider failed
 - `403 credit_balance_exhausted` — credit-gated org out of credits (free tier is not credit-gated)
-- `429 rate_limit_exceeded` — 60 requests/min per project (see [Rate Limiting](/docs/platform/ai-gateway/rate-limiting))
+- `429 rate_limit_exceeded` — 60 requests/min per project on Free, 300 on Pro and Enterprise (see [Rate Limiting](/docs/platform/ai-gateway/rate-limiting))
 
 ## Pricing & billing
 

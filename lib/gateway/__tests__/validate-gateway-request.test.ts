@@ -35,6 +35,7 @@ vi.mock('@/lib/rate-limit', () => ({
     },
     MAX_READ_REQUESTS_PER_WINDOW: 300,
     READ_BUCKET_SUFFIX: ':read',
+    writeLimitForTier: (tier: string) => (['pro', 'team', 'enterprise'].includes(tier) ? 300 : 60),
 }));
 
 vi.mock('@/lib/budgets', () => ({
@@ -261,7 +262,7 @@ describe('validateGatewayRequest', () => {
             const result = await validateGatewayRequest(sessionRequest());
             expect(result.success).toBe(false);
             if (!result.success) expect(result.response.status).toBe(429);
-            expect(mockCheckRateLimit).toHaveBeenCalledWith('proj-session-1', expect.anything());
+            expect(mockCheckRateLimit).toHaveBeenCalledWith('proj-session-1', expect.anything(), expect.objectContaining({ limit: expect.any(Number) }));
         });
     });
 

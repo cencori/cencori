@@ -123,6 +123,8 @@ export const WEBHOOK_EVENTS = {
     QUOTA_EXCEEDED: 'quota.exceeded',
     ANOMALY_DETECTED: 'anomaly.detected',
     COST_THRESHOLD: 'cost.threshold',
+    /** The organization's credit balance fell to its alert level (lib/billing/low-credit-alert.ts). */
+    CREDITS_LOW: 'credits.low',
     // M1 Embedded Agents slice.
     RUN_QUEUED: 'run.queued',
     RUN_STARTED: 'run.started',

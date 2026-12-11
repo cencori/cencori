@@ -23,6 +23,22 @@ export const WEB_IMPORT_MAX_PAGES = 500;
 export const WEB_IMPORT_DEFAULT_PAGES = 100;
 /** Auto-refreshed pages are re-read at most this often. */
 export const WEB_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** How often an auto-refreshed page may ask to be re-read (metadata.refresh_every). */
+export const WEB_REFRESH_EVERY = { daily: WEB_REFRESH_INTERVAL_MS, weekly: 7 * WEB_REFRESH_INTERVAL_MS } as const;
+export type WebRefreshEvery = keyof typeof WEB_REFRESH_EVERY;
+
+export function isWebRefreshEvery(value: unknown): value is WebRefreshEvery {
+    return typeof value === 'string' && value in WEB_REFRESH_EVERY;
+}
+
+/**
+ * A page's metadata after a read at `now`: when it was read, and when the
+ * refresh job should read it next (daily unless the page asked for weekly).
+ */
+export function stampRefresh(metadata: Record<string, unknown> | null | undefined, now: string): Record<string, unknown> {
+    const every = isWebRefreshEvery(metadata?.refresh_every) ? metadata!.refresh_every as WebRefreshEvery : 'daily';
+    return { ...(metadata ?? {}), refreshed_at: now, next_refresh_at: new Date(Date.parse(now) + WEB_REFRESH_EVERY[every]).toISOString() };
+}
 /** Pages read at once: polite to the sites, quick enough to watch. */
 const CONCURRENCY = 4;
 /** A page "processing" longer than this was dropped by a crashed worker. */
@@ -185,7 +201,7 @@ async function processOne(db: Admin, row: SourceRow, ctx: { projectId: string; o
     try {
         if (!url) throw new Error('No URL to read.');
         const page = await readWebPage(url);
-        await db.from('knowledge_sources').update({ bytes: page.bytes, mime: page.mime, metadata: { ...(row.metadata ?? {}), name: page.title, url: page.url, refreshed_at: now } }).eq('id', row.id);
+        await db.from('knowledge_sources').update({ bytes: page.bytes, mime: page.mime, metadata: stampRefresh({ ...(row.metadata ?? {}), name: page.title, url: page.url }, now) }).eq('id', row.id);
         await ingestSourceText(db, { projectId: ctx.projectId, organizationId: ctx.organizationId, knowledgeBaseId: row.knowledge_base_id, tenantId: null, sourceId: row.id, text: page.text });
         if ((row.metadata as { import_kind?: string } | null)?.import_kind === 'website') await followLinks(db, row, page.links);
     } catch (error) {
@@ -248,32 +264,32 @@ export async function requeueStuckPages(db: Admin): Promise<number> {
  * Re-read one page and re-index it if it changed. A page that can't be read
  * keeps its last good copy; the error is noted for the dashboard.
  */
-export async function refreshWebPage(db: Admin, source: SourceRow, ctx: { projectId: string; organizationId: string }): Promise<'updated' | 'unchanged' | 'failed'> {
+export async function refreshWebPage(db: Admin, source: SourceRow, ctx: { projectId: string; organizationId: string; tenantId?: string | null }): Promise<'updated' | 'unchanged' | 'failed'> {
     const url = source.content_ref ?? (source.metadata?.url as string | undefined);
     const now = new Date().toISOString();
     if (!url) return 'failed';
     try {
         const page = await readWebPage(url);
         if (checksumText(page.text) === source.checksum) {
-            await db.from('knowledge_sources').update({ error: null, metadata: { ...(source.metadata ?? {}), refreshed_at: now } }).eq('id', source.id);
+            await db.from('knowledge_sources').update({ error: null, metadata: stampRefresh(source.metadata, now) }).eq('id', source.id);
             return 'unchanged';
         }
         // Clear the old passages first: ingest skips sources that already have chunks.
         await db.from('knowledge_chunks').delete().eq('source_id', source.id);
-        await db.from('knowledge_sources').update({ bytes: page.bytes, metadata: { ...(source.metadata ?? {}), name: page.title, url: page.url, refreshed_at: now } }).eq('id', source.id);
-        await ingestSourceText(db, { projectId: ctx.projectId, organizationId: ctx.organizationId, knowledgeBaseId: source.knowledge_base_id, tenantId: null, sourceId: source.id, text: page.text });
+        await db.from('knowledge_sources').update({ bytes: page.bytes, metadata: stampRefresh({ ...(source.metadata ?? {}), name: page.title, url: page.url }, now) }).eq('id', source.id);
+        await ingestSourceText(db, { projectId: ctx.projectId, organizationId: ctx.organizationId, knowledgeBaseId: source.knowledge_base_id, tenantId: ctx.tenantId ?? null, sourceId: source.id, text: page.text });
         return 'updated';
     } catch (error) {
         await db.from('knowledge_sources').update({
             error: `Last sync failed: ${error instanceof Error ? error.message.slice(0, 400) : 'could not read the page'}`,
-            metadata: { ...(source.metadata ?? {}), refreshed_at: now },
+            metadata: stampRefresh(source.metadata, now),
         }).eq('id', source.id);
         return 'failed';
     }
 }
 
 /** Refresh many pages a few at a time, until done or `deadline`. */
-export async function refreshWebPages(db: Admin, sources: SourceRow[], ctx: (source: SourceRow) => Promise<{ projectId: string; organizationId: string } | null>, deadline: number) {
+export async function refreshWebPages(db: Admin, sources: SourceRow[], ctx: (source: SourceRow) => Promise<{ projectId: string; organizationId: string; tenantId?: string | null } | null>, deadline: number) {
     const counts = { updated: 0, unchanged: 0, failed: 0 };
     const queue = [...sources];
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
