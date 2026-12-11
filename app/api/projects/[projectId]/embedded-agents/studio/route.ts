@@ -435,6 +435,22 @@ export async function POST(request: Request, ctx: Context) {
             if (saveError || !saved) return fail('Draft changed while you were editing. Refresh and try again.', 409);
             const { error: nameError } = await db.from('agents').update({ name, description: description || null }).eq('project_id', projectId).eq('id', agentId);
             if (nameError) return fail('Draft saved, but the agent name could not be updated. Refresh and try again.', 502);
+            // The model is a setting, not a change to test: it goes live at once on the
+            // published version too, so the website widget, WhatsApp and the API answer
+            // with the model the console shows, not the one picked at the last Publish.
+            // Instructions and tools still wait for Publish.
+            const stableId = (agent as { stable_version_id?: string | null }).stable_version_id;
+            if (stableId && stableId !== versionId) {
+                const live = await scopedVersion(db, projectId, agentId, stableId);
+                const liveConfig = (live?.config_json ?? {}) as AgentVersionConfig;
+                if (live?.status === 'published' && liveConfig.model !== config.model) {
+                    const next: AgentVersionConfig = { ...liveConfig, model: config.model };
+                    const { error: liveError } = await db.from('agent_versions')
+                        .update({ config_json: next, checksum: checksumConfig(next) })
+                        .eq('project_id', projectId).eq('agent_id', agentId).eq('id', stableId).eq('status', 'published');
+                    if (liveError) return fail('Draft saved, but the live agent is still on its old model. Try saving again.', 502);
+                }
+            }
             // The saved version, so the console shows it without reloading everything.
             return NextResponse.json({ version_id: versionId, version: forConsole(saved as { config_json?: unknown }) });
         }
