@@ -13,7 +13,7 @@ import { ensureStorageBucket } from "@/lib/storage-buckets";
 // /api/files/<bucket>/<key>, so stored URLs stay on our own domain whichever
 // store is behind them.
 
-export const FILE_BUCKETS = ["avatars", "email-images", "sender-avatars", "event-banners", "oauth-app-logos", "tensor-images"] as const;
+export const FILE_BUCKETS = ["avatars", "email-images", "sender-avatars", "event-banners", "oauth-app-logos", "tensor-images", "tensor-files"] as const;
 export type FileBucket = (typeof FILE_BUCKETS)[number];
 
 export function isFileBucket(value: string): value is FileBucket {

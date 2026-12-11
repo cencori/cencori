@@ -40,6 +40,14 @@ export async function GET(
             // New uploads get a new key or a ?t= cache-buster, so a day of caching is safe.
             "cache-control": "public, max-age=86400",
             "x-content-type-options": "nosniff",
+            // Files people send their bots can be anything (a page, a script): never run here, and
+            // only a PDF opens in the browser; the rest download.
+            ...(bucket === "tensor-files"
+                ? {
+                      "content-security-policy": "sandbox",
+                      ...(file.headers.get("content-type")?.startsWith("application/pdf") ? {} : { "content-disposition": "attachment" }),
+                  }
+                : {}),
         },
     });
 }

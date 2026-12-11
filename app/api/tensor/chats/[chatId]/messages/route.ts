@@ -1,4 +1,5 @@
 import { comesBack } from "@/lib/tensor-allowance";
+import { CHAT_FILES_MAX, readChatFiles } from "@/lib/tensor-chat-files";
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
 import { stopTurns, trackTurn } from "@/lib/tensor-turns";
 import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
@@ -645,12 +646,15 @@ export async function POST(request: NextRequest, context: Context) {
   let hold = false;
   /** Their messages kept while it answered (`hold`), answered now; no new message of theirs. */
   let followIds: string[] = [];
+  /** Files sent with the message, named by the keys their upload returned (lib/tensor-chat-files.ts). */
+  let fileRefs: unknown[] = [];
   /** What those messages said: what this turn is learned from, not the note about them. */
   let heldTexts: string[] = [];
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown };
+    if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     hold = body.hold === true && !serverRun;
     if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
     if (Array.isArray(body.more) && !serverRun) {
@@ -684,23 +688,29 @@ export async function POST(request: NextRequest, context: Context) {
   if (greeting) {
     text = GREETING_NOTE;
     images = [];
+    fileRefs = [];
   }
   if (connectedApp) {
     text = connectedNote(connectedApp);
     images = [];
+    fileRefs = [];
   }
   // Its words are what they sent meanwhile, said to it in a note; each message is kept as theirs.
   // Its words come once the chat is read: the messages it is to answer.
   if (followIds.length) {
     text = "(follow)";
     images = [];
+    fileRefs = [];
   }
   if (more.length) {
     text = followNote(more);
     images = [];
+    fileRefs = [];
   }
   // A picture alone is a message too.
   if (!text && images.length) text = images.length === 1 ? "(Sent an image.)" : `(Sent ${images.length} images.)`;
+  // A file alone too.
+  if (!text && fileRefs.length) text = fileRefs.length === 1 ? "(Sent a file.)" : `(Sent ${fileRefs.length} files.)`;
   if (!text) return json({ error: "Write a message first." }, 400);
   if (text.length > PLAIN_CHAT_MESSAGE_MAX) {
     return json({ error: "That message is too long to send." }, 413);
@@ -744,8 +754,13 @@ export async function POST(request: NextRequest, context: Context) {
     text = scheduledPrompt(schedule);
     timeZone = schedule.time_zone;
     images = [];
+    fileRefs = [];
     model = CHAT_MODEL;
   }
+
+  // Their files, as kept when each was sent: only this conversation's own, with their words.
+  const files = fileRefs.length ? await readChatFiles(chat.id, fileRefs) : [];
+  if (fileRefs.length && !files.length) return json({ error: "The files sent with this message could not be found. Attach them again." }, 404);
 
   // Sent while it was answering: kept now, where it was sent (after their last message, before the
   // answer being written), and answered when that answer is done (`follow`).
@@ -760,7 +775,7 @@ export async function POST(request: NextRequest, context: Context) {
     if ((count ?? 0) >= 20) return json({ error: "That is a lot at once. Give it a moment." }, 429);
     try {
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images) });
+      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files });
       await updatePlainChat(admin, chat.id, { touch: true });
       return json({ held: true, message: plainMessageJson(kept) });
     } catch (error) {
@@ -856,7 +871,7 @@ export async function POST(request: NextRequest, context: Context) {
     } else if (!schedule && !greeting && !connectedApp && !groupRun && !backgroundRun) {
       // Their pictures kept too, so one can go into a project (lib/tensor-chat-images.ts).
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images) });
+      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
       // A scheduled run brings its chat to the top of their list, as a message from them would.

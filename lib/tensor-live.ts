@@ -122,24 +122,27 @@ export function listening(): boolean {
 
 const TICKET_TTL_SECONDS = 60;
 
-function ticketKey(): Buffer | null {
+/** What a ticket is for: each has its own key, so one opens nothing the other does. */
+export type TicketUse = "tensor-live-ticket" | "tensor-upload-ticket";
+
+function ticketKey(use: TicketUse): Buffer | null {
   const secret = process.env.TENSOR_CLOUD_TASK_TOKEN_SECRET;
   if (!secret || secret.length < 32) return null;
-  // Its own key, derived under a label: a live ticket opens nothing a task token does.
-  return createHmac("sha256", secret).update("tensor-live-ticket").digest();
+  // Its own key, derived under a label: a ticket opens nothing a task token does.
+  return createHmac("sha256", secret).update(use).digest();
 }
 
-export function signLiveTicket(userId: string): string | null {
-  const key = ticketKey();
+export function signTicket(userId: string, use: TicketUse, seconds = TICKET_TTL_SECONDS): string | null {
+  const key = ticketKey(use);
   if (!key) return null;
-  const payload = Buffer.from(JSON.stringify({ u: userId, e: Math.floor(Date.now() / 1000) + TICKET_TTL_SECONDS })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ u: userId, e: Math.floor(Date.now() / 1000) + seconds })).toString("base64url");
   const signature = createHmac("sha256", key).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 }
 
-/** The person a ticket names, if it is genuine and current. */
-export function readLiveTicket(ticket: string): string | null {
-  const key = ticketKey();
+/** The person a ticket names, if it is genuine, current and for this use. */
+export function readTicket(ticket: string, use: TicketUse): string | null {
+  const key = ticketKey(use);
   if (!key || ticket.length > 512) return null;
   const [payload, signature] = ticket.split(".");
   if (!payload || !signature) return null;
@@ -155,3 +158,6 @@ export function readLiveTicket(ticket: string): string | null {
     return null;
   }
 }
+
+export const signLiveTicket = (userId: string) => signTicket(userId, "tensor-live-ticket");
+export const readLiveTicket = (ticket: string) => readTicket(ticket, "tensor-live-ticket");

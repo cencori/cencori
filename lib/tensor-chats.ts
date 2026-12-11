@@ -1,3 +1,4 @@
+import { filesJson, filesNote, type ChatFile } from "@/lib/tensor-chat-files";
 import { imagesNote } from "@/lib/tensor-chat-images";
 import { MAKING_BOTS } from "@/lib/tensor-bots";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -32,6 +33,8 @@ export type PlainChatMessageRow = {
   bot_id?: string | null;
   /** Pictures they sent with it, kept (7700, lib/tensor-chat-images.ts): their addresses. */
   images?: string[] | null;
+  /** Files they sent with it, kept, with their words (8100, lib/tensor-chat-files.ts). */
+  files?: ChatFile[] | null;
 };
 
 /** How many chats a list returns; the sidebar shows the most recent. */
@@ -43,7 +46,7 @@ const CONTEXT_MESSAGES = 40;
 const CONTEXT_CHARACTERS = 120_000;
 
 const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at";
-const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id, images";
+const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id, images, files";
 
 export function plainChatJson(row: PlainChatRow) {
   return {
@@ -64,6 +67,7 @@ export function plainMessageJson(row: PlainChatMessageRow) {
     status: row.status,
     createdAt: row.created_at,
     ...(row.bot_id ? { botId: row.bot_id } : {}),
+    ...(row.files?.length ? { files: filesJson(row.files) } : {}),
   };
 }
 
@@ -155,6 +159,8 @@ export async function addPlainMessage(
     notify?: boolean;
     /** Pictures they sent with it, kept: their addresses. */
     images?: string[];
+    /** Files they sent with it, kept, with their words. */
+    files?: ChatFile[];
   },
 ): Promise<PlainChatMessageRow> {
   const { data, error } = await admin
@@ -168,6 +174,7 @@ export async function addPlainMessage(
       model: message.model ?? null,
       ...(message.botId ? { bot_id: message.botId } : {}),
       ...(message.images?.length ? { images: message.images } : {}),
+      ...(message.files?.length ? { files: message.files } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single();
@@ -350,18 +357,21 @@ export function plainChatInstructions(
 
 /** The conversation to send, newest messages kept first when it is long. */
 export function contextMessages(
-  messages: (Pick<PlainChatMessageRow, "role" | "content" | "status"> & { images?: string[] | null })[],
+  messages: (Pick<PlainChatMessageRow, "role" | "content" | "status"> & { images?: string[] | null; files?: ChatFile[] | null })[],
 ): { role: "user" | "assistant"; content: string }[] {
   const kept: { role: "user" | "assistant"; content: string }[] = [];
   let characters = 0;
   for (let index = messages.length - 1; index >= 0 && kept.length < CONTEXT_MESSAGES; index -= 1) {
     const message = messages[index];
     if (!message.content) continue;
-    characters += message.content.length;
-    if (characters > CONTEXT_CHARACTERS && kept.length > 0) break;
-    // Pictures they sent: where each is kept, so the bot can hand one to its computer.
+    // Pictures they sent: where each is kept, so the bot can hand one to its computer. Files: their
+    // words, and where each is kept.
     const pictures = message.role === "user" && Array.isArray(message.images) ? imagesNote(message.images) : "";
-    kept.unshift({ role: message.role, content: pictures ? `${message.content}\n\n${pictures}` : message.content });
+    const files = message.role === "user" && Array.isArray(message.files) ? filesNote(message.files) : "";
+    const content = [message.content, pictures, files].filter(Boolean).join("\n\n");
+    characters += content.length;
+    if (characters > CONTEXT_CHARACTERS && kept.length > 0) break;
+    kept.unshift({ role: message.role, content });
   }
   // A conversation sent to a model starts with the person, not with an answer.
   while (kept[0]?.role === "assistant") kept.shift();
