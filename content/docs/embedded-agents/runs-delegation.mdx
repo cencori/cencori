@@ -46,6 +46,8 @@ For structured output, put `response_format` beside `input` in the create reques
 
 The completed `Run.output` is an envelope, not the generated value itself: `Run.output.output` holds the model text, or the parsed JSON value when `json_schema` was requested. The envelope also includes `model`, `provider`, camel-case token `usage`, USD `cost` (`providerCostUsd` and `cencoriChargeUsd`), versions, citations, and the policy snapshot. Historical runs may lack `cost`. Every new run records the exact agent/skill/subagent versions, knowledge citations, and policy snapshot used.
 
+To start runs at set times (every morning, every weekday), use a [schedule](/docs/embedded-agents/schedules).
+
 ## Delegation
 
 `POST /v1/runs/:id/delegate` with `{ agent_version_id, input, installation_id? }` runs one bounded task on an explicitly allowlisted subagent version. The child is isolated: same project/tenant/user, the child's own version config, no parent conversation beyond the task input, no inherited installation or session (bind one explicitly and it is triple-validated). Knowledge loads only from the child's own bindings.

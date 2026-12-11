@@ -169,7 +169,15 @@ console.log(response.content);             // "Refunds are processed within 5 bu
 console.log(response.knowledge?.citations); // [{ n: 1, sourceId: 'src_...', page: 2, score: 0.91, ... }]
 ```
 
-Uploads take PDF, DOCX, Markdown, HTML, CSV, JSON or plain text, up to 8MB a file, or raw text with `addInlineSource(kb.id, text)`. Indexing runs after the upload returns: a source is usable once `getSource()` reports `status: 'ready'`. Uploads that look like prompt injection are held as `stale` for review instead of indexed.
+Uploads take PDF, DOCX, Markdown, HTML, CSV, JSON or plain text, up to 8MB a file, or raw text with `addInlineSource(kb.id, text)`.
+
+A web page can be a source too, and Cencori can read it again on a schedule so answers follow the page:
+
+```typescript
+await cencori.knowledge.addUrlSource(kb.id, 'https://example.com/pricing', { refresh: 'daily' });
+```
+
+Over HTTP, `POST /v1/knowledge-bases/:id/sources` with `{ "url": "https://...", "refresh": "daily" | "weekly" | null, "metadata": {} }`. `refresh` defaults to `null` (read once). On each refresh the page is re-indexed only if its text changed. To read it again now, `POST /v1/knowledge-bases/:id/sources/:sourceId/sync`. Only public `http(s)` pages are fetched; private and internal addresses are refused. Indexing runs after the upload returns: a source is usable once `getSource()` reports `status: 'ready'`. Uploads that look like prompt injection are held as `stale` for review instead of indexed.
 
 Over HTTP:
 

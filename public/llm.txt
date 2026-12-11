@@ -349,6 +349,7 @@ Only project-wide bases work here; tenant-scoped bases go through Sessions.
 const kb = await cencori.knowledge.createBase({ name: 'Support docs' });
 const source = await cencori.knowledge.addFileSource(kb.id, pdfBlob, { filename: 'refund-policy.pdf' }); // PDF, DOCX, MD, HTML, CSV, JSON, TXT; 8MB max
 // Wait for (await cencori.knowledge.getSource(kb.id, source.id)).status === 'ready' before asking about a new file.
+await cencori.knowledge.addUrlSource(kb.id, 'https://example.com/pricing', { refresh: 'daily' }); // a public web page; refresh 'daily' | 'weekly' | null (read once)
 
 const response = await cencori.ai.chat({
   model: 'claude-opus-5-5',
@@ -363,6 +364,11 @@ Streaming: the first `chatStream()` chunk carries `citations`. Over HTTP, send
 `/api/ai/chat`); the response has a `knowledge` object, or an
 `X-Cencori-Knowledge-Citations` header when streaming. Do not use
 `cencori.ai.rag()` or `cencori.storage.knowledge`: both are deprecated and fail.
+
+Web page sources (cencori@1.19.0+): `POST /v1/knowledge-bases/:id/sources` with
+`{ "url": "https://...", "refresh": "daily" | "weekly" | null }`. Refreshes
+re-index only when the page text changed; `POST .../sources/:sourceId/sync`
+reads it again now. Only public http(s) pages are fetched.
 
 ### Chat Streaming
 
@@ -978,6 +984,7 @@ Structured decisions from decision models (TypeSafe's Jev, Cloudflare's Clef) �
 - `choice`: `criteria` map of 1–255 options → `{ "choice", "confidence", "probabilities" }`
 - `score`: `criteria` array of 2–10 ordered levels → `{ "score", "confidence", "legend", "probabilities" }`
 
+Images (Clef models only): `"images": ["data:image/png;base64,...", { "content_type": "image/jpeg", "base64": "..." }]`, up to 4, PNG/JPEG/WebP, 4 MiB each and 8 MiB together, about 1,024 input tokens each. No remote URLs (`400 invalid_images`); images sent to a Jev model return `400 images_unsupported`. SDK: `cencori.judgment.judge({ model: 'clef-latest', state, images, questions })` (cencori@1.20.0+).
 Models: `jev-latest` (default), `jev-preview`, `jev-1.13.0` (TypeSafe); `clef-latest`, `clef-flash`, `clef-omni` (Cloudflare). Aliases resolve upstream — the response names the version that judged.
 Per-request budgets, measured as state plus the longest question (~4 chars/token), enforced before billing: Jev 64k tokens, Clef 64k, Clef Flash 24k.
 Input tokens billed per vendor; output tokens unbilled. Jev $0.042/MTok; Clef $0.24/MTok; Clef Flash $0.038/MTok. cloudflare BYOK keys are stored as `<ACCOUNT_ID>:<API_TOKEN>`. `GET /api/v1/judgments` lists models with live pricing and context windows.
@@ -1272,10 +1279,12 @@ Canonical endpoints (`https://api.cencori.com/v1/*`; [full OpenAPI reference](ht
 - Tenants: `POST/GET /v1/tenants` (upsert by `external_id`), `GET/PATCH/DELETE /v1/tenants/:id`, `/export`, `/users` CRUD.
 - Versions: `POST /v1/agents/:id/versions` then `validate` → `test` → `submit`/`review` → `publish` (immutable, needs a passing test); `deprecate`, `retire`; `GET /v1/agent-catalog`.
 - Installations: `POST/GET /v1/agent-installations`, `/:id` get/patch/disable, `/upgrade`, `/rollback`.
-- Sessions: `POST/GET /v1/sessions`, `/:id` get/delete, `/:id/turns` (SSE stream), `/:id/events`, `/:id/approve|reject`.
-- Runs: `POST /v1/agents/:id/runs` (202 background, `Idempotency-Key` project-scoped, 409 on reuse with a different body), `GET /v1/runs/:id`, `GET .../events?after=` (cursor-poll JSON, not SSE), `POST .../cancel` (cascades), `POST .../delegate`.
+- Sessions: `POST/GET /v1/sessions`, `/:id` get/delete, `/:id/turns` (SSE stream), `/:id/events`, `/:id/approve|reject`. `external_user_id` without `tenant_id` (and without `installation_id`) puts the session in the project's auto-created Default tenant, so per-user memory needs no tenant setup. Approve checks every `tool_results` output for injected instructions: flagged results reach the model fenced off as data, and the `X-Cencori-Tool-Results` response header lists `{ action_id, flagged, injection_risk, patterns }` per result (flagged at 0.7+). Reject with `{ action_id, respond: true, reason? }` streams the agent's answer to the refusal (SSE, like approve; SDK `sessions.rejectStream()`); plain reject ends the turn silently.
+- Runs: `POST /v1/agents/:id/runs` (202 background, `Idempotency-Key` project-scoped, 409 on reuse with a different body), `GET /v1/runs/:id`, `GET .../events?after=` (cursor-poll JSON, not SSE), `POST .../cancel` (cascades), `POST .../delegate`. Runs never wait for a person: a tool needing approval creates an action (`action.required`) and the run fails with `409 approval_required`; approving runs that tool but does not continue the run. Use a session when a person must approve mid-task.
+- Schedules: `POST/GET /v1/agents/:id/schedules`, `/:scheduleId` get (with `recent_runs`)/patch/delete. Body `{ cron: "0 8 * * 1-5", timezone?: "Africa/Lagos" (IANA, default UTC), input?, tenant_id?, installation_id?, external_user_id?, max_retries?: 0-3, enabled?, name?, metadata? }`. Five-field cron; runs start within ~10 minutes of each slot as ordinary background runs with the same admission checks (a refused slot is recorded as `last_status: "skipped"`); failed runs retry ~10 minutes apart; missed slots are not made up; 10,000 schedules per project. SDK: `cencori.agents.createSchedule/listSchedules/getSchedule/updateSchedule/deleteSchedule` (cencori@1.20.0+).
+- Agent approval rules: `PATCH /v1/agents/:id` with `{ config: { approval_policy: { default?, tools: { "send_invoice": "required", "delete_*": "deny", "search": "auto" } } } }` applies to sessions and runs not bound to an installation; an installation's own `approval_policy` wins when bound. Invalid values → `400 invalid_approval_policy`.
 - Actions: `POST /v1/actions`, `GET`, `POST .../approve|reject` (idempotent, `deduped:true`; 409 terminal, 410 expired). Single-claim, at-most-once dispatch — NOT exactly-once; reconcile ambiguous actions against the upstream outbox with a new key.
-- Knowledge: `POST/GET /v1/knowledge-bases`, sources (inline/file), `/sync`, grants, `/search` with chunk citations.
+- Knowledge: `POST/GET /v1/knowledge-bases`, sources (inline/file/url with `refresh: daily|weekly`), `/sync`, grants, `/search` with chunk citations. On paid plans knowledge search works with an empty credit balance; embeddings use the project's own OpenAI key when one is connected.
 - Skills: `POST/GET /v1/skills`, versions draft/publish (scan blockers reject), `POST /v1/skill-imports` (one source; never auto-publishes) → `/publish`. Skills are passive Markdown/text, never executable.
 - Connections: `GET /v1/connectors` (each entry carries `managed_auth`; Cencori's own Gmail OAuth app is not available yet, so pass your own `client_id`/`client_secret` at authorize), `POST/GET /v1/connections`, `/:id` get/patch/revoke, `/authorize` (body: `client_id`/`client_secret` of your own OAuth app, `scopes` to replace the connector defaults — Gmail defaults to `gmail.send` only — and either `return_url`, where Cencori sends the browser with `status=connected&connection_id=` after saving the connection, or your own `redirect_uri`; the response carries the `redirect_uri` to register on the OAuth app), `/exchange` (body `{code, state}`: hand back the code your own `redirect_uri` received), `/test`, `/refresh`, `/:id/import` (OpenAPI 3.x JSON spec — inline `spec` or https `spec_url`, optional `operations` filter — becomes hosted `conn__` tools; connector-catalog param overrides (descriptions/enums/required) are merged at import time). Catalog: gmail, slack, notion, linear, github, google_calendar, google_drive, hubspot, `generic-oidc` (pass `discovery_url` + your own `client_id`/`client_secret` at authorize), and `generic-http` (connection `metadata.base_url`, sanitized `{method, path, query, headers, body}` relayed with the bound credential as Bearer). Gmail token exchange uses form encoding; Notion uses Basic (`token_auth: basic`). Secrets are write-only and never returned.
 - MCP: `GET /v1/mcp/registry` (curated verified first-party servers — Notion, Linear, Atlassian, Sentry, GitHub, Stripe, Figma, PayPal, Cloudflare Docs — with `registered` marker), `POST/GET /v1/mcp/servers`, `/:id` get/patch/disable, `/tools`, `/refresh-tools`, `/test`. Transport is `streamable-http` (2026-07-28 stateless first, legacy handshake fallback); `sse` is rejected for new servers.
@@ -1286,7 +1295,7 @@ Agent versions carry a capability manifest (model + reasoning effort only when t
 
 TypeScript SDK namespaces: `tenants`, `clientTokens`, `models`, `providerConnections`, `agentVersions`, `installations`, `runs`, `actions`, `knowledge`, `connections`, `mcpServers`, `skills`, `skillImports`, `webhooks`, `usage`, `endUsers`, `ratePlans`. The Python Embedded Agents SDK is not yet published; use these endpoints directly from Python until its release is announced.
 
-Docs: https://cencori.com/docs/embedded-agents/overview (overview, authentication, manifests, skills, remote MCP servers, actions, webhooks, usage, runs, memory isolation).
+Docs: https://cencori.com/docs/embedded-agents/overview (overview, authentication, manifests, skills, remote MCP servers, actions, webhooks, usage, runs, schedules, memory isolation).
 
 ## Agents SDK (`cencori/agents`)
 
@@ -1531,6 +1540,9 @@ Off by default, available on every plan: project **Settings → General**. Exact
 - Pro: 10 agents (10 running), 100 knowledge bases, 100 customers (tenants), team members, PII protection (security), longer history.
 - Enterprise: governance, audit exports, SSO, all-time history.
 - Observability (beta) on every plan (agent, app and gateway traces, request logs, usage and cost): trace spans per month Free 10,000, Pro 250,000, Enterprise unlimited; history Free 7 days, Pro 30, Enterprise all time.
+- Write requests (chat, completions, embeddings, run creation, ...) per project per minute: Free 60, Pro and Enterprise 300; over that, `429` with `Retry-After`.
+- Agents on your own provider keys: models whose provider has a key in the project (dashboard BYOK or `/v1/provider-connections`) are offered first, are not locked by plan, and don't use Cencori credits. A new agent with no model picked defaults to one on your key.
+- Low credits: at or below $1 (change with `PUT /v1/billing/credit-alert { "level_usd": 25 }`, `null` = default, `0` = off; `GET` returns `balance_usd`, `level_usd`, `last_alert_at`) owners and admins get one email and `credits.low` webhooks fire with `{ organization_id, project_id, balance_usd, alert_level_usd, exhausted }`; re-arms after a top-up.
 - Errors: `402 agent_limit_exceeded`, `402 knowledge_limit_exceeded`, `402 tenant_limit_exceeded`, `402 budget_exceeded` (spend budget), `402 plan_paused` (a lapsed paid plan, 7 days after the lapse, or an extra Free organization), `429 run_rate_exceeded` / `run_concurrency_exceeded` with `Retry-After`. Do not retry 402s: they need a plan or budget change in the console.
 
 ## Decision Rules For Code Agents
@@ -1560,6 +1572,9 @@ When integrating Cencori into a project:
 - Authentication: https://cencori.com/docs/api/authentication
 - Chat API: https://cencori.com/docs/api/chat
 - Judgment API: https://cencori.com/docs/api/judgments
+- Sessions API (approve, reject, tool-result checks): https://cencori.com/docs/api/sessions
+- Scheduled agent runs: https://cencori.com/docs/embedded-agents/schedules
+- Credits and low-credit alerts: https://cencori.com/docs/platform/credits
 - Model Catalog API: https://cencori.com/docs/api/catalog
 - Cencori Web API: https://cencori.com/docs/api/web
 - Build a Web Research Agent: https://cencori.com/docs/guides/build-a-web-research-agent

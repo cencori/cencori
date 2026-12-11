@@ -18,7 +18,7 @@ Your app owns the product experience. Cencori owns the hard infrastructure: isol
 3. `POST /v1/tenants` — upsert a downstream company (idempotent by `external_id`).
 4. `POST /v1/agents/:id/versions` → submit → review → publish — immutable versions with `private|tenant|unlisted|public` visibility.
 5. `POST /v1/agent-installations` — bind version + knowledge + connections to a tenant. Missing requirements are returned, not guessed.
-6. `POST /v1/knowledge-bases/:id/sources` — ingest txt/md/pdf/docx; grant to the installation; search returns chunk citations.
+6. `POST /v1/knowledge-bases/:id/sources` — ingest txt/md/pdf/docx or a web page (re-read daily or weekly); grant to the installation; search returns chunk citations.
 7. `POST /v1/client-tokens` — mint 15-minute `ect_` tokens; browsers never see your project secret.
 8. `POST /v1/sessions` + turns — chat scoped to tenant/user/installation; cross-tenant reads fail closed.
 9. `POST /v1/agents/:id/runs` — background work with idempotent creation, event log, and cancel.

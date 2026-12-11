@@ -98,6 +98,42 @@ You can track credits in:
 - **Billing** (**Organization settings → Billing**): current balance, recent credit transactions, and recharge controls.
 - **Usage** (**Organization settings → Usage**) and **Models → Logs**: usage and request-level cost and token visibility.
 
+### Low-credit alert
+
+When your balance drops to **$1** or below, the organization's owners and admins get one email, and every project's webhooks subscribed to `credits.low` fire. The alert goes out once, and arms again after a top-up brings the balance back above the level. Enterprise organizations are not alerted.
+
+Change the level, or turn the alert off, with a secret project key:
+
+```bash
+# Read the balance and the level
+curl https://api.cencori.com/v1/billing/credit-alert -H "Authorization: Bearer $CENCORI_API_KEY"
+
+# Warn at $25; send null to go back to the $1 default, 0 to turn it off
+curl -X PUT https://api.cencori.com/v1/billing/credit-alert \
+  -H "Authorization: Bearer $CENCORI_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "level_usd": 25 }'
+```
+
+```json
+{
+  "object": "credit_alert",
+  "balance_usd": 18.4,
+  "level_usd": 25,
+  "is_default": false,
+  "default_level_usd": 1,
+  "last_alert_at": null,
+  "events": ["credits.low"]
+}
+```
+
+Changing the level arms the alert again. The `credits.low` webhook payload:
+
+```json
+{ "organization_id": "...", "project_id": "...", "balance_usd": 0.82, "alert_level_usd": 1, "exhausted": false }
+```
+
+Subscribe to it in **Project settings → Webhooks** (Credits Running Low) or with `POST /v1/webhooks`.
+
 ## Recommended Operator Checklist
 
 If you operate your own Cencori deployment:

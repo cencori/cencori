@@ -12,6 +12,7 @@
     "actions-approvals",
     "webhooks",
     "runs-delegation",
+    "schedules",
     "memory-isolation",
     "usage-billing"
   ]

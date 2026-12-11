@@ -104,6 +104,19 @@ CENCORI_API_KEY: cnc_key_abc123
 }
 ```
 
+#### Sessions for one end user, without tenants
+
+To keep each of your users' memory and history apart, pass `external_user_id`. You don't need to set up tenants first: when you leave out `tenant_id` (and `installation_id`), the session goes to the project's **Default** tenant, which Cencori creates the first time it's needed.
+
+```http
+POST /v1/sessions
+CENCORI_API_KEY: csk_...
+
+{ "agent_id": "ag_abc123", "external_user_id": "u_42" }
+```
+
+Pass `tenant_id` when your product has workspaces or companies of its own; with `installation_id`, `tenant_id` is still required. A suspended tenant or end user gets `403`.
+
 ### Submit a Turn
 
 ```http
@@ -173,6 +186,21 @@ CENCORI_API_KEY: cnc_key_abc123
 
 Returns an SSE stream with the resumed turn's new events.
 
+#### Tool results that try to give orders
+
+Tool output comes from outside: a web page, an email, a file. Cencori checks every result you send for text that tries to instruct the agent ("ignore your previous instructions…"). A flagged result still reaches the model, but fenced off and marked as data, so the agent reads it without obeying it.
+
+Every approve response carries each result's verdict in the `X-Cencori-Tool-Results` header (exposed to browsers):
+
+```json
+[
+  { "action_id": "tc_abc", "flagged": true, "injection_risk": 0.8, "patterns": ["instruction_override: \"ignore all previous instructions\""] },
+  { "action_id": "tc_def", "flagged": false, "injection_risk": 0, "patterns": [] }
+]
+```
+
+A result is flagged at `injection_risk` 0.7 or above. Use the header to log or review flagged results; you don't have to do anything for the agent to be protected.
+
 ### Reject a Tool Call
 
 ```http
@@ -192,9 +220,26 @@ CENCORI_API_KEY: cnc_key_abc123
   "id": "ses_abc123",
   "action_id": "tc_abc",
   "resolution": "rejected",
-  "status": "completed"
+  "status": "active"
 }
 ```
+
+The paused tool doesn't run and the turn ends without a reply.
+
+#### Reject and let the agent answer
+
+Send `respond: true` to have the agent reply to the "no" instead of going quiet. The agent is told the person declined the action, that it was not run, and to carry on without it. The response is an SSE stream that continues the turn, like approve:
+
+```http
+POST /v1/sessions/:id/reject
+CENCORI_API_KEY: csk_...
+
+{ "action_id": "tc_abc", "respond": true, "reason": "Don't email the whole list, just Ada." }
+```
+
+- `reason` (optional, up to 500 characters) is passed to the agent with the refusal, and goes through the same input checks as a turn.
+- The rejection always stands. If the reply itself fails (for example, the model is unavailable), you get the JSON rejection above with a `reply_error` object and the error's status.
+- With the SDK: `cencori.sessions.rejectStream(sessionId, { action_id, reason })` returns the stream; `cencori.sessions.reject()` keeps the old behaviour.
 
 ### Get Session
 
@@ -363,4 +408,5 @@ cencori.sessions.getEvents(sessionId, params?)  // GET /v1/sessions/:id/events
 cencori.sessions.approve(sessionId, params)     // POST /v1/sessions/:id/approve (raw Response)
 cencori.sessions.approveStream(sessionId, params) // POST /v1/sessions/:id/approve (ReadableStream)
 cencori.sessions.reject(sessionId, params)      // POST /v1/sessions/:id/reject
+cencori.sessions.rejectStream(sessionId, params) // POST /v1/sessions/:id/reject with respond: true (ReadableStream)
 ```

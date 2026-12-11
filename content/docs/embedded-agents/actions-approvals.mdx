@@ -104,6 +104,18 @@ Without a rule, the tool's kind decides:
 
 Rules apply from the next turn or run. A turn that is already paused keeps the rules it started with.
 
+## Rules on the agent itself
+
+Not using installations? Put the same rules on the agent, and they apply to every session and run of it that isn't bound to an installation (scheduled runs included):
+
+```bash
+curl -X PATCH https://api.cencori.com/v1/agents/$AGENT_ID \
+  -H "Authorization: Bearer $CENCORI_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "config": { "approval_policy": { "tools": { "send_invoice": "required", "delete_*": "deny" } } } }'
+```
+
+The shape and matching are the same as on an installation. `GET /v1/agents/:id` returns it as `config.approval_policy`; send `null` to clear it. A session or run bound to an installation follows the installation's rules instead. With the SDK: `cencori.agents.updateConfig(agentId, { config: { approval_policy } })`.
+
 ## Approvals in a session
 
 A session turn does not wait in the open stream. When the model calls a tool that needs approval, the stream ends with `turn.paused` (`reason: "approval_required"`) and the session becomes `paused`. It stays paused for up to 24 hours at no cost.
@@ -130,7 +142,9 @@ Each action says who runs it:
 - To decline one `cencori` action and let the rest go ahead, send a `tool_results` entry for it (`"The user declined to send this email."`). The tool does not run and the model is told what you wrote.
 - For `client` actions, send a `tool_results` entry each, as before.
 
-`POST /v1/sessions/:id/reject` declines the whole pause and ends the turn.
+`POST /v1/sessions/:id/reject` declines the whole pause and ends the turn. Send `respond: true` (optionally with a `reason`) and the agent answers the refusal instead, in a new stream; see [Reject and let the agent answer](/docs/api/sessions#reject-and-let-the-agent-answer).
+
+Results you send back are checked for text that tries to instruct the agent; flagged ones reach the model fenced off as data, and every verdict is in the `X-Cencori-Tool-Results` header. See [Tool results that try to give orders](/docs/api/sessions#tool-results-that-try-to-give-orders).
 
 `POST /v1/actions/:id/approve` does not resume a session. It decides one action and, when the action is bound to a connection or MCP server, runs the tool and returns its `result`. To have Cencori run a paused MCP or connector call (`runs_on: "client"`):
 

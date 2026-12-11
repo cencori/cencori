@@ -92,6 +92,30 @@ Every question needs `instructions`. `choice` needs `criteria` as an option → 
 
 `GET /v1/judgments` is the authoritative list with live pricing, context windows, and availability.
 
+## Images (Clef)
+
+Clef models can look at pictures alongside the text `state`: a screenshot to check, a receipt to classify, a photo to rate. Send up to 4 in `images`:
+
+```json
+{
+  "model": "clef-latest",
+  "state": "Customer says this receipt shows a double charge.",
+  "images": [
+    "data:image/png;base64,iVBORw0KGgo...",
+    { "content_type": "image/jpeg", "base64": "/9j/4AAQ..." }
+  ],
+  "questions": {
+    "double_charge": { "type": "noul", "instructions": "Does the receipt show the same amount charged twice?" }
+  }
+}
+```
+
+- Each image is a base64 data URL or `{ content_type, base64 }`. Remote URLs aren't fetched.
+- PNG, JPEG or WebP; up to 4 MiB each and 8 MiB together.
+- Each image counts as about 1,024 input tokens toward the model's context and the bill.
+- Jev models don't read images: sending `images` to one returns `400 images_unsupported`.
+- With the SDK: `cencori.judgment.judge({ model: 'clef-latest', state, images, questions })`.
+
 ## Response
 
 ```json
@@ -117,7 +141,8 @@ Every question needs `instructions`. `choice` needs `criteria` as an option → 
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `invalid_questions` / `invalid_state` / `context_exceeded` | 400 | Fix the request (limits above); nothing was billed |
+| `invalid_questions` / `invalid_state` / `invalid_images` / `context_exceeded` | 400 | Fix the request (limits above); nothing was billed |
+| `images_unsupported` | 400 | `images` sent to a model that can't read them; use a Clef model |
 | `unknown_model` | 404 | Not a judgment model id — see `GET /v1/judgments` |
 | `model_not_allowed` | 403 | The calling key is not granted this model |
 | `provider_connection_required` | 402 | No vendor key configured — add a `typesafe` or `cloudflare` provider key |
