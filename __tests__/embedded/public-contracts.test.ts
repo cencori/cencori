@@ -56,7 +56,7 @@ describe('Embedded Agents public contracts', () => {
             ({ path, method }) => `${method.toUpperCase()} ${normalizePath(path)}`,
         );
 
-        expect(documented).toHaveLength(136);
+        expect(documented).toHaveLength(141);
         expect(documented.filter((operation) => !handlers.includes(operation))).toEqual([]);
     });
 
