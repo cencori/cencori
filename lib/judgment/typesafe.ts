@@ -37,10 +37,52 @@ export interface JudgmentQuestion {
     criteria?: unknown;
 }
 
+/** A PNG, JPEG or WebP image: a data URL, or its type and base64 bytes (Clef models only). */
+export type JudgmentImage = string | { content_type: string; base64: string };
+
 export interface JudgmentRequest {
     state: unknown;
     questions: Record<string, JudgmentQuestion>;
     model?: string;
+    images?: JudgmentImage[];
+}
+
+const JUDGMENT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+export const JUDGMENT_MAX_IMAGES = 4;
+const JUDGMENT_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+const JUDGMENT_IMAGES_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
+/** The most an image costs Clef (it scales each one to at most 1,024 tokens, plus markers). */
+export const JUDGMENT_IMAGE_MAX_TOKENS = 1_027;
+
+/** Checked images, or undefined when none were sent. Remote URLs aren't accepted upstream. */
+export function validateJudgmentImages(raw: unknown): JudgmentImage[] | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    if (!Array.isArray(raw)) throw new JudgmentRequestError('invalid_images', 'images must be an array');
+    if (raw.length === 0) return undefined;
+    if (raw.length > JUDGMENT_MAX_IMAGES) throw new JudgmentRequestError('invalid_images', `At most ${JUDGMENT_MAX_IMAGES} images`);
+    let total = 0;
+    const images = raw.map((item, index): JudgmentImage => {
+        let type: string;
+        let base64: string;
+        if (typeof item === 'string') {
+            const match = /^data:([^;,]+);base64,([\s\S]*)$/i.exec(item.trim());
+            if (!match) throw new JudgmentRequestError('invalid_images', `images[${index}] must be a base64 data URL (data:image/png;base64,...); remote URLs aren't accepted`);
+            type = match[1].toLowerCase();
+            base64 = match[2];
+        } else if (isRecord(item) && typeof item.content_type === 'string' && typeof item.base64 === 'string') {
+            type = item.content_type.toLowerCase();
+            base64 = item.base64;
+        } else {
+            throw new JudgmentRequestError('invalid_images', `images[${index}] must be a data URL or { content_type, base64 }`);
+        }
+        if (!JUDGMENT_IMAGE_TYPES.has(type)) throw new JudgmentRequestError('invalid_images', `images[${index}] must be PNG, JPEG or WebP`);
+        const bytes = Math.floor(base64.replace(/=+$/, '').length * 3 / 4);
+        if (bytes > JUDGMENT_IMAGE_MAX_BYTES) throw new JudgmentRequestError('invalid_images', `images[${index}] is over 4 MiB`);
+        total += bytes;
+        return typeof item === 'string' ? item.trim() : { content_type: type, base64 };
+    });
+    if (total > JUDGMENT_IMAGES_MAX_TOTAL_BYTES) throw new JudgmentRequestError('invalid_images', 'images are over 8 MiB together');
+    return images;
 }
 
 export interface JudgmentResult {
@@ -169,6 +211,7 @@ export function validateJudgmentBody(body: unknown): JudgmentRequest {
         throw new JudgmentRequestError('invalid_request', 'Request body must be a JSON object');
     }
     const { state, questions, model } = body;
+    const images = validateJudgmentImages(body.images);
 
     if (state === undefined || state === null) {
         throw new JudgmentRequestError('invalid_state', 'state is required (string, JSON object, or array of text)');
@@ -226,7 +269,7 @@ export function validateJudgmentBody(body: unknown): JudgmentRequest {
     // billed.
     const budget = catalogRow.contextWindow > 0 ? catalogRow.contextWindow : JUDGMENT_CONTEXT_TOKENS;
     const longest = Math.max(...Object.values(questions).map((q) => estimateTokens(q)));
-    const estimated = estimateTokens(state) + longest;
+    const estimated = estimateTokens(state) + longest + (images?.length ?? 0) * JUDGMENT_IMAGE_MAX_TOKENS;
     if (estimated > budget) {
         throw new JudgmentRequestError(
             'context_exceeded',
@@ -234,7 +277,7 @@ export function validateJudgmentBody(body: unknown): JudgmentRequest {
         );
     }
 
-    return { state, questions: questions as JudgmentRequest['questions'], model: resolvedModel };
+    return { state, questions: questions as JudgmentRequest['questions'], model: resolvedModel, ...(images ? { images } : {}) };
 }
 
 // ── Upstream call ──────────────────────────────────────────────

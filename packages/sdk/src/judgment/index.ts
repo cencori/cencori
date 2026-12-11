@@ -59,6 +59,12 @@ export interface JudgeRequest {
     questions: Record<string, JudgmentQuestion>;
     /** Judgment model id. Default: `jev-latest`. */
     model?: string;
+    /**
+     * Up to 4 PNG, JPEG or WebP images, read with the state (Clef models only:
+     * `clef-latest`, `clef-flash`, `clef-omni`). A base64 data URL or
+     * `{ content_type, base64 }`; 4 MiB each, 8 MiB together. No remote URLs.
+     */
+    images?: Array<string | { content_type: 'image/png' | 'image/jpeg' | 'image/webp'; base64: string }>;
 }
 
 export interface NoulAnswer {

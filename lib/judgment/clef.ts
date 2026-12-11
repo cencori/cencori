@@ -26,6 +26,7 @@ import { getPricingFromDB } from '@/lib/providers/pricing';
 import {
     DEFAULT_JUDGMENT_MODEL,
     estimateTokens,
+    JUDGMENT_IMAGE_MAX_TOKENS,
     isRecord,
     JudgmentRequestError,
     JudgmentUpstreamError,
@@ -166,6 +167,7 @@ export async function evaluateClefJudgment(
                     model: selector.body_model,
                     state: request.state,
                     questions: request.questions,
+                    ...(request.images?.length ? { images: request.images } : {}),
                 }),
                 signal: controller.signal,
             });
@@ -221,7 +223,8 @@ export async function evaluateClefJudgment(
             const usageRow = isRecord(result.usage) ? result.usage : null;
             const promptTokens = Number(usageRow?.prompt_tokens ?? usageRow?.input_tokens);
             const completionTokens = Number(usageRow?.completion_tokens ?? usageRow?.output_tokens);
-            const estimated = estimateTokens({ state: request.state, questions: request.questions });
+            const estimated = estimateTokens({ state: request.state, questions: request.questions })
+                + (request.images?.length ?? 0) * JUDGMENT_IMAGE_MAX_TOKENS;
             // The envelope names its size with the upstream body selector
             // ('clef' | 'clef-flash'). Map it back to the catalog id the route
             // knows ('clef-latest'), so pricing resolves without the

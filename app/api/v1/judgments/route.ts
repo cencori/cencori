@@ -122,6 +122,13 @@ export async function POST(req: NextRequest) {
             );
         }
         const adapter = getJudgmentAdapter(provider)!;
+        // Only Clef reads images; another model would judge without them and say nothing.
+        if (judged.images?.length && provider !== 'cloudflare') {
+            return addGatewayHeaders(
+                NextResponse.json({ error: 'images_unsupported', message: `${model} doesn't read images. Use a Clef model (clef-latest, clef-flash or clef-omni).` }, { status: 400 }),
+                { requestId: ctx.requestId },
+            );
+        }
 
         // Key-level allowlist still applies: a restricted key must not reach
         // judgment models outside its grant.
