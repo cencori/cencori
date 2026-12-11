@@ -426,7 +426,7 @@ const ACTIONS: Action[] = [
       // bot put on a number of theirs.
       if (/whats\s*app|^waba$/i.test(asked)) {
         throw new ActionError(
-          "WhatsApp is not connected as an app. To text their bots from their own WhatsApp: whatsapp.link (a link that opens WhatsApp with a message typed in; they send it and they are linked). A business's own number for its customers is whatsapp.connect. Never ask them for a WhatsApp Business Account id or to use Meta Business Suite.",
+          "WhatsApp is not connected as an app. If they have not said which they want, ask them with ask_questions (two options). To text their bots from their own WhatsApp: whatsapp.link (a link that opens WhatsApp with a message typed in; they send it and they are linked). A business's own number for its customers is whatsapp.connect. Never ask them for a WhatsApp Business Account id or to use Meta Business Suite.",
         );
       }
       const slugish = asked.toLowerCase().replace(/[^a-z0-9]+/g, "");

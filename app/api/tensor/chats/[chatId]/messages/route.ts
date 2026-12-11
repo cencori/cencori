@@ -982,6 +982,10 @@ export async function POST(request: NextRequest, context: Context) {
       : calledBy
         ? `\n\nCall them ${calledBy}: it is the name they chose for themselves in Tensor (their username), so it is what they want to be called, over any other name you have for them. Use it as a person would, now and then, not in every message.`
         : "\n\nThey have not said what they want to be called (they have no username). Unless your memory already says what to call them, ask them once, in plain words and in your own way, when it fits naturally (early, not in the middle of something they asked for). When they tell you, save it with profile.username; if it cannot be a username, remember it instead. Never ask again once you know.";
+  // WhatsApp means one of two things; they pick, as a choice, and the bot does that one.
+  const whatsappLine = chatBot
+    ? "\n\nWhen they want WhatsApp and have not said which of these they mean, ask with ask_questions, one question with two options in plain words: texting you and their other bots from their own WhatsApp (whatsapp.link: one tap, nothing to set up), or putting their business on its own WhatsApp number that its customers text (whatsapp.connect). Then do the one they pick, at once. Never connect WhatsApp as an app, and never ask for a WhatsApp Business Account id."
+    : "";
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
@@ -994,6 +998,7 @@ export async function POST(request: NextRequest, context: Context) {
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
     addressLine +
+    whatsappLine +
     // Their own account's email: where reminders and schedule emails go.
     (ownerEmail ? `\n\nTheir Tensor account's email, where your reminders and schedule emails go: ${ownerEmail}.` : "") +
     // In a group, the framing again last, as the words closest to its answer.
