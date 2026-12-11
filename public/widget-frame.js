@@ -224,7 +224,8 @@
                     citations = data.knowledge_citations || [];
                     ended = data.conversation_ended === true;
                 }
-                else if (type === "turn.failed") failure = (data.output && data.output.error) || "Something went wrong. Try again.";
+                // The cause (a provider's error, a request id) is for the owner's runs and logs, not the visitor.
+                else if (type === "turn.failed") failure = "Something went wrong. Try again.";
                 // The owner is handling this chat: the message reached them, no assistant reply.
                 else if (type === "owner.handling") handled = true;
                 else if (type === "turn.paused") failure = "This request needs a person to approve it, which isn't available in this chat.";
@@ -234,9 +235,14 @@
         return { reply: reply, citations: citations, ended: ended, handled: handled };
     }
 
+    // Visitors see a plain line, never the cause: provider errors, request ids and
+    // billing states stay in the owner's runs and logs.
     function friendly(err) {
         if (err && err.code === "widget_conversation_limit") return err.message + " Use the + button above.";
-        if (err && err.message) return err.message;
+        // Turn failures carry only lines this file wrote (generic, or the approval note).
+        if (err && err.code === "turn_failed") return err.message;
+        if (err && err.status === 429) return "Too many messages right now. Wait a moment and try again.";
+        if (err instanceof ApiError) return "Something went wrong. Try again.";
         return "Couldn't reach the chat. Check your connection and try again.";
     }
 
