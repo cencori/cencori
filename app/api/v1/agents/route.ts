@@ -180,11 +180,14 @@ export async function POST(req: NextRequest) {
         }
 
         const config = body.config || {};
+        // No model named: one on the project's own key if it has one, else gpt-4o.
+        const { ownKeyDefaultModel } = await import('@/lib/embedded/own-key-models');
+        const startModel = config.model || await ownKeyDefaultModel(adminClient as never, projectId) || 'gpt-4o';
         const { data: agentConfig, error: configError } = await adminClient
             .from('agent_configs')
             .insert({
                 agent_id: agent.id,
-                model: config.model || 'gpt-4o',
+                model: startModel,
                 system_prompt: config.system_prompt || null,
                 tools: withWidgets((config.tools || []).filter((t) => t !== 'render_ui'), config.widgets === true),
                 temperature: config.temperature ?? 0.7,

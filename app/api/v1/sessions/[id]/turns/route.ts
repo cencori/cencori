@@ -420,8 +420,12 @@ export async function POST(
         }
 
         const { BUSINESS_DEFAULT_MODEL } = await import('@/lib/business/plans');
-        // Below the Business plan, an agent always answers with the plan's model.
-        const lockedModel = gatewayCtx?.businessModelLocked ? BUSINESS_DEFAULT_MODEL : null;
+        // Below the Business plan, an agent answers with the plan's model, unless its own
+        // model runs on the project's own key (that costs Cencori nothing).
+        const { modelRunsOnOwnKey } = await import('@/lib/embedded/own-key-models');
+        const lockedModel = gatewayCtx?.businessModelLocked
+            && !(agentConfig?.model && gatewayCtx.projectId && await modelRunsOnOwnKey(gatewayCtx.supabase as never, gatewayCtx.projectId, agentConfig.model))
+            ? BUSINESS_DEFAULT_MODEL : null;
         if (!lockedModel && !body.model && !agentConfig?.model && !gatewayCtx?.defaultModel) {
             return respondError(400, "Missing model. Provide model in request body or set a default model in project settings.", 'missing_model');
         }

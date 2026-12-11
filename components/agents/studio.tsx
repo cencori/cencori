@@ -14,7 +14,7 @@ export type Version = { id: string; agent_id: string; version: string; status: s
 export type Tenant = { id: string; name: string; external_id: string; status: string };
 export type Installation = { id: string; agent_id: string; tenant_id: string; agent_version_id: string | null; status: string };
 export type Run = { id: string; agent_id: string; tenant_id: string | null; status: string; error: string | null; created_at: string; prompt?: string | null; reply?: string | null; model?: string | null };
-export type Model = { id: string; name: string; provider: string; locked?: boolean };
+export type Model = { id: string; name: string; provider: string; locked?: boolean; own_key?: boolean };
 export type Workspace = { can_manage: boolean; studio_ready: boolean; agents: Agent[]; versions: Version[]; tenants: Tenant[]; installations: Installation[]; runs: Run[] };
 export type AgentModels = { models: Model[]; default_model: string; model_locked: boolean };
 
@@ -39,7 +39,7 @@ export function usableModels(models: Model[]): Model[] {
 }
 
 /** Shown under a locked model picker. */
-export const MODEL_LOCK_NOTE = "Your plan includes DeepSeek V4.1 Flash. Upgrade to Business to choose other models.";
+export const MODEL_LOCK_NOTE = "Your plan includes DeepSeek V4.1 Flash, plus any model on a key you added. Upgrade to Business to choose other models.";
 export type AgentForm = { name: string; description: string; model: string; instructions: string };
 
 export const emptyAgentForm: AgentForm = { name: "", description: "", model: "", instructions: "" };

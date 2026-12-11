@@ -119,9 +119,19 @@ async function agentModels(db: ReturnType<typeof createAdminClient>, projectId: 
         buildUnifiedModelRegistry(db, { projectId, query: { available: true } }),
         getOrganizationPlan(db as never, organizationId),
     ]);
+    const { ownKeyDefaultModel } = await import('@/lib/embedded/own-key-models');
+    // Models on the project's own keys come first (and are never cut by the cap): they cost
+    // Cencori nothing, so a plan's model lock doesn't apply to them either.
+    const chat = registry.models.filter((model) => model.available && model.types.includes('chat'));
+    const own = chat.filter((model) => model.source === 'byok');
+    const managed = chat.filter((model) => model.source !== 'byok').slice(0, Math.max(0, 100 - own.length));
     const body = {
-        models: registry.models.filter((model) => model.available && model.types.includes('chat')).slice(0, 100).map((model) => ({ id: model.id, name: model.name, provider: model.provider, locked: !modelAllowed(plan, model.id) })),
-        default_model: BUSINESS_DEFAULT_MODEL,
+        models: [...own, ...managed].map((model) => ({
+            id: model.id, name: model.name, provider: model.provider,
+            own_key: model.source === 'byok',
+            locked: model.source !== 'byok' && !modelAllowed(plan, model.id),
+        })),
+        default_model: await ownKeyDefaultModel(db, projectId) ?? BUSINESS_DEFAULT_MODEL,
         // Below the Business plan, agents use the default model only.
         model_locked: plan.accountType === 'business' && !(plan.plan?.allModels && plan.active),
     };
@@ -418,13 +428,15 @@ export async function POST(request: Request, ctx: Context) {
             const instructions = cleanText(body.instructions, 20_000);
             if (!name) return fail('Give your agent a name.');
             const { BUSINESS_DEFAULT_MODEL, getOrganizationPlan, modelAllowed } = await import('@/lib/business/plans');
-            if (!modelAllowed(await getOrganizationPlan(db as never, access.organizationId), model)) {
-                return fail('Your plan uses DeepSeek V4.1 Flash. Upgrade to Business to choose other models.', 402);
+            const { modelRunsOnOwnKey, ownKeyDefaultModel } = await import('@/lib/embedded/own-key-models');
+            if (!modelAllowed(await getOrganizationPlan(db as never, access.organizationId), model) && !await modelRunsOnOwnKey(db, projectId, model)) {
+                return fail('Your plan uses DeepSeek V4.1 Flash. Upgrade to Business, or add your own key for this model’s provider.', 402);
             }
             const existing = (version.config_json ?? {}) as AgentVersionConfig;
             const config: AgentVersionConfig = { ...existing, instructions };
-            // No model can't answer on any channel, so an empty choice means the default.
-            config.model = model || BUSINESS_DEFAULT_MODEL;
+            // No model can't answer on any channel, so an empty choice means the default:
+            // a model on the project's own key if it has one, else Cencori's.
+            config.model = model || await ownKeyDefaultModel(db, projectId) || BUSINESS_DEFAULT_MODEL;
             const checked = validateVersionConfig(config);
             if (!checked.ok) return fail(checked.message);
             const { data: saved, error: saveError } = await db.from('agent_versions').update({

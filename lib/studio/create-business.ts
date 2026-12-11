@@ -114,8 +114,12 @@ export async function createEmployee(
         const cap = await checkAgentCap(db as never, projectId);
         if (!cap.ok) return { ok: false, message: cap.message, status: 402 };
     }
-    // Every new agent starts on the default model; below Business it's the only one.
-    const model = input.model && modelAllowed(plan, input.model) ? input.model : BUSINESS_DEFAULT_MODEL;
+    // A new agent starts on the model asked for, if the plan allows it or it runs on the
+    // project's own key; with none named, on the project's own key if it has one; else on
+    // Cencori's default (below Business, the only managed model).
+    const { modelRunsOnOwnKey, ownKeyDefaultModel } = await import("@/lib/embedded/own-key-models");
+    const asked = input.model && (modelAllowed(plan, input.model) || await modelRunsOnOwnKey(db as never, projectId, input.model)) ? input.model : null;
+    const model = asked || await ownKeyDefaultModel(db as never, projectId) || BUSINESS_DEFAULT_MODEL;
     const config: AgentVersionConfig = { model, instructions: input.instructions };
     // A business template marks the agent (for its setup checklist and app tools) and lets it close
     // finished conversations.

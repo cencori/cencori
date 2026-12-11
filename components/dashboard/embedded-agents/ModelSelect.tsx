@@ -24,7 +24,8 @@ import {
 import { Brain, Check, ChevronDown, Search, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type AgentModel = { id: string; name: string; provider: string };
+/** own_key: runs on a provider key the project added, so it costs no Cencori credits. */
+export type AgentModel = { id: string; name: string; provider: string; own_key?: boolean };
 
 function MaximoIcon({ size }: { size: number }) {
   return (
@@ -118,6 +119,8 @@ export function ModelSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const ownCount = useMemo(() => models.filter((m) => m.own_key).length, [models]);
+  const [tab, setTab] = useState<"own" | "all">("all");
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -126,6 +129,7 @@ export function ModelSelect({
     [models, value]
   );
   const isStale = !!value && !selected;
+  const showTabs = ownCount > 0;
 
   useEffect(() => {
     if (!open) return;
@@ -146,22 +150,25 @@ export function ModelSelect({
   useEffect(() => {
     if (open) {
       setQuery("");
+      // Open on the models from the project's own keys, unless a managed one is picked.
+      setTab(ownCount > 0 && (!selected || selected.own_key) ? "own" : "all");
       requestAnimationFrame(() => searchRef.current?.focus());
     }
   }, [open ]);
 
   const flatList = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const pool = showTabs && tab === "own" ? models.filter((m) => m.own_key) : models;
     const filtered = q
-      ? models.filter(
+      ? pool.filter(
           (m) =>
             m.name.toLowerCase().includes(q) ||
             m.id.toLowerCase().includes(q) ||
             m.provider.toLowerCase().includes(q)
         )
-      : models;
+      : pool;
     return [...filtered].sort((a, b) => a.name.localeCompare(b.name));
-  }, [models, query]);
+  }, [models, query, showTabs, tab]);
 
   const totalCount = models.length;
 
@@ -216,11 +223,39 @@ export function ModelSelect({
                 ref={searchRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search ${totalCount} models...`}
+                placeholder={`Search ${showTabs && tab === "own" ? ownCount : totalCount} models...`}
                 className="h-8 w-full rounded-md border border-transparent bg-muted/50 pl-8 pr-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-ring/50 focus:bg-muted/70"
               />
             </div>
           </div>
+
+          {showTabs && (
+            <div role="tablist" aria-label="Which models" className="flex gap-1 border-b border-border/50 px-2 py-1.5">
+              {([
+                ["own", `Your keys (${ownCount})`],
+                ["all", `All models (${totalCount})`],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  onClick={() => setTab(id)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
+                    tab === id ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {showTabs && tab === "own" && !query && (
+            <p className="px-3.5 pt-2 text-[11px] leading-4 text-muted-foreground">
+              These run on the provider keys you added, so they don&rsquo;t use Cencori credits.
+            </p>
+          )}
 
           <div
             role="listbox"
@@ -299,6 +334,11 @@ export function ModelSelect({
                       {model.id}
                     </span>
                   </span>
+                  {model.own_key && tab === "all" && (
+                    <span className="shrink-0 rounded-full border border-border/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      Your key
+                    </span>
+                  )}
                   {isSelected && (
                     <Check className="h-3.5 w-3.5 shrink-0 text-foreground" />
                   )}
