@@ -21,6 +21,7 @@ import { decryptApiKey } from '@/lib/encryption';
 import { getPricingFromDB } from '@/lib/providers/pricing';
 import { calculateProviderTokenCost } from '@/lib/providers/base';
 import { getMemoryGoogleApiKey } from '@/lib/providers/google-env';
+import { resolveProviderKeyRow } from '@/lib/providers/byok-store';
 import { withUsageMarkup } from '@/lib/billing/usage-markup';
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
@@ -76,17 +77,10 @@ async function loadMemoryEmbeddingConfig(
     supabase: SupabaseAdmin,
     projectId: string
 ): Promise<MemoryEmbeddingConfig> {
-    const { data: providerKey, error: keyError } = await supabase
-        .from('provider_keys')
-        .select('encrypted_key')
-        .eq('project_id', projectId)
-        .eq('provider', 'openai')
-        .eq('is_active', true)
-        .maybeSingle();
-
-    if (keyError) {
-        throw new Error(`Could not resolve memory embedding credentials: ${keyError.message}`);
-    }
+    // The project's OpenAI key, saved in the console or added through the API
+    // (provider_connections): the same lookup the gateway runs for model calls.
+    const resolved = await resolveProviderKeyRow(supabase as never, { projectId, provider: 'openai' });
+    const providerKey = resolved?.row.encrypted_key ? { encrypted_key: resolved.row.encrypted_key } : null;
 
     const preferredProvider: 'openai' | 'google' = providerKey?.encrypted_key
         ? 'openai'
@@ -134,10 +128,10 @@ async function loadMemoryEmbeddingConfig(
  */
 export async function memoryEmbedsOnOwnKey(supabase: SupabaseAdmin, projectId: string): Promise<boolean> {
     const [key, pin] = await Promise.all([
-        supabase.from('provider_keys').select('encrypted_key').eq('project_id', projectId).eq('provider', 'openai').eq('is_active', true).maybeSingle(),
+        resolveProviderKeyRow(supabase as never, { projectId, provider: 'openai' }),
         supabase.from('project_memory_settings').select('embedding_provider').eq('project_id', projectId).maybeSingle(),
     ]);
-    if (key.error || pin.error || !key.data?.encrypted_key) return false;
+    if (pin.error || !key?.row.encrypted_key) return false;
     const pinned = (pin.data as { embedding_provider?: string | null } | null)?.embedding_provider ?? null;
     return pinned === null || pinned === 'openai';
 }

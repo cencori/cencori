@@ -10,7 +10,6 @@ import { planIncludesMemory } from '@/lib/entitlements';
 import { isCreditBalanceExhausted } from '@/lib/credits';
 
 const MEMORY_EMBEDDING_PATH = /^\/api\/v1\/(memory\/(remember|write|search)|knowledge-bases\/[^/]+\/search)$/;
-const MEMORY_PATH = /^\/api\/v1\/memory\/(remember|write|search)$/;
 const SESSION_TURN_PATH = /^\/api\/v1\/sessions\/([^/]+)\/turns$/;
 
 type AdminClient = ReturnType<typeof createAdminClient>;
@@ -85,12 +84,14 @@ export async function isProvenByokRequest(params: ByokParams): Promise<boolean> 
  * executor settles it; everywhere else it fails closed, so an ambiguous
  * operation never quietly runs on a managed key against an empty wallet.
  *
- * Memory is the exception to "managed spend needs credits": a paid plan's
+ * Memory and knowledge-base search are the exception to "managed spend needs credits": a paid plan's
  * price covers it, inside the plan's monthly allowance (lib/memory/ops-quota).
  */
 export async function mayProceedOnEmptyWallet(params: ByokParams): Promise<boolean> {
+    // Knowledge-base search is the same kind of call (one embedding), and the
+    // pricing page sells both inside the plan.
     if (planIncludesMemory(params.tier)
-        && MEMORY_PATH.test(canonicalGatewayPath(params.req.nextUrl.pathname))) {
+        && MEMORY_EMBEDDING_PATH.test(canonicalGatewayPath(params.req.nextUrl.pathname))) {
         return true;
     }
     const verdict = await byokVerdict(params);
