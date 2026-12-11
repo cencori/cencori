@@ -6,10 +6,10 @@
  * input. The cron tick (app/api/cron/agent-schedules) claims what's due and
  * starts each run the way POST /v1/agents/:id/runs does: same admission
  * (agent active, tenant active, plan not paused, rate, concurrency, spend
- * gate), same execution (lib/embedded/run-execution.ts), same webhooks. A run
- * that calls the caller's own tools pauses and sends action.required; the
- * caller's results resume it. A failed run is tried again up to max_retries
- * times, about ten minutes apart.
+ * gate), same execution (lib/embedded/run-execution.ts), same webhooks. Runs
+ * don't wait for people: a tool that needs approval sends action.required and
+ * the run fails with approval_required. A failed run is tried again up to
+ * max_retries times, about ten minutes apart.
  */
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { nextCronTime, parseCron } from '@/lib/embedded/cron';

@@ -1,6 +1,6 @@
 -- Agent runs on a schedule (lib/embedded/run-schedules.ts): a five-field cron in
--- an IANA time zone starts a run of the agent with a fixed input. A run that
--- calls the caller's own tools pauses and sends action.required, like any run.
+-- an IANA time zone starts a run of the agent with a fixed input, like a run
+-- request: same tools, approval rules and webhooks.
 CREATE TABLE IF NOT EXISTS public.agent_run_schedules (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id uuid NOT NULL REFERENCES public.projects(id) ON DELETE CASCADE,

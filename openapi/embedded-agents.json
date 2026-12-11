@@ -10409,7 +10409,7 @@
       },
       "post": {
         "summary": "Run an agent on a schedule",
-        "description": "A five-field cron in an IANA time zone (default UTC) starts a background run with the given input, within about ten minutes of each slot. Runs pass the same admission as POST /v1/agents/{agentId}/runs. A run that calls your own tools pauses and sends action.required. Failed runs are retried up to max_retries times, about ten minutes apart.",
+        "description": "A five-field cron in an IANA time zone (default UTC) starts a background run with the given input, within about ten minutes of each slot. Runs pass the same admission as POST /v1/agents/{agentId}/runs. Runs don't wait for people: a tool that needs approval sends action.required and the run fails with approval_required. Failed runs are retried up to max_retries times, about ten minutes apart.",
         "operationId": "postAgentsByAgentIdSchedules",
         "tags": [
           "Agents"

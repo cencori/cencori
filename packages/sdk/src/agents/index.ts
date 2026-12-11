@@ -130,8 +130,9 @@ export class AgentsNamespace {
 
     /**
      * Run the agent on a schedule: a five-field cron in a time zone. Each run
-     * gets `input`; one that calls your own tools pauses and sends
-     * `action.required`, like any run. Runs start within about ten minutes.
+     * gets `input` and works like any background run: the agent's tools run,
+     * and a tool that needs approval sends `action.required` and fails the
+     * run. Runs start within about ten minutes.
      *
      * @example
      * await cencori.agents.createSchedule(agentId, {
