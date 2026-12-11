@@ -285,9 +285,10 @@ async function prepareRunExecution(args: {
     const runNetPolicy = await resolveActionNetworkPolicy(supabase as never, { project_id: run.project_id, run_id: runId, approval_policy: {} });
     // The installation's per-tool rules: run without asking, ask first, never.
     const { readApprovalPolicy, ruleForTool } = await import('@/lib/embedded/approval-policy');
+    // Without an installation, the agent's own rules (PATCH /v1/agents/:id config.approval_policy) apply.
     const installationPolicy = run.installation_id
         ? readApprovalPolicy(((await supabase.from('agent_installations').select('approval_policy').eq('project_id', run.project_id).eq('id', run.installation_id).maybeSingle()).data as { approval_policy?: unknown } | null)?.approval_policy)
-        : readApprovalPolicy(null);
+        : readApprovalPolicy(((await supabase.from('agent_configs').select('approval_policy').eq('agent_id', run.agent_id).maybeSingle()).data as { approval_policy?: unknown } | null)?.approval_policy ?? null);
     const ruleFor = (name: string) => ruleForTool(installationPolicy, name);
 
     const baseMessages: UnifiedMessage[] = [
