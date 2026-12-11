@@ -27,7 +27,7 @@ type Param = { type: "string" | "boolean"; description: string; enum?: string[] 
 
 type Action = {
   name: string;
-  area: "projects" | "bots" | "connections" | "memory" | "channels";
+  area: "projects" | "bots" | "connections" | "memory" | "channels" | "profile";
   description: string;
   params: Record<string, Param>;
   required?: string[];
@@ -532,6 +532,22 @@ const ACTIONS: Action[] = [
       const link = await ownerTapLink(context.admin, business, context.userId);
       if (!link.ok) throw new ActionError(link.message);
       return { bot: found.name, link: link.url, number: link.number, next: "Send them the link: one tap and a message, and their WhatsApp is linked." };
+    },
+  },
+  {
+    name: "profile.username",
+    area: "profile",
+    description:
+      "Save what they want to be called as their username (5 to 15 letters, numbers, hyphens or underscores, starting and ending with a letter or number; unique across Tensor). Their bots call them by it everywhere. If it cannot be a username (too short, a space in it, taken), remember what to call them instead, and never ask them to change the name they gave.",
+    params: { username: { type: "string", description: "The name, as they want it." } },
+    required: ["username"],
+    run: async (context, input) => {
+      const { validateUsername, writeProfile } = await import("@/lib/tensor-profile");
+      const checked = validateUsername(String(input.username ?? "").trim());
+      if (!checked.ok || !checked.value) throw new ActionError(`${checked.ok ? "No name given." : checked.reason} Remember what to call them instead.`);
+      const written = await writeProfile(context.admin, context.userId, { username: checked.value });
+      if (written.error) throw new ActionError(`${written.error} Remember what to call them instead.`);
+      return { username: checked.value };
     },
   },
   {

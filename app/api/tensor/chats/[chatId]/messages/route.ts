@@ -458,7 +458,7 @@ const ACTIONS_TOOL = {
       "What you can do in Tensor itself for them, as they could in its screens: their projects' settings (Quality, a site's password, environment variables, renaming, archiving, unpublishing, deleting), their bots (yourself included), their bots on WhatsApp (connecting a number, linking their own WhatsApp), their connected apps, and their memory. Look here whenever they ask you to change, check, turn on or off, or remove something in Tensor, before saying it cannot be done. Building, changing code, previewing and publishing stay with work_on_computer.",
     parameters: {
       type: "object",
-      properties: { area: { type: "string", enum: ["projects", "bots", "connections", "memory", "channels"], description: "Only one area's actions. Leave out for all." } },
+      properties: { area: { type: "string", enum: ["projects", "bots", "connections", "memory", "channels", "profile"], description: "Only one area's actions. Leave out for all." } },
     },
   },
 } as const;
@@ -969,6 +969,19 @@ export async function POST(request: NextRequest, context: Context) {
           .then(({ adminUsers }) => adminUsers.getUserById(user.id))
           .then(({ data }) => data?.user?.email ?? null)
           .catch(() => null);
+  // What they want to be called: their username, which they chose. None yet: asked, once, in plain words.
+  const calledBy = !chatBot
+    ? null
+    : await import("@/lib/tensor-profile")
+        .then(({ readProfileRow }) => readProfileRow(admin, user.id))
+        .then((row) => (typeof row?.username === "string" && row.username.trim() ? row.username.trim() : ""))
+        .catch(() => null);
+  const addressLine =
+    calledBy === null
+      ? ""
+      : calledBy
+        ? `\n\nCall them ${calledBy}: it is the name they chose for themselves in Tensor (their username), so it is what they want to be called, over any other name you have for them. Use it as a person would, now and then, not in every message.`
+        : "\n\nThey have not said what they want to be called (they have no username). Unless your memory already says what to call them, ask them once, in plain words and in your own way, when it fits naturally (early, not in the middle of something they asked for). When they tell you, save it with profile.username; if it cannot be a username, remember it instead. Never ask again once you know.";
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
@@ -980,6 +993,7 @@ export async function POST(request: NextRequest, context: Context) {
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
+    addressLine +
     // Their own account's email: where reminders and schedule emails go.
     (ownerEmail ? `\n\nTheir Tensor account's email, where your reminders and schedule emails go: ${ownerEmail}.` : "") +
     // In a group, the framing again last, as the words closest to its answer.
