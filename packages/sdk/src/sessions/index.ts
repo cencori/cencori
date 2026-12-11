@@ -177,7 +177,29 @@ export class SessionsNamespace {
         return response.body;
     }
 
-    async reject(sessionId: string, params: ApproveRejectParams): Promise<{ id: string; action_id: string; resolution: string; status: string }> {
-        return this.request('POST', `/v1/sessions/${sessionId}/reject`, params);
+    async reject(sessionId: string, params: ApproveRejectParams & { reason?: string }): Promise<{ id: string; action_id: string; resolution: string; status: string }> {
+        return this.request('POST', `/v1/sessions/${sessionId}/reject`, { ...params, respond: false });
+    }
+
+    /**
+     * Say no to the paused call and stream the agent's answer to it, like
+     * approveStream. `reason` (the person's words) is passed to the agent.
+     */
+    async rejectStream(sessionId: string, params: { action_id: string; reason?: string }): Promise<ReadableStream<Uint8Array> | null> {
+        const url = `${this.config.baseUrl}/v1/sessions/${sessionId}/reject`;
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'CENCORI_API_KEY': this.config.apiKey,
+                'Content-Type': 'application/json',
+                ...this.config.headers,
+            },
+            body: JSON.stringify({ ...params, respond: true }),
+        });
+        if (!response.ok) {
+            const err = await response.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(`Cencori API error: ${err.error?.message || err.reply_error?.error?.message || response.statusText}`);
+        }
+        return response.body;
     }
 }

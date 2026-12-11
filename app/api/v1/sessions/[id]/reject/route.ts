@@ -6,8 +6,12 @@ import {
     validateGatewayRequest,
     addGatewayHeaders,
     handleCorsPreFlight,
+    logGatewayRequest,
+    incrementUsage,
     type GatewayContext,
 } from "@/lib/gateway-middleware";
+import { waitUntil } from "@vercel/functions";
+import type { SubscriptionTier } from "@/lib/entitlements";
 import { extractCencoriApiKeyFromHeaders } from "@/lib/api-keys";
 import { authClientTokenAction, denyOnScopeMismatch } from "@/lib/embedded/session-auth";
 
@@ -63,9 +67,15 @@ export async function POST(
         }
 
         let actionIdValue: unknown;
+        // respond: true resumes the turn with "the person declined" and streams the
+        // agent's answer, the way approve does. Without it, reject only records the no.
+        let respondWithReply = false;
+        let reason: string | null = null;
         try {
-            const body = await req.json() as { action_id?: unknown };
+            const body = await req.json() as { action_id?: unknown; respond?: unknown; reason?: unknown };
             actionIdValue = body.action_id;
+            respondWithReply = body.respond === true;
+            if (typeof body.reason === 'string' && body.reason.trim()) reason = body.reason.trim().slice(0, 500);
         } catch {
             return respondError(400, 'Request body must be valid JSON', 'invalid_json');
         }
@@ -110,6 +120,37 @@ export async function POST(
         const pausedPayload = pausedEvent.payload as Record<string, unknown>;
         if (pausedPayload.action_id !== action_id) {
             return respondError(409, "action_id does not match the paused tool call", "action_id_mismatch");
+        }
+
+        // Everything the reply needs is checked before the pause is consumed.
+        let guardedReason: string | null = reason;
+        let reasonPipeline: Awaited<ReturnType<typeof import('@/lib/gateway/input-guard')['runGatewayInputPipeline']>> | null = null;
+        if (respondWithReply) {
+            const { data: startedEvent } = await adminClient
+                .from('session_events')
+                .select('payload')
+                .eq('session_id', sessionId)
+                .eq('turn_number', session.last_turn_number)
+                .eq('event_type', 'turn.started')
+                .maybeSingle();
+            const model = (startedEvent?.payload as Record<string, unknown> | undefined)?.model;
+            if (typeof model !== 'string' || !model.trim()) {
+                return respondError(409, 'Turn has no durable model to answer with', 'no_model');
+            }
+            if (reason) {
+                // The person's words go back to the model: guard them like any input.
+                const { runGatewayInputPipeline } = await import('@/lib/gateway/input-guard');
+                reasonPipeline = await runGatewayInputPipeline({
+                    supabase: adminClient,
+                    projectId: gatewayCtx.projectId,
+                    apiKeyId: gatewayCtx.apiKeyId,
+                    environment: gatewayCtx.environment,
+                    tier: (gatewayCtx.tier || 'free') as SubscriptionTier,
+                    messages: [{ role: 'user', content: reason }],
+                });
+                if (!reasonPipeline.ok) return respondError(reasonPipeline.status, reasonPipeline.message, reasonPipeline.code);
+                guardedReason = (reasonPipeline.messages[0]?.content as string | undefined) ?? reason;
+            }
         }
 
         const { data: resolutionRows, error: resolutionError } = await adminClient.rpc(
@@ -170,6 +211,66 @@ export async function POST(
                     // best-effort only
                 }
             })();
+        }
+
+        if (respondWithReply) {
+            // Every call the turn paused on is declined; the agent answers that.
+            const pausedActions = Array.isArray(pausedPayload.actions)
+                ? (pausedPayload.actions as Array<{ action_id?: unknown }>)
+                    .map((action) => action.action_id)
+                    .filter((id): id is string => typeof id === 'string' && id.length > 0)
+                : [action_id];
+            const declined = JSON.stringify({
+                declined: true,
+                message: `The person declined this action${guardedReason ? `: ${guardedReason}` : '.'} It was not run. Tell them, and carry on without it.`,
+            });
+            const { resumeSessionTurn } = await import('@/lib/gateway/session-engine');
+            const ctx = gatewayCtx;
+            const execResult = await resumeSessionTurn({
+                supabase: adminClient as never,
+                gatewayCtx: ctx,
+                sessionId,
+                turnNumber: session.last_turn_number,
+                toolResults: pausedActions.map((id) => ({ action_id: id, output: declined })),
+                tier: (ctx.tier || 'free') as SubscriptionTier,
+                inputText: reasonPipeline?.ok ? reasonPipeline.inputText : undefined,
+                inputSecurity: reasonPipeline?.ok ? reasonPipeline.inputSecurity : undefined,
+                tokenMap: reasonPipeline?.ok ? reasonPipeline.tokenMap : undefined,
+                override: undefined,
+                logSuccess: (meta) => {
+                    void logGatewayRequest(ctx, {
+                        endpoint: '/v1/sessions/:id/reject',
+                        model: meta.model,
+                        provider: meta.provider,
+                        status: meta.status,
+                        promptTokens: meta.promptTokens,
+                        completionTokens: meta.completionTokens,
+                        totalTokens: meta.totalTokens,
+                        cacheReadTokens: meta.cacheReadTokens,
+                        cacheWriteTokens: meta.cacheWriteTokens,
+                        uncachedPromptTokens: meta.uncachedPromptTokens,
+                        costUsd: meta.cencoriChargeUsd,
+                        providerCostUsd: meta.providerCostUsd,
+                        cencoriChargeUsd: meta.cencoriChargeUsd,
+                        markupPercentage: meta.markupPercentage,
+                        errorMessage: meta.errorMessage,
+                        requestPayload: { messages: [{ role: 'tool', content: declined }], model: meta.model, stream: true },
+                        responsePayload: meta.responseText !== undefined ? { content: meta.responseText } : undefined,
+                    });
+                },
+                incrementUsage: (chargeUsd) => {
+                    waitUntil(incrementUsage(ctx, chargeUsd));
+                },
+            });
+            if (execResult.ok) return respond(execResult.response);
+            // The no stands; only the answer failed.
+            return respond(NextResponse.json({
+                id: sessionId,
+                action_id,
+                resolution: 'rejected',
+                status: 'active',
+                reply_error: execResult.body,
+            }, { status: execResult.status }), 'reply_failed');
         }
 
         return respond(NextResponse.json({
