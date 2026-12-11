@@ -1,0 +1,60 @@
+name: Agent Schedules
+
+# Starts agent runs whose schedule is due (app/api/cron/agent-schedules).
+# Its own workflow and concurrency group: a 10-minute tick in the shared
+# external-cron-jobs group would replace that group's pending runs.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-schedules
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    name: Start due agent runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      CENCORI_CRON_BASE_URL: ${{ vars.CENCORI_CRON_BASE_URL }}
+    steps:
+      - name: Validate configuration
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Missing required GitHub secret: CRON_SECRET" >&2
+            exit 1
+          fi
+
+      - name: Invoke agent schedules cron
+        run: |
+          BASE_URL="${CENCORI_CRON_BASE_URL:-https://cencori.com}"
+          BASE_URL="${BASE_URL%/}"
+          RESPONSE_FILE="$(mktemp)"
+
+          # No retries: a slow tick is still working, and a second call would only
+          # find the same slots already claimed.
+          curl --fail-with-body --silent --show-error \
+            --max-time 290 \
+            --request POST \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            --header "Content-Type: application/json" \
+            "$BASE_URL/api/cron/agent-schedules" \
+            --output "$RESPONSE_FILE"
+
+          cat "$RESPONSE_FILE"
+          {
+            echo "### Agent Schedules"
+            echo
+            echo "- Triggered at: \`$(date -u +"%Y-%m-%dT%H:%M:%SZ")\`"
+            echo
+            echo '```json'
+            cat "$RESPONSE_FILE"
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

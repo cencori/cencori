@@ -127,4 +127,77 @@ export class AgentsNamespace {
     async createKey(agentId: string, params?: CreateAgentKeyParams): Promise<AgentKey> {
         return this.request<AgentKey>('POST', `/v1/agents/${agentId}/keys`, params || {});
     }
+
+    /**
+     * Run the agent on a schedule: a five-field cron in a time zone. Each run
+     * gets `input`; one that calls your own tools pauses and sends
+     * `action.required`, like any run. Runs start within about ten minutes.
+     *
+     * @example
+     * await cencori.agents.createSchedule(agentId, {
+     *   cron: '0 8 * * *', timezone: 'Africa/Lagos',
+     *   external_user_id: user.id, input: { task: 'daily job hunt' }, max_retries: 2,
+     * });
+     */
+    async createSchedule(agentId: string, params: CreateAgentScheduleParams): Promise<AgentSchedule> {
+        return this.request<AgentSchedule>('POST', `/v1/agents/${agentId}/schedules`, params);
+    }
+
+    async listSchedules(agentId: string, params?: { external_user_id?: string }): Promise<{ data: AgentSchedule[]; next_cursor: string | null }> {
+        const query = params?.external_user_id ? `?external_user_id=${encodeURIComponent(params.external_user_id)}` : '';
+        return this.request('GET', `/v1/agents/${agentId}/schedules${query}`);
+    }
+
+    /** The schedule and its 20 most recent runs. */
+    async getSchedule(agentId: string, scheduleId: string): Promise<AgentSchedule & { recent_runs: Array<{ id: string; status: string; error: string | null; created_at: string; completed_at: string | null }> }> {
+        return this.request('GET', `/v1/agents/${agentId}/schedules/${scheduleId}`);
+    }
+
+    async updateSchedule(agentId: string, scheduleId: string, params: Partial<Omit<CreateAgentScheduleParams, 'tenant_id' | 'installation_id'>>): Promise<AgentSchedule> {
+        return this.request<AgentSchedule>('PATCH', `/v1/agents/${agentId}/schedules/${scheduleId}`, params);
+    }
+
+    async deleteSchedule(agentId: string, scheduleId: string): Promise<{ id: string; deleted: boolean }> {
+        return this.request('DELETE', `/v1/agents/${agentId}/schedules/${scheduleId}`);
+    }
+}
+
+export interface CreateAgentScheduleParams {
+    /** Five fields: minute hour day-of-month month day-of-week, e.g. "0 8 * * 1-5". */
+    cron: string;
+    /** IANA time zone the cron is read in. Default UTC. */
+    timezone?: string;
+    /** The run's input, up to 64 KiB. */
+    input?: unknown;
+    name?: string;
+    metadata?: Record<string, unknown>;
+    tenant_id?: string;
+    installation_id?: string;
+    external_user_id?: string;
+    /** Tries after a failed run, about ten minutes apart (0-3). Default 0. */
+    max_retries?: number;
+    enabled?: boolean;
+}
+
+export interface AgentSchedule {
+    id: string;
+    object: 'agent_schedule';
+    agent_id: string;
+    tenant_id: string | null;
+    installation_id: string | null;
+    external_user_id: string | null;
+    name: string | null;
+    cron: string;
+    timezone: string;
+    input: unknown;
+    metadata: Record<string, unknown>;
+    enabled: boolean;
+    max_retries: number;
+    next_run_at: string | null;
+    last_run_at: string | null;
+    last_run_id: string | null;
+    last_status: string | null;
+    last_error: string | null;
+    created_at: string;
+    updated_at: string;
 }

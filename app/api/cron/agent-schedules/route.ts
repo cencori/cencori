@@ -1,0 +1,26 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { createAdminClient } from '@/lib/supabaseAdmin';
+import { runDueSchedules } from '@/lib/embedded/run-schedules';
+import { cronDisabled } from '@/lib/cron';
+
+/** Every ten minutes: start the agent runs whose schedule is due (lib/embedded/run-schedules.ts). */
+const TICK_BUDGET_MS = 240_000;
+
+async function run(req: NextRequest) {
+    const off = cronDisabled();
+    if (off) return off;
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret) return NextResponse.json({ error: 'Server misconfiguration' }, { status: 503 });
+    if (req.headers.get('authorization') !== `Bearer ${cronSecret}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    try {
+        const result = await runDueSchedules(createAdminClient(), Date.now() + TICK_BUDGET_MS);
+        return NextResponse.json({ success: true, ...result, timestamp: new Date().toISOString() });
+    } catch (error) {
+        console.error('[Cron] Agent schedules failed:', error);
+        return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });
+    }
+}
+
+export const GET = run;
+export const POST = run;
+export const maxDuration = 300;

@@ -73,7 +73,7 @@ export function dePrefixId(value: string): string {
     // Accept IDs emitted by the older double-separator serializers
     // (tenant/user historically, provider/sync via the trailing-underscore
     // prefix constants) while new responses emit canonical single-separator IDs.
-    return value.replace(/^(ten__|usr__|prc__|pms__|mcp__|ten_|usr_|prc_|pms_|mcp_|ins_|ses_|run_|act_|kb_|src_|con_)/, '');
+    return value.replace(/^(ten__|usr__|prc__|pms__|mcp__|ten_|usr_|prc_|pms_|mcp_|ins_|ses_|run_|act_|kb_|src_|con_|sch_)/, '');
 }
 
 export function withPrefix(prefix: string, id: string): string {
