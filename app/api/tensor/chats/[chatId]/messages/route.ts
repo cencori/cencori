@@ -5,7 +5,7 @@ import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
 import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { botInstructions, botsPreview, botsPreviewFor, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, type Bot } from "@/lib/tensor-bots";
+import { botInstructions, botsPreview, botsPreviewFor, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, VIBES, type Bot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cache";
@@ -986,6 +986,11 @@ export async function POST(request: NextRequest, context: Context) {
   const whatsappLine = chatBot
     ? "\n\nWhen they want WhatsApp and have not said which of these they mean, ask with ask_questions, one question with two options in plain words: texting you and their other bots from their own WhatsApp (whatsapp.link: one tap, nothing to set up), or putting their business on its own WhatsApp number that its customers text (whatsapp.connect). Then do the one they pick, at once. Never connect WhatsApp as an app, and never ask for a WhatsApp Business Account id."
     : "";
+  // Its hello, with no way of talking chosen yet: it offers the ways, they pick one, and it keeps it.
+  const vibeLine =
+    greeting && chatBot && !personality
+      ? `\n\nThey have not said how they like you to talk with them. After your hello (one short line), ask with ask_questions, one question in your own words about how they would like you to talk with them, with these options: ${VIBES.map((vibe) => `"${vibe.name}"`).join(", ")}. When they pick one, save it with bot.update as your personality, in these words: ${VIBES.map((vibe) => `${vibe.name}: "${vibe.personality}"`).join(" ")} If they write their own, save theirs.`
+      : "";
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
@@ -999,6 +1004,7 @@ export async function POST(request: NextRequest, context: Context) {
     workingLine() +
     addressLine +
     whatsappLine +
+    vibeLine +
     // Their own account's email: where reminders and schedule emails go.
     (ownerEmail ? `\n\nTheir Tensor account's email, where your reminders and schedule emails go: ${ownerEmail}.` : "") +
     // In a group, the framing again last, as the words closest to its answer.
