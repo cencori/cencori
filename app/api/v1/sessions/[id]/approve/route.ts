@@ -217,10 +217,14 @@ export async function POST(
                 toolInputPipeline.code,
             );
         }
-        const guardedToolResults = validatedToolResults.map((result, index) => ({
-            ...result,
-            output: toolInputPipeline.messages[index]?.content ?? '',
-        }));
+        // Results that look like injected instructions reach the model fenced off as data;
+        // the caller gets every result's verdict in X-Cencori-Tool-Results.
+        const { checkToolResult, wrapUntrusted } = await import('@/lib/safety/tool-result-injection');
+        const toolResultVerdicts = validatedToolResults.map((result) => checkToolResult(result.action_id, String(result.output ?? '')));
+        const guardedToolResults = validatedToolResults.map((result, index) => {
+            const output = (toolInputPipeline.messages[index]?.content ?? '') as string;
+            return { ...result, output: toolResultVerdicts[index]?.flagged ? wrapUntrusted(output) : output };
+        });
 
         // Complete every fallible resume preflight before consuming the pause.
         // Once resolve_session_pause commits, concurrent approvals must lose,
@@ -401,6 +405,10 @@ export async function POST(
             );
         }
 
+        if (toolResultVerdicts.length > 0) {
+            execResult.response.headers.set('X-Cencori-Tool-Results', JSON.stringify(toolResultVerdicts));
+            execResult.response.headers.append('Access-Control-Expose-Headers', 'X-Cencori-Tool-Results');
+        }
         return respond(execResult.response);
     } catch (error: unknown) {
         console.error('[Sessions] Approve failed:', error);
