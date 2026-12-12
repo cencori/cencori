@@ -1691,7 +1691,12 @@ export async function POST(request: NextRequest, context: Context) {
                 ? { type: "action", ...action, input: { question: action.input.question, runId: begun.runId }, status: "done" }
                 : { type: "action", ...action, input: { question: action.input.question }, status: "failed", error: begun.error };
               result = begun.ok
-                ? { started: "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself." }
+                ? {
+                    started: chatBot
+                      ? // A bot's research goes on in the background, with no card while it runs: the report comes back here, with a card that opens it.
+                        "The research has started, in the background. When it is done its report comes back in this conversation, with a card that opens the whole of it. Say so in one short line, in your own words; there is nothing for them to watch meanwhile, so never point them to a card or a progress bar. Do not write the report yourself."
+                      : "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself.",
+                  }
                 : { error: begun.error };
             } else if (action.name === "work_on_computer") {
               const { startJob } = await import("@/lib/tensor-bot-jobs");
