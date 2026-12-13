@@ -194,18 +194,18 @@ export default function PartnersPage() {
 
             <div className="mx-auto max-w-6xl px-4 md:px-6">
 
-                {/* Benefits */}
+                {/* Benefits, ways to partner and the three steps: one joined frame */}
                 <section className="mb-28">
                     <Reveal>
                         <h2 className="mx-auto mb-12 max-w-3xl text-center text-[2rem] sm:text-[2.75rem] font-semibold tracking-[-0.03em] leading-[1.1] text-balance">
                             Partnerships that end in production.
                         </h2>
                     </Reveal>
+
+                    {/* Benefits */}
                     <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-border/60">
                         <Plus className="left-0 top-0" />
                         <Plus className="left-full top-0" />
-                        <Plus className="left-0 top-full" />
-                        <Plus className="left-full top-full" />
                         <Plus className="hidden md:block left-1/3 top-0" />
                         <Plus className="hidden md:block left-2/3 top-0" />
                         <Plus className="hidden md:block left-1/3 top-full" />
@@ -220,49 +220,43 @@ export default function PartnersPage() {
                             </Reveal>
                         ))}
                     </div>
-                </section>
 
-                {/* Ways to partner: one wide split card, to break up the two grids */}
-                <section className="mb-28">
-                    <Reveal>
-                        <div className="relative grid grid-cols-1 lg:grid-cols-2 border border-border/60">
-                            <Plus className="left-0 top-0" />
-                            <Plus className="left-full top-0" />
-                            <Plus className="left-0 top-full" />
-                            <Plus className="left-full top-full" />
-                            <Plus className="hidden lg:block left-1/2 top-0" />
-                            <Plus className="hidden lg:block left-1/2 top-full" />
-                            <div className="relative min-h-[280px] overflow-hidden border-b border-border/60 lg:min-h-[460px] lg:border-b-0 lg:border-r">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                    src="/partners/ways-to-partner.webp"
-                                    alt=""
-                                    loading="lazy"
-                                    className="absolute inset-0 h-full w-full object-cover object-[50%_68%]"
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
-                                <p className="absolute bottom-8 left-8 right-8 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-white text-balance">
-                                    Two ways to partner.
-                                </p>
-                            </div>
-                            <div className="flex flex-col divide-y divide-border/60">
-                                {PARTNER_TYPES.map((type) => (
-                                    <div key={type.title} className="flex flex-1 flex-col justify-center p-8 md:p-10">
-                                        <p className="text-xs text-muted-foreground">{type.who}</p>
-                                        <h3 className="mt-6 text-xl font-medium tracking-tight leading-snug">{type.title}</h3>
-                                        <p className="mt-3 text-sm text-muted-foreground leading-relaxed max-w-md">{type.body}</p>
-                                    </div>
-                                ))}
-                            </div>
+                    {/* Ways to partner */}
+                    <div className="relative grid grid-cols-1 lg:grid-cols-2 border border-t-0 border-border/60">
+                        <Plus className="left-0 top-0" />
+                        <Plus className="left-full top-0" />
+                        <Plus className="hidden lg:block left-1/2 top-0" />
+                        <Plus className="hidden lg:block left-1/2 top-full" />
+                        <div className="relative min-h-[280px] overflow-hidden border-b border-border/60 lg:min-h-[460px] lg:border-b-0 lg:border-r">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                                src="/partners/ways-to-partner.webp"
+                                alt=""
+                                loading="lazy"
+                                className="absolute inset-0 h-full w-full object-cover object-[50%_68%]"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
+                            <p className="absolute bottom-8 left-8 right-8 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-white text-balance">
+                                Two ways to partner.
+                            </p>
                         </div>
-                    </Reveal>
-                </section>
+                        <div className="flex flex-col divide-y divide-border/60">
+                            {PARTNER_TYPES.map((type) => (
+                                <div key={type.title} className="flex flex-1 flex-col justify-center p-8 md:p-10">
+                                    <p className="text-xs text-muted-foreground">{type.who}</p>
+                                    <h3 className="mt-6 text-xl font-medium tracking-tight leading-snug">{type.title}</h3>
+                                    <p className="mt-3 text-sm text-muted-foreground leading-relaxed max-w-md">{type.body}</p>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
 
-                {/* How to become a partner */}
-                <section className="mb-28">
-                    <div className="mb-12 flex flex-wrap items-end justify-between gap-6">
+                    {/* How to become a partner */}
+                    <div className="relative flex flex-wrap items-center justify-between gap-6 border border-t-0 border-border/60 p-8 md:p-10">
+                        <Plus className="left-0 top-0" />
+                        <Plus className="left-full top-0" />
                         <Reveal>
-                            <h2 className="max-w-3xl text-[2rem] sm:text-[2.75rem] font-semibold tracking-[-0.03em] leading-[1.1] text-balance">
+                            <h2 className="max-w-3xl text-[2rem] sm:text-[2.5rem] font-semibold tracking-[-0.03em] leading-[1.1] text-balance">
                                 Become a partner in three steps.
                             </h2>
                         </Reveal>
@@ -270,7 +264,7 @@ export default function PartnersPage() {
                             <ArrowButton href={APPLY_URL}>Become a partner</ArrowButton>
                         </Reveal>
                     </div>
-                    <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-border/60">
+                    <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-t-0 border-border/60">
                         <Plus className="left-0 top-0" />
                         <Plus className="left-full top-0" />
                         <Plus className="left-0 top-full" />
