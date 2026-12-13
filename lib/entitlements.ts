@@ -289,6 +289,24 @@ export const MEMORY_OPS_QUOTA: Record<SubscriptionTier, MemoryOpsQuota> = {
 };
 
 /**
+ * Usage a paid plan includes each month, taken before credits (docs: usage
+ * billing design, 2026-12-13). The month runs on Africa/Lagos time and
+ * nothing rolls over. The database applies it when a charge lands
+ * (included_usage_allowance_usd in database/brimble/8500_included_usage.sql):
+ * change both together.
+ */
+export const INCLUDED_USAGE_USD: Record<SubscriptionTier, number> = {
+  free: 0,
+  pro: 5,
+  team: 5,
+  enterprise: 0,
+};
+
+export function includedUsageForTier(tier: string | null | undefined): number {
+  return INCLUDED_USAGE_USD[(tier ?? 'free') as SubscriptionTier] ?? 0;
+}
+
+/**
  * Memory comes with a paid plan and is not available on Free. The plan price
  * covers it: every search and write inside the organization's monthly
  * allowance runs without touching the credit wallet.

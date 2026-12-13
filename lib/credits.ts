@@ -6,6 +6,7 @@
 
 import { createAdminClient } from './supabaseAdmin';
 import { getCachedCreditsBalance, setCachedCreditsBalance, invalidateCreditsBalance } from './config-cache';
+import { usageServiceFor, type UsageService } from './billing/usage-service';
 
 /**
  * Get organization's current credits balance
@@ -56,13 +57,35 @@ export async function getCreditsBalanceForGate(organizationId: string): Promise<
     if (recent && recent.balance >= GATE_REUSE_MIN_BALANCE_USD && Date.now() - recent.at < GATE_REUSE_MS) {
         return recent.balance;
     }
-    const balance = await getCreditsBalance(organizationId);
+    const wallet = await getCreditsBalance(organizationId);
+    // What a paid plan includes this month is spendable too, and is taken
+    // first. Only worth a read when the wallet alone can't answer the gate.
+    const balance = wallet >= GATE_REUSE_MIN_BALANCE_USD ? wallet : wallet + await getIncludedUsageRemaining(organizationId);
     gateBalances.set(organizationId, { balance, at: Date.now() });
     if (gateBalances.size > 10_000) {
         const oldest = gateBalances.keys().next().value;
         if (oldest !== undefined) gateBalances.delete(oldest);
     }
     return balance;
+}
+
+/**
+ * What is left of this month's included usage (lib/entitlements.ts
+ * INCLUDED_USAGE_USD), read from the database that applies it. 0 when the
+ * plan includes none, or before database/brimble/8500_included_usage.sql has
+ * run.
+ */
+export async function getIncludedUsageRemaining(organizationId: string): Promise<number> {
+    const supabase = createAdminClient();
+    const { data, error } = await supabase.rpc('included_usage_remaining', { p_org_id: organizationId });
+    if (error) {
+        if (error.code !== 'PGRST202' && error.code !== '42883') {
+            console.error('[Credits] Error reading included usage:', error);
+        }
+        return 0;
+    }
+    const remaining = Number(data);
+    return Number.isFinite(remaining) && remaining > 0 ? remaining : 0;
 }
 
 /**
@@ -97,7 +120,9 @@ export async function deductCredits(
     organizationId: string,
     amount: number,
     description: string,
-    referenceId?: string
+    referenceId?: string,
+    /** The bill line it goes on. Read from "Usage charge: <endpoint>" when not given. */
+    service?: UsageService,
 ): Promise<boolean> {
     if (!(amount > 0)) {
         return true;
@@ -108,7 +133,9 @@ export async function deductCredits(
         -amount,
         'usage',
         description,
-        referenceId
+        referenceId,
+        undefined,
+        service ?? usageServiceFor(description.replace(/^Usage charge:\s*/i, '')),
     );
 }
 
@@ -203,12 +230,44 @@ async function applyCreditDelta(
     transactionType: 'topup' | 'usage' | 'refund' | 'adjustment',
     description: string,
     referenceId?: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    service?: UsageService,
 ): Promise<boolean> {
     const supabase = createAdminClient();
 
     if (transactionType === 'usage' && delta < 0) {
         const amount = Math.abs(delta);
+
+        // Takes the month's included usage first, then credits, and records the
+        // service (database/brimble/8500_included_usage.sql). Before that
+        // migration has run, the older functions below charge credits only.
+        const { data: usageData, error: usageError } = await supabase.rpc('charge_organization_usage', {
+            p_org_id: organizationId,
+            p_amount: amount,
+            p_description: description,
+            p_reference_id: referenceId ?? null,
+            p_metadata: metadata || {},
+            p_service: service ?? null,
+        });
+        if (!usageError) {
+            const charged = (Array.isArray(usageData) ? usageData[0] : usageData) as {
+                success?: boolean; shortfall?: number; error_message?: string;
+            } | null;
+            await invalidateCreditsBalance(organizationId);
+            if (!charged?.success) {
+                console.warn(`[Credits] Charge failed for org ${organizationId}: ${charged?.error_message}`);
+                return false;
+            }
+            if (Number(charged.shortfall) > 0) {
+                console.warn(`[Credits] Org ${organizationId} went into debt by $${charged.shortfall}; next request will be blocked until top-up.`);
+            }
+            warnIfLow(organizationId);
+            return true;
+        }
+        if (usageError.code !== 'PGRST202' && usageError.code !== '42883') {
+            console.error('[Credits] RPC Error charging usage:', usageError);
+            return false;
+        }
 
         // Usage is charged after the request was served, so it must always be
         // recorded in full. charge_organization_credits takes the balance
@@ -219,7 +278,7 @@ async function applyCreditDelta(
             p_amount: amount,
             p_description: description,
             p_reference_id: referenceId ?? null,
-            p_metadata: metadata || {},
+            p_metadata: { ...(metadata || {}), ...(service ? { service } : {}) },
         });
 
         if (!chargeError) {

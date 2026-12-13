@@ -15,6 +15,7 @@ import { CurrencyToggle } from "@/components/dashboard/CurrencyToggle";
 import { CENCORI_PAID_PLANS, isPaidPlanTier, type PaidPlanTier } from '@/lib/billing/plans';
 import { isNairaPassOrg } from '@/lib/billing/naira-plan-pass';
 import { forgetPendingCheckout, readPendingCheckout, startBachsCheckout } from '@/lib/billing/bachs-overlay';
+import { includedUsageView } from '@/lib/billing/included-usage';
 
 import { PlanDetails } from "@/components/dashboard/billing/PlanDetails";
 import { CostControl } from "@/components/dashboard/billing/CostControl";
@@ -66,6 +67,7 @@ interface CreditTransaction {
     transaction_type: string;
     description: string | null;
     created_at: string;
+    included_usd?: number | string | null;
 }
 
 function useBillingData(orgSlug: string) {
@@ -114,6 +116,22 @@ function useBillingData(orgSlug: string) {
         },
     });
 
+    // Read on its own so the page still loads before the included-usage columns exist.
+    const includedQuery = useQuery({
+        queryKey: ["orgIncludedUsage", orgQuery.data?.id],
+        enabled: !!orgQuery.data?.id,
+        queryFn: async () => {
+            const { data, error } = await supabase
+                .from('organizations')
+                .select('included_usage_period, included_usage_used_usd')
+                .eq('id', orgQuery.data!.id)
+                .single();
+            if (error || !data) return null;
+            return data as { included_usage_period: string | null; included_usage_used_usd: number | string | null };
+        },
+        staleTime: 30 * 1000,
+    });
+
     const invoicesQuery = useQuery({
         queryKey: ["orgInvoices", orgSlug],
         queryFn: () => getInvoices(orgSlug)
@@ -123,6 +141,7 @@ function useBillingData(orgSlug: string) {
         org: orgQuery.data,
         projects: projectsQuery.data || [],
         transactions: creditsQuery.data || [],
+        includedUsage: includedQuery.data ?? null,
         invoices: invoicesQuery.data || [],
         isLoading: orgQuery.isLoading
             || projectsQuery.isLoading
@@ -147,7 +166,7 @@ export default function BillingPage({ params }: PageProps) {
     const [renewing, setRenewing] = useState(false);
     const [renewError, setRenewError] = useState<string | null>(null);
     const [openingPortal, setOpeningPortal] = useState(false);
-    const { org, projects, transactions, invoices, isLoading, error, refetchOrg } = useBillingData(orgSlug);
+    const { org, projects, transactions, includedUsage, invoices, isLoading, error, refetchOrg } = useBillingData(orgSlug);
     const businessPlan = useBusinessPlan(org?.id);
     const checkoutId = searchParams.get('checkout_session_id') || searchParams.get('checkout_id');
     const checkoutCancelled = searchParams.get('checkout') === 'cancelled';
@@ -264,7 +283,8 @@ export default function BillingPage({ params }: PageProps) {
         amount: t.amount,
         type: t.transaction_type,
         description: t.description || 'No description',
-        createdAt: t.created_at
+        createdAt: t.created_at,
+        includedUsd: Number(t.included_usd) || 0,
     }));
 
     return (
@@ -389,6 +409,7 @@ export default function BillingPage({ params }: PageProps) {
                         orgId={org.id}
                         balance={org.credits_balance || 0}
                         transactions={formattedTransactions}
+                        included={includedUsageView(org.subscription_tier, includedUsage?.included_usage_period, includedUsage?.included_usage_used_usd)}
                     />
                 </div>
 

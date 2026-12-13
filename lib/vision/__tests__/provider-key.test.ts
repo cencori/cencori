@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const balance = vi.hoisted(() => ({ value: 0 }));
-vi.mock('@/lib/credits', () => ({ getCreditsBalance: vi.fn(async () => balance.value) }));
+vi.mock('@/lib/credits', () => ({ getCreditsBalanceForGate: vi.fn(async () => balance.value) }));
 vi.mock('@/lib/encryption', () => ({ decryptApiKey: (value: string) => `plain:${value}` }));
 
 import { ProviderKeyError, requireProviderKey, resolveModelAndKey } from '@/lib/vision/analyze';

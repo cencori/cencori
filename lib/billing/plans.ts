@@ -1,3 +1,5 @@
+import { INCLUDED_USAGE_USD } from "@/lib/entitlements";
+
 export type PaidPlanTier = "pro" | "team";
 export type PlanBillingInterval = "month" | "year";
 
@@ -33,6 +35,7 @@ export const CENCORI_PAID_PLANS: Record<PaidPlanTier, PaidPlan> = {
     },
     // The pricing page and the upgrade dialog both list these.
     features: [
+      `$${INCLUDED_USAGE_USD.pro} of usage included every month`,
       "10 agents, 10 running at once",
       "100 knowledge bases",
       "100 customers",

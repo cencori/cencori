@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/currency";
 import { CENCORI_PAID_PLANS } from "@/lib/billing/plans";
+import { includedUsageForTier } from "@/lib/entitlements";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
 import { CREDIT_NGN_PER_USD } from "@/lib/billing/credit-pricing";
 import { CurrencyToggle } from "@/components/dashboard/CurrencyToggle";
@@ -310,7 +311,10 @@ function getSubPriceLabel(tier: (typeof tiers)[number], currency: Currency) {
     const monthly = tier.price[currency].monthly;
     if (typeof monthly !== "number") return "Talk to sales";
     if (monthly === 0) return "Free forever. AI usage from credits";
-    return "Billed monthly. AI usage from credits";
+    const included = includedUsageForTier(tier.name);
+    return included > 0
+        ? `Billed monthly. $${included} of usage included, then credits`
+        : "Billed monthly. AI usage from credits";
 }
 
 export function Pricing() {

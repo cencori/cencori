@@ -61,6 +61,8 @@ export interface GatewayContext {
     defaultModel: string | null;
     defaultProvider: string | null;
     endUserBillingEnabled: boolean;
+    /** The request path, so usage charges go on the right bill line (lib/billing/usage-service.ts). */
+    route?: string;
     /** Agent identity is loaded with the API-key cache to avoid a second key lookup. */
     agentId?: string | null;
     /** An agent conversation paid for by the organization's business plan, not credits. */
@@ -462,6 +464,7 @@ async function authenticateGatewayRequest(
                             defaultModel: project.default_model,
                             defaultProvider: project.default_provider,
                             endUserBillingEnabled: Boolean(project.end_user_billing_enabled),
+                            route,
                             rateLimit: {
                                 status: sessionRateLimit.status,
                                 limit: sessionRateLimit.limit,
@@ -927,6 +930,7 @@ async function authenticateGatewayRequest(
         defaultModel: project.default_model,
         defaultProvider: project.default_provider,
         endUserBillingEnabled: Boolean(project.end_user_billing_enabled),
+        route,
         agentId: (keyData.agent_id as string | null | undefined) ?? null,
         rateLimit: {
             status: rateLimitResult.status,
@@ -1321,7 +1325,10 @@ async function chargeCreditsForRequest(context: GatewayContext, costUsd?: number
     }
 
     const description = 'Usage charge: API';
-    const charged = await deductCredits(context.organizationId, amount, description, context.requestId);
+    const { usageServiceFor } = await import('@/lib/billing/usage-service');
+    // A context built outside the API-key path (sessions, runs) carries no route; those are model calls.
+    const service = context.route ? usageServiceFor(context.route) : 'models';
+    const charged = await deductCredits(context.organizationId, amount, description, context.requestId, service);
     if (!charged) {
         console.warn(`[Gateway] Credit deduction failed for request ${context.requestId}. org=${context.organizationId} amount=${amount}`);
     }

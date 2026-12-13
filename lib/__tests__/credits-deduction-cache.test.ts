@@ -28,4 +28,35 @@ describe('credit deduction cache', () => {
     expect(invalidateCreditsBalance).toHaveBeenCalledWith('org-1');
     expect(setCachedCreditsBalance).not.toHaveBeenCalled();
   });
+
+  it('charges through charge_organization_usage with the service read from the description', async () => {
+    rpc.mockResolvedValue({ data: { success: true, new_balance: 3, included: 1 }, error: null });
+    expect(await deductCredits('org-1', 1, 'Usage charge: web/search', 'req-1')).toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith('charge_organization_usage', expect.objectContaining({
+      p_org_id: 'org-1', p_amount: 1, p_reference_id: 'req-1', p_service: 'web',
+    }));
+  });
+
+  it('uses the service it is given over the description', async () => {
+    rpc.mockResolvedValue({ data: { success: true }, error: null });
+    await deductCredits('org-1', 1, 'Usage charge: API', 'req-2', 'voice');
+    expect(rpc).toHaveBeenCalledWith('charge_organization_usage', expect.objectContaining({ p_service: 'voice' }));
+  });
+
+  it('falls back to charge_organization_credits before the migration has run, keeping the service', async () => {
+    rpc
+      .mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'not found' } })
+      .mockResolvedValueOnce({ data: { success: true, shortfall: 0 }, error: null });
+    expect(await deductCredits('org-1', 2, 'Usage charge: audio/transcriptions', 'req-3')).toBe(true);
+    expect(rpc).toHaveBeenNthCalledWith(2, 'charge_organization_credits', expect.objectContaining({
+      p_metadata: { service: 'voice' },
+    }));
+  });
+
+  it('refuses rather than falls back on any other database error', async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: '57014', message: 'canceling statement' } });
+    expect(await deductCredits('org-1', 1, 'Usage charge: API', 'req-4')).toBe(false);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
 });

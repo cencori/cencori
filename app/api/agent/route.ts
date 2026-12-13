@@ -143,7 +143,7 @@ async function recordCopilotUsage(usage: {
     if (error) console.error("[Cencori Agent] Usage not recorded:", error.message);
     if (!usage.billed || !(costUsd > 0)) return;
     // The event id makes the charge traceable; without it, still charge.
-    const charged = await deductCredits(usage.organizationId, costUsd, "Usage charge: Tensor", event?.id);
+    const charged = await deductCredits(usage.organizationId, costUsd, "Usage charge: Tensor", event?.id, "models");
     if (!charged) console.error(`[Cencori Agent] Credit deduction failed. org=${usage.organizationId} amount=${costUsd}`);
 }
 

@@ -13,6 +13,8 @@ interface Transaction {
     type: string;
     description: string;
     createdAt: string;
+    /** The part of a usage charge the plan's included usage paid. */
+    includedUsd?: number;
 }
 
 interface CreditProps {
@@ -20,9 +22,11 @@ interface CreditProps {
     balance: number;
     transactions: Transaction[];
     currency?: string;
+    /** This month's included usage, when the plan has some. */
+    included?: { allowance: number; remaining: number } | null;
 }
 
-export function CreditBalance({ orgId, balance, transactions, currency = "USD" }: CreditProps) {
+export function CreditBalance({ orgId, balance, transactions, currency = "USD", included }: CreditProps) {
     const [dialogOpen, setDialogOpen] = React.useState(false);
     const { currency: displayCurrency, formatMoney } = useDisplayCurrency();
     const showMoney = (usd: number, digits?: number) =>
@@ -46,6 +50,12 @@ export function CreditBalance({ orgId, balance, transactions, currency = "USD" }
                         <div className="mt-1 font-mono text-2xl font-medium tracking-[-0.03em] tabular-nums">
                             {showMoney(balance)}
                         </div>
+                        {included && (
+                            <div className="mt-2 text-xs leading-5 text-muted-foreground">
+                                <span className="font-mono tabular-nums text-foreground">{showMoney(included.remaining, 2)}</span>
+                                {" "}of {showMoney(included.allowance, 2)} included usage left this month. It&apos;s used before your credits.
+                            </div>
+                        )}
                     </div>
                     <Button
                         className="h-7 w-fit rounded-md px-3 text-[11px] font-medium shadow-none"
@@ -77,6 +87,9 @@ export function CreditBalance({ orgId, balance, transactions, currency = "USD" }
                                                 day: "numeric",
                                                 year: "numeric",
                                             })}
+                                            {(transaction.includedUsd ?? 0) > 0 && (
+                                                <> · {showMoney(transaction.includedUsd ?? 0, 6)} from included usage</>
+                                            )}
                                         </div>
                                     </div>
                                     <div className={cn(

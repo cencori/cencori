@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getCachedCreditsBalance } = vi.hoisted(() => ({ getCachedCreditsBalance: vi.fn() }));
+const { getCachedCreditsBalance, rpc } = vi.hoisted(() => ({ getCachedCreditsBalance: vi.fn(), rpc: vi.fn() }));
 
-vi.mock('@/lib/supabaseAdmin', () => ({ createAdminClient: () => ({}) }));
+vi.mock('@/lib/supabaseAdmin', () => ({ createAdminClient: () => ({ rpc }) }));
 vi.mock('@/lib/config-cache', () => ({
   getCachedCreditsBalance,
   invalidateCreditsBalance: vi.fn(),
@@ -18,6 +18,8 @@ describe('getCreditsBalanceForGate', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     getCachedCreditsBalance.mockReset();
+    rpc.mockReset();
+    rpc.mockResolvedValue({ data: 0, error: null });
   });
   afterEach(() => vi.useRealTimers());
 
@@ -39,5 +41,27 @@ describe('getCreditsBalanceForGate', () => {
     expect(await getCreditsBalanceForGate('org')).toBe(0.5);
     expect(await getCreditsBalanceForGate('org')).toBe(0);
     expect(getCachedCreditsBalance).toHaveBeenCalledTimes(2);
+  });
+
+  it("adds what's left of the month's included usage when the wallet is low", async () => {
+    const { getCreditsBalanceForGate } = await load();
+    getCachedCreditsBalance.mockResolvedValueOnce(-0.07);
+    rpc.mockResolvedValueOnce({ data: 5, error: null });
+    expect(await getCreditsBalanceForGate('org')).toBeCloseTo(4.93);
+    expect(rpc).toHaveBeenCalledWith('included_usage_remaining', { p_org_id: 'org' });
+  });
+
+  it("doesn't read included usage while the wallet alone answers the gate", async () => {
+    const { getCreditsBalanceForGate } = await load();
+    getCachedCreditsBalance.mockResolvedValueOnce(25);
+    expect(await getCreditsBalanceForGate('org')).toBe(25);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('counts no included usage before the migration has run', async () => {
+    const { getCreditsBalanceForGate } = await load();
+    getCachedCreditsBalance.mockResolvedValueOnce(0);
+    rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'not found' } });
+    expect(await getCreditsBalanceForGate('org')).toBe(0);
   });
 });

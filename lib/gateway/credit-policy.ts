@@ -118,6 +118,9 @@ export async function clientTokenCallNeedsCredits(params: {
         .maybeSingle();
     if (!org || org.subscription_tier === 'enterprise') return false;
     if (!isCreditBalanceExhausted(Number(org.credits_balance ?? 0))) return false;
+    // The wallet is empty, but a paid plan's included usage for the month is spendable too.
+    const { getCreditsBalanceForGate } = await import('@/lib/credits');
+    if (!isCreditBalanceExhausted(await getCreditsBalanceForGate(params.organizationId))) return false;
     const { data: project } = await params.supabase
         .from('projects')
         .select('default_model')

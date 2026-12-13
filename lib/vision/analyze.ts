@@ -11,7 +11,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import type { NextRequest } from 'next/server';
 import { resolveProviderKey } from '@/lib/providers/byok-store';
-import { getCreditsBalance } from '@/lib/credits';
+import { getCreditsBalanceForGate } from '@/lib/credits';
 import { getGoogleApiKey } from '@/lib/providers/google-env';
 import { geminiCompletionTokens } from '@/lib/providers/gemini';
 import { defaultClaudeMaxTokens, defaultGeminiMaxTokens } from '@/lib/providers/output-limits';
@@ -293,7 +293,7 @@ async function lookUpProviderKey(ctx: GatewayContext, provider: VisionProvider):
         : getManagedOpenAICompatibleKey(provider);
     if (!managedKey) return { key: null, reason: 'provider_not_configured' };
     if (ctx.tier !== 'enterprise' && !ctx.fullySponsoredKey
-        && await getCreditsBalance(ctx.organizationId) <= 0) {
+        && await getCreditsBalanceForGate(ctx.organizationId) <= 0) {
         return { key: null, reason: 'credit_balance_exhausted' };
     }
     return { key: { key: managedKey, usesByok: false } };
