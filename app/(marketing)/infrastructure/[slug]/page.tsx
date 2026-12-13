@@ -19,10 +19,7 @@ const PAGES: Record<string, { title: string; blurb: string }> = {
     title: "Governance",
     blurb: "Policies and controls for operating AI at scale.",
   },
-  "cost-control": {
-    title: "Cost Control",
-    blurb: "Budgets, limits, and spend visibility for AI workloads.",
-  },
+  // cost-control has its own page: ../cost-control/page.tsx
   "private-deployment": {
     title: "Private Deployment",
     blurb: "Deploy AI inside your own perimeter.",
