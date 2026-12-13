@@ -2,7 +2,7 @@
 
 import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CreditCard } from "lucide-react";
+import { CreditCard, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SavedCard } from "@/lib/billing/saved-cards";
 import { DEMO_CARDS } from "@/lib/billing/demo-data";
@@ -155,11 +155,14 @@ export function BillingPortal({
                                         )}
                                         <Button
                                             variant="ghost"
+                                            size="icon"
                                             disabled={busy !== null}
                                             onClick={() => void run(card.id, () => request("DELETE", card.id))}
-                                            className="h-7 rounded-md px-2.5 text-[11px] font-medium text-muted-foreground shadow-none"
+                                            aria-label={`Remove ${brandName(card.brand)} ending ${card.last4 ?? ""}`}
+                                            title="Remove card"
+                                            className="size-7 rounded-md text-muted-foreground shadow-none hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
                                         >
-                                            {busy === card.id ? "…" : "Remove"}
+                                            {busy === card.id ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
                                         </Button>
                                     </div>
                                 )}
