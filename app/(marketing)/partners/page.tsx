@@ -65,16 +65,13 @@ function Plus({ className }: { className: string }) {
     );
 }
 
-/**
- * Partner wordmarks, same files as the landing page rail. Those are drawn for a
- * light page: black marks flip to white on the dark theme, white marks the other way.
- */
+/** Partner wordmarks, same files as the landing page rail, drawn pure white over the hero picture. */
 const PARTNER_LOGOS = [
-    { name: "Quality", src: "/logos/partners/quality.svg", tone: "black" },
-    { name: "CostGraph", src: "/logos/partners/costgraph.svg", tone: "black", wide: true },
-    { name: "Spitch", src: "/logos/partners/spitch.png", tone: "black" },
-    { name: "Univad", src: "/logos/partners/univad-white.png", tone: "white" },
-    { name: "Celo", src: "/logos/partners/celo.png", tone: "black", small: true },
+    { name: "Quality", src: "/logos/partners/quality.svg" },
+    { name: "CostGraph", src: "/logos/partners/costgraph.svg", wide: true },
+    { name: "Spitch", src: "/logos/partners/spitch.png" },
+    { name: "Univad", src: "/logos/partners/univad-white.png" },
+    { name: "Celo", src: "/logos/partners/celo.png", small: true },
 ] as const;
 
 /** The logos scrolling on a loop: two identical tracks, each sliding its own width. */
@@ -90,7 +87,7 @@ function LogoRail() {
                     <img
                         src={logo.src}
                         alt={copy ? "" : logo.name}
-                        className={`w-auto object-contain opacity-70 ${"wide" in logo ? "h-5" : "small" in logo ? "h-5" : "h-7"} ${logo.tone === "black" ? "dark:invert" : "invert dark:invert-0"}`}
+                        className={`w-auto object-contain opacity-80 brightness-0 invert ${"wide" in logo ? "h-5" : "small" in logo ? "h-5" : "h-7"}`}
                     />
                 </li>
             ))}
@@ -132,17 +129,24 @@ export default function PartnersPage() {
     ];
 
     return (
-        <main className="pt-32 pb-24">
-            <div className="mx-auto max-w-6xl px-4 md:px-6">
-                {/* Hero */}
-                <section className="mb-28 flex flex-col items-center text-center">
+        <main className="pb-24">
+            {/* Hero: full-bleed picture that fades into the page below */}
+            <section className="relative isolate mb-20 overflow-hidden">
+                <div aria-hidden="true" className="absolute inset-0 -z-10">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/partners/hero.webp" alt="" className="h-full w-full object-cover object-center" fetchPriority="high" />
+                    <div className="absolute inset-0 bg-black/45" />
+                    <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/60 to-transparent" />
+                    <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-b from-transparent via-background/70 to-background" />
+                </div>
+                <div className="mx-auto flex max-w-6xl flex-col items-center px-4 pt-44 pb-16 text-center text-white md:px-6 md:pt-52">
                     <Reveal delay={0.05}>
                         <h1 className="text-[2.75rem] sm:text-[4rem] font-semibold tracking-[-0.04em] leading-[1.05] mb-8 max-w-3xl">
                             Cencori Partner Network.
                         </h1>
                     </Reveal>
                     <Reveal delay={0.1}>
-                        <p className="mx-auto text-base sm:text-lg text-muted-foreground leading-[1.7] max-w-xl mb-10">
+                        <p className="mx-auto text-base sm:text-lg text-white/75 leading-[1.7] max-w-xl mb-10">
                             Build, deploy and run AI and agents with Cencori.
                         </p>
                     </Reveal>
@@ -157,7 +161,10 @@ export default function PartnersPage() {
                     <Reveal delay={0.2} className="w-full">
                         <LogoRail />
                     </Reveal>
-                </section>
+                </div>
+            </section>
+
+            <div className="mx-auto max-w-6xl px-4 md:px-6">
 
                 {/* Benefits */}
                 <section className="mb-28">
