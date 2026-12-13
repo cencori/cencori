@@ -235,10 +235,10 @@ export default function PartnersPage() {
                             <div className="relative min-h-[280px] overflow-hidden border-b border-border/60 lg:min-h-[460px] lg:border-b-0 lg:border-r">
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
-                                    src="/partners/hero.webp"
+                                    src="/partners/ways-to-partner.webp"
                                     alt=""
                                     loading="lazy"
-                                    className="absolute inset-0 h-full w-full scale-[1.6] object-cover object-[78%_30%]"
+                                    className="absolute inset-0 h-full w-full object-cover object-[50%_68%]"
                                 />
                                 <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
                                 <p className="absolute bottom-8 left-8 right-8 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-white text-balance">
