@@ -5,6 +5,7 @@ import { normalizeManifest } from './manifest';
 import { appendRunEvent, emitEmbeddedEvent } from './runs';
 import { dePrefixId } from './http';
 import { chargeProjectUsageCredits } from '@/lib/project-credit-billing';
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 import { incrementSpendCounter } from '@/lib/budgets';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -234,6 +235,7 @@ export async function delegateSubagent(
                 installationId: childInstallationId ?? null,
                 agentId: childVersion.agent_id as string,
                 queryText: JSON.stringify(opts.input ?? {}).slice(0, 2000),
+                billing: { reference: childId, endpoint: 'runs.delegate', tier: opts.tier },
             });
             contextBlock = kb.block;
         }
@@ -311,8 +313,6 @@ export async function delegateSubagent(
         let charged = false;
         try {
             charged = await chargeProjectUsageCredits(opts.organizationId, opts.tier, response.cost.cencoriChargeUsd, 'runs.delegate', undefined, { detail: response.model ? `${response.model} · subagents` : 'Subagents', project_id: opts.projectId, quantity: response.usage?.totalTokens ?? 0 });
-            void import('@/lib/credits').then(({ recordFreeUsage }) => import('@/lib/billing/meters').then(({ usageFor }) =>
-                recordFreeUsage(opts.organizationId, usageFor('runtime.delegations', { endpoint: 'runs.delegate', project_id: opts.projectId })))).catch(() => undefined);
         } catch {
             charged = false;
         }
@@ -340,6 +340,11 @@ export async function delegateSubagent(
         if (timedOut) throw new Error('Subagent model completed after its deadline');
         const { data: done } = await supabase.from('embedded_runs').update({ status: 'completed', output_ref: output, completed_at: new Date().toISOString() }).eq('id', childId).eq('status', 'running').select('id').maybeSingle();
         if (done) {
+            // The delegation is priced on top of its model call (lib/billing/platform-pricing.ts).
+            chargePlatformUsageLater({
+                organizationId: opts.organizationId, meter: 'runtime.delegations', reference: `run:${childId}`,
+                endpoint: 'runs.delegate', detail: childAgentId ?? undefined, projectId: opts.projectId, tier: opts.tier,
+            });
             await appendRunEvent(supabase, childId, 'run.completed', { run_id: childId });
             await appendRunEvent(supabase, parent.id, 'subagent.completed', { parent_run_id: parent.id, child_run_id: childId });
             await emitEmbeddedEvent(opts.projectId, 'subagent.completed', { parent_run_id: parent.id, child_run_id: childId });

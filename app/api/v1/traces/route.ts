@@ -8,6 +8,7 @@ import { checkRateLimit } from '@/lib/rate-limit';
 import { decodeOtlpJson, decodeOtlpProtobuf, OtlpDecodeError, type OtlpSpan } from '@/lib/traces/otlp';
 import { priceRows, spansToRows, storeRows } from '@/lib/traces/ingest';
 import { reserveSpans } from '@/lib/traces/quota';
+import { chargePlatformUsage, platformPricesLive } from '@/lib/billing/platform-pricing';
 
 /**
  * POST /v1/traces: OpenTelemetry traces in (OTLP/HTTP, protobuf or JSON, optionally gzipped),
@@ -32,6 +33,9 @@ const CORS = {
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Content-Encoding, Authorization, CENCORI_API_KEY',
 };
+
+/** Plans whose spans over the monthly allowance are stored and charged, not refused. */
+const PAID_TRACE_TIERS = new Set(['pro', 'team']);
 
 export async function OPTIONS() {
     return new NextResponse(null, { status: 204, headers: { ...CORS, 'Access-Control-Max-Age': '86400' } });
@@ -128,17 +132,24 @@ export async function POST(req: NextRequest) {
     const invalid = converted.rejected;
     let rows = converted.rows;
 
-    // The plan's monthly allowance. Over it, spans are refused as a partial success, which
-    // exporters do not retry, rather than a 429 they would keep resending.
+    // The plan's monthly allowance. On a paid plan, once platform prices start, spans over it are
+    // stored and charged (observability.traces). Otherwise they are refused as a partial success,
+    // which exporters do not retry, rather than a 429 they would keep resending.
     let overQuota = 0;
+    let billedOver = 0;
     let quotaMessage: string | null = null;
     if (rows.length && organization?.id) {
         const allowance = await reserveSpans(organization.id, organization.subscription_tier, rows.length);
         if (allowance.accepted < rows.length) {
-            overQuota = rows.length - allowance.accepted;
-            rows = rows.slice(0, allowance.accepted);
-            quotaMessage = `Your plan's ${allowance.limit.toLocaleString('en-US')} spans this month are used up; ${overQuota} span(s) were not stored. `
-                + `The allowance resets ${allowance.resetsAt.slice(0, 10)}. Upgrade for more at https://cencori.com/pricing.`;
+            const over = rows.length - allowance.accepted;
+            if (PAID_TRACE_TIERS.has(organization.subscription_tier ?? '') && platformPricesLive()) {
+                billedOver = over;
+            } else {
+                overQuota = over;
+                rows = rows.slice(0, allowance.accepted);
+                quotaMessage = `Your plan's ${allowance.limit.toLocaleString('en-US')} spans this month are used up; ${overQuota} span(s) were not stored. `
+                    + `The allowance resets ${allowance.resetsAt.slice(0, 10)}. Upgrade for more at https://cencori.com/pricing.`;
+            }
         }
     }
 
@@ -147,6 +158,18 @@ export async function POST(req: NextRequest) {
     if (stored.error) {
         console.error(`[Traces] Storing ${rows.length} spans for project ${projectId} failed (${requestId}): ${stored.error}`);
         return error(503, 'Cencori could not store these spans. The exporter will retry.', 'storage_unavailable', { 'Retry-After': '10' });
+    }
+    if (billedOver > 0 && organization?.id) {
+        await chargePlatformUsage({
+            organizationId: organization.id,
+            meter: 'observability.traces',
+            quantity: billedOver,
+            reference: `traces:${requestId}`,
+            endpoint: '/v1/traces',
+            projectId,
+            apiKeyId: (key.id as string) ?? null,
+            tier: organization.subscription_tier ?? null,
+        });
     }
 
     const messages = [

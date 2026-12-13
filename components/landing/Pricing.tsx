@@ -11,6 +11,7 @@ import { formatCurrency } from "@/lib/currency";
 import { CENCORI_PAID_PLANS } from "@/lib/billing/plans";
 import { includedUsageForTier } from "@/lib/entitlements";
 import { WEB_PRICES_USD } from "@/lib/web/pricing";
+import { PLATFORM_PRICES_USD } from "@/lib/billing/platform-prices";
 import { CREDIT_NGN_PER_USD } from "@/lib/billing/credit-pricing";
 import { CurrencyToggle } from "@/components/dashboard/CurrencyToggle";
 import { useDisplayCurrency } from "@/hooks/useDisplayCurrency";
@@ -112,12 +113,21 @@ function nairaAmount(naira: number): string {
     return naira.toLocaleString("en-NG", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
-function webPrice(endpoint: keyof typeof WEB_PRICES_USD, unit: string): Record<Tier, MatrixValue> {
+function usagePrice(usd: number, unit: string): Record<Tier, MatrixValue> {
     // Naira at the credit rate (₦1,500 per $1), as the dashboard shows money.
     const price = (currency: Currency) => currency === "NGN"
-        ? `₦${nairaAmount(WEB_PRICES_USD[endpoint] * CREDIT_NGN_PER_USD)} ${unit}`
-        : `$${WEB_PRICES_USD[endpoint]} ${unit}`;
+        ? `₦${nairaAmount(usd * CREDIT_NGN_PER_USD)} ${unit}`
+        : `$${Number(usd.toFixed(6))} ${unit}`;
     return { free: price, pro: price, enterprise: "Custom" };
+}
+
+function webPrice(endpoint: keyof typeof WEB_PRICES_USD, unit: string): Record<Tier, MatrixValue> {
+    return usagePrice(WEB_PRICES_USD[endpoint], unit);
+}
+
+// A platform price (lib/billing/platform-pricing.ts), charged from January 13, 2027.
+function platformPrice(meter: keyof typeof PLATFORM_PRICES_USD, unit: string, per = 1): Record<Tier, MatrixValue> {
+    return usagePrice(PLATFORM_PRICES_USD[meter] * per, unit);
 }
 
 // Every value here mirrors lib/entitlements.ts (TIER_FEATURES,
@@ -165,7 +175,7 @@ const matrixSections: Array<{
     {
         title: "Memory",
         icon: BrainIcon,
-        description: "Long-term memory for agents and apps. Included in the plan price, no credits needed.",
+        description: "Long-term memory for agents and apps. From January 13, 2027, searches and saves are charged per use (see Platform usage).",
         rows: [
             {
                 feature: "Memories per project",
@@ -230,6 +240,24 @@ const matrixSections: Array<{
             { feature: "Fetch", values: webPrice("web/fetch", "/ page") },
             { feature: "Extract", values: webPrice("web/extract", "/ page") },
             { feature: "Crawl", values: webPrice("web/crawl", "/ page indexed") },
+        ],
+    },
+    {
+        title: "Platform usage",
+        icon: Layers01Icon,
+        description: "Charged from January 13, 2027, from included usage first, then credits or billed afterwards. Usage before then shows on your bill at $0.",
+        rows: [
+            { feature: "Agent runs (scheduled and subagent runs too)", values: platformPrice("runtime.runs", "/ run") },
+            { feature: "Session turns", values: platformPrice("runtime.sessions", "/ turn") },
+            { feature: "Outside apps (Composio, managed connectors), already charged", values: usagePrice(0.005, "/ call") },
+            { feature: "Your own MCP servers", values: platformPrice("apps.tool_calls", "/ call") },
+            { feature: "Memory searches and knowledge base queries", values: platformPrice("memory.searches", "/ search") },
+            { feature: "Memories saved", values: platformPrice("memory.writes", "/ memory") },
+            { feature: "Document pages read", values: platformPrice("vision.documents", "/ page") },
+            { feature: "Browser sessions", values: platformPrice("web.browse", "/ minute") },
+            { feature: "WhatsApp messages", values: platformPrice("channels.whatsapp", "/ message") },
+            { feature: "Trace spans over the monthly allowance", values: { free: false, pro: platformPrice("observability.traces", "/ 100,000 spans", 100_000).pro, enterprise: "Custom" } },
+            { feature: "Agent tests and built-in tools", values: { free: "Free", pro: "Free", enterprise: "Free" } },
         ],
     },
     {

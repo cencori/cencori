@@ -7,6 +7,7 @@
  * is additionally enforced inside the match_gateway_memories RPC.
  */
 
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { planIncludesMemory, type SubscriptionTier } from '@/lib/entitlements';
 import { embedForMemory, type MemoryEmbeddingResult } from './embeddings';
@@ -42,6 +43,32 @@ const RANK_POOL_MIN = 30;
  */
 const GRAPH_RECALL_LIMIT = 3;
 
+export interface MemorySearchBilling {
+    /** Unique per search, so a retry never charges twice (a request id). */
+    reference: string;
+    endpoint?: string;
+    apiKeyId?: string | null;
+}
+
+/** One charge per search that ran, however many memories it found. */
+function chargeMemorySearch(params: {
+    organizationId: string;
+    projectId: string;
+    tier?: SubscriptionTier;
+    billing?: MemorySearchBilling;
+}): void {
+    if (!params.billing) return;
+    chargePlatformUsageLater({
+        organizationId: params.organizationId,
+        meter: 'memory.searches',
+        reference: `${params.billing.reference}:memory.searches`,
+        endpoint: params.billing.endpoint ?? '/v1/memory/search',
+        projectId: params.projectId,
+        apiKeyId: params.billing.apiKeyId ?? null,
+        ...(params.tier ? { tier: params.tier } : {}),
+    });
+}
+
 export async function retrieveMemories(params: {
     supabase: SupabaseAdmin;
     organizationId: string;
@@ -62,6 +89,12 @@ export async function retrieveMemories(params: {
      * MemoryOpsExceededError (direct endpoints — 429). Defaults to 'skip'.
      */
     ops?: 'skip' | 'throw';
+    /**
+     * Charge this search to the organization (meter memory.searches,
+     * lib/billing/platform-pricing.ts). Left out, nothing is charged: Tensor's
+     * own recall and the eval harness pass none.
+     */
+    billing?: MemorySearchBilling;
 }): Promise<RetrievedMemory[]> {
     const { supabase, organizationId, projectId, directive, queryText, onEmbeddingUsage } = params;
 
@@ -167,8 +200,11 @@ export async function retrieveMemories(params: {
                 return [];
             }
             console.warn('[Memory] Ranked RPC failed, falling back to legacy retrieval:', error.message);
+            chargeMemorySearch(params);
             return legacyRetrieve(supabase, organizationId, projectId, directive, embeddingResult.embeddings[0], effectiveThreshold);
         }
+
+        chargeMemorySearch(params);
 
         const pool: RankableMemory[] = ((data ?? []) as Array<{
             id: string;

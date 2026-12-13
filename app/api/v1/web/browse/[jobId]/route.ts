@@ -16,6 +16,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ jobI
     try {
         const job = await createWebDataStore(ctx.supabase).getBrowserJob(jobId, ctx.projectId);
         if (!job) return respond({ error: 'not_found', message: 'Browser job not found' }, 404);
+        // The worker charges a finished session; this catches one it could not. Keyed to the job, so never twice.
+        if (job.status === 'completed') {
+            const { chargeBrowserJob } = await import('@/lib/web/browse-billing');
+            void chargeBrowserJob(job);
+        }
         return respond({
             id: job.id, url: job.url, status: job.status, result: job.result, error: job.error,
             attempts: job.attempts, createdAt: job.created_at, startedAt: job.started_at, finishedAt: job.finished_at,

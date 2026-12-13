@@ -118,6 +118,7 @@ export async function POST(req: NextRequest) {
             tier: ctx.tier as SubscriptionTier,
             ops: 'throw',
             settings,
+            billing: { reference: ctx.requestId, endpoint: '/v1/memory/search', apiKeyId: ctx.apiKeyId },
             onEmbeddingUsage: usage => {
                 embeddingUsageRef.current = usage;
             },

@@ -4,6 +4,7 @@
  * Extract text from a PDF or image, then generate a concise summary via chat.
  */
 
+import { chargeDocumentPages } from '@/lib/documents/billing';
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { requireProviderKey } from '@/lib/vision/analyze';
@@ -168,6 +169,7 @@ export async function POST(req: NextRequest) {
                 : undefined,
         });
         await incrementUsage(ctx, totalCharge);
+        chargeDocumentPages(ctx, extracted.pageCount, '/api/ai/documents/summarize');
 
         if (!outputCheck.ok) {
             return addGatewayHeaders(

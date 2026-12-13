@@ -629,7 +629,8 @@ export async function sendImage(channel: WhatsAppChannel, accessToken: string, t
     }, viaOf(channel));
 }
 
-export async function sendText(channel: WhatsAppChannel, accessToken: string, to: string, text: string, replyTo?: string): Promise<void> {
+/** Sends a reply, split into WhatsApp-sized messages; returns how many messages went out. */
+export async function sendText(channel: WhatsAppChannel, accessToken: string, to: string, text: string, replyTo?: string): Promise<number> {
     const parts = splitForWhatsApp(toWhatsAppText(text));
     for (const [index, body] of parts.entries()) {
         await graph('POST', `/${encodeURIComponent(channel.metadata.phone_number_id)}/messages`, accessToken, {
@@ -642,6 +643,7 @@ export async function sendText(channel: WhatsAppChannel, accessToken: string, to
             ...(index === 0 && replyTo ? { context: { message_id: replyTo } } : {}),
         }, viaOf(channel));
     }
+    return parts.length;
 }
 
 /**

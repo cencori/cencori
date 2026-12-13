@@ -204,6 +204,15 @@ async function prepareRunExecution(args: {
                 }
                 if (citations.length >= 5) break;
             }
+            // One knowledge query per run (meter memory.rag).
+            const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
+            chargePlatformUsageLater({
+                organizationId,
+                meter: 'memory.rag',
+                reference: `${runId}:memory.rag`,
+                endpoint: 'runs.execute',
+                projectId: run.project_id,
+            });
         } catch {
             // Embedding/RPC unavailable — fall back to recent chunks so the run still carries citations.
             for (const b of (bindings ?? []) as Array<{ knowledge_base_id: string }>) {
@@ -591,6 +600,10 @@ async function runModelLoop(
                 loopMessages = [...loopMessages, { role: 'tool' as const, content: typeof output === 'string' ? output : JSON.stringify(output ?? null).slice(0, 8000), toolCallId: tc.id }];
                 executedToolCalls.push({ tool: tc.function.name, status: 'executed', action_id: tc.id });
                 await appendRunEvent(supabase as never, runId, 'tool_call.completed', { run_id: runId, tool: tc.function.name, action_id: tc.id, executed_by: 'host' });
+                // A call to a connected MCP server is priced per call (lib/billing/platform-pricing.ts).
+                const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
+                const { mcpToolPlatformUsage } = await import('@/lib/embedded/agent-mcp');
+                chargePlatformUsageLater(mcpToolPlatformUsage(server as { name?: string; url?: string }, organizationId, run.project_id, `mcp:${runId}:${tc.id}`));
                 hooks?.onToolCompleted?.({ tool: tc.function.name, status: 'executed', action_id: tc.id });
                 progressed = true;
             } catch (e) {
@@ -614,6 +627,25 @@ async function runModelLoop(
         content: response.content, model, provider,
         totalPrompt, totalCompletion, totalProviderCost, totalCharge, totalGatewayMs, markupPercentage,
         executedToolCalls,
+    };
+}
+
+/** The platform charge for a completed run: a delegation when a parent run started it. */
+export function runPlatformUsage(
+    run: Pick<RunRow, 'project_id' | 'agent_id'> & { parent_run_id?: unknown },
+    runId: string,
+    organizationId: string,
+    tier: string,
+): import('@/lib/billing/platform-pricing').PlatformUsage {
+    const delegated = typeof run.parent_run_id === 'string' && run.parent_run_id.length > 0;
+    return {
+        organizationId,
+        meter: delegated ? 'runtime.delegations' : 'runtime.runs',
+        reference: `run:${runId}`,
+        endpoint: delegated ? 'runs.delegate' : 'runs.execute',
+        detail: run.agent_id,
+        projectId: run.project_id,
+        tier,
     };
 }
 
@@ -646,9 +678,6 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
         charged = false;
     }
     const billingMs = Date.now() - billingStartedAt;
-    // Runs cost only the model calls inside them; each run still counts on the breakdown.
-    void import('@/lib/credits').then(({ recordFreeUsage }) => import('@/lib/billing/meters').then(({ usageFor }) =>
-        recordFreeUsage(organizationId, usageFor('runtime.runs', { endpoint: 'runs.execute', project_id: run.project_id, detail: run.agent_id })))).catch(() => undefined);
 
     // Spend budgets read this row, so it must be committed before the run
     // becomes complete. This contains no prompts or KB snippets.
@@ -744,6 +773,10 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
         'run.completed',
     );
     if (completed) {
+        // The run itself is priced on top of its model calls (lib/billing/platform-pricing.ts):
+        // once, when it completes. A subagent's run is a delegation.
+        const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
+        chargePlatformUsageLater(runPlatformUsage(run, runId, organizationId, tier));
         const createdAt = Date.parse(String(run.created_at ?? ''));
         console.info('[EmbeddedRun] timing', {
             runId,

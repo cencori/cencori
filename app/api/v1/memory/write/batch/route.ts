@@ -201,6 +201,7 @@ export async function POST(req: NextRequest) {
             metadata: { ...body.metadata, extractedFrom: 'manual_batch' },
             expiresAt,
             settings,
+            billing: { reference: ctx.requestId, endpoint: '/v1/memory/write/batch', apiKeyId: ctx.apiKeyId },
         });
 
         if (result.opsExceeded) {

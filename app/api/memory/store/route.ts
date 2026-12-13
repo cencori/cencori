@@ -21,6 +21,7 @@ import { runGatewayInputPipeline } from '@/lib/gateway/input-guard';
 import { planIncludesMemory, memoryPlanRequiredBody, type SubscriptionTier } from '@/lib/entitlements';
 import { MEMORY_CONTENT_MAX_CHARS } from '@/lib/memory';
 import { USAGE_MARKUP_PERCENT, withUsageMarkup } from '@/lib/billing/usage-markup';
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 
 interface StoreMemoryRequest {
     namespace: string; // Namespace name or ID
@@ -264,6 +265,16 @@ export async function POST(req: NextRequest) {
                 { requestId: ctx.requestId }
             );
         }
+
+        chargePlatformUsageLater({
+            organizationId: ctx.organizationId,
+            meter: 'memory.writes',
+            reference: `${ctx.requestId}:memory.writes`,
+            endpoint: '/api/memory/store',
+            projectId: ctx.projectId,
+            apiKeyId: ctx.apiKeyId,
+            tier: ctx.tier,
+        });
 
         await logGatewayRequest(ctx, {
             endpoint: 'memory/store',

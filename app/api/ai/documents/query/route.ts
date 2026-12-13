@@ -5,6 +5,7 @@
  * Requires a `question` field in the request body (multipart or JSON).
  */
 
+import { chargeDocumentPages } from '@/lib/documents/billing';
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { requireProviderKey } from '@/lib/vision/analyze';
@@ -189,6 +190,7 @@ export async function POST(req: NextRequest) {
             errorMessage: outputCheck.ok ? undefined : outputCheck.message,
         });
         await incrementUsage(ctx, totalCharge);
+        chargeDocumentPages(ctx, extracted.pageCount, '/api/ai/documents/query');
 
         if (!outputCheck.ok) {
             return addGatewayHeaders(

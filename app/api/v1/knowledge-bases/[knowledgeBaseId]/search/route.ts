@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabaseAdmin';
 import { validateGatewayRequest, addGatewayHeaders, handleCorsPreFlight } from '@/lib/gateway-middleware';
 import { embeddedError, dePrefixId, withPrefix } from '@/lib/embedded/http';
 import { embedForMemory } from '@/lib/memory/embeddings';
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 import crypto from 'crypto';
 
 export async function OPTIONS() {
@@ -65,6 +66,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
         p_knowledge_base_id: kbId,
         p_query_embedding: `[${queryEmbedding.join(',')}]`,
         p_match_count: topK,
+    });
+    // One query, whichever way it was answered.
+    chargePlatformUsageLater({
+        organizationId: validation.context.organizationId,
+        meter: 'memory.rag',
+        reference: `${requestId}:memory.rag`,
+        endpoint: '/v1/knowledge-bases/:id/search',
+        projectId: validation.context.projectId,
+        apiKeyId: validation.context.apiKeyId,
+        tier: validation.context.tier,
     });
     if (error) {
         // Fallback when the RPC is not yet deployed (migration pending): keyword overlap.

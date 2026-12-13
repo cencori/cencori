@@ -599,6 +599,7 @@ export async function POST(
                     queryText: lastUserMessageText,
                     tier: (activeGatewayCtx.tier || "free") as SubscriptionTier,
                     settings: memorySettings ?? undefined,
+                    billing: { reference: activeGatewayCtx.requestId, endpoint: "/v1/sessions/:id/turns", apiKeyId: activeGatewayCtx.apiKeyId },
                     onEmbeddingUsage: usage => {
                         waitUntil(Promise.all([
                             logGatewayRequest(activeGatewayCtx, {
@@ -656,6 +657,12 @@ export async function POST(
                 installationId: (session as { installation_id?: string | null }).installation_id ?? null,
                 agentId,
                 queryText: inputPipeline.inputText,
+                billing: {
+                    reference: (gatewayCtx as GatewayContext).requestId,
+                    endpoint: '/v1/sessions/:id/turns',
+                    apiKeyId: (gatewayCtx as GatewayContext).apiKeyId,
+                    tier: (gatewayCtx as GatewayContext).tier,
+                },
             })).catch(() => null)
             : Promise.resolve(null);
         const retrievedMemories = await memoryPromise;

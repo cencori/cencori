@@ -204,8 +204,9 @@ export function logRetentionDays(): Record<SubscriptionTier, number | null> {
 // per organization per month, shared by its projects. Spans cost storage, not
 // model calls, and one span can hold 64 KB of prompt and reply each way; the
 // cap and the retention above are what bound a plan's trace storage. An agent
-// run is typically 5–30 spans. Over the cap, spans are refused (as an OTLP
-// partial success, which exporters don't retry) until the month resets.
+// run is typically 5–30 spans. Over the cap, Free's spans are refused (as an OTLP
+// partial success, which exporters don't retry) until the month resets; from
+// PLATFORM_PRICES_START, a paid plan's extra spans are stored and charged.
 export const TRACE_SPAN_QUOTA: Record<SubscriptionTier, number> = {
   free: 10_000,
   pro: 250_000,

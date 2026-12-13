@@ -174,6 +174,10 @@ async function dispatchExecution(
             })),
         };
         const output = await callMcpTool({ url: s.url, headers, transport: s.transport === 'sse' ? 'sse' : 'streamable-http', tool: mcpTool, args: action.sanitized_arguments });
+        // A call to a connected MCP server is priced per call (lib/billing/platform-pricing.ts).
+        const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
+        const { mcpToolPlatformUsage } = await import('@/lib/embedded/agent-mcp');
+        chargePlatformUsageLater(mcpToolPlatformUsage(s as { name?: string; url: string }, organizationId, action.project_id, `mcp:action:${action.id}`));
         return { result: { tool: action.tool_name, output: output ?? null, egress: { host: egress.host, allowed: true } } };
     }
 

@@ -9,6 +9,7 @@
  * answers everything queued, as one turn, then checks for more.
  */
 
+import { chargeWhatsAppMessages } from './whatsapp-billing';
 import { NextRequest } from 'next/server';
 import { createRedisClient, type RedisClient } from '@/lib/redis';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
@@ -189,6 +190,11 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
             return;
         }
     }
+    // Each message a customer sent is charged once (keyed to Meta's message id).
+    billing.push(chargeWhatsAppMessages({
+        organizationId, projectId: channel.projectId, count: batch.length, direction: 'received',
+        reference: `whatsapp:in:${channel.id}:${batch.map((m) => m.id).join(',')}`.slice(0, 500),
+    }));
     // A customer of the business: kept with when they last wrote (WhatsApp's 24 hours run from it).
     // "STOP" ends news from the business (lib/studio/broadcast.ts); "START" brings it back.
     await import('@/lib/studio/people')
@@ -229,7 +235,11 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
     }
     if (!reply.trim()) return;
     try {
-        await sendText(channel, token, customer, reply, quoteOf());
+        const sent = await sendText(channel, token, customer, reply, quoteOf());
+        billing.push(chargeWhatsAppMessages({
+            organizationId, projectId: channel.projectId, count: sent, direction: 'sent',
+            reference: `whatsapp:out:${channel.id}:${last.id}`,
+        }));
     } catch (error) {
         const message = error instanceof Error ? error.message : 'Send failed';
         console.error('[whatsapp] send failed', message);

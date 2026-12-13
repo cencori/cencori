@@ -1,6 +1,7 @@
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { embedForMemory } from '@/lib/memory/embeddings';
 import { chunkKnowledgeText, checksumText } from './knowledge';
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -17,9 +18,21 @@ export function scanForInjection(text: string): boolean {
     return INJECTION_PATTERNS.some((re) => re.test(text));
 }
 
+/** Characters in a page of text, for sources that arrive as text with no pages of their own. */
+export const KNOWLEDGE_PAGE_CHARS = 3_000;
+
+/** The pages a source is charged as: one per 3,000 characters, at least one. */
+export function knowledgePages(text: string): number {
+    return Math.max(1, Math.ceil(text.length / KNOWLEDGE_PAGE_CHARS));
+}
+
 export async function ingestSourceText(
     supabase: Admin,
-    opts: { projectId: string; organizationId: string; knowledgeBaseId: string; tenantId: string | null; sourceId: string; text: string },
+    opts: {
+        projectId: string; organizationId: string; knowledgeBaseId: string; tenantId: string | null; sourceId: string; text: string;
+        /** False for Cencori's own copilot saving notes; every customer upload and sync is charged. */
+        charge?: boolean;
+    },
 ): Promise<{ chunks: number; checksum: string }> {
     const checksum = checksumText(opts.text);
     await supabase.from('knowledge_sources').update({ status: 'processing', checksum }).eq('id', opts.sourceId);
@@ -67,6 +80,17 @@ export async function ingestSourceText(
             if (error) throw new Error(error.message);
         }
         await supabase.from('knowledge_sources').update({ status: 'ready', error: null }).eq('id', opts.sourceId);
+        if (opts.charge !== false) {
+            // Charged once per content: an unchanged re-sync returns above, uncharged.
+            chargePlatformUsageLater({
+                organizationId: opts.organizationId,
+                meter: 'vision.documents',
+                quantity: knowledgePages(opts.text),
+                reference: `${opts.sourceId}:${checksum}:vision.documents`,
+                endpoint: 'knowledge/sources',
+                projectId: opts.projectId,
+            });
+        }
         try {
             const { triggerWebhooks } = await import('@/lib/webhooks/trigger');
             await triggerWebhooks(opts.projectId, 'knowledge_source.ready' as never, { knowledge_base_id: opts.knowledgeBaseId, source_id: opts.sourceId, chunks: chunks.length });

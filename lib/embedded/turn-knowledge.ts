@@ -1,4 +1,5 @@
 import type { createAdminClient } from '@/lib/supabaseAdmin';
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 import type { MemoryEmbeddingResult } from '@/lib/memory/embeddings';
 // Passages go to the model whole. Cutting them shorter than they were
 // chunked drops facts the search matched on (it used to keep 500 of 1000).
@@ -145,6 +146,14 @@ export async function retrieveTurnSkills(
  * are kept, so one large base can't crowd out a better match in another.
  * Fail-open like memory: any failure yields an empty result.
  */
+export interface KnowledgeQueryBilling {
+    /** Unique per query, so a retry never charges twice (a request or run id). */
+    reference: string;
+    endpoint?: string;
+    apiKeyId?: string | null;
+    tier?: string | null;
+}
+
 export async function retrieveKnowledge(
     supabase: Admin,
     opts: {
@@ -153,6 +162,8 @@ export async function retrieveKnowledge(
         knowledgeBaseIds: string[];
         queryText: string;
         onEmbeddingUsage?: (usage: MemoryEmbeddingResult) => void;
+        /** Charge the query (meter memory.rag). Left out, nothing is charged (agent tests). */
+        billing?: KnowledgeQueryBilling;
     },
 ): Promise<TurnKnowledge> {
     return searchKnowledgeBases(supabase, { ...opts, knowledgeBaseIds: opts.knowledgeBaseIds.slice(0, TURN_KNOWLEDGE_MAX_KBS) });
@@ -167,6 +178,8 @@ async function searchKnowledgeBases(
         knowledgeBaseIds: string[];
         queryText: string;
         onEmbeddingUsage?: (usage: MemoryEmbeddingResult) => void;
+        /** Charge the query (meter memory.rag). Left out, nothing is charged (agent tests). */
+        billing?: KnowledgeQueryBilling;
     },
 ): Promise<TurnKnowledge> {
     const empty: TurnKnowledge = { block: null, citations: [] };
@@ -186,6 +199,18 @@ async function searchKnowledgeBases(
             });
             return error ? [] : ((data ?? []) as KnowledgeHit[]);
         }));
+        if (opts.billing) {
+            // One query, however many bases it searched.
+            chargePlatformUsageLater({
+                organizationId: opts.organizationId,
+                meter: 'memory.rag',
+                reference: `${opts.billing.reference}:memory.rag`,
+                endpoint: opts.billing.endpoint ?? 'knowledge/search',
+                projectId: opts.projectId,
+                apiKeyId: opts.billing.apiKeyId ?? null,
+                ...(opts.billing.tier !== undefined ? { tier: opts.billing.tier } : {}),
+            });
+        }
         const hits = results.flat()
             .sort((a, b) => b.similarity - a.similarity)
             .slice(0, TURN_KNOWLEDGE_MAX_CITATIONS);
@@ -298,7 +323,7 @@ async function wholeKnowledge(supabase: Admin, kbIds: string[]): Promise<TurnKno
 
 export async function retrieveTurnKnowledge(
     supabase: Admin,
-    opts: { projectId: string; organizationId: string; installationId: string | null; agentId?: string | null; queryText: string },
+    opts: { projectId: string; organizationId: string; installationId: string | null; agentId?: string | null; queryText: string; billing?: KnowledgeQueryBilling },
 ): Promise<TurnKnowledge> {
     const empty: TurnKnowledge = { block: null, citations: [] };
     if ((!opts.installationId && !opts.agentId) || !opts.queryText.trim() || isSmallTalk(opts.queryText)) return empty;

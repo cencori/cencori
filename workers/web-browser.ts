@@ -29,7 +29,12 @@ async function main(): Promise<void> {
                 const result = await executeBrowserExploration(String(job.url), {
                     ...(job.options as Record<string, unknown> || {}), actions: job.actions,
                 });
-                await store.completeBrowserJob({ id, workerId, status: 'completed', result, error: null, retry: false });
+                const completed = await store.completeBrowserJob({ id, workerId, status: 'completed', result, error: null, retry: false });
+                if (completed) {
+                    // Charged by the minute; the job read route charges too if this one could not (same key).
+                    const { chargeBrowserJob } = await import('../lib/web/browse-billing');
+                    await chargeBrowserJob({ ...job, status: 'completed', finished_at: new Date().toISOString() });
+                }
                 process.stdout.write(`${JSON.stringify({ event: 'browser_job_completed', id })}\n`);
             } catch (error) {
                 const attempts = Number(job.attempts) || 1;

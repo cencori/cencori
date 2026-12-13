@@ -7,6 +7,7 @@
  * pointing the caller at /api/ai/vision.
  */
 
+import { chargeDocumentPages } from '@/lib/documents/billing';
 import { providerKeyRefusal } from '@/lib/vision/guarded';
 import { NextRequest, NextResponse } from 'next/server';
 import {
@@ -120,6 +121,7 @@ export async function POST(req: NextRequest) {
             responsePayload: textResponsePayload(result.text, { pages: result.pageCount }),
         });
         await incrementUsage(ctx, result.cost?.cencoriChargeUsd ?? 0);
+        chargeDocumentPages(ctx, result.pageCount, '/api/ai/documents/extract');
 
         return addGatewayHeaders(NextResponse.json(result), { requestId: ctx.requestId });
     } catch (error) {

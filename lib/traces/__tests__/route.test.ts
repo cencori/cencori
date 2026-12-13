@@ -9,11 +9,17 @@ const upsert = vi.fn();
 const loadApiKeyConfig = vi.fn();
 const checkRateLimit = vi.fn();
 const reserveSpans = vi.fn();
+const chargePlatformUsage = vi.fn();
+let pricesLive = false;
 
 vi.mock('@/lib/supabaseAdmin', () => ({ createAdminClient: () => ({ from: () => ({ upsert }) }) }));
 vi.mock('@/lib/gateway-middleware', () => ({ loadApiKeyConfig: (...args: unknown[]) => loadApiKeyConfig(...args) }));
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: (...args: unknown[]) => checkRateLimit(...args) }));
 vi.mock('@/lib/traces/quota', () => ({ reserveSpans: (...args: unknown[]) => reserveSpans(...args) }));
+vi.mock('@/lib/billing/platform-pricing', () => ({
+    chargePlatformUsage: (...args: unknown[]) => chargePlatformUsage(...args),
+    platformPricesLive: () => pricesLive,
+}));
 vi.mock('@/lib/providers/pricing', () => ({
     getPricingFromDB: async () => ({ inputPer1KTokens: 0.001, outputPer1KTokens: 0.002, cencoriMarkupPercentage: 0 }),
 }));
@@ -38,6 +44,8 @@ beforeEach(() => {
     });
     reserveSpans.mockReset().mockImplementation(async (_org: string, _tier: string, count: number) => ({ accepted: count, limit: 250_000, resetsAt: '2026-12-01T00:00:00.000Z' }));
     checkRateLimit.mockReset().mockResolvedValue({ allowed: true, reset: Date.now() + 60_000 });
+    chargePlatformUsage.mockReset().mockResolvedValue(0);
+    pricesLive = false;
 });
 
 describe('POST /v1/traces', () => {
@@ -90,6 +98,31 @@ describe('POST /v1/traces', () => {
         expect(partialSuccess.errorMessage).toContain('2026-12-01');
         expect(reserveSpans).toHaveBeenCalledWith('org-1', 'pro', 3);
         expect(upsert.mock.calls[0][0]).toHaveLength(1);
+    });
+
+    it('on a paid plan once prices start, stores spans over the allowance and charges them', async () => {
+        pricesLive = true;
+        reserveSpans.mockImplementationOnce(async () => ({ accepted: 1, limit: 250_000, resetsAt: '2026-12-01T00:00:00.000Z' }));
+        const res = await post(JSON.stringify(toJson(agentRun(LLM))), { 'Content-Type': 'application/json' });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({});
+        expect(upsert.mock.calls[0][0]).toHaveLength(3);
+        expect(chargePlatformUsage).toHaveBeenCalledWith(expect.objectContaining({
+            organizationId: 'org-1', meter: 'observability.traces', quantity: 2, projectId: 'proj-1', tier: 'pro',
+        }));
+        expect(chargePlatformUsage.mock.calls[0][0].reference).toMatch(/^traces:/);
+    });
+
+    it('on Free, still refuses spans over the allowance after prices start', async () => {
+        pricesLive = true;
+        loadApiKeyConfig.mockResolvedValueOnce({
+            data: { id: 'key-1', project_id: 'proj-1', key_type: 'secret', projects: { organizations: { id: 'org-1', subscription_tier: 'free' } } },
+            error: null,
+        });
+        reserveSpans.mockImplementationOnce(async () => ({ accepted: 1, limit: 10_000, resetsAt: '2026-12-01T00:00:00.000Z' }));
+        const res = await post(JSON.stringify(toJson(agentRun(LLM))), { 'Content-Type': 'application/json' });
+        expect((await res.json()).partialSuccess.rejectedSpans).toBe('2');
+        expect(chargePlatformUsage).not.toHaveBeenCalled();
     });
 
     it('refuses what it cannot take, with the status exporters act on', async () => {

@@ -16,6 +16,7 @@ import { getPricingFromDB } from '@/lib/providers/pricing';
 import { calculateProviderTokenCost } from '@/lib/providers/base';
 import { withUsageMarkup } from '@/lib/billing/usage-markup';
 import { planIncludesMemory, memoryPlanRequiredBody } from '@/lib/entitlements';
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 
 interface SearchMemoryRequest {
     namespace?: string;
@@ -147,6 +148,15 @@ export async function POST(req: NextRequest) {
             p_threshold: threshold,
         });
         if (error) throw new Error(`Memory search failed: ${error.message}`);
+        chargePlatformUsageLater({
+            organizationId: ctx.organizationId,
+            meter: 'memory.searches',
+            reference: `${ctx.requestId}:memory.searches`,
+            endpoint: '/api/memory/search',
+            projectId: ctx.projectId,
+            apiKeyId: ctx.apiKeyId,
+            tier: ctx.tier,
+        });
 
         const rows = (Array.isArray(data) ? data : []) as Array<{
             id: string;

@@ -4,6 +4,7 @@
  * flushed; every failure here is logged, never raised.
  */
 
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 import type { GatewayContext } from '@/lib/gateway-middleware';
 import { toLoggedMessages, toLoggedText } from '@/lib/gateway/log-payload';
 import { logGatewayRequest, incrementUsage } from '@/lib/gateway-middleware';
@@ -59,6 +60,34 @@ export interface WriteMemoriesParams {
     reconcile?: boolean;
     /** Model used for the reconciliation decision (defaults to gemini-2.5-flash). */
     reconcileModel?: string;
+    /**
+     * Charge each memory actually stored (meter memory.writes,
+     * lib/billing/platform-pricing.ts). Left out, nothing is charged: Tensor's
+     * own memory and the eval harness pass none.
+     */
+    billing?: MemoryWriteBilling;
+}
+
+export interface MemoryWriteBilling {
+    /** Unique per request, so a retry never charges twice (a request id). */
+    reference: string;
+    endpoint?: string;
+    apiKeyId?: string | null;
+}
+
+/** One charge per request for the memories it stored; skipped duplicates and no-ops are free. */
+function chargeMemoryWrites(params: WriteMemoriesParams, count: number): void {
+    if (!params.billing || !(count > 0)) return;
+    chargePlatformUsageLater({
+        organizationId: params.organizationId,
+        meter: 'memory.writes',
+        quantity: count,
+        reference: `${params.billing.reference}:memory.writes`,
+        endpoint: params.billing.endpoint ?? '/v1/memory/write',
+        projectId: params.projectId,
+        apiKeyId: params.billing.apiKeyId ?? null,
+        tier: params.tier,
+    });
 }
 
 export interface WriteMemoriesResult {
@@ -289,6 +318,7 @@ export async function writeMemories(params: WriteMemoriesParams): Promise<WriteM
 
         if (error) {
             console.error('[Memory] Insert failed:', error.message);
+            chargeMemoryWrites(params, written.length);
             return {
                 written,
                 quotaExceeded: false,
@@ -307,6 +337,7 @@ export async function writeMemories(params: WriteMemoriesParams): Promise<WriteM
         }
     }
 
+    chargeMemoryWrites(params, written.length);
     return {
         written,
         quotaExceeded: false,
@@ -374,6 +405,8 @@ export async function rememberExchange(params: {
      * semantic layers without paying for a second extraction call per turn.
      */
     graph?: boolean;
+    /** Charge the memories stored (see WriteMemoriesParams.billing). */
+    billing?: MemoryWriteBilling;
 }): Promise<RememberExchangeResult> {
     const { supabase, organizationId, projectId, tier, directive, settings, userText, assistantText, requestId } = params;
 
@@ -451,6 +484,7 @@ export async function rememberExchange(params: {
         reconcile: params.reconcile,
         reconcileModel: extraction.model,
         settings,
+        billing: params.billing,
         metadata: {
             extractedFrom: 'chat',
             modelUsed: extraction.model,
@@ -597,6 +631,11 @@ export async function runChatMemoryWriteback(params: {
                 facts: extraction.facts,
                 reconcileModel: extraction.model,
                 settings,
+                billing: {
+                    reference: gatewayCtx.requestId,
+                    endpoint: gatewayCtx.route || '/v1/chat/completions',
+                    apiKeyId: gatewayCtx.apiKeyId,
+                },
                 metadata: {
                     extractedFrom: 'chat',
                     modelUsed: extraction.model,

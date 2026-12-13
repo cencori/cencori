@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 import OpenAI from 'openai';
 import { decryptApiKey } from '@/lib/encryption';
 import { executeGatewayChat } from '@/lib/gateway/chat-executor';
@@ -142,6 +143,15 @@ async function searchMemories(
     if (error) {
         throw new Error(`Memory search failed: ${error.message}`);
     }
+    chargePlatformUsageLater({
+        organizationId: ctx.organizationId,
+        meter: 'memory.rag',
+        reference: `${ctx.requestId}:memory.rag`,
+        endpoint: '/api/ai/rag',
+        projectId: ctx.projectId,
+        apiKeyId: ctx.apiKeyId,
+        tier: ctx.tier,
+    });
 
     const memories = (data || []).map((memory: {
         id: string;

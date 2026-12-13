@@ -131,6 +131,7 @@ export async function POST(req: NextRequest) {
             userText,
             assistantText,
             requestId: ctx.requestId,
+            billing: { reference: ctx.requestId, endpoint: '/v1/memory/remember', apiKeyId: ctx.apiKeyId },
         });
 
         await logGatewayRequest(ctx, {

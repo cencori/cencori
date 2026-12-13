@@ -119,7 +119,7 @@ export async function runRememberTool(name: string, args: Record<string, unknown
         if (error || !source) return { error: "Couldn't save that just now." };
         const sourceId = (source as { id: string }).id;
         try {
-            await ingestSourceText(ctx.admin, { projectId: ctx.project.id, organizationId: ctx.organization.id, knowledgeBaseId, tenantId: null, sourceId, text });
+            await ingestSourceText(ctx.admin, { projectId: ctx.project.id, organizationId: ctx.organization.id, knowledgeBaseId, tenantId: null, sourceId, text, charge: false });
         } catch {
             await ctx.admin.from("knowledge_sources").delete().eq("id", sourceId);
             return { error: "Couldn't save that just now." };

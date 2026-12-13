@@ -66,6 +66,32 @@ export const AGENT_APPS_MAX = 10;
 /** What Composio charges per tool call (the published overage rate); customers pay it plus the usual markup. */
 export const APP_TOOL_CALL_COST_USD = 0.005;
 
+/**
+ * The platform charge for one successful call to an MCP server the customer
+ * connected (lib/billing/platform-pricing.ts). Composio apps and managed
+ * connectors are charged their own per-call price instead.
+ */
+export function mcpToolPlatformUsage(
+    server: { name?: string | null; url?: string | null },
+    organizationId: string,
+    projectId: string | null | undefined,
+    reference: string,
+): import('@/lib/billing/platform-pricing').PlatformUsage {
+    let label = server.name?.trim() || '';
+    if (!label && server.url) {
+        try { label = new URL(server.url).host; } catch { label = ''; }
+    }
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'mcp';
+    return {
+        organizationId,
+        meter: 'apps.tool_calls',
+        reference,
+        endpoint: `apps/${slug}`,
+        detail: slug,
+        projectId: projectId ?? null,
+    };
+}
+
 /** A header from the console: a new value, or `keep` to reuse the stored one. */
 type HeaderInput = { name?: unknown; value?: unknown; keep?: unknown };
 
@@ -382,6 +408,8 @@ export async function runAgentMcpTool(
             if (!binding.server.oauth || (status !== 401 && status !== 403)) throw error;
             result = await call(true);
         }
+        const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
+        chargePlatformUsageLater(mcpToolPlatformUsage(binding.server, organizationId, projectId, `mcp:${crypto.randomUUID()}`));
         return { ok: true, output: mcpResultText(result) };
     } catch (error) {
         const status = (error as { httpStatus?: number }).httpStatus;

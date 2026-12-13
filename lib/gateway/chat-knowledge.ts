@@ -93,6 +93,7 @@ export function startKnowledgeRetrieval(
         organizationId: ctx.organizationId,
         knowledgeBaseIds,
         queryText,
+        billing: { reference: ctx.requestId, endpoint: ctx.route || '/v1/chat/completions', apiKeyId: ctx.apiKeyId, tier: ctx.tier },
         onEmbeddingUsage: (usage) => {
             waitUntil(Promise.all([
                 logGatewayRequest(ctx, {

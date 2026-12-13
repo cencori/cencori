@@ -881,6 +881,7 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                     queryText: lastUserMessageText,
                     tier: (activeGatewayCtx.tier || "free") as SubscriptionTier,
                     settings: memorySettings ?? undefined,
+                    billing: { reference: activeGatewayCtx.requestId, endpoint: "/v1/chat/completions", apiKeyId: activeGatewayCtx.apiKeyId },
                     onEmbeddingUsage: usage => {
                         waitUntil(Promise.all([
                             logGatewayRequest(activeGatewayCtx, {

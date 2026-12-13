@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import type { GatewayContext } from '@/lib/gateway-middleware';
 import type { SubscriptionTier } from '@/lib/entitlements';
+import { chargePlatformUsageLater, type PlatformUsage } from '@/lib/billing/platform-pricing';
 import type { NetworkPolicy } from '@/lib/embedded/net-policy';
 import { streamGatewayChat } from '@/lib/gateway/chat-executor';
 import {
@@ -101,6 +102,24 @@ export type TurnExecuteParams = {
      */
     onCompletion?: (fullText: string) => void;
 };
+
+/** The platform charge for a completed Sessions API turn. */
+export function sessionTurnPlatformUsage(
+    ctx: Pick<GatewayContext, 'organizationId' | 'projectId' | 'apiKeyId'>,
+    tier: string,
+    sessionId: string,
+    turnNumber: number,
+): PlatformUsage {
+    return {
+        organizationId: ctx.organizationId,
+        meter: 'runtime.sessions',
+        reference: `turn:${sessionId}:${turnNumber}`,
+        endpoint: '/v1/sessions/:id/turns',
+        projectId: ctx.projectId,
+        apiKeyId: ctx.apiKeyId,
+        tier,
+    };
+}
 
 export type TurnExecuteResult =
     | { ok: true; response: NextResponse }
@@ -316,6 +335,11 @@ function makeStream(params: {
                     status,
                     costUsd,
                 );
+                if (eventType === 'turn.completed') {
+                    // A completed turn is priced on top of its model call (lib/billing/platform-pricing.ts).
+                    // Keyed by session and turn, so a turn that paused and resumed is charged once.
+                    chargePlatformUsageLater(sessionTurnPlatformUsage(gatewayCtx, tier, sessionId, turnNumber));
+                }
                 controller.enqueue(encoder.encode(buildSSE(eventType, data)));
             };
 
