@@ -228,7 +228,7 @@ export function signDeployTicket(
      * who may see the project's site, anyone or whoever has its password. "quality": Quality's
      * feedback toolbar on the project's pages, or not (lib/tensor-quality.ts).
      */
-    action: "publish" | "remove" | "env" | "plan" | "access" | "quality";
+    action: "publish" | "remove" | "env" | "plan" | "access" | "quality" | "domain";
     replaces?: string | null;
     /** An app is published to its own machine, which the ticket names; a static site has none. */
     machineId?: string | null;
@@ -238,6 +238,8 @@ export function signDeployTicket(
     paused?: boolean;
     /** "publish": false serves it without the "Built with Tensor" badge (projects made through the Tensor API). */
     badge?: boolean;
+    /** "domain": every hostname the site is served at besides its own (lib/tensor-api-domains.ts). */
+    domains?: string[];
   },
   secret: string,
   now: number = Math.floor(Date.now() / 1000),
@@ -254,6 +256,7 @@ export function signDeployTicket(
       ...(input.action === "env" && input.machineId ? { kind: "app", machine: input.machineId } : {}),
       ...(input.action === "plan" && input.paused ? { paused: true } : {}),
       ...(input.action === "publish" && input.badge === false ? { badge: false } : {}),
+      ...(input.action === "domain" ? { domains: input.domains ?? [] } : {}),
       // A site of files carries them too: what it sends counts against the account's data.
       ...((input.action === "publish" || (input.action === "plan" && !input.paused)) && input.limits
         ? {

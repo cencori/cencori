@@ -2,10 +2,13 @@ import { after } from "next/server";
 
 import { apiFailure, apiJson, authenticateApi, cloudConfig, listApiTurns, queueApiTurn, readApiProject, runApiTurn, turnJson } from "@/lib/tensor-api";
 
+// Files sent with a message are put in the project before it is answered.
+export const maxDuration = 300;
+
 type Context = { params: Promise<{ id: string }> };
 
 /**
- * POST /api/tensor/v1/projects/:id/messages — `{ message }`: Tensor works on the project. Answered
+ * POST /api/tensor/v1/projects/:id/messages — `{ message, attachments? }`: Tensor works on the project (attachments as for POST /files, put in the project first). Answered
  * at once with the turn (202); the turn runs on after the answer. Follow it with
  * GET /v1/turns/:id, or the key's webhook (turn.completed, turn.failed).
  */

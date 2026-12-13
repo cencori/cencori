@@ -3,11 +3,13 @@ import { cronDisabled } from "@/lib/cron";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { accountsWithApps, applyPlanToApps } from "@/lib/tensor-cloud-tasks";
+import { chargeApiDisks } from "@/lib/tensor-api";
 
 // Once a day, everything published from Tensor is brought in line with its owner's plan as it is
 // now: new allowances when the plan changed, paused when it lapsed or no longer includes it,
 // served again when it does. An app paused for 30 days is deleted, with its data, after a warning
-// by email a week before (lib/tensor-cloud-tasks.ts, applyPlanToApps).
+// by email a week before (lib/tensor-cloud-tasks.ts, applyPlanToApps). And each Tensor API
+// project's disk is charged for the day (lib/tensor-api.ts, chargeApiDisks).
 
 async function run(request: NextRequest) {
   const off = cronDisabled();
@@ -37,7 +39,13 @@ async function run(request: NextRequest) {
     }
   }
   console.log("[Cron] Tensor apps brought in line with plans", totals);
-  return NextResponse.json({ success: true, ...totals, timestamp: new Date().toISOString() });
+  // The day's charge for each Tensor API project's disk (once a day, however often this runs).
+  const disks = await chargeApiDisks(admin).catch((error) => {
+    console.error("[Cron] Charging Tensor API disks failed", error);
+    return { charged: 0, failed: -1 };
+  });
+  console.log("[Cron] Tensor API disks charged", disks);
+  return NextResponse.json({ success: true, ...totals, disks, timestamp: new Date().toISOString() });
 }
 
 export const GET = run;

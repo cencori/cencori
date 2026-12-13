@@ -1,4 +1,4 @@
-import { apiFailure, authenticateApi, downloadApiProject, readApiProject } from "@/lib/tensor-api";
+import { apiFailure, apiJson, authenticateApi, downloadApiProject, readApiProject, readUploads, uploadApiFiles } from "@/lib/tensor-api";
 
 export const maxDuration = 300;
 
@@ -16,6 +16,23 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         "Cache-Control": "no-store",
       },
     });
+  } catch (error) {
+    return apiFailure(error);
+  }
+}
+
+/**
+ * POST /api/tensor/v1/projects/:id/files — puts files into the project (a logo, photos), replacing
+ * any at the same paths. JSON `{ files: [{ path? | name?, url | data_base64 }] }` (a url is fetched
+ * from Cencori: public https, up to 10 MB), or a multipart form of files (with an optional `path`
+ * field naming the folder). Without a path a file goes in uploads/. Up to 20 files, 40 MB.
+ */
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const session = await authenticateApi(request);
+    const task = await readApiProject(session, (await context.params).id);
+    const files = await readUploads(request);
+    return apiJson({ files: await uploadApiFiles(session, task, files) }, 201);
   } catch (error) {
     return apiFailure(error);
   }

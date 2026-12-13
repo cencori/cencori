@@ -199,3 +199,19 @@ export async function fetchSiteIcon(websiteUrl: string): Promise<SiteIcon | null
     return null;
   }
 }
+
+/**
+ * A public https address's body, up to maxBytes, by the same rules as an icon: public addresses
+ * only (checked again at every redirect and every resolution), no credentials, port 443. Null when
+ * it cannot be had. Used by the Tensor API to take a partner's images (lib/tensor-api.ts).
+ */
+export async function fetchPublicHttps(address: string, maxBytes: number): Promise<{ contentType: string; body: Buffer } | null> {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return null;
+  }
+  const fetched = await get(url, maxBytes).catch(() => null);
+  return fetched ? { contentType: fetched.contentType, body: fetched.body } : null;
+}

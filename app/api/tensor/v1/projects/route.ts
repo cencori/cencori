@@ -1,6 +1,6 @@
 import { apiFailure, apiJson, authenticateApi, cloudConfig, createApiProject, listApiProjects, projectJson } from "@/lib/tensor-api";
 
-/** GET /api/tensor/v1/projects — the account's API projects, newest first (`?limit=`, `?before=<created_at>`). */
+/** GET /api/tensor/v1/projects — the account's API projects, newest first (`?limit=`, `?before=<created_at>`, `?external_id=`). */
 export async function GET(request: Request) {
   try {
     const session = await authenticateApi(request);
@@ -8,7 +8,11 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     const limit = Math.max(1, Math.min(100, Number.parseInt(params.get("limit") ?? "", 10) || 50));
     const before = params.get("before");
-    const tasks = await listApiProjects(session, { limit, before: before && !Number.isNaN(Date.parse(before)) ? before : null });
+    const tasks = await listApiProjects(session, {
+      limit,
+      before: before && !Number.isNaN(Date.parse(before)) ? before : null,
+      externalId: params.get("external_id"),
+    });
     const projects = await Promise.all(tasks.map((task) => projectJson(session.admin, config, task)));
     return apiJson({ projects, next_before: tasks.length === limit ? tasks[tasks.length - 1]!.created_at : null });
   } catch (error) {

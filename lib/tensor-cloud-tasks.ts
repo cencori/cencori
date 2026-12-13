@@ -78,6 +78,8 @@ export type TensorCloudTask = {
   purpose?: "project" | "research";
   /** Made through a Tensor API key (lib/tensor-api.ts): its own limits, and published without the badge. */
   api_key_id?: string | null;
+  /** The Tensor API partner's own id for whoever the project is for. */
+  api_external_id?: string | null;
   created_at: string;
   updated_at: string;
 };

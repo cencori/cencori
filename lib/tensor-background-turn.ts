@@ -397,6 +397,8 @@ export type BackgroundTurnRow = {
   finished_at: string | null;
   /** The Tensor API key that asked for it (source "api"), whose webhook hears how it ended. */
   api_key_id?: string | null;
+  /** The turn's usage reservation key, kept after it ends. */
+  usage_key?: string | null;
 };
 
 export async function queueBackgroundTurn(
@@ -475,6 +477,8 @@ export async function runBackgroundTurn(
         thread_id: threadId,
         turn_id: turnId,
         turn_key: turnKey,
+        // Kept after the turn ends (turn_key is not), to read what it cost (tensor_api_usage).
+        usage_key: turnKey,
       }),
     turnEnded: () => noteTurnEnded(admin, row.task_id),
     ...overrides,

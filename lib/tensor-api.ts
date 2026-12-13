@@ -2,6 +2,7 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { checkCustomRateLimit } from "@/lib/rate-limit";
+import { DomainError } from "@/lib/tensor-api-domains";
 import { readApiKeyById, resolveApiKey, webhookSecretOf, type ApiKeyRow } from "@/lib/tensor-api-keys";
 import { queueBackgroundTurn, runBackgroundTurn, type BackgroundTurnRow } from "@/lib/tensor-background-turn";
 import type { TensorCloudConfig } from "@/lib/tensor-cloud";
@@ -47,7 +48,9 @@ export function apiJson(body: unknown, status = 200, headers: Record<string, str
 }
 
 export function apiFailure(error: unknown): Response {
-  if (error instanceof ApiError) return apiJson({ error: { code: error.code, message: error.message } }, error.status);
+  if (error instanceof ApiError || error instanceof DomainError) {
+    return apiJson({ error: { code: error.code, message: error.message } }, error.status);
+  }
   console.error("[Tensor API] Request failed", error);
   return apiJson({ error: { code: "unavailable", message: "Tensor could not do that right now. Try again shortly." } }, 503);
 }
@@ -95,9 +98,12 @@ export async function projectJson(admin: Admin, config: TensorCloudConfig, task:
   const { readDeployment, sitesDomainOf } = await import("@/lib/tensor-cloud-tasks");
   const deployment = await readDeployment(admin, task.id).catch(() => null);
   const domain = deployment?.published_at ? await sitesDomainOf(config) : null;
+  const { listDomains, domainJson } = await import("@/lib/tensor-api-domains");
+  const domains = await listDomains(admin, task.id).catch(() => []);
   return {
     id: task.id,
     name: task.project_name,
+    external_id: task.api_external_id ?? null,
     status: STATUS[task.status] ?? task.status,
     repository_url: task.repository_url,
     created_at: task.created_at,
@@ -109,10 +115,14 @@ export async function projectJson(admin: Admin, config: TensorCloudConfig, task:
           published_at: deployment.published_at,
         }
       : null,
+    domains: domains.map(domainJson),
   };
 }
 
-export async function listApiProjects(session: ApiSession, opts: { limit: number; before: string | null }): Promise<TensorCloudTask[]> {
+export async function listApiProjects(
+  session: ApiSession,
+  opts: { limit: number; before: string | null; externalId?: string | null },
+): Promise<TensorCloudTask[]> {
   let query = session.admin
     .from("tensor_cloud_tasks")
     .select("*")
@@ -122,6 +132,7 @@ export async function listApiProjects(session: ApiSession, opts: { limit: number
     .order("created_at", { ascending: false })
     .limit(opts.limit);
   if (opts.before) query = query.lt("created_at", opts.before);
+  if (opts.externalId) query = query.eq("api_external_id", opts.externalId);
   const { data, error } = await query;
   if (error) throw error;
   return (data ?? []) as TensorCloudTask[];
@@ -143,6 +154,8 @@ export async function createApiProject(session: ApiSession, body: Record<string,
   const name =
     normalizeProjectName(body.name) ?? (repositoryUrl ? repositoryUrl.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "") : null);
   if (!name) throw new ApiError("Give the project a name.", 400, "name_required");
+  const externalId = normalizeExternalId(body.external_id);
+  if (given(body.external_id) && !externalId) throw new ApiError("external_id must be text of up to 200 characters.", 400, "bad_external_id");
 
   const access = await readCloudAccess(session.admin, session.userId);
   if (!access.tasks) throw new ApiError("The account's plan does not include Tensor projects. Choose a paid plan on tensorade.app.", 402, "plan_required");
@@ -170,11 +183,21 @@ export async function createApiProject(session: ApiSession, body: Record<string,
       if (made.code === "running_limit") throw new ApiError(BUSY, 409, "busy");
       throw new ApiError(made.error, made.status, made.code ?? "unavailable");
     }
-    return made.task;
+    if (!externalId) return made.task;
+    const { error: named } = await session.admin.from("tensor_cloud_tasks").update({ api_external_id: externalId }).eq("id", made.task.id);
+    if (named) throw named;
+    return { ...made.task, api_external_id: externalId };
   } catch (error) {
     if (error instanceof RunningTaskLimitError) throw new ApiError(BUSY, 409, "busy");
     throw error;
   }
+}
+
+/** The partner's own id for whoever a project is for: free text, kept to group usage by. */
+export function normalizeExternalId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const id = value.trim();
+  return id && id.length <= 200 && !/[\u0000-\u001f]/.test(id) ? id : null;
 }
 
 export async function deleteApiProject(session: ApiSession, task: TensorCloudTask): Promise<void> {
@@ -250,7 +273,17 @@ export async function queueApiTurn(session: ApiSession, task: TensorCloudTask, b
     .is("finished_at", null)
     .limit(1);
   if ((open ?? []).length > 0) throw new ApiError("Tensor is still working on this project's last message. Wait for it to finish.", 409, "turn_in_progress");
-  return queueBackgroundTurn(session.admin, { userId: session.userId, taskId: task.id, prompt: message, source: "api", apiKeyId: session.key.id });
+  // Files sent with it (a logo, photos) are put in the project first, and the message says where.
+  let prompt = message;
+  if (body.attachments !== undefined) {
+    if (!Array.isArray(body.attachments)) throw new ApiError("attachments must be a list of files.", 400, "bad_file");
+    const files = await readUploadList(body.attachments);
+    if (files.length) {
+      const paths = await uploadApiFiles(session, task, files);
+      prompt = `${message}\n\nFiles sent with this message, now in the project:\n${paths.map((path) => `- ${path}`).join("\n")}`;
+    }
+  }
+  return queueBackgroundTurn(session.admin, { userId: session.userId, taskId: task.id, prompt, source: "api", apiKeyId: session.key.id });
 }
 
 /**
@@ -360,7 +393,9 @@ export async function publishApiProject(session: ApiSession, task: TensorCloudTa
   if (ran.exitCode !== 0) {
     const said = `${ran.stderr}\n${ran.stdout}`.trim().split("\n").filter(Boolean).slice(-6).join("\n");
     throw new ApiError(said || "Publishing did not finish.", 422, /taken/i.test(said) ? "name_taken" : "publish_failed");
-  }
+  }  // Its own domains go with it: the gateway learns them for the site as it is now published.
+  const { syncDomains } = await import("@/lib/tensor-api-domains");
+  await syncDomains(session.admin, await cloudConfig(), task.id).catch((error) => console.error("[Tensor API] Domains after publishing", error));
 }
 
 /** The project's files, without what builds make again, as a .tar.gz. */
@@ -385,4 +420,278 @@ export async function downloadApiProject(session: ApiSession, task: TensorCloudT
     await run(client, ["rm", "-f", archive], 30_000).catch(() => undefined);
     return Buffer.from(read.dataBase64, "base64");
   });
+}
+
+/**
+ * Takes the project's site down, keeping the project: its machine and files stay, its address is
+ * let go, and its domains wait (kept, served again when it is published again). An app's server and
+ * its data go first, as on the website.
+ */
+export async function unpublishApiProject(session: ApiSession, task: TensorCloudTask): Promise<void> {
+  const config = await cloudConfig();
+  const { gatewayHttpUrl, signDeployTicket, sitesFly } = await import("@/lib/tensor-cloud");
+  const { deleteDeployment, destroySiteMachine, readDeployment } = await import("@/lib/tensor-cloud-tasks");
+  const deployment = await readDeployment(session.admin, task.id);
+  if (!deployment) return;
+  if ((deployment.machine_id || deployment.volume_id) && !(await destroySiteMachine(session.admin, sitesFly(config), deployment))) {
+    throw new ApiError("Tensor could not take this app down. Try again shortly.", 503, "unavailable");
+  }
+  await deleteDeployment(session.admin, task.id);
+  const ticket = signDeployTicket({ userId: task.user_id, taskId: task.id, name: deployment.name, action: "remove" }, config.ticketSecret);
+  const removed = await fetch(`${gatewayHttpUrl(config.gatewayUrl)}/v1/sites?ticket=${encodeURIComponent(ticket)}`, {
+    method: "DELETE",
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!removed?.ok) console.error(`[Tensor API] The gateway did not take down the site of ${task.id}: ${removed?.status ?? "no answer"}`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preview
+
+/**
+ * Starts the project's preview on its machine (an app with its own server is installed and started,
+ * anything else served as files) and gives its address: a private link, not the published site,
+ * that wakes the machine when it is visited. It stops itself after ten minutes without a visit;
+ * asking again starts it again, with the project as it is then.
+ */
+export async function previewApiProject(session: ApiSession, task: TensorCloudTask): Promise<{ url: string }> {
+  const config = await cloudConfig();
+  const { connectSandbox } = await import("@/lib/tensor-cloud-connect");
+  const { readVariables } = await import("@/lib/tensor-cloud-tasks");
+  const { LAUNCH_PREVIEW_SCRIPT } = await import("@/lib/tensor-preview-server");
+  const connection = await connectSandbox(session.admin, config, session.userId, task.id);
+  if (!connection.ok) {
+    if (connection.code === "running_limit") throw new ApiError(BUSY, 409, "busy");
+    throw new ApiError(connection.error, connection.status, connection.code ?? "unavailable");
+  }
+  // The connection's address, turned into the gateway's question about the same ticket.
+  const asked = new URL(connection.url);
+  asked.protocol = asked.protocol === "ws:" ? "http:" : "https:";
+  asked.pathname = "/v1/preview";
+  asked.searchParams.set("name", String(task.project_name ?? "preview").slice(0, 80));
+  const [address, variables] = await Promise.all([
+    fetch(asked, { cache: "no-store", signal: AbortSignal.timeout(15_000) }).then(async (response) => {
+      const body = (await response.json().catch(() => ({}))) as { host?: unknown };
+      if (!response.ok || typeof body.host !== "string" || !/^[a-z0-9.-]+$/.test(body.host)) {
+        throw new ApiError("Previews are not available just now.", 503, "unavailable");
+      }
+      return body.host;
+    }),
+    readVariables(session.admin, config, task.id).catch(() => [] as { name: string; value: string }[]),
+  ]);
+  const env = Object.fromEntries(variables.map((one) => [one.name, one.value]));
+  const { RuntimeClient } = await import("@/lib/tensor-runtime-client");
+  const origin = (process.env.TENSOR_WEB_ORIGIN?.trim() || "https://tensorade.app").replace(/\/+$/, "");
+  const client = new RuntimeClient(connection.url, origin);
+  try {
+    await client.ready;
+    const ran = await client.request<Exec>("command/exec", { command: ["node", "-e", LAUNCH_PREVIEW_SCRIPT], cwd: WORKSPACE, env, timeoutMs: 60_000 }, 75_000);
+    if (ran.exitCode !== 0) {
+      const said = `${ran.stdout}\n${ran.stderr}`.trim().split("\n").filter(Boolean).slice(-8).join("\n");
+      throw new ApiError(said ? `The preview did not start:\n${said}` : "The preview did not start.", 422, "preview_failed");
+    }
+  } finally {
+    client.close();
+  }
+  return { url: `https://${address}` };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files sent in: logos, photos
+
+const MAX_UPLOAD_FILES = 20;
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_UPLOAD_TOTAL = 40 * 1024 * 1024;
+/** Where files sent in are put, in the project, unless a path is given. */
+const UPLOADS = "uploads";
+
+export type Upload = { path: string; bytes: Buffer };
+
+/** A path inside the project, or null: relative, no dot-parts, nothing climbing out. */
+export function normalizeUploadPath(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const parts = value.trim().replace(/\\/g, "/").split("/").filter((part) => part && part !== ".");
+  if (!parts.length || parts.length > 8 || value.trim().startsWith("/")) return null;
+  if (parts.some((part) => part.startsWith(".") || part.length > 120 || !/^[\w\-. @()+,]+$/.test(part))) return null;
+  if (parts[0] === "node_modules") return null;
+  return parts.join("/");
+}
+
+function fileName(value: unknown, fallback: string): string {
+  const name = typeof value === "string" ? value.trim().split(/[\\/]/).pop() ?? "" : "";
+  return normalizeUploadPath(name) ? name : fallback;
+}
+
+/**
+ * The files of a request, from JSON (`files: [{ path?, name?, url | data_base64 }]`) or a
+ * multipart form (each file field, its path the field's file name under uploads/, or a `path`
+ * field naming the folder). A url is fetched from here: public https addresses only.
+ */
+export async function readUploads(request: Request, key = "files"): Promise<Upload[]> {
+  const type = request.headers.get("content-type") ?? "";
+  const files: Upload[] = [];
+  let total = 0;
+  const add = (path: string, bytes: Buffer) => {
+    if (bytes.length > MAX_UPLOAD_BYTES) throw new ApiError(`${path} is bigger than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`, 413, "file_too_large");
+    total += bytes.length;
+    if (total > MAX_UPLOAD_TOTAL) throw new ApiError(`At most ${MAX_UPLOAD_TOTAL / 1024 / 1024} MB of files at once.`, 413, "too_large");
+    if (files.length >= MAX_UPLOAD_FILES) throw new ApiError(`At most ${MAX_UPLOAD_FILES} files at once.`, 400, "too_many_files");
+    files.push({ path, bytes });
+  };
+  if (type.startsWith("multipart/form-data")) {
+    const form = await request.formData().catch(() => null);
+    if (!form) throw new ApiError("The form could not be read.", 400, "bad_request");
+    const folder = form.get("path");
+    const base = typeof folder === "string" && folder.trim() ? normalizeUploadPath(folder) : UPLOADS;
+    if (!base) throw new ApiError("path is not a folder inside the project.", 400, "bad_path");
+    for (const [, value] of form.entries()) {
+      if (typeof value === "string") continue;
+      add(`${base}/${fileName(value.name, `file-${files.length + 1}`)}`, Buffer.from(await value.arrayBuffer()));
+    }
+    return files;
+  }
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const list = body?.[key];
+  if (!Array.isArray(list)) return files;
+  return readUploadList(list);
+}
+
+/** As readUploads, for a list already read (a message's attachments). */
+export async function readUploadList(list: unknown[]): Promise<Upload[]> {
+  if (list.length > MAX_UPLOAD_FILES) throw new ApiError(`At most ${MAX_UPLOAD_FILES} files at once.`, 400, "too_many_files");
+  const { fetchPublicHttps } = await import("@/lib/oauth/site-icon");
+  const files: Upload[] = [];
+  let total = 0;
+  for (const [index, entry] of list.entries()) {
+    const item = (entry ?? {}) as Record<string, unknown>;
+    const fallback = typeof item.url === "string" ? fileName(new URL(item.url, "https://x").pathname, `file-${index + 1}`) : `file-${index + 1}`;
+    const path = item.path !== undefined ? normalizeUploadPath(item.path) : `${UPLOADS}/${fileName(item.name, fallback)}`;
+    if (!path) throw new ApiError(`files[${index}].path is not a path inside the project.`, 400, "bad_path");
+    let bytes: Buffer;
+    if (typeof item.data_base64 === "string") {
+      bytes = Buffer.from(item.data_base64, "base64");
+    } else if (typeof item.url === "string") {
+      const fetched = await fetchPublicHttps(item.url, MAX_UPLOAD_BYTES);
+      if (!fetched) throw new ApiError(`files[${index}].url could not be fetched (public https addresses, up to 10 MB).`, 422, "fetch_failed");
+      bytes = fetched.body;
+    } else {
+      throw new ApiError(`files[${index}] needs a url or data_base64.`, 400, "bad_file");
+    }
+    if (bytes.length > MAX_UPLOAD_BYTES) throw new ApiError(`${path} is bigger than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB.`, 413, "file_too_large");
+    total += bytes.length;
+    if (total > MAX_UPLOAD_TOTAL) throw new ApiError(`At most ${MAX_UPLOAD_TOTAL / 1024 / 1024} MB of files at once.`, 413, "too_large");
+    files.push({ path, bytes });
+  }
+  return files;
+}
+
+/** Puts files into the project, replacing any at the same paths. Answers the paths written. */
+export async function uploadApiFiles(session: ApiSession, task: TensorCloudTask, files: Upload[]): Promise<string[]> {
+  if (!files.length) throw new ApiError("Send at least one file.", 400, "files_required");
+  return onMachine(session, task, async (client) => {
+    for (const file of files) {
+      const full = `${WORKSPACE}/${file.path}`;
+      await client.request("fs/createDirectory", { path: full.slice(0, full.lastIndexOf("/")), recursive: true }, 30_000);
+      await client.request("fs/writeFile", { path: full, dataBase64: file.bytes.toString("base64") }, 120_000);
+    }
+    return files.map((file) => file.path);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Usage
+
+/** What an API project's disk costs a day while it is kept: Agent37's disk price, with the usual markup. */
+export const API_DISK_MICROUSD_PER_DAY = 16_426;
+
+export type UsageRow = { task_id: string; api_key_id: string | null; kind: "turns" | "disk"; units: number; cost_microusd: number };
+
+/** What the account's API projects cost between two times, by project, key and kind. */
+export async function readApiUsage(admin: Admin, userId: string, from: Date, to: Date): Promise<UsageRow[]> {
+  const { data, error } = await admin.rpc("tensor_api_usage", { p_user_id: userId, p_from: from.toISOString(), p_to: to.toISOString() });
+  if (error) throw error;
+  return ((data ?? []) as UsageRow[]).map((row) => ({ ...row, units: Number(row.units), cost_microusd: Number(row.cost_microusd) }));
+}
+
+export type UsageGroup = "key" | "project" | "external_id";
+
+/** Usage summed by what the partner bills by: key, project, or their own id for the project. */
+export async function summarizeApiUsage(admin: Admin, userId: string, rows: UsageRow[], by: UsageGroup) {
+  const ids = [...new Set(rows.map((row) => row.task_id))];
+  const tasks = new Map<string, { name: string | null; external_id: string | null }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await admin
+      .from("tensor_cloud_tasks")
+      .select("id, project_name, api_external_id")
+      .eq("user_id", userId)
+      .in("id", ids.slice(i, i + 200));
+    if (error) throw error;
+    for (const task of data ?? []) tasks.set(task.id as string, { name: (task.project_name as string) ?? null, external_id: (task.api_external_id as string) ?? null });
+  }
+  const groups = new Map<string, { turns: number; turns_cost_microusd: number; disk_cost_microusd: number; projects: Set<string> }>();
+  for (const row of rows) {
+    const task = tasks.get(row.task_id);
+    const id = by === "key" ? (row.api_key_id ?? "") : by === "project" ? row.task_id : (task?.external_id ?? "");
+    const group = groups.get(id) ?? { turns: 0, turns_cost_microusd: 0, disk_cost_microusd: 0, projects: new Set<string>() };
+    if (row.kind === "turns") {
+      group.turns += row.units;
+      group.turns_cost_microusd += row.cost_microusd;
+    } else {
+      group.disk_cost_microusd += row.cost_microusd;
+    }
+    group.projects.add(row.task_id);
+    groups.set(id, group);
+  }
+  const usd = (micro: number) => Math.round(micro) / 1_000_000;
+  return [...groups.entries()]
+    .map(([id, group]) => ({
+      [by === "key" ? "key_id" : by === "project" ? "project_id" : "external_id"]: id || null,
+      ...(by === "project" ? { name: tasks.get(id)?.name ?? null, external_id: tasks.get(id)?.external_id ?? null } : {}),
+      projects: group.projects.size,
+      turns: group.turns,
+      cost_usd: usd(group.turns_cost_microusd + group.disk_cost_microusd),
+      turns_cost_usd: usd(group.turns_cost_microusd),
+      disk_cost_usd: usd(group.disk_cost_microusd),
+    }))
+    .sort((a, b) => b.cost_usd - a.cost_usd);
+}
+
+/**
+ * Charges each kept API project's disk for one day (once a day, from the daily cron), to its
+ * account's allowance and then credits, as a turn is. Once per project per day, however often run.
+ */
+export async function chargeApiDisks(admin: Admin, day = new Date()): Promise<{ charged: number; failed: number }> {
+  const date = day.toISOString().slice(0, 10);
+  const totals = { charged: 0, failed: 0 };
+  let after = "00000000-0000-0000-0000-000000000000";
+  for (;;) {
+    const { data, error } = await admin
+      .from("tensor_cloud_tasks")
+      .select("id, user_id")
+      .not("api_key_id", "is", null)
+      .not("status", "in", "(deleted,failed)")
+      .gt("id", after)
+      .order("id", { ascending: true })
+      .limit(500);
+    if (error) throw error;
+    const tasks = (data ?? []) as { id: string; user_id: string }[];
+    if (!tasks.length) break;
+    for (const task of tasks) {
+      const { error: charged } = await admin.rpc("tensor_record_account_charge", {
+        p_user_id: task.user_id,
+        p_request_id: `api-disk:${task.id}:${date}`,
+        p_cost_microusd: API_DISK_MICROUSD_PER_DAY,
+        p_metadata: { kind: "api_disk", task_id: task.id, day: date },
+      });
+      if (charged) {
+        totals.failed += 1;
+        console.error(`[Tensor API] Charging the disk of ${task.id} failed`, charged);
+      } else {
+        totals.charged += 1;
+      }
+    }
+    after = tasks[tasks.length - 1].id;
+  }
+  return totals;
 }
