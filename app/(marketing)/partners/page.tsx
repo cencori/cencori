@@ -34,6 +34,21 @@ const BENEFITS = [
     },
 ];
 
+const STEPS = [
+    {
+        title: "Apply",
+        body: "Sign in with your Cencori account and tell us who you are and how you'll work with Cencori. It takes a couple of minutes.",
+    },
+    {
+        title: "Get approved",
+        body: "The Cencori team reviews every application and replies by email. Once you're in, we agree your terms together.",
+    },
+    {
+        title: "Start building and selling",
+        body: "Your partner dashboard opens. Register the businesses you bring and start building with them on Cencori.",
+    },
+];
+
 function ArrowButton({ href, children }: { href: string; children: React.ReactNode }) {
     return (
         <Button asChild className="group h-10 rounded-full pr-2 pl-5 text-sm font-semibold">
@@ -192,6 +207,41 @@ export default function PartnersPage() {
                             </Reveal>
                         ))}
                     </div>
+                </section>
+
+                {/* How to become a partner */}
+                <section className="mb-28">
+                    <div className="mb-12 flex flex-col items-center text-center">
+                        <Reveal>
+                            <h2 className="max-w-3xl text-[2rem] sm:text-[2.75rem] font-semibold tracking-[-0.03em] leading-[1.1] text-balance">
+                                Become a partner in three steps.
+                            </h2>
+                        </Reveal>
+                    </div>
+                    <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-border/60">
+                        <Plus className="left-0 top-0" />
+                        <Plus className="left-full top-0" />
+                        <Plus className="left-0 top-full" />
+                        <Plus className="left-full top-full" />
+                        <Plus className="hidden md:block left-1/3 top-0" />
+                        <Plus className="hidden md:block left-2/3 top-0" />
+                        <Plus className="hidden md:block left-1/3 top-full" />
+                        <Plus className="hidden md:block left-2/3 top-full" />
+                        {STEPS.map((step, i) => (
+                            <Reveal key={step.title} delay={i * 0.05}>
+                                <div className="bg-background p-8 h-full flex flex-col">
+                                    <p className="font-mono text-xs text-muted-foreground">0{i + 1}</p>
+                                    <h3 className="mt-10 text-xl font-medium tracking-tight leading-snug">{step.title}</h3>
+                                    <p className="mt-3 text-sm text-muted-foreground leading-relaxed">{step.body}</p>
+                                </div>
+                            </Reveal>
+                        ))}
+                    </div>
+                    <Reveal delay={0.1}>
+                        <div className="mt-12 flex justify-center">
+                            <ArrowButton href={APPLY_URL}>Become a partner</ArrowButton>
+                        </div>
+                    </Reveal>
                 </section>
 
                 {/* Stories */}
