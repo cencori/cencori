@@ -19,7 +19,7 @@ const PAGES: Record<string, { title: string; blurb: string }> = {
     title: "Governance",
     blurb: "Policies and controls for operating AI at scale.",
   },
-  // cost-control has its own page: ../cost-control/page.tsx
+  // cost-control moved to /cost-control (redirect in vercel.json).
   "private-deployment": {
     title: "Private Deployment",
     blurb: "Deploy AI inside your own perimeter.",

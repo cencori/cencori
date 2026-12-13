@@ -292,6 +292,11 @@
     ],
     "redirects": [
         {
+            "source": "/infrastructure/cost-control",
+            "destination": "/cost-control",
+            "permanent": true
+        },
+        {
             "source": "/discord",
             "destination": "https://discord.gg/j3eAV5WzCa",
             "permanent": false

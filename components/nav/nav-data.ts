@@ -121,7 +121,7 @@ export const navigationMenus = [
               { label: "Model Infrastructure", href: "/models" },
               { label: "Agent Infrastructure", href: "/agents" },
               { label: "Observability", href: "/developers/observability" },
-              { label: "Cost Control", href: "/infrastructure/cost-control" },
+              { label: "Cost Control", href: "/cost-control" },
               {
                 label: "Private Deployment",
                 href: "/infrastructure/private-deployment",
@@ -863,6 +863,13 @@ export const developerNavigationMenus = [
             tagline: "Traces, evals & costs",
             description:
               "Trace every call, evaluate quality and control spend in one place.",
+          },
+          {
+            href: "/cost-control",
+            label: "Cost Control",
+            tagline: "Budgets & spend caps",
+            description:
+              "Cap what every request, customer and project can spend.",
           },
         ],
       },

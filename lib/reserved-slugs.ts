@@ -43,6 +43,7 @@ export const RESERVED_ORG_SLUGS: ReadonlySet<string> = new Set([
     "careers",
     "changelog",
     "contact",
+    "cost-control",
     "customers",
     "developers",
     "business",

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { Cross, OUTER_CROSSES } from "@/components/agents-page/iso";
 
 /*
- * /infrastructure/cost-control: the spend limits Cencori enforces, in the
+ * /cost-control: the spend limits Cencori enforces, in the
  * /agents page's framed style. Every claim here maps to code:
  *   each request      max_cost_usd            lib/gateway/request-controls.ts
  *   each customer     installation/tenant     lib/embedded/budgets.ts

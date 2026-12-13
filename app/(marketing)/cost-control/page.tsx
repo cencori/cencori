@@ -8,11 +8,11 @@ const description =
 export const metadata: Metadata = {
   title,
   description,
-  alternates: { canonical: "https://cencori.com/infrastructure/cost-control" },
+  alternates: { canonical: "https://cencori.com/cost-control" },
   openGraph: {
     title: "Cencori Cost Control",
     description,
-    url: "https://cencori.com/infrastructure/cost-control",
+    url: "https://cencori.com/cost-control",
     siteName: "Cencori",
     type: "website",
   },
