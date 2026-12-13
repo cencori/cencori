@@ -112,7 +112,7 @@ export default function PartnersPage() {
                             <SectionLabel>What they say</SectionLabel>
                         </Reveal>
                         <Reveal delay={0.05}>
-                            <Link href={storyHref(featured)} className="group block mb-px border border-border/20 p-8 md:p-12 hover:bg-foreground/[0.01] transition-colors">
+                            <Link href={storyHref(featured)} className="group block mb-px border border-border/60 p-8 md:p-12 hover:bg-foreground/[0.01] transition-colors">
                                 <blockquote className="text-2xl sm:text-3xl font-medium tracking-tight leading-snug text-balance max-w-4xl">
                                     “{featured.quote!.text}”
                                 </blockquote>
@@ -120,7 +120,7 @@ export default function PartnersPage() {
                             </Link>
                         </Reveal>
                         {rest.length > 0 && (
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-px bg-border/20 border border-t-0 border-border/20">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-t-0 border-border/60">
                                 {rest.map((story, i) => (
                                     <Reveal key={story.slug} delay={i * 0.05}>
                                         <Link href={storyHref(story)} className="bg-background p-8 h-full flex flex-col hover:bg-foreground/[0.01] transition-colors">
@@ -138,7 +138,7 @@ export default function PartnersPage() {
                 <Reveal>
                     <Link
                         href="/partners/finder"
-                        className="group mb-20 flex items-center justify-between gap-6 border border-border/20 p-8 hover:bg-foreground/[0.01] transition-colors"
+                        className="group mb-20 flex items-center justify-between gap-6 border border-border/60 p-8 hover:bg-foreground/[0.01] transition-colors"
                     >
                         <div>
                             <h3 className="text-lg font-medium mb-1">Looking for a partner?</h3>
