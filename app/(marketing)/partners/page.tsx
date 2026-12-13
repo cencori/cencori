@@ -167,7 +167,7 @@ export default function PartnersPage() {
                     <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/60 to-transparent" />
                     <div className="absolute inset-x-0 bottom-0 h-[55%] bg-gradient-to-b from-transparent via-background/70 to-background" />
                 </div>
-                <div className="mx-auto flex max-w-6xl flex-col items-center px-4 pt-44 pb-16 text-center text-white md:px-6 md:pt-52">
+                <div className="mx-auto flex max-w-6xl flex-col items-center px-4 pt-56 pb-16 text-center text-white md:px-6 md:pt-72">
                     <Reveal delay={0.05}>
                         <h1 className="text-[2.75rem] sm:text-[4rem] font-semibold tracking-[-0.04em] leading-[1.05] mb-8 max-w-3xl">
                             Cencori Partner Network.
