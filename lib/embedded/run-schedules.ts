@@ -5,8 +5,8 @@
  * installation / end user, a five-field cron in a time zone, and the run's
  * input. The cron tick (app/api/cron/agent-schedules) claims what's due and
  * starts each run the way POST /v1/agents/:id/runs does: same admission
- * (agent active, tenant active, plan not paused, rate, concurrency, spend
- * gate), same execution (lib/embedded/run-execution.ts), same webhooks. Runs
+ * (agent active, tenant active, plan not paused, project spend cap, rate,
+ * concurrency, spend gate), same execution (lib/embedded/run-execution.ts), same webhooks. Runs
  * don't wait for people: a tool that needs approval sends action.required and
  * the run fails with approval_required. A failed run is tried again up to
  * max_retries times, about ten minutes apart.
@@ -156,6 +156,12 @@ async function admit(db: Admin, schedule: ScheduleRow): Promise<string | null> {
     const { pausedPlanBody } = await import('@/lib/billing/plan-gate');
     const paused = await pausedPlanBody(organizationId, db as never);
     if (paused) return paused.message;
+    // The project's monthly spend cap. A run request meets it in the gateway
+    // (lib/gateway-middleware.ts); a scheduled run has no request, so it is
+    // checked here, or a capped project would keep spending on its schedules.
+    const { checkSpendCap } = await import('@/lib/budgets');
+    const cap = await checkSpendCap(schedule.project_id);
+    if (!cap.allowed) return cap.reason || 'Monthly spend cap has been reached.';
     const { checkRunRate, checkRunConcurrency } = await import('@/lib/embedded/limits');
     const rate = await checkRunRate(schedule.installation_id ?? schedule.tenant_id ?? schedule.project_id, tier);
     if (!rate.ok) return rate.message;

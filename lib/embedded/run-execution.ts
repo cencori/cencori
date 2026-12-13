@@ -684,6 +684,10 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
     }
 
     if (!charged) throw new Error('billing_reconciliation_required:credit_deduction_failed');
+    // The project spend cap reads this counter (lib/budgets.ts). Gateway calls
+    // add to it in incrementUsage; a run is billed here instead, so add it here.
+    const { incrementSpendCounter } = await import('@/lib/budgets');
+    incrementSpendCounter(run.project_id, loop.totalCharge);
 
     let output: unknown = loop.content;
     if (prep.wantsJson) {

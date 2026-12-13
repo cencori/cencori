@@ -5,6 +5,7 @@ import { normalizeManifest } from './manifest';
 import { appendRunEvent, emitEmbeddedEvent } from './runs';
 import { dePrefixId } from './http';
 import { chargeProjectUsageCredits } from '@/lib/project-credit-billing';
+import { incrementSpendCounter } from '@/lib/budgets';
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -332,6 +333,8 @@ export async function delegateSubagent(
         }
         usageRecorded = true;
         if (!charged) throw new Error('Subagent usage could not be charged');
+        // Counts toward the project spend cap, like every gateway call (lib/budgets.ts).
+        incrementSpendCounter(opts.projectId, response.cost.cencoriChargeUsd);
         if (timedOut) throw new Error('Subagent model completed after its deadline');
         const { data: done } = await supabase.from('embedded_runs').update({ status: 'completed', output_ref: output, completed_at: new Date().toISOString() }).eq('id', childId).eq('status', 'running').select('id').maybeSingle();
         if (done) {
