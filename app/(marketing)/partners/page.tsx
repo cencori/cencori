@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowRight01Icon, ChartIncreaseIcon, CodeIcon, HandshakeIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { StoriesGrid } from "@/components/stories/StoriesGrid";
+import { Plus } from "@/components/partners/Plus";
 import { getStories, storyHref, type Story } from "@/lib/stories";
 
 export const metadata: Metadata = {
@@ -76,20 +77,6 @@ function ArrowButton({ href, children }: { href: string; children: React.ReactNo
                 />
             </a>
         </Button>
-    );
-}
-
-/** The /agents page's corner crosshair, centred on a corner or joint. Position it with top/left classes. */
-function Plus({ className }: { className: string }) {
-    return (
-        <svg
-            aria-hidden
-            className={`pointer-events-none absolute z-10 size-[15px] -translate-x-1/2 -translate-y-1/2 text-foreground/45 ${className}`}
-            fill="none"
-            viewBox="0 0 15 15"
-        >
-            <path d="M7.5 0v15M0 7.5h15" stroke="currentColor" strokeWidth={1} />
-        </svg>
     );
 }
 
