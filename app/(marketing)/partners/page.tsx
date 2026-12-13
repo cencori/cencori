@@ -83,7 +83,7 @@ function Plus({ className }: { className: string }) {
 /** Partner wordmarks, same files as the landing page rail, drawn pure white over the hero picture. */
 const PARTNER_LOGOS = [
     { name: "Quality", src: "/logos/partners/quality.svg" },
-    { name: "CostGraph", src: "/logos/partners/costgraph.svg" },
+    { name: "CostGraph", src: "/logos/partners/costgraph.svg", large: true },
     { name: "Spitch", src: "/logos/partners/spitch.png" },
     { name: "Univad", src: "/logos/partners/univad-white.png" },
     { name: "Celo", src: "/logos/partners/celo.png", small: true },
@@ -97,12 +97,12 @@ function LogoRail() {
             className="flex shrink-0 items-center gap-16 pr-16 animate-marquee motion-reduce:[animation-play-state:paused]"
         >
             {PARTNER_LOGOS.map((logo) => (
-                <li key={logo.name} className="flex h-8 shrink-0 items-center">
+                <li key={logo.name} className="flex h-10 shrink-0 items-center">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                         src={logo.src}
                         alt={copy ? "" : logo.name}
-                        className={`w-auto object-contain opacity-80 brightness-0 invert ${"small" in logo ? "h-5" : "h-7"}`}
+                        className={`w-auto object-contain opacity-80 brightness-0 invert ${"large" in logo ? "h-10" : "small" in logo ? "h-5" : "h-7"}`}
                     />
                 </li>
             ))}
