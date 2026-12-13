@@ -1,0 +1,17 @@
+{
+  "title": "Tensor",
+  "pages": [
+    "overview",
+    "quick-start",
+    "projects",
+    "messages",
+    "webhooks",
+    "files",
+    "preview",
+    "publishing",
+    "domains",
+    "variables",
+    "usage",
+    "errors"
+  ]
+}

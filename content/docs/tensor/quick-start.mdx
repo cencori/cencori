@@ -1,0 +1,43 @@
+---
+title: "Quick start"
+description: "From an empty project to a published site and its code, with curl."
+section: "Tensor"
+order: 2
+---
+
+This needs `curl`, `jq` and a key from **Settings → API keys** on tensorade.app.
+
+```bash
+KEY=tak_…
+API=https://cencori.com/api/tensor/v1
+AUTH="Authorization: Bearer $KEY"
+
+# 1. Make a project
+PROJECT=$(curl -s -X POST "$API/projects" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"name": "Bakery", "external_id": "customer-42"}' | jq -r .project.id)
+
+# 2. Send it a message, with the logo
+TURN=$(curl -s -X POST "$API/projects/$PROJECT/messages" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"message": "Build a one-page site for a bakery in Lagos with a menu and opening hours. Use the logo.",
+       "attachments": [{ "url": "https://example.com/logo.png" }]}' | jq -r .turn.id)
+
+# 3. Wait for Tensor to finish (or use a webhook)
+while true; do
+  STATUS=$(curl -s "$API/turns/$TURN" -H "$AUTH" | jq -r .turn.status)
+  case "$STATUS" in completed|failed) break ;; esac
+  sleep 15
+done
+curl -s "$API/turns/$TURN" -H "$AUTH" | jq -r .turn.reply
+
+# 4. Look at it before publishing
+curl -s -X POST "$API/projects/$PROJECT/preview" -H "$AUTH" | jq -r .preview.url
+
+# 5. Publish it
+curl -s -X POST "$API/projects/$PROJECT/publish" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"name": "lagos-bakery"}' | jq -r .project.site.url
+
+# 6. Take the code
+curl -s "$API/projects/$PROJECT/files" -H "$AUTH" -o bakery.tar.gz
+```
+
+To change the site, send another message and publish again. Messages continue the same conversation, so a later message can say "make the menu two columns".

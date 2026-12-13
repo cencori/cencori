@@ -22,6 +22,8 @@
     "agents",
     "embedded-agents",
     "platform/agent-frameworks",
+    "---Tensor---",
+    "...tensor",
     "---Memory---",
     "...memory",
     "---Billing---",

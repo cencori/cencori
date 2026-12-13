@@ -1,0 +1,49 @@
+---
+title: "Tensor API"
+description: "Have Tensor build, change and publish websites from your own product."
+section: "Tensor"
+order: 1
+---
+
+Tensor is Cencori's agent that builds software. The Tensor API gives your product the whole agent: your code makes a project, sends it a message, waits for Tensor to finish, previews the result, publishes it, and takes the code.
+
+Each project gets its own computer. Tensor writes the code there, installs what it needs and runs it. Sites published through the API carry no Tensor branding. They can be served on your users' own domains.
+
+It suits products that build websites for their users: AI website builders, agencies, and platforms that give each customer a site.
+
+## Base URL
+
+```
+https://cencori.com/api/tensor/v1
+```
+
+## Keys
+
+Make a key on [tensorade.app](https://tensorade.app) in **Settings → API keys**. Send it on every request:
+
+```
+Authorization: Bearer tak_…
+```
+
+A key acts for your Tensor account. What it does is charged to your plan's allowance, then your credits, the same as work on tensorade.app. You can have up to 10 keys, and each key can make 120 requests a minute. A key is shown once, when it is made.
+
+## How it works
+
+1. [Make a project](/docs/tensor/projects): empty, or from a public GitHub repository.
+2. [Send it a message](/docs/tensor/messages), with files such as a logo or photos if you have them. Tensor works on it in the background; each message is a **turn**.
+3. Wait for the turn to end: poll it, or get a [webhook](/docs/tensor/webhooks).
+4. [Preview](/docs/tensor/preview) the project at a private link, then [publish](/docs/tensor/publishing) it at `https://<name>.cencori.app` and on [your users' domains](/docs/tensor/domains).
+5. Send more messages to change it. [Usage](/docs/tensor/usage) tells you what each of your users cost.
+
+## Limits
+
+| | |
+| --- | --- |
+| Projects an account keeps | 200 |
+| Projects running at once | 5 (a sixth puts the idle one used longest ago to sleep) |
+| Turns at once per project | 1 |
+| Message length | 20,000 characters |
+| Files sent at once | 20 files, 40 MB, 10 MB each |
+| Domains per project | 10 |
+
+A project sleeps by itself when it is idle and wakes when it is needed. API projects do not appear in your projects on tensorade.app.

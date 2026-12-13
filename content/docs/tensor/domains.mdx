@@ -1,0 +1,46 @@
+---
+title: "Domains"
+description: "Serve a published project on your user's own domain."
+section: "Tensor"
+order: 9
+---
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| `POST` | `/projects/:id/domains` | `201 { domain }` |
+| `GET` | `/projects/:id/domains` | `{ domains }` |
+| `POST` | `/projects/:id/domains/:domain` | `{ domain }`: checks its DNS again |
+| `DELETE` | `/projects/:id/domains/:domain` | `{ removed: true }` |
+
+## Add a domain
+
+```json
+POST /projects/:id/domains
+{ "domain": "www.adasbakery.com" }
+```
+
+```json
+{
+  "domain": {
+    "domain": "www.adasbakery.com",
+    "status": "pending",
+    "error": "The domain does not point at domains.cencori.app yet.",
+    "dns": { "type": "CNAME", "name": "www.adasbakery.com", "value": "domains.cencori.app" },
+    "created_at": "…",
+    "verified_at": null
+  }
+}
+```
+
+Show your user the `dns` record to set at their DNS provider:
+
+| Domain | Record |
+| --- | --- |
+| A subdomain (`www.adasbakery.com`) | `CNAME` to `domains.cencori.app` |
+| A bare domain (`adasbakery.com`) | `A` and `AAAA` records set to the addresses of `domains.cencori.app`, or an `ALIAS`/`ANAME` to it where the provider has one |
+
+Once the record is set, check again with `POST /projects/:id/domains/:domain`. The domain is `pending` until its DNS points at Tensor, then `active`. DNS changes can take a while to be seen.
+
+An active domain serves the project's published site. Its HTTPS certificate is made on its first visit, which takes a few seconds once. A domain on a project that is not published yet is served once it is published.
+
+A project can have up to 10 domains. A domain belongs to one project: adding one that another account has answers `409 domain_taken`.

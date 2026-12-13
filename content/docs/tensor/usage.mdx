@@ -1,0 +1,36 @@
+---
+title: "Usage"
+description: "What your API projects cost, to bill your own users."
+section: "Tensor"
+order: 11
+---
+
+```
+GET /usage?group_by=external_id&from=2026-12-01T00:00:00Z
+```
+
+```json
+{
+  "from": "…",
+  "to": "…",
+  "group_by": "external_id",
+  "currency": "usd",
+  "total_usd": 4.21,
+  "usage": [
+    { "external_id": "customer-42", "projects": 2, "turns": 9, "cost_usd": 3.10, "turns_cost_usd": 3.07, "disk_cost_usd": 0.03 }
+  ]
+}
+```
+
+| Parameter | |
+| --- | --- |
+| `from`, `to` | ISO times. The last 30 days by default; at most 93 days at a time. |
+| `group_by` | `key` (the default), `project` or `external_id` |
+| `key=mine` | Only the projects of the key asking |
+
+What counts:
+
+- **Turns**: what each turn's work used, counted at the time the message was sent.
+- **Storage**: about $0.50 a month per kept project, charged daily.
+
+These costs come out of your Tensor plan's allowance, then your credits. **Settings → API keys** shows each key's last 30 days.

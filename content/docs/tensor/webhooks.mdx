@@ -1,0 +1,41 @@
+---
+title: "Webhooks"
+description: "Hear when a turn ends, with a signed request."
+section: "Tensor"
+order: 5
+---
+
+Give a key a webhook URL (`https`) in **Settings → API keys**. Tensor posts to it when each turn of that key's projects ends:
+
+```json
+{
+  "id": "evt_…",
+  "type": "turn.completed" | "turn.failed",
+  "created_at": "…",
+  "data": { "turn": { … } }
+}
+```
+
+Answer with a 2xx within 10 seconds. A failed delivery is tried twice more, after 10 seconds and after a minute.
+
+## Verify the signature
+
+Every delivery is signed. The `Tensor-Signature` header is `t=<unix seconds>,v1=<hex>`. `v1` is the HMAC-SHA256 of `<t>.<raw body>`, keyed with the key's webhook secret (`whsec_…`, shown once when you set the webhook). Check the signature, and reject a `t` more than five minutes old.
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+// rawBody: the request body exactly as it arrived, as a string.
+// header: the Tensor-Signature header. secret: the key's whsec_… secret.
+export function verifyTensorWebhook(rawBody, header, secret) {
+  const parts = Object.fromEntries(header.split(',').map((part) => part.split('=', 2)))
+  const t = Number(parts.t)
+  if (!t || Math.abs(Date.now() / 1000 - t) > 300) return false
+
+  const expected = createHmac('sha256', secret).update(`${parts.t}.${rawBody}`).digest()
+  const given = Buffer.from(parts.v1 ?? '', 'hex')
+  return given.length === expected.length && timingSafeEqual(given, expected)
+}
+```
+
+Changing the webhook URL makes a new secret.

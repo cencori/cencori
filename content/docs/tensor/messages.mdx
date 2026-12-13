@@ -1,0 +1,53 @@
+---
+title: "Messages and turns"
+description: "Ask Tensor to build or change a project, and follow it as it works."
+section: "Tensor"
+order: 4
+---
+
+Each message is a **turn**: Tensor works on the project in the background until it has done what was asked.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| `POST` | `/projects/:id/messages` | `202 { turn }` |
+| `GET` | `/turns/:id` | `{ turn }` |
+| `GET` | `/projects/:id/messages` | `{ turns }`, newest first (`?limit=` up to 50) |
+
+## Send a message
+
+```json
+POST /projects/:id/messages
+{
+  "message": "Build a one-page site for a bakery in Lagos with a menu and opening hours",
+  "attachments": [
+    { "url": "https://example.com/logo.png" },
+    { "name": "storefront.jpg", "data_base64": "…" }
+  ]
+}
+```
+
+Messages continue the same conversation, so a later message can ask for changes. A project runs one turn at a time: a message sent while one runs is refused with `409 turn_in_progress`.
+
+Nobody can answer Tensor's questions during a turn, so put what matters in the message: the business, its content, the style you want. Tensor does not publish unless the message asks it to.
+
+## Attachments
+
+Files sent with a message (a logo, photos, a menu as a PDF) are put in the project's `uploads/` folder, or at their `path`, before Tensor starts. The message tells Tensor where they are. Each is a `url` (public `https` only) or `data_base64`, as for [files](/docs/tensor/files).
+
+## A turn
+
+```json
+{
+  "id": "…",
+  "project_id": "…",
+  "status": "queued" | "running" | "completed" | "failed",
+  "message": "…",
+  "reply": "…",
+  "error": null,
+  "created_at": "…",
+  "started_at": "…",
+  "finished_at": "…"
+}
+```
+
+`reply` is what Tensor said at the end: what it built and anything it assumed. A turn can take several minutes, and it gives up after 30. Poll `GET /turns/:id`, or set a [webhook](/docs/tensor/webhooks).

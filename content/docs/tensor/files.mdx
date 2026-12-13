@@ -1,0 +1,41 @@
+---
+title: "Files"
+description: "Send logos and photos into a project, and take its code."
+section: "Tensor"
+order: 6
+---
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| `POST` | `/projects/:id/files` | `201 { files: [paths] }` |
+| `GET` | `/projects/:id/files` | the project's code as a `.tar.gz` |
+
+## Send files in
+
+As JSON:
+
+```json
+POST /projects/:id/files
+{
+  "files": [
+    { "url": "https://example.com/logo.png" },
+    { "path": "public/hero.jpg", "data_base64": "…" },
+    { "name": "menu.pdf", "data_base64": "…" }
+  ]
+}
+```
+
+Or as `multipart/form-data`, one field per file, with an optional `path` field naming the folder:
+
+```bash
+curl -X POST "$API/projects/$PROJECT/files" -H "$AUTH" \
+  -F "logo=@logo.png" -F "photo=@shop.jpg" -F "path=public/images"
+```
+
+A file goes in `uploads/` unless a `path` is given, and replaces any file already at that path. A `url` must be public `https`. You can send up to 20 files and 40 MB at once, with each file up to 10 MB.
+
+Files sent this way are only stored. To have Tensor use them, say so in a [message](/docs/tensor/messages), or send them as the message's `attachments`.
+
+## Take the code
+
+`GET /projects/:id/files` answers with the project's code as a `.tar.gz`, without `node_modules` and build output, up to 100 MB.

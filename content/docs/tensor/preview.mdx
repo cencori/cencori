@@ -1,0 +1,18 @@
+---
+title: "Preview"
+description: "Show a project to your user before it is published."
+section: "Tensor"
+order: 7
+---
+
+```
+POST /projects/:id/preview  →  { "preview": { "url": "https://bakery-x7k2.preview.tensorade.app" } }
+```
+
+This starts the project's preview and answers with a private link to the project as it is now, before it is published. Show the link in your product, for example in an iframe.
+
+An app with its own server is installed and started there, so the first visit can take a moment. A site made only of files is served as it is.
+
+A preview stops after ten minutes without a visit; ask again to start it again. It shows the project as it was when the preview started: after a turn, ask again to see the changes.
+
+If the app will not start, the call answers `422 preview_failed` with what the app said.

@@ -1,0 +1,57 @@
+---
+title: "Projects"
+description: "Make, list, read and delete Tensor projects."
+section: "Tensor"
+order: 3
+---
+
+A project is a site or app Tensor works on, with its own computer.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| `POST` | `/projects` | `201 { project }` |
+| `GET` | `/projects` | `{ projects, next_before }` |
+| `GET` | `/projects/:id` | `{ project }`, with its `latest_turn` |
+| `DELETE` | `/projects/:id` | `{ deleted: true }` |
+
+## Make a project
+
+```json
+POST /projects
+{
+  "name": "Ada's Bakery",
+  "external_id": "customer-42",
+  "repository_url": "https://github.com/owner/repo",
+  "repository_ref": "main"
+}
+```
+
+Only `name` is needed. Without a repository the project starts empty. `external_id` is your own id for whoever the project is for (up to 200 characters). [Usage](/docs/tensor/usage) can be grouped by it.
+
+## List projects
+
+Newest first. `?limit=` (up to 100), `?before=<created_at>` for the next page (from `next_before`), `?external_id=` for one user's projects.
+
+## A project
+
+```json
+{
+  "id": "…",
+  "name": "Ada's Bakery",
+  "external_id": "customer-42",
+  "status": "creating" | "awake" | "asleep" | "failed",
+  "repository_url": null,
+  "created_at": "…",
+  "updated_at": "…",
+  "site": { "url": "https://adas-bakery.cencori.app", "kind": "static" | "app", "published_at": "…" } | null,
+  "domains": [{ "domain": "www.adasbakery.com", "status": "active", "error": null, "dns": { … } }]
+}
+```
+
+`asleep` is normal: the project wakes by itself when it is needed.
+
+## Delete a project
+
+Deletes the project, its computer and its published site, for good. To take a site down and keep the project, [unpublish](/docs/tensor/publishing#unpublish) it instead.
+
+A kept project's storage costs about $0.50 a month, charged daily. Delete projects you no longer need.

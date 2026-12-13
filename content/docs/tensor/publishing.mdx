@@ -1,0 +1,30 @@
+---
+title: "Publishing"
+description: "Put a project online, update it, and take it down."
+section: "Tensor"
+order: 8
+---
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| `POST` | `/projects/:id/publish` | `{ project }`, once it is live |
+| `DELETE` | `/projects/:id/publish` | `{ project }` |
+
+## Publish
+
+```json
+POST /projects/:id/publish
+{ "name": "adas-bakery" }
+```
+
+The project goes live at `https://adas-bakery.cencori.app`, with no Tensor branding. A name is 3 to 40 letters, digits or dashes. Without a name, it keeps the name it is already published under, or gets one made from the project's name.
+
+Tensor builds it as a site made of files, or as an app with its own server, whichever the project is. This can take a few minutes; the call answers once the site is live. Publish again to update it.
+
+Errors: `409 name_taken` if someone else has the name; `422 publish_failed` with what went wrong. Apps with their own server count against your plan's published apps.
+
+To serve it on your user's own domain too, see [domains](/docs/tensor/domains).
+
+## Unpublish
+
+`DELETE /projects/:id/publish` takes the site down and keeps the project. The name is freed, so another project may take it. The project's domains are kept, and are served again when it is published again. An app's stored data is deleted with it.

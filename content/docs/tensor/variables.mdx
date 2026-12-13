@@ -1,0 +1,18 @@
+---
+title: "Environment variables"
+description: "Give a project's app its keys and settings."
+section: "Tensor"
+order: 10
+---
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| `GET` | `/projects/:id/variables` | `{ variables: [{ name, value }] }` |
+| `PUT` | `/projects/:id/variables` | `{ variables }` |
+
+```json
+PUT /projects/:id/variables
+{ "variables": [{ "name": "STRIPE_SECRET_KEY", "value": "sk_live_…" }] }
+```
+
+`PUT` replaces all of them. A published app gets the new values at once, and a [preview](/docs/tensor/preview) gets them the next time it starts.

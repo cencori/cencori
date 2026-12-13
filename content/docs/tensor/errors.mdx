@@ -1,0 +1,29 @@
+---
+title: "Errors"
+description: "Error codes and what to do about them."
+section: "Tensor"
+order: 12
+---
+
+Errors come with their HTTP status and a body like this:
+
+```json
+{ "error": { "code": "turn_in_progress", "message": "…" } }
+```
+
+`message` is written to be shown to a person.
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `name_required`, `message_required`, `bad_domain`, `bad_path`, `bad_file`, … | Something in the request is wrong |
+| 401 | `unauthenticated` | No key, or a revoked one |
+| 402 | `plan_required` | The account's plan does not include Tensor projects |
+| 404 | `not_found` | No such project, turn or domain for this account |
+| 409 | `busy` | As many projects are working at once as can; try again shortly |
+| 409 | `turn_in_progress` | Wait for the project's turn to end |
+| 409 | `project_limit` | The account keeps 200 API projects; delete one |
+| 409 | `name_taken`, `domain_taken`, `domain_limit` | |
+| 413 | `file_too_large`, `too_large` | |
+| 422 | `publish_failed`, `preview_failed`, `fetch_failed` | With what went wrong |
+| 429 | `rate_limited` | 120 requests a minute per key |
+| 503 | `unavailable` | Try again shortly |
