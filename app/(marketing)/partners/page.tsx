@@ -13,8 +13,8 @@ export const metadata: Metadata = {
         "Join the Cencori Partner Network. Build, deploy and run AI and agents with Cencori.",
 };
 
-const PORTAL_URL = "https://partners.cencori.com";
-const APPLY_URL = `${PORTAL_URL}/partners/auth`;
+/** The Partner Network portal: its home page explains the program and leads to sign-up. */
+const APPLY_URL = "https://partners.cencori.com";
 
 const BENEFITS = [
     {

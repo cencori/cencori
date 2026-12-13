@@ -143,7 +143,7 @@ export default function PartnersIndexPage() {
                                         </Link>
                                     </Button>
                                     <Button asChild className="h-10 rounded-full px-5 text-sm font-semibold" variant="outline">
-                                        <a href="https://partners.cencori.com/partners/auth">Apply</a>
+                                        <a href="https://partners.cencori.com">Apply</a>
                                     </Button>
                                 </div>
                             </div>
