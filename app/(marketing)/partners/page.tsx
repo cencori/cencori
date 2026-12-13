@@ -33,15 +33,17 @@ function ArrowButton({ href, children }: { href: string; children: React.ReactNo
     );
 }
 
-/** A "+" centred on a corner or joint of a bordered block. Position it with top/left classes. */
+/** The /agents page's corner crosshair, centred on a corner or joint. Position it with top/left classes. */
 function Plus({ className }: { className: string }) {
     return (
-        <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute z-10 flex h-3 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center font-mono text-[13px] leading-none text-muted-foreground/70 select-none ${className}`}
+        <svg
+            aria-hidden
+            className={`pointer-events-none absolute z-10 size-[15px] -translate-x-1/2 -translate-y-1/2 text-foreground/45 ${className}`}
+            fill="none"
+            viewBox="0 0 15 15"
         >
-            +
-        </span>
+            <path d="M7.5 0v15M0 7.5h15" stroke="currentColor" strokeWidth={1} />
+        </svg>
     );
 }
 
@@ -140,10 +142,10 @@ export default function PartnersPage() {
                             <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-t-0 border-border/60">
                                 <Plus className="left-0 top-0" />
                                 <Plus className="left-full top-0" />
-                                <Plus className="hidden md:flex left-1/3 top-0" />
-                                <Plus className="hidden md:flex left-2/3 top-0" />
-                                <Plus className="hidden md:flex left-1/3 top-full" />
-                                <Plus className="hidden md:flex left-2/3 top-full" />
+                                <Plus className="hidden md:block left-1/3 top-0" />
+                                <Plus className="hidden md:block left-2/3 top-0" />
+                                <Plus className="hidden md:block left-1/3 top-full" />
+                                <Plus className="hidden md:block left-2/3 top-full" />
                                 {rest.map((story, i) => (
                                     <Reveal key={story.slug} delay={i * 0.05}>
                                         <Link href={storyHref(story)} className="bg-background p-8 h-full flex flex-col hover:bg-foreground/[0.01] transition-colors">
