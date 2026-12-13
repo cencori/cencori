@@ -149,7 +149,7 @@ function Attribution({ story }: { story: Story }) {
 
 export default function PartnersPage() {
     const all = [...getStories()].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-    const stories = all.slice(0, 6);
+    const stories = all.slice(0, 3);
     const quoted = all.filter((story) => story.quote);
     const [featured, ...rest] = [
         ...quoted.filter((story) => story.featured),
@@ -293,9 +293,6 @@ export default function PartnersPage() {
 
                 {/* Stories */}
                 <section className="mb-28">
-                    <Reveal>
-                        <SectionLabel>Stories</SectionLabel>
-                    </Reveal>
                     <div className="mb-12 flex flex-wrap items-end justify-between gap-6">
                         <Reveal delay={0.05}>
                             <h2 className="text-3xl font-semibold tracking-tight text-balance max-w-2xl">
