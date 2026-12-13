@@ -64,7 +64,7 @@ import { cn } from "@/lib/utils";
 import { Reveal } from "@/components/cost-control-page/CostControlMotion";
 
 /*
- * /offers: everything Cencori does, as cards. Unofficial: not in the nav or
+ * /products: everything Cencori does, as cards. Unofficial: not in the nav or
  * the sitemap, and not indexed. It exists so people stop thinking Cencori is
  * only a model API. Only what is live goes here (checked against app/api,
  * lib and content/docs, 2026-12-13); each card links to a page
@@ -73,15 +73,15 @@ import { Reveal } from "@/components/cost-control-page/CostControlMotion";
 
 const INK = "text-[#1D242D]";
 
-type Offer = { name: string; line: string; href: string; icon: typeof ApiIcon; external?: boolean };
-type Group = { id: string; title: string; line: string; offers: Offer[] };
+type Product = { name: string; line: string; href: string; icon: typeof ApiIcon; external?: boolean };
+type Group = { id: string; title: string; line: string; products: Product[] };
 
 const GROUPS: Group[] = [
     {
         id: "models",
         title: "Models",
         line: "Every major model behind one Cencori API key, and everything around a call.",
-        offers: [
+        products: [
             { name: "Models", line: "Every major model through one Cencori API key.", href: "/ai-gateway", icon: AiBrain01Icon },
             { name: "Model catalog", line: "Every model we carry, what it can do and what it costs.", href: "/ai-gateway/models", icon: Layers01Icon },
             { name: "Free models", line: "Models you can call at no cost, to build and test with.", href: "/pricing", icon: GiftIcon },
@@ -103,7 +103,7 @@ const GROUPS: Group[] = [
         id: "media",
         title: "Images, voice and the web",
         line: "More than text, through the same key.",
-        offers: [
+        products: [
             { name: "Vision", line: "Describe, classify and read text from images.", href: "/docs/api/vision", icon: Image01Icon },
             { name: "Documents", line: "Extract, query and summarize PDFs. Extraction itself is free.", href: "/docs/api/documents", icon: File01Icon },
             { name: "Image generation", line: "Make images from a prompt on several image models.", href: "/docs/api/images", icon: ImageAdd01Icon },
@@ -119,7 +119,7 @@ const GROUPS: Group[] = [
         id: "memory",
         title: "Memory and knowledge",
         line: "What your users and agents should remember, and what they should know.",
-        offers: [
+        products: [
             { name: "Memory", line: "Long-term memory for your users and agents.", href: "/memory", icon: Brain02Icon },
             { name: "Memory graph", line: "The people, places and things a user mentions, and how they connect.", href: "/docs/memory", icon: Share08Icon },
             { name: "Knowledge", line: "Give an agent your documents and website so it answers from your facts.", href: "/docs/agents/knowledge", icon: Book02Icon },
@@ -130,7 +130,7 @@ const GROUPS: Group[] = [
         id: "agents",
         title: "Agents for developers",
         line: "Build agents in code, run them on Cencori, and put them in your product.",
-        offers: [
+        products: [
             { name: "Agents SDK", line: "Write agents in code and run them on Cencori.", href: "/docs/agents-sdk/overview", icon: SourceCodeIcon },
             { name: "Agent API", line: "Runs, stored agents and approvals over HTTP.", href: "/docs/agents-api/overview", icon: ApiIcon },
             { name: "Sessions", line: "Runs that survive crashes, pause for approval and resume where they stopped.", href: "/docs/api/sessions", icon: RepeatIcon },
@@ -150,7 +150,7 @@ const GROUPS: Group[] = [
         id: "business",
         title: "Agents for businesses",
         line: "An agent for a shop, a clinic or a restaurant, built in the console with no code.",
-        offers: [
+        products: [
             { name: "Agent builder", line: "Build an agent in the console, give it knowledge and tools, publish it.", href: "/docs/agents/overview", icon: Robot01Icon },
             { name: "On WhatsApp", line: "Connect your WhatsApp Business number. The agent replies, voice notes included.", href: "/docs/agents/whatsapp", icon: WhatsappIcon },
             { name: "On your website", line: "One script tag, any site builder, or a link you can share.", href: "/docs/agents/website", icon: Globe02Icon },
@@ -163,7 +163,7 @@ const GROUPS: Group[] = [
         id: "control",
         title: "Control",
         line: "Know what your AI does and what it costs, and stop it when it should stop.",
-        offers: [
+        products: [
             { name: "Cost Control", line: "Spend limits for your organization, each project, each customer and every call.", href: "/cost-control", icon: Coins01Icon },
             { name: "Observability", line: "Traces for every call and every agent step.", href: "/docs/observability", icon: Activity01Icon },
             { name: "OpenTelemetry", line: "Send traces from your own app and see them next to ours.", href: "/docs/observability/opentelemetry", icon: ChartLineData01Icon },
@@ -180,7 +180,7 @@ const GROUPS: Group[] = [
         id: "scan",
         title: "Scan",
         line: "Security for the code you ship, not just the prompts you send.",
-        offers: [
+        products: [
             { name: "Cencori Scan", line: "Find secrets, exposed routes and vulnerabilities, and fix them with AI.", href: "/scan", icon: Search01Icon },
             { name: "Pull request checks", line: "Every pull request scanned through our GitHub App.", href: "/docs/security/scan", icon: GitForkIcon },
         ],
@@ -189,7 +189,7 @@ const GROUPS: Group[] = [
         id: "earn",
         title: "Earn",
         line: "Turn what you build into revenue, in the currency you use.",
-        offers: [
+        products: [
             { name: "Charge your customers", line: "Plans, quotas, usage and invoices for your own users.", href: "/docs/platform/monetization", icon: Invoice01Icon },
             { name: "Payouts", line: "What your customers pay goes to your account through Stripe Connect.", href: "/docs/platform/monetization", icon: MoneyReceive01Icon },
             { name: "Local currency", line: "Pay for Cencori in your own currency, starting with naira.", href: "/pricing", icon: MoneyExchange01Icon },
@@ -202,7 +202,7 @@ const GROUPS: Group[] = [
         id: "build",
         title: "Build with",
         line: "Use Cencori from the language and tools you already have.",
-        offers: [
+        products: [
             { name: "TypeScript SDK", line: "The cencori package, for Node and the browser.", href: "/docs/ai/sdk", icon: SourceCodeIcon },
             { name: "Python SDK", line: "Sync and async clients.", href: "/docs/ai/python-sdk", icon: SourceCodeIcon },
             { name: "Go SDK", line: "For Go services.", href: "/docs/ai/go-sdk", icon: SourceCodeIcon },
@@ -221,20 +221,20 @@ const GROUPS: Group[] = [
         id: "products",
         title: "Products",
         line: "What we build on our own infrastructure.",
-        offers: [
+        products: [
             { name: "Tensor", line: "The agent that builds software.", href: "https://www.tensorade.app", icon: Robot01Icon, external: true },
             { name: "Tensor API", line: "Have Tensor build, change and publish websites from your own product.", href: "/docs/tensor/overview", icon: ApiIcon },
         ],
     },
 ];
 
-function OfferCard({ offer }: { offer: Offer }) {
+function ProductCard({ product }: { product: Product }) {
     const body = (
         <>
-            <HugeiconsIcon className="text-[#1D242D]/45 transition-colors duration-200 group-hover:text-[#1D242D]" color="currentColor" icon={offer.icon} size={20} strokeWidth={1.5} />
+            <HugeiconsIcon className="text-[#1D242D]/45 transition-colors duration-200 group-hover:text-[#1D242D]" color="currentColor" icon={product.icon} size={20} strokeWidth={1.5} />
             <div className="mt-10">
-                <h3 className={cn("text-[16px] font-medium tracking-[-0.01em]", INK)}>{offer.name}</h3>
-                <p className="mt-1.5 text-[14px] leading-relaxed text-[#1D242D]/55">{offer.line}</p>
+                <h3 className={cn("text-[16px] font-medium tracking-[-0.01em]", INK)}>{product.name}</h3>
+                <p className="mt-1.5 text-[14px] leading-relaxed text-[#1D242D]/55">{product.line}</p>
             </div>
             <HugeiconsIcon
                 className="absolute top-6 right-6 text-[#1D242D]/0 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-[#1D242D]/60"
@@ -246,19 +246,19 @@ function OfferCard({ offer }: { offer: Offer }) {
         </>
     );
     const className = "group relative flex h-full min-h-[200px] flex-col bg-white p-6 transition-colors duration-200 hover:bg-[#FAFAF8] sm:p-7";
-    return offer.external ? (
-        <a className={className} href={offer.href} rel="noreferrer" target="_blank">
+    return product.external ? (
+        <a className={className} href={product.href} rel="noreferrer" target="_blank">
             {body}
         </a>
     ) : (
-        <Link className={className} href={offer.href}>
+        <Link className={className} href={product.href}>
             {body}
         </Link>
     );
 }
 
-export function OffersPage() {
-    const count = GROUPS.reduce((total, group) => total + group.offers.length, 0);
+export function ProductsPage() {
+    const count = GROUPS.reduce((total, group) => total + group.products.length, 0);
     return (
         <div className="bg-white font-inter text-foreground">
             <section className="px-4 pt-28 pb-20 sm:px-9 sm:pt-36 sm:pb-28">
@@ -292,13 +292,13 @@ export function OffersPage() {
                         </Reveal>
                         <Reveal>
                             <ul className="grid gap-px overflow-hidden rounded-2xl bg-[#1D242D]/[0.07] ring-1 ring-[#1D242D]/[0.07] sm:grid-cols-2 lg:grid-cols-3">
-                                {group.offers.map((offer) => (
-                                    <li key={offer.name}>
-                                        <OfferCard offer={offer} />
+                                {group.products.map((product) => (
+                                    <li key={product.name}>
+                                        <ProductCard product={product} />
                                     </li>
                                 ))}
                                 {/* Fill the last row so the grid reads as one block. */}
-                                {Array.from({ length: (3 - (group.offers.length % 3)) % 3 }).map((_, filler) => (
+                                {Array.from({ length: (3 - (group.products.length % 3)) % 3 }).map((_, filler) => (
                                     <li key={`filler-${filler}`} aria-hidden className="hidden bg-white lg:block" />
                                 ))}
                             </ul>

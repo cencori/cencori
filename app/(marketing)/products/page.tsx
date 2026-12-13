@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { OffersPage } from "@/components/offers-page/OffersPage";
+import { ProductsPage } from "@/components/products-page/ProductsPage";
 
 // Unofficial: kept out of the nav, the sitemap and search results.
 export const metadata: Metadata = {
@@ -9,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <OffersPage />;
+  return <ProductsPage />;
 }
