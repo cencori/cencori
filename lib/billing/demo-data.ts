@@ -70,3 +70,16 @@ export function demoSpendingCap(now: Date = new Date()) {
 }
 
 export const DEMO_INCLUDED = { allowance: 5, remaining: 0 };
+
+/** Billing afterwards on, after a first paid bill. Matches demoPeriodSpend's unbilled amount. */
+export const DEMO_POSTPAID = {
+    eligible: true,
+    reason: null,
+    enabled: true,
+    paused: false,
+    unbilledUsd: 61.22,
+    outstandingUsd: 0,
+    creditLimitUsd: 250,
+    spendingCapUsd: 150,
+    canEdit: true,
+} satisfies import('@/app/(app)/[orgSlug]/~/billing/actions').PostpaidState;

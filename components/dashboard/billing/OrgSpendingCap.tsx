@@ -141,8 +141,8 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
 
                     <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
                         {percent >= 100
-                            ? "Paid calls are paused until you raise the cap or the month ends. Calls on your own provider keys keep working."
-                            : `${money(Math.max(0, cap - spend))} left this month. Owners and admins are emailed at 50%, 80% and 100%; paid calls pause at the cap.`}
+                            ? "Paid calls are paused until you raise the cap or the billing period ends. Calls on your own provider keys keep working."
+                            : `${money(Math.max(0, cap - spend))} left this billing period. Owners and admins are emailed at 50%, 80% and 100%; paid calls pause at the cap.`}
                     </p>
                 </div>
             ) : (
@@ -204,7 +204,7 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
                             </div>
 
                             <p className="rounded-md bg-muted/40 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
-                                You've spent <span className="font-mono text-foreground">{money(spend)}</span> beyond included usage this month.
+                                You've spent <span className="font-mono text-foreground">{money(spend)}</span> beyond included usage this billing period.
                                 {Number(draft) > 0 && Number(draft) <= spend
                                     ? " A cap at or below that pauses paid calls straight away."
                                     : " Owners and admins are emailed at 50%, 80% and 100%."}

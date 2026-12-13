@@ -134,58 +134,97 @@ Changing the level arms the alert again. The `credits.low` webhook payload:
 
 Subscribe to it in **Project settings → Webhooks** (Credits Running Low) or with `POST /v1/webhooks`.
 
+## Billing periods
+
+Usage counts by **billing period**: from your Pro renewal day to the same day next month, at midnight Lagos time (WAT). If you renew on the 21st, each period runs from the 21st to the 20th. Included usage, the spending cap, the usage breakdown and bills all follow it. A yearly plan still has monthly periods, on the day it renewed. Without a paid plan, periods are calendar months. A renewal day of the 29th, 30th or 31st falls on the last day of shorter months.
+
 ## Included usage on Pro
 
-Pro includes **$5 of usage every month**. It pays for usage before your credits are touched, so a Pro organization with an empty wallet keeps working until the $5 is used. The month runs on Lagos time (WAT), and what's left doesn't roll over.
+Pro includes **$5 of usage every billing period**. It pays for usage before your credits are touched, so a Pro organization with an empty wallet keeps working until the $5 is used. It resets on your renewal day, and what's left doesn't roll over.
 
 - Usage on your own provider keys costs nothing and doesn't draw on it.
-- **Billing** shows what's left this month, and marks the charges it paid.
+- **Billing** shows what's left this period, and marks the charges it paid.
 - Free and Enterprise include none.
 
 ## Usage breakdown
 
-**Billing → Usage breakdown** shows what usage has cost so far this month and updates as you go: the total, what included usage covered, a breakdown by service (models, web, voice, vision and documents, memory, images, apps), and an estimate for the end of the month at the pace so far. The estimate appears after the month's first day. Calls on your own provider keys cost nothing and aren't counted.
+**Billing → Usage breakdown** shows what usage has cost so far this billing period, and updates as you go:
+
+- **Total spent so far**: what you've paid beyond included usage, with an estimate for the end of the period at the pace so far. The estimate appears after the period's first day.
+- **By service**: each category (Models, Agent runtime, Tools & apps, Memory, Web, Voice, Vision & documents, Images, Channels) opens into its meters, with quantity and unit (tokens, searches, pages, minutes, calls), and each meter into its models or apps.
+- **By API, by project, by API key**: the same usage by where it came from. Calls from the console and from agents have no API key.
+- Calls on your own provider keys, on free models, and agent runs themselves are listed at $0 (an agent run's model calls are charged under Models). Tick **Hide $0 lines** to leave them out.
+- **Download CSV**: one line per day, meter and source.
 
 Read the same figures with a secret project key:
 
 ```bash
-curl https://api.cencori.com/v1/billing/current-month -H "Authorization: Bearer $CENCORI_API_KEY"
+curl https://api.cencori.com/v1/billing/current-period -H "Authorization: Bearer $CENCORI_API_KEY"
 ```
 
 ```json
 {
-  "object": "billing_month",
-  "period": "2026-12",
-  "total_usd": 15,
+  "object": "billing_period",
+  "period": { "key": "2026-11-21", "starts_at": "2026-11-20T23:00:00.000Z", "ends_at": "2026-12-20T23:00:00.000Z", "days_elapsed": 11, "days_in_period": 30 },
+  "spent_usd": 9.5,
+  "total_usd": 14.5,
   "included_usd": 5,
   "included_allowance_usd": 5,
-  "billable_usd": 10,
-  "projected_billable_usd": 37.27,
-  "projected_total_usd": 42.27,
-  "days_elapsed": 11,
-  "days_in_month": 31,
-  "services": [
-    { "service": "models", "amount_usd": 13, "included_usd": 5, "charges": 40 },
-    { "service": "web", "amount_usd": 1.5, "included_usd": 0, "charges": 3 }
-  ]
+  "projected_spent_usd": 34.55,
+  "plan_usd": 20,
+  "spending_cap_usd": 100,
+  "billing_afterwards": { "unbilled_usd": 9.5, "credit_limit_usd": 50, "paused": false },
+  "categories": [
+    {
+      "category": "models", "name": "Models", "amount_usd": 10,
+      "meters": [
+        { "meter": "models.tokens", "name": "Tokens", "unit": "tokens", "quantity": 1500, "amount_usd": 10,
+          "details": [{ "name": "gpt-5", "quantity": 1000, "amount_usd": 10 }, { "name": "claude-sonnet-5 · your key", "quantity": 500, "amount_usd": 0 }] }
+      ]
+    },
+    { "category": "web", "name": "Web", "amount_usd": 4.5, "meters": [{ "meter": "web.searches", "name": "Searches", "unit": "searches", "quantity": 3, "amount_usd": 4.5, "details": [] }] }
+  ],
+  "by_endpoint": [{ "id": "/v1/chat/completions", "name": "/v1/chat/completions", "amount_usd": 10, "events": 4 }],
+  "by_project": [{ "id": "…", "name": "Site", "amount_usd": 10, "events": 6 }],
+  "by_api_key": [{ "id": "…", "name": "Production", "amount_usd": 14.5, "events": 7 }]
 }
 ```
 
+## Billing afterwards
+
+On Pro, you can keep working when your credits run out and pay for usage afterwards. It's off until an owner or admin turns it on in **Billing → Billing afterwards**, which needs a saved card.
+
+- **Order**: included usage first, then your credits, then the bill.
+- **When you're charged**: on your renewal day, for the period that just ended. A bill under **$5** rolls into the next period. Your Pro fee is charged separately.
+- **Credit limit**: how much usage can wait for the bill. It starts at **$50**, rises to **$250** after your first paid bill, and to **$1,000** after three months of bills paid on time. When unbilled usage reaches **80%** of the limit, we bill it straight away. At the limit, paid calls stop as if your credits had run out.
+- **Card fee**: our payment processor adds its card fee to each bill, shown as its own line on the invoice. Naira cards are charged at ₦1,500 per dollar; bills are worked out in dollars.
+- **Invoices**: each paid bill has a numbered invoice (PDF) under **Billing → Invoices**.
+- **Spending cap**: when you turn it on, we suggest a $100 cap. Paid calls stop at the cap whether you pay with credits or afterwards.
+
+If a charge fails:
+
+- **Insufficient funds**: we try again 1, 3 and 5 days later.
+- **Expired or unusable card**: we email owners and admins a link to update it. Saving a new card or making another one the default charges it straight away.
+- Owners and admins get an email when a charge fails, again 3 days before the pause, and when it happens.
+- After **7 days** unpaid, calls beyond your credits and included usage pause until the bill is paid. Calls on your own provider keys, and anything your credits cover, keep working.
+
+Turning it off stops new usage beyond your credits; anything unbilled is billed within the hour. Leaving Pro does the same.
+
 ## Monthly spending cap
 
-A spending cap stops paid usage once the organization has spent a set amount in a month, across every project. It counts what you pay beyond included usage, and resets each month (Lagos time). There's no cap until you set one.
+A spending cap stops paid usage once the organization has spent a set amount in a billing period, across every project. It counts what you pay beyond included usage, from credits or billed afterwards, and resets on your renewal day. There's no cap until you set one.
 
-- At **50%, 80% and 100%** of the cap, owners and admins get an email and every project's webhooks subscribed to `spending_cap.threshold` fire, once per level per month.
-- At 100%, paid calls return `403` with code `spending_cap_reached` until you raise the cap or the month ends. Calls on your own provider keys keep working.
-- Raising the cap resumes paid calls straight away. Levels already passed this month aren't sent again.
+- At **50%, 80% and 100%** of the cap, owners and admins get an email and every project's webhooks subscribed to `spending_cap.threshold` fire, once per level per period.
+- At 100%, paid calls return `403` with code `spending_cap_reached` until you raise the cap or the period ends. Calls on your own provider keys keep working.
+- Raising the cap resumes paid calls straight away. Levels already passed this period aren't sent again.
 
 Set it in **Billing → Spend limits** (owners and admins), or with a secret project key:
 
 ```bash
-# Read the cap and this month's spend
+# Read the cap and this period's spend
 curl https://api.cencori.com/v1/billing/spending-cap -H "Authorization: Bearer $CENCORI_API_KEY"
 
-# Cap the month at $100; send null to remove the cap
+# Cap each period at $100; send null to remove the cap
 curl -X PUT https://api.cencori.com/v1/billing/spending-cap \
   -H "Authorization: Bearer $CENCORI_API_KEY" -H "Content-Type: application/json" \
   -d '{ "cap_usd": 100 }'
@@ -196,7 +235,8 @@ curl -X PUT https://api.cencori.com/v1/billing/spending-cap \
   "object": "spending_cap",
   "cap_usd": 100,
   "spend_usd": 42.17,
-  "period": "2026-12",
+  "period": "2026-11-21",
+  "period_ends": "2026-12-20T23:00:00+00:00",
   "cap_reached": false,
   "alert_levels_pct": [50, 80, 100],
   "events": ["spending_cap.threshold"]
@@ -206,7 +246,7 @@ curl -X PUT https://api.cencori.com/v1/billing/spending-cap \
 The `spending_cap.threshold` webhook payload:
 
 ```json
-{ "organization_id": "...", "project_id": "...", "level": 80, "spend_usd": 80.4, "spending_cap_usd": 100, "period": "2026-12", "cap_reached": false }
+{ "organization_id": "...", "project_id": "...", "level": 80, "spend_usd": 80.4, "spending_cap_usd": 100, "period": "2026-11-21", "cap_reached": false }
 ```
 
 Project budgets (**Project settings → Budget**) still work alongside the organization cap.

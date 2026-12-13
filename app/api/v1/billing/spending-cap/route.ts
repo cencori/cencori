@@ -26,6 +26,7 @@ async function read(organizationId: string) {
         cap_usd: cap,
         spend_usd: spend,
         period: state?.period ?? null,
+        period_ends: state?.period_ends ?? null,
         cap_reached: cap !== null && spend >= cap,
         alert_levels_pct: SPENDING_CAP_ALERT_LEVELS,
         events: ['spending_cap.threshold'],

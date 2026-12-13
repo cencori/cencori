@@ -180,7 +180,7 @@ export function renderBachsInvoicePdf(invoice: BachsInvoiceDocument): ArrayBuffe
         text(value, 303, rowY, { size: value === invoice.chargeId ? 15 : 20 });
     });
 
-    const notes = [
+    const notes = invoice.notes ?? [
         'This invoice is for a payment already received. No balance is due.',
         `${usd(invoice.netCreditsUsd)} in API credits was added to ${invoice.org.name} after the card top-up fee.`,
     ];

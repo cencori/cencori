@@ -53,6 +53,8 @@ export interface BachsInvoiceDocument {
     lines: { title: string; detail: string; amountUsd: number }[];
     totalUsd: number;
     netCreditsUsd: number;
+    /** The notes column; a top-up's credit note when absent. */
+    notes?: string[];
 }
 
 /** Stable per charge, so a re-download carries the number the customer already filed. */

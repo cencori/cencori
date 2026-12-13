@@ -148,6 +148,7 @@ export interface BachsCollectionData {
   customer: BachsWebhookCustomer;
   metadata: Record<string, string>;
   reason?: string;
+  failure_code?: string | null;
 }
 
 export interface BachsSubscriptionData {
@@ -416,6 +417,44 @@ export async function removePaymentMethod(customerId: string, paymentMethodId: s
     `/customers/${encodeURIComponent(customerId)}/payment-methods/${encodeURIComponent(paymentMethodId)}`,
     { method: 'DELETE' },
   );
+}
+
+export interface BachsOffSessionPayment {
+  payment_id: string;
+  status: string;
+  amount?: string;
+  currency?: string;
+  reference?: string;
+  failure_code?: string | null;
+  failure_message?: string | null;
+  charge_id?: string | null;
+}
+
+/**
+ * Charge a customer's saved card without them present. Bachs adds its card
+ * fee on top of `amount`. The Idempotency-Key makes a retried request return
+ * the same payment; a new attempt needs a new key. The payment starts `open`
+ * and settles later (getPayment, or the collection.* webhook).
+ */
+export async function chargeSavedCard(input: {
+  customer: string;
+  amount: string;
+  currency: 'USD' | 'NGN';
+  description: string;
+  reference: string;
+  idempotencyKey: string;
+  metadata?: Record<string, string>;
+}): Promise<BachsOffSessionPayment> {
+  const { idempotencyKey, ...body } = input;
+  return bachsFetch<BachsOffSessionPayment>('/charges', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function getPayment(paymentId: string): Promise<BachsOffSessionPayment> {
+  return bachsFetch<BachsOffSessionPayment>(`/payments/${encodeURIComponent(paymentId)}`);
 }
 
 export async function getProduct(productId: string): Promise<BachsProduct> {

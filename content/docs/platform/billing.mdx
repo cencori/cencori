@@ -49,7 +49,7 @@ See [Credits System](/docs/platform/credits) for top-up and wallet details.
 
 Use these controls to prevent runaway spend:
 
-- **Organization spending cap**: one monthly cap across every project, with alerts at 50, 80 and 100%. See [Monthly spending cap](/docs/platform/credits#monthly-spending-cap).
+- **Organization spending cap**: one cap per billing period across every project, with alerts at 50, 80 and 100%. See [Monthly spending cap](/docs/platform/credits#monthly-spending-cap).
 - **Monthly Budget (soft)**: per-project warning thresholds before overrun.
 - **Hard Spend Cap**: per project, blocks requests once the cap is reached.
 - **Rate Limits**: per-minute protection at project/API-key level.
@@ -68,11 +68,12 @@ See [Bring Your Own Key (BYOK)](/docs/platform/byok).
 Open **Organization settings → Billing**, or click the credit balance in the top bar:
 
 - **Plan:** your plan, next renewal, requests this month and active projects. Upgrade from here.
-- **Prepaid credits:** your available balance, top-ups and recent activity. On Pro, what's left of this month's included usage.
-- **Usage breakdown:** usage so far, by service, and an estimate for the end of the month.
+- **Prepaid credits:** your available balance, top-ups and recent activity. On Pro, what's left of this period's included usage.
+- **Usage breakdown:** total spent so far this billing period and an estimate for its end; by service, meter and model or app, or by API, project and API key; a CSV download. See [Usage breakdown](/docs/platform/credits#usage-breakdown).
 - **Payment methods:** your saved cards. Owners and admins can add a card (saved without a charge), choose the default and remove cards. A card is also saved when you subscribe to Pro, by card or with a naira card. Our payment partner keeps the card details; Cencori never sees them.
-- **Spend limits:** the organization's monthly spending cap, and each project's budget and spend cap (set under the project's **Settings → Budget**).
-- **Invoices:** past payments, each with a receipt.
+- **Billing afterwards:** on Pro, keep working when credits run out and pay for usage on your renewal day, up to a credit limit. See [Billing afterwards](/docs/platform/credits#billing-afterwards).
+- **Spend limits:** the organization's spending cap, and each project's budget and spend cap (set under the project's **Settings → Budget**).
+- **Invoices:** past payments and usage bills, each paid one with a numbered invoice.
 - **Billing details:** legal name, billing email, billing address and tax ID, printed on your invoices.
 
 **Organization settings → Usage** shows requests, tokens, spend and success rate across all projects, broken down by model and provider. Longer history needs a paid plan.

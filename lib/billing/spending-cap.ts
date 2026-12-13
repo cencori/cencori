@@ -56,7 +56,7 @@ function remember(organizationId: string, reached: boolean): void {
 }
 
 /**
- * Whether the organization has reached its cap this month. Fails open: with
+ * Whether the organization has reached its cap this billing period. Fails open: with
  * Redis unavailable the next charge still records the spend, and the cap
  * comes back into force when Redis does.
  */
@@ -137,13 +137,13 @@ export function capAlertCopy(orgName: string, alert: Pick<CapAlert, 'level' | 's
     if (alert.level >= 100) {
         return {
             subject: `${orgName} reached its ${cap} Cencori spending cap`,
-            lead: `${orgName} has spent ${spend} this month, reaching the ${cap} cap you set.`,
-            detail: "Calls on Cencori's models, Cencori Web and other paid services are paused until you raise the cap or the month ends. Calls on your own provider keys keep working.",
+            lead: `${orgName} has spent ${spend} this billing period, reaching the ${cap} cap you set.`,
+            detail: "Calls on Cencori's models, Cencori Web and other paid services are paused until you raise the cap or the billing period ends. Calls on your own provider keys keep working.",
         };
     }
     return {
         subject: `${orgName} has used ${alert.level}% of its Cencori spending cap`,
-        lead: `${orgName} has spent ${spend} of its ${cap} monthly cap (${alert.level}%).`,
+        lead: `${orgName} has spent ${spend} of its ${cap} spending cap (${alert.level}%).`,
         detail: 'Paid services pause when the cap is reached. You can raise it on the billing page.',
     };
 }
@@ -172,7 +172,7 @@ async function notifyByEmail(db: ReturnType<typeof createAdminClient>, organizat
   <div style="text-align:center;margin:32px 0;">
     <a href="https://cencori.com/dashboard" style="display:inline-block;font-size:14px;font-weight:500;line-height:16px;color:#ffffff;background:#171413;padding:8px 12px;border-radius:8px;text-decoration:none;">Open billing</a>
   </div>
-  <p style="margin:0;font-size:13px;line-height:1.6;color:#999;">You'll hear once at 50%, 80% and 100% of the cap each month.</p>
+  <p style="margin:0;font-size:13px;line-height:1.6;color:#999;">You'll hear once at 50%, 80% and 100% of the cap each billing period.</p>
 </div>
 </body></html>`,
     });

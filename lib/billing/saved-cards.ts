@@ -82,7 +82,9 @@ export async function syncSavedCards(organizationId: string, customerId: string,
 
 export async function makeDefaultCard(organizationId: string, customerId: string, paymentMethodId: string, db: AdminClient = createAdminClient()): Promise<SavedCard[]> {
     await setDefaultPaymentMethod(customerId, paymentMethodId);
-    return syncSavedCards(organizationId, customerId, db);
+    const cards = await syncSavedCards(organizationId, customerId, db);
+    await retryBillsWithNewCard(organizationId, db);
+    return cards;
 }
 
 export async function removeCard(organizationId: string, customerId: string, paymentMethodId: string, db: AdminClient = createAdminClient()): Promise<SavedCard[]> {
@@ -142,5 +144,16 @@ export async function handlePaymentMethodSaved(data: BachsPaymentMethodSavedData
     const customer = org?.bachs_customer_id ?? customerId;
     if (!org || !customer) return false;
     await syncSavedCards(org.id, customer, db);
+    await retryBillsWithNewCard(org.id, db);
     return true;
+}
+
+/** A bill that failed on the old card is charged to the new one straight away. Never throws. */
+async function retryBillsWithNewCard(organizationId: string, db: AdminClient): Promise<void> {
+    try {
+        const { retryFailedBills } = await import('@/lib/billing/usage-bills');
+        await retryFailedBills(organizationId, db);
+    } catch (error) {
+        console.error('[saved-cards] Could not retry failed usage bills', { organizationId, error });
+    }
 }

@@ -1,0 +1,28 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { createAdminClient } from '@/lib/supabaseAdmin';
+import { runUsageBilling } from '@/lib/billing/usage-bills';
+import { cronDisabled } from '@/lib/cron';
+
+/**
+ * Hourly: bill organizations whose billing period turned over (on their
+ * renewal day), retry failed charges that are due, check charges with no
+ * outcome, warn 3 days before a pause and pause after 7 days unpaid.
+ * See lib/billing/usage-bills.ts.
+ */
+async function run(req: NextRequest) {
+    const off = cronDisabled();
+    if (off) return off;
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret) return NextResponse.json({ error: 'Server misconfiguration' }, { status: 503 });
+    if (req.headers.get('authorization') !== `Bearer ${cronSecret}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    try {
+        const result = await runUsageBilling(createAdminClient());
+        return NextResponse.json({ success: true, ...result, timestamp: new Date().toISOString() });
+    } catch (error) {
+        console.error('[Cron] Usage billing failed:', error);
+        return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });
+    }
+}
+
+export const GET = run;
+export const POST = run;

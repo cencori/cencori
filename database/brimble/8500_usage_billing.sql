@@ -152,14 +152,20 @@ DECLARE
     v_ends   timestamptz;
     v_inc    numeric;
     v_post   numeric := 0;
+    v_owed   numeric := 0;
 BEGIN
     SELECT * INTO o FROM public.organizations WHERE id = p_org_id;
     IF NOT FOUND THEN RETURN NULL; END IF;
+    -- Bills not yet paid (usage_bills, 8700) still count against the credit limit.
+    IF (o.postpaid_enabled OR COALESCE(o.unbilled_usage_usd, 0) > 0) AND to_regclass('public.usage_bills') IS NOT NULL THEN
+        SELECT COALESCE(SUM(usage_usd), 0) INTO v_owed FROM public.usage_bills
+        WHERE organization_id = p_org_id AND status IN ('open', 'processing', 'failed');
+    END IF;
     SELECT period_key, ends INTO v_key, v_ends FROM billing_period(o.billing_anchor_at, now());
     v_inc := GREATEST(0, included_usage_allowance_usd(o.subscription_tier)
         - CASE WHEN o.usage_period_key = v_key THEN COALESCE(o.included_usage_used_usd, 0) ELSE 0 END);
     IF o.postpaid_enabled AND o.postpaid_paused_at IS NULL THEN
-        v_post := GREATEST(0, COALESCE(o.postpaid_credit_limit_usd, 0) - COALESCE(o.unbilled_usage_usd, 0));
+        v_post := GREATEST(0, COALESCE(o.postpaid_credit_limit_usd, 0) - COALESCE(o.unbilled_usage_usd, 0) - v_owed);
     END IF;
     RETURN jsonb_build_object(
         'included_remaining_usd', v_inc,
@@ -167,6 +173,7 @@ BEGIN
         'postpaid_enabled', o.postpaid_enabled,
         'postpaid_paused', o.postpaid_paused_at IS NOT NULL,
         'unbilled_usd', COALESCE(o.unbilled_usage_usd, 0),
+        'outstanding_usd', v_owed,
         'credit_limit_usd', o.postpaid_credit_limit_usd,
         'period_key', v_key,
         'period_ends', v_ends

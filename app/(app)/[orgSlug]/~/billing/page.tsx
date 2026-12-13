@@ -22,6 +22,7 @@ import { PlanDetails } from "@/components/dashboard/billing/PlanDetails";
 import { CostControl } from "@/components/dashboard/billing/CostControl";
 import { CreditBalance } from "@/components/dashboard/billing/CreditBalance";
 import { UsageBreakdown } from "@/components/dashboard/billing/UsageBreakdown";
+import { BillingAfterwards } from "@/components/dashboard/billing/BillingAfterwards";
 import { InvoiceHistory } from "@/components/dashboard/billing/InvoiceHistory";
 import { BillingCommunication } from "@/components/dashboard/billing/BillingCommunication";
 import { BillingPortal } from "@/components/dashboard/billing/BillingPortal";
@@ -434,6 +435,8 @@ export default function BillingPage({ params }: PageProps) {
                         onOpen={() => void openBillingPortal()}
                     />
                 </div>
+
+                <BillingAfterwards orgSlug={orgSlug} demo={demo} />
 
                 <BillingCommunication
                     orgSlug={orgSlug}

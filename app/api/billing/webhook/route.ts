@@ -672,13 +672,22 @@ export async function POST(req: NextRequest) {
 
   try {
     switch (event.type) {
-      case 'collection.succeeded':
-        await handleCollectionSucceeded(event.data, supabase);
+      case 'collection.succeeded': {
+        // A usage bill charged to a saved card (lib/billing/usage-bills.ts).
+        const { handleUsageBillCollection } = await import('@/lib/billing/usage-bills');
+        if (!(await handleUsageBillCollection(event.data, true, supabase))) {
+          await handleCollectionSucceeded(event.data, supabase);
+        }
         await recordCollectionPayment(event.data, supabase);
         break;
-      case 'collection.failed':
-        await handleCollectionFailed(event.data);
+      }
+      case 'collection.failed': {
+        const { handleUsageBillCollection } = await import('@/lib/billing/usage-bills');
+        if (!(await handleUsageBillCollection(event.data, false, supabase))) {
+          await handleCollectionFailed(event.data);
+        }
         break;
+      }
       case 'collection.abandoned':
       case 'collection.underpaid':
         break;

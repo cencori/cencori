@@ -1,0 +1,61 @@
+name: Usage Bills
+
+# Bills usage on each organization's renewal day, retries failed charges,
+# checks charges with no outcome, and pauses after 7 days unpaid
+# (app/api/cron/usage-bills). Hourly, in its own concurrency group so a slow
+# run is never replaced and two never overlap.
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usage-bills
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    name: Bill usage
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      CENCORI_CRON_BASE_URL: ${{ vars.CENCORI_CRON_BASE_URL }}
+    steps:
+      - name: Validate configuration
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Missing required GitHub secret: CRON_SECRET" >&2
+            exit 1
+          fi
+
+      - name: Invoke usage bills cron
+        run: |
+          BASE_URL="${CENCORI_CRON_BASE_URL:-https://cencori.com}"
+          BASE_URL="${BASE_URL%/}"
+          RESPONSE_FILE="$(mktemp)"
+
+          # No retries: charges carry idempotency keys, but a second call while
+          # the first is still charging would only find the bills in progress.
+          curl --fail-with-body --silent --show-error \
+            --max-time 290 \
+            --request POST \
+            --header "Authorization: Bearer $CRON_SECRET" \
+            --header "Content-Type: application/json" \
+            "$BASE_URL/api/cron/usage-bills" \
+            --output "$RESPONSE_FILE"
+
+          cat "$RESPONSE_FILE"
+          {
+            echo "### Usage Bills"
+            echo
+            echo "- Triggered at: \`$(date -u +"%Y-%m-%dT%H:%M:%SZ")\`"
+            echo
+            echo '```json'
+            cat "$RESPONSE_FILE"
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

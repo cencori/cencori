@@ -204,9 +204,24 @@ export async function getInvoices(orgSlug: string) {
     const { org } = orgResult;
 
     try {
-        const topups = await listBachsTopups(createAdminClient(), org.id);
-        return topups
-            .map((topup): BillingInvoice => toInvoiceSummary(org.slug, topup))
+        const admin = createAdminClient();
+        const { listUsageBills } = await import('@/lib/billing/usage-bills');
+        const [topups, bills] = await Promise.all([
+            listBachsTopups(admin, org.id),
+            listUsageBills(org.id, admin).catch((error) => {
+                console.error("Error fetching usage bills:", error);
+                return [];
+            }),
+        ]);
+        const usage = bills.map((bill): BillingInvoice => ({
+            id: bill.id,
+            orderId: bill.number,
+            date: bill.paid_at ?? bill.created_at,
+            amount: Number(bill.usage_usd),
+            status: bill.status === 'paid' ? 'paid' : bill.status === 'failed' ? 'failed' : 'pending',
+            pdfUrl: bill.status === 'paid' ? `/api/billing/usage-bills/${bill.id}?org=${encodeURIComponent(org.slug)}` : null,
+        }));
+        return [...topups.map((topup): BillingInvoice => toInvoiceSummary(org.slug, topup)), ...usage]
             .sort((a, b) => b.date.localeCompare(a.date));
     } catch (error) {
         console.error("Error fetching Bachs invoices:", error);
@@ -534,4 +549,70 @@ export async function getCurrentPeriodSpend(orgSlug: string) {
     if ('error' in orgResult) return null;
     const { getPeriodSpend } = await import('@/lib/billing/period-spend');
     return getPeriodSpend(orgResult.org.id, orgResult.org.subscription_tier);
+}
+
+export type PostpaidState = {
+    eligible: boolean;
+    reason: 'plan_required' | 'card_required' | null;
+    enabled: boolean;
+    paused: boolean;
+    unbilledUsd: number;
+    outstandingUsd: number;
+    creditLimitUsd: number;
+    spendingCapUsd: number | null;
+    canEdit: boolean;
+};
+
+/** Billing afterwards: whether it's on, and whether it can be. Any member may see it. */
+export async function getPostpaidState(orgSlug: string): Promise<PostpaidState | null> {
+    const access = await spendingCapAccess(orgSlug);
+    if ('error' in access) return null;
+    const admin = createAdminClient();
+    const [{ data: org }, { data: account }, { data: headroom }] = await Promise.all([
+        admin.from('organizations').select('subscription_tier, postpaid_enabled, postpaid_paused_at, unbilled_usage_usd, postpaid_credit_limit_usd, spending_cap_usd').eq('id', access.orgId).maybeSingle(),
+        admin.from('billing_accounts').select('default_payment_method_id').eq('organization_id', access.orgId).maybeSingle(),
+        admin.rpc('billing_headroom', { p_org_id: access.orgId }),
+    ]);
+    if (!org) return null;
+    const o = org as { subscription_tier: string | null; postpaid_enabled: boolean | null; postpaid_paused_at: string | null; unbilled_usage_usd: number | string | null; postpaid_credit_limit_usd: number | string | null; spending_cap_usd: number | string | null };
+    const paidPlan = o.subscription_tier === 'pro' || o.subscription_tier === 'team';
+    const hasCard = !!(account as { default_payment_method_id?: string | null } | null)?.default_payment_method_id;
+    return {
+        eligible: paidPlan && hasCard,
+        reason: !paidPlan ? 'plan_required' : !hasCard ? 'card_required' : null,
+        enabled: !!o.postpaid_enabled,
+        paused: !!o.postpaid_paused_at,
+        unbilledUsd: Number(o.unbilled_usage_usd) || 0,
+        outstandingUsd: Number((headroom as { outstanding_usd?: number | string } | null)?.outstanding_usd) || 0,
+        creditLimitUsd: Number(o.postpaid_credit_limit_usd) || 50,
+        spendingCapUsd: o.spending_cap_usd == null ? null : Number(o.spending_cap_usd),
+        canEdit: access.canEdit,
+    };
+}
+
+/**
+ * Turn billing afterwards on or off. On: usage beyond included usage and
+ * credits goes on a bill charged to the default card on the renewal day.
+ * Off: what's unbilled is billed once more at the next hourly run.
+ * `capUsd` sets a spending cap at the same time (the console suggests $100).
+ */
+export async function setPostpaid(orgSlug: string, enabled: boolean, capUsd?: number | null): Promise<{ success: true } | { error: string }> {
+    const access = await spendingCapAccess(orgSlug);
+    if ('error' in access) return { error: access.error };
+    if (!access.canEdit) return { error: 'Only owners and admins can change how usage is billed.' };
+    const admin = createAdminClient();
+    const { data, error } = await admin.rpc('set_postpaid', { p_org_id: access.orgId, p_enabled: enabled });
+    const result = data as { success?: boolean; error_code?: string } | null;
+    if (error || !result?.success) {
+        if (result?.error_code === 'plan_required') return { error: 'Billing afterwards is part of Pro.' };
+        if (result?.error_code === 'card_required') return { error: 'Save a card first.' };
+        console.error('[Billing Actions] set_postpaid failed:', error ?? result);
+        return { error: 'Could not change billing. Try again shortly.' };
+    }
+    if (enabled && capUsd != null && Number.isFinite(capUsd) && capUsd > 0) {
+        const { setSpendingCap } = await import('@/lib/billing/spending-cap');
+        await setSpendingCap(access.orgId, Math.round(capUsd * 100) / 100);
+    }
+    revalidatePath(`/${orgSlug}/~/billing`);
+    return { success: true };
 }
