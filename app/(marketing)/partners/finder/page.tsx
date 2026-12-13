@@ -10,14 +10,21 @@ import { Plus } from "@/components/partners/Plus";
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 
+type PartnerType = "technology" | "solution";
+
+const TABS: { id: PartnerType; label: string }[] = [
+    { id: "technology", label: "Technology partners" },
+    { id: "solution", label: "Solution partners" },
+];
+
 export default function PartnersIndexPage() {
     const [searchQuery, setSearchQuery] = useState("");
-    
-    // For now, let's just use the partners from config
-    const partnerList = Object.values(partners);
-    
-    const filteredPartners = partnerList.filter(p => 
-        p.name.toLowerCase().includes(searchQuery.toLowerCase())
+    const [tab, setTab] = useState<PartnerType>("technology");
+
+    const inTab = Object.values(partners).filter((p) => (p.type ?? "technology") === tab);
+    const query = searchQuery.trim().toLowerCase();
+    const filteredPartners = inTab.filter((p) =>
+        `${p.name} ${p.category ?? ""}`.toLowerCase().includes(query)
     );
 
     return (
@@ -29,9 +36,33 @@ export default function PartnersIndexPage() {
                         </h1>
                     </Reveal>
 
+                    {/* Tabs */}
+                    <Reveal delay={0.05}>
+                        <div role="tablist" aria-label="Partner type" className="relative grid grid-cols-2 sm:flex border border-border/60">
+                            <Plus className="left-0 top-0" />
+                            <Plus className="left-full top-0" />
+                            {TABS.map((t) => (
+                                <button
+                                    key={t.id}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={tab === t.id}
+                                    onClick={() => setTab(t.id)}
+                                    className={`h-12 border-r border-border/60 px-6 text-sm transition-colors last:border-r-0 sm:last:border-r ${
+                                        tab === t.id
+                                            ? "bg-foreground/[0.05] text-foreground"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                >
+                                    {t.label}
+                                </button>
+                            ))}
+                        </div>
+                    </Reveal>
+
                     {/* Search, sitting directly on the grid and running its full width */}
                     <Reveal delay={0.05}>
-                        <div className="relative border border-border/60">
+                        <div className="relative border border-t-0 border-border/60">
                             <Plus className="left-0 top-0" />
                             <Plus className="left-full top-0" />
                             <Search className="absolute left-5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -77,10 +108,25 @@ export default function PartnersIndexPage() {
                                 </Reveal>
                             ))
                         ) : (
-                            <div className="relative col-span-full py-32 text-center border-r border-b border-border/60">
+                            <div className="relative col-span-full px-6 py-32 text-center border-r border-b border-border/60">
                                 <Plus className="left-0 top-full" />
                                 <Plus className="left-full top-full" />
-                                <p className="text-sm text-muted-foreground">No partners match &ldquo;{searchQuery}&rdquo;.</p>
+                                {inTab.length === 0 && tab === "solution" ? (
+                                    <>
+                                        <p className="text-lg font-medium">Solution partners are on their way.</p>
+                                        <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+                                            Agencies and consultancies that build on Cencori for their clients will be listed here.
+                                        </p>
+                                        <a
+                                            href="https://partners.cencori.com"
+                                            className="mt-6 inline-flex h-10 items-center rounded-full bg-foreground px-5 text-sm font-semibold text-background"
+                                        >
+                                            Become a partner
+                                        </a>
+                                    </>
+                                ) : (
+                                    <p className="text-sm text-muted-foreground">No partners match &ldquo;{searchQuery}&rdquo;.</p>
+                                )}
                             </div>
                         )}
                     </div>

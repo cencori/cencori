@@ -4,6 +4,12 @@ export interface PartnerConfig {
     slug: string;
     name: string;
     category?: string;
+    /**
+     * technology: a product that works with Cencori (an integration).
+     * solution: an agency or consultancy that builds on Cencori for clients.
+     * Defaults to technology.
+     */
+    type?: "technology" | "solution";
     logo: any;
     /** Logo is a wide wordmark rather than a square mark. */
     logoWide?: boolean;
