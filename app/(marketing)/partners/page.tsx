@@ -4,6 +4,9 @@ import { Reveal } from "@/components/landing/Reveal";
 import { Button } from "@/components/ui/button";
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { StoriesGrid } from "@/components/stories/StoriesGrid";
+import { getPartnerStories } from "@/lib/stories";
+import { partnerTestimonials, type PartnerTestimonial } from "@/config/partner-testimonials";
 
 export const metadata: Metadata = {
     title: "Partner Network | Cencori",
@@ -14,44 +17,19 @@ export const metadata: Metadata = {
 const PORTAL_URL = "https://partners.cencori.com";
 const APPLY_URL = `${PORTAL_URL}/partners/auth`;
 
-const PARTNER_TYPES = [
-    {
-        title: "Referral Partner",
-        who: "Individuals and businesses",
-        body: "You introduce businesses to Cencori. When a referral becomes a paying customer, you earn an agreed commission.",
-    },
-    {
-        title: "Distribution / Implementation Partner",
-        who: "Agencies, consultancies and technology companies",
-        body: "You sell, build or implement Cencori-powered solutions for your clients on a repeat basis. Commission can be higher, set by how involved you are and your agreement with us.",
-    },
+const IS_DEV = process.env.NODE_ENV === "development";
+
+/** Layout previews for local dev only. Never rendered in production. */
+const SAMPLE_STORIES = [
+    { title: "Sample: how an agency ships AI agents for its clients on Cencori", partner: "Sample agency" },
+    { title: "Sample: a consultancy's first year in the Partner Network", partner: "Sample consultancy" },
+    { title: "Sample: bringing Cencori to banks across West Africa", partner: "Sample reseller" },
 ];
 
-const STEPS = [
-    {
-        title: "Apply",
-        body: "Sign in with your Cencori account and tell us who you are and how you'll bring businesses to Cencori. It takes a couple of minutes.",
-    },
-    {
-        title: "Get approved",
-        body: "The Cencori team reviews every application. Once approved, you agree your commission rate and commission period with us.",
-    },
-    {
-        title: "Bring customers",
-        body: "Register opportunities from your partner dashboard, so every introduction is attributed to you.",
-    },
-    {
-        title: "Earn",
-        body: "When a customer you brought pays Cencori, you earn commission on the revenue we collect, for the period you agreed.",
-    },
-];
-
-const RULES = [
-    "No commission is payable on an introduction alone. The customer must enter a paid commercial relationship with Cencori.",
-    "Commission is calculated only on eligible revenue actually collected. Refunds, chargebacks and billing adjustments are reflected in earnings.",
-    "Each partner has an agreed commission rate and commission duration.",
-    "If two partners refer the same customer, Cencori decides the attribution.",
-    "Partners never see confidential customer information, Cencori-wide revenue or another partner's data.",
+const SAMPLE_TESTIMONIALS: PartnerTestimonial[] = [
+    { quote: "Sample quote. A partner's words about working with Cencori go here, two or three sentences long, in their own voice.", name: "Sample Name", role: "Founder", company: "Sample Co." },
+    { quote: "Sample quote. Shorter one.", name: "Sample Name", role: "Head of Partnerships", company: "Sample Co." },
+    { quote: "Sample quote. Another partner on what changed for their clients.", name: "Sample Name", role: "CEO", company: "Sample Co." },
 ];
 
 function ArrowButton({ href, children }: { href: string; children: React.ReactNode }) {
@@ -79,7 +57,29 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
     );
 }
 
+function Attribution({ testimonial }: { testimonial: PartnerTestimonial }) {
+    return (
+        <figcaption className="mt-8 flex items-center gap-3">
+            {testimonial.avatar ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={testimonial.avatar} alt="" className="h-9 w-9 rounded-full object-cover" />
+            ) : null}
+            <span className="text-sm">
+                <span className="block font-medium">{testimonial.name}</span>
+                <span className="block text-muted-foreground">
+                    {testimonial.role}, {testimonial.company}
+                </span>
+            </span>
+        </figcaption>
+    );
+}
+
 export default function PartnersPage() {
+    const stories = getPartnerStories();
+    const usingSamples = partnerTestimonials.length === 0 && IS_DEV;
+    const testimonials = usingSamples ? SAMPLE_TESTIMONIALS : partnerTestimonials;
+    const [featured, ...rest] = testimonials;
+
     return (
         <main className="pt-32 pb-24">
             <div className="mx-auto max-w-6xl px-4 md:px-6">
@@ -108,62 +108,65 @@ export default function PartnersPage() {
                     </Reveal>
                 </section>
 
-                {/* Partner types */}
-                <section className="mb-28">
-                    <Reveal>
-                        <SectionLabel>Ways to partner</SectionLabel>
-                    </Reveal>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-border/20 border border-border/20">
-                        {PARTNER_TYPES.map((type, i) => (
-                            <Reveal key={type.title} delay={i * 0.05}>
-                                <div className="bg-background p-8 h-full flex flex-col">
-                                    <p className="text-xs text-muted-foreground mb-10">{type.who}</p>
-                                    <h2 className="text-xl font-medium tracking-tight mb-3">{type.title}</h2>
-                                    <p className="text-sm text-muted-foreground leading-relaxed">{type.body}</p>
-                                </div>
-                            </Reveal>
-                        ))}
-                    </div>
-                </section>
-
-                {/* How it works */}
-                <section className="mb-28">
-                    <Reveal>
-                        <SectionLabel>How it works</SectionLabel>
-                    </Reveal>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-border/20 border border-border/20">
-                        {STEPS.map((step, i) => (
-                            <Reveal key={step.title} delay={i * 0.05}>
-                                <div className="bg-background p-8 h-full">
-                                    <p className="font-mono text-xs text-muted-foreground mb-10">0{i + 1}</p>
-                                    <h3 className="text-lg font-medium mb-3">{step.title}</h3>
-                                    <p className="text-sm text-muted-foreground leading-relaxed">{step.body}</p>
-                                </div>
-                            </Reveal>
-                        ))}
-                    </div>
-                </section>
-
-                {/* Commission rules */}
-                <section className="mb-28 grid grid-cols-1 lg:grid-cols-[1fr_1.4fr] gap-12">
-                    <Reveal>
-                        <div>
-                            <SectionLabel>How commission works</SectionLabel>
-                            <h2 className="text-3xl font-semibold tracking-tight text-balance">
-                                Clear terms, agreed up front.
+                {/* Stories */}
+                {(stories.length > 0 || IS_DEV) && (
+                    <section className="mb-28">
+                        <Reveal>
+                            <SectionLabel>Partner stories</SectionLabel>
+                        </Reveal>
+                        <Reveal delay={0.05}>
+                            <h2 className="text-3xl font-semibold tracking-tight text-balance mb-12 max-w-2xl">
+                                How partners build and grow with Cencori.
                             </h2>
-                        </div>
-                    </Reveal>
-                    <Reveal delay={0.05}>
-                        <ul className="divide-y divide-border/20 border-y border-border/20">
-                            {RULES.map((rule) => (
-                                <li key={rule} className="py-4 text-sm text-muted-foreground leading-relaxed">
-                                    {rule}
-                                </li>
-                            ))}
-                        </ul>
-                    </Reveal>
-                </section>
+                        </Reveal>
+                        {stories.length > 0 ? (
+                            <StoriesGrid stories={stories} />
+                        ) : (
+                            <div className="grid grid-cols-1 gap-x-6 gap-y-12 md:grid-cols-3">
+                                {SAMPLE_STORIES.map((story) => (
+                                    <div key={story.title}>
+                                        <span className="flex aspect-square w-full items-center justify-center rounded-xl border border-dashed border-foreground/20 bg-muted text-xs uppercase tracking-[0.25em] text-muted-foreground">
+                                            Sample, dev only
+                                        </span>
+                                        <span className="mt-5 block text-xl font-medium leading-snug tracking-tight">
+                                            {story.title}
+                                        </span>
+                                        <span className="mt-3 block text-base text-muted-foreground">{story.partner}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </section>
+                )}
+
+                {/* Testimonials */}
+                {testimonials.length > 0 && (
+                    <section className="mb-28">
+                        <Reveal>
+                            <SectionLabel>What partners say{usingSamples ? " (sample, dev only)" : ""}</SectionLabel>
+                        </Reveal>
+                        <Reveal delay={0.05}>
+                            <figure className="mb-px border border-border/20 p-8 md:p-12">
+                                <blockquote className="text-2xl sm:text-3xl font-medium tracking-tight leading-snug text-balance max-w-4xl">
+                                    “{featured.quote}”
+                                </blockquote>
+                                <Attribution testimonial={featured} />
+                            </figure>
+                        </Reveal>
+                        {rest.length > 0 && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-border/20 border border-t-0 border-border/20">
+                                {rest.map((t, i) => (
+                                    <Reveal key={`${t.name}-${i}`} delay={i * 0.05}>
+                                        <figure className="bg-background p-8 h-full flex flex-col">
+                                            <blockquote className="text-base leading-relaxed flex-1">“{t.quote}”</blockquote>
+                                            <Attribution testimonial={t} />
+                                        </figure>
+                                    </Reveal>
+                                ))}
+                            </div>
+                        )}
+                    </section>
+                )}
 
                 {/* Finder link */}
                 <Reveal>

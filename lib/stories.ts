@@ -26,6 +26,8 @@ export type Story = {
   belowImage?: string[];
   quote?: { text: string; by: string };
   featured?: boolean;
+  /** Set on a story about a Cencori partner: it is also shown on /partners. */
+  partner?: boolean;
 };
 
 export const stories: Story[] = [
@@ -189,6 +191,12 @@ export const stories: Story[] = [
 
 export function getStories(kind?: StoryKind): Story[] {
   return kind ? stories.filter((story) => story.kind === kind) : stories;
+}
+
+export function getPartnerStories(): Story[] {
+  return stories
+    .filter((story) => story.partner)
+    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
 }
 
 /** The one address a story lives at. */
