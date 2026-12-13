@@ -654,7 +654,9 @@ function Cta() {
     return (
         <section className="px-4 pt-28 pb-16 sm:px-9 sm:pt-36 sm:pb-24">
             <Reveal className="mx-auto max-w-[1180px]">
-                <div className="flex min-h-[380px] flex-col items-start justify-end gap-8 rounded-2xl bg-[radial-gradient(120%_140%_at_100%_0%,#4A5059_0%,#1F242B_50%,#15191E_100%)] p-8 text-white sm:p-12 lg:flex-row lg:items-end lg:justify-between lg:p-14">
+                <div className="relative isolate flex min-h-[380px] flex-col items-start justify-end gap-8 overflow-hidden rounded-2xl p-8 text-white sm:p-12 lg:flex-row lg:items-end lg:justify-between lg:p-14">
+                    {/* The /agents page's closing photo (Ines M on Pexels), so the two pages close alike. */}
+                    <Image alt="" className="-z-10 object-cover" fill sizes="(min-width: 1180px) 1180px, 100vw" src="/brand/agents-cta.jpg" />
                     <div>
                         <h2 className="max-w-xl text-[36px] leading-[1.06] font-light tracking-[-0.04em] text-balance sm:text-[52px]">Ship agents without the surprise bill.</h2>
                         <p className="mt-4 max-w-md text-[15px] leading-relaxed text-white/60">Start free and set your limits in minutes.</p>
