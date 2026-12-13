@@ -416,8 +416,8 @@ function Levels() {
     return (
         <section className="px-4 sm:px-9">
             <div className="mx-auto max-w-[1180px]">
-                <Reveal>
-                    <h2 className={cn("text-[40px] leading-[1.05] font-light tracking-[-0.04em] sm:text-[56px]", INK)}>Five levels. One rule.</h2>
+                <Reveal className="mb-16 sm:mb-24">
+                    <h2 className={cn("text-center text-[40px] leading-[1.05] font-light tracking-[-0.04em] sm:text-[56px]", INK)}>Five levels. One rule.</h2>
                 </Reveal>
                 <Walkthrough steps={steps} />
             </div>
