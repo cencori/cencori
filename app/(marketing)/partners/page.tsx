@@ -158,34 +158,6 @@ export default function PartnersPage() {
                     </section>
                 )}
 
-                {/* Finder link */}
-                <Reveal>
-                    <div className="relative mb-20">
-                    <Plus className="left-0 top-0" />
-                    <Plus className="left-full top-0" />
-                    <Plus className="left-0 top-full" />
-                    <Plus className="left-full top-full" />
-                    <Link
-                        href="/partners/finder"
-                        className="group flex items-center justify-between gap-6 border border-border/60 p-8 hover:bg-foreground/[0.01] transition-colors"
-                    >
-                        <div>
-                            <h3 className="text-lg font-medium mb-1">Looking for a partner?</h3>
-                            <p className="text-sm text-muted-foreground">
-                                Find the tools, platforms and teams that work with Cencori.
-                            </p>
-                        </div>
-                        <HugeiconsIcon
-                            className="shrink-0 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-foreground"
-                            color="currentColor"
-                            icon={ArrowRight01Icon}
-                            size={18}
-                            strokeWidth={1.9}
-                        />
-                    </Link>
-                    </div>
-                </Reveal>
-
                 {/* Apply CTA */}
                 <Reveal delay={0.05}>
                     <div className="relative flex min-h-[360px] items-center justify-center overflow-hidden rounded-2xl bg-white/[0.06] px-6 py-16 text-center sm:min-h-[420px] sm:py-20">
