@@ -35,6 +35,8 @@ function TransparentAboutNav() {
 }
 
 const SCROLL_SOLID_ROUTES = ["/thesis", "/contact", "/developers", "/business", "/ai-gateway", "/newsroom", "/stories", "/models", "/brand"];
+/** Same scroll nav, but for the page itself only, not the pages under it. */
+const SCROLL_SOLID_EXACT = ["/partners"];
 
 export function MarketingNav() {
   const pathname = useMarketingPath();
@@ -43,6 +45,7 @@ export function MarketingNav() {
     pathname === "/ai-gateway/models" ||
     pathname === "/developers" || pathname.startsWith("/developers/");
   if (
+    SCROLL_SOLID_EXACT.includes(pathname) ||
     SCROLL_SOLID_ROUTES.some(
       (route) => pathname === route || pathname.startsWith(`${route}/`),
     )
