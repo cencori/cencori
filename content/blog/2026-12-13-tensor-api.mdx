@@ -1,0 +1,64 @@
+---
+title: "The Tensor API"
+slug: "tensor-api"
+date: "2026-12-13"
+excerpt: "Tensor now has an API. Your product can have Tensor build a website, preview it, publish it on your user's own domain and hand you the code, with no Tensor branding and usage you can bill per customer."
+coverImage: "/newsroom/images/covers/tensor.jpg"
+authors:
+  - bola
+tags: ["Changelog", "Tensor", "API", "Agents", "Release"]
+category: "changelog"
+published: true
+---
+
+**[Tensor](https://www.tensorade.app) has an API.**
+
+Until now, Tensor worked for the person typing to it. With the Tensor API it works for your product. Your code makes a project, tells Tensor what to build, shows your user a preview, publishes the site on their own domain and takes the code. Your users see your product, not Tensor.
+
+It is the whole agent, not a model endpoint. Each project gets its own computer, where Tensor writes the code, installs what it needs, runs it and checks that it works, exactly as it does on tensorade.app.
+
+## Built for products that build sites
+
+We built it first for AI website builders: products whose users describe a business and expect a working site back. It fits anything that gives each of its customers a site: agencies, storefront platforms, booking tools, school and church platforms.
+
+## How it works
+
+```bash
+API=https://cencori.com/api/tensor/v1
+AUTH="Authorization: Bearer tak_…"
+
+# Make a project for one of your customers
+curl -X POST "$API/projects" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"name": "Ada'\''s Bakery", "external_id": "customer-42"}'
+
+# Tell Tensor what to build, with the logo
+curl -X POST "$API/projects/$PROJECT/messages" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"message": "A one-page site for a bakery in Lagos with a menu and opening hours",
+       "attachments": [{ "url": "https://example.com/logo.png" }]}'
+
+# Show your customer a preview, then publish it
+curl -X POST "$API/projects/$PROJECT/preview" -H "$AUTH"
+curl -X POST "$API/projects/$PROJECT/publish" -H "$AUTH" -H "Content-Type: application/json" -d '{"name": "adas-bakery"}'
+```
+
+Each message is a turn that runs in the background. Follow it by polling, or give your key a webhook and Tensor tells you, with a signed request, when it has finished. Later messages continue the same conversation, so "make the menu two columns" works the way it would in a chat.
+
+## What's in it
+
+- **Projects.** Empty, or from a public GitHub repository. An account keeps up to 200, and up to 5 run at once. Idle projects sleep and wake when they are needed.
+- **Files in.** Send logos, photos and menus with a message or on their own. Tensor is told where they are.
+- **Preview.** A private link to the project as it is now, before anything is public. Apps with their own server are installed and started there.
+- **Publishing.** Live at `name.cencori.app`, as a site of files or an app with its own server, whichever the project is. Publish again to update it, or unpublish to take it down and keep the project.
+- **Your customers' domains.** Add `www.theirbakery.com` to a project. Your customer sets one DNS record, and the site is served there with its own HTTPS certificate.
+- **No Tensor branding.** Sites published through the API carry no "Built with Tensor" badge.
+- **Environment variables.** Give an app its keys. A published app gets them at once.
+- **The code.** Download any project as a `.tar.gz`. It is yours.
+- **Usage per customer.** `GET /usage` tells you what your projects cost, grouped by key, by project or by your own customer id, so you can bill each of your customers for what they used.
+
+## Pricing
+
+The API uses your Tensor plan, with the same weekly allowance and credits as Tensor on tensorade.app. A turn costs what its work used. A kept project's storage costs about $0.50 a month. There is no separate API plan.
+
+## Get started
+
+Make a key on tensorade.app in **Settings → API keys**, then read the [Tensor docs](/docs/tensor/overview). The [quick start](/docs/tensor/quick-start) goes from an empty project to a published site in six requests.
