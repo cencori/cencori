@@ -20,6 +20,7 @@ import { includedUsageView } from '@/lib/billing/included-usage';
 import { PlanDetails } from "@/components/dashboard/billing/PlanDetails";
 import { CostControl } from "@/components/dashboard/billing/CostControl";
 import { CreditBalance } from "@/components/dashboard/billing/CreditBalance";
+import { CurrentMonthSpend } from "@/components/dashboard/billing/CurrentMonthSpend";
 import { InvoiceHistory } from "@/components/dashboard/billing/InvoiceHistory";
 import { BillingCommunication } from "@/components/dashboard/billing/BillingCommunication";
 import { BillingPortal } from "@/components/dashboard/billing/BillingPortal";
@@ -403,6 +404,8 @@ export default function BillingPage({ params }: PageProps) {
                         onAction={planAction.onAction}
                     />
                 </div>
+
+                <CurrentMonthSpend orgSlug={orgSlug} />
 
                 <div data-copilot-spot="credits">
                     <CreditBalance

@@ -527,3 +527,11 @@ export async function updateSpendingCap(orgSlug: string, capUsd: number | null):
     revalidatePath(`/${orgSlug}/~/billing`);
     return { success: true };
 }
+
+/** This month's running usage total, by service, with a month-end projection. Any member may see it. */
+export async function getCurrentMonthSpend(orgSlug: string) {
+    const orgResult = await getAuthorizedOrgBillingDetails(orgSlug);
+    if ('error' in orgResult) return null;
+    const { getMonthSpend } = await import('@/lib/billing/month-spend');
+    return getMonthSpend(orgResult.org.id, orgResult.org.subscription_tier);
+}

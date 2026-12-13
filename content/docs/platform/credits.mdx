@@ -142,6 +142,35 @@ Pro includes **$5 of usage every month**. It pays for usage before your credits 
 - **Billing** shows what's left this month, and marks the charges it paid.
 - Free and Enterprise include none.
 
+## This month's spend
+
+**Billing → This month** shows what usage has cost so far this month and updates as you go: the total, what included usage covered, a breakdown by service (models, web, voice, vision and documents, memory, images, apps), and an estimate for the end of the month at the pace so far. The estimate appears after the month's first day. Calls on your own provider keys cost nothing and aren't counted.
+
+Read the same figures with a secret project key:
+
+```bash
+curl https://api.cencori.com/v1/billing/current-month -H "Authorization: Bearer $CENCORI_API_KEY"
+```
+
+```json
+{
+  "object": "billing_month",
+  "period": "2026-12",
+  "total_usd": 15,
+  "included_usd": 5,
+  "included_allowance_usd": 5,
+  "billable_usd": 10,
+  "projected_billable_usd": 37.27,
+  "projected_total_usd": 42.27,
+  "days_elapsed": 11,
+  "days_in_month": 31,
+  "services": [
+    { "service": "models", "amount_usd": 13, "included_usd": 5, "charges": 40 },
+    { "service": "web", "amount_usd": 1.5, "included_usd": 0, "charges": 3 }
+  ]
+}
+```
+
 ## Monthly spending cap
 
 A spending cap stops paid usage once the organization has spent a set amount in a month, across every project. It counts what you pay beyond included usage, and resets each month (Lagos time). There's no cap until you set one.
