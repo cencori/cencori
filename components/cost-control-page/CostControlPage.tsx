@@ -544,22 +544,22 @@ function MidRun() {
     return (
         <section className="px-4 pt-28 sm:px-9 sm:pt-36">
             <Reveal className="mx-auto max-w-[1180px]">
-                <div className="grid gap-12 overflow-hidden rounded-2xl bg-[radial-gradient(120%_120%_at_0%_0%,#4A5059_0%,#1F242B_55%,#15191E_100%)] p-8 text-white sm:p-12 lg:grid-cols-[1fr_1.1fr] lg:items-center lg:p-14">
+                <div className="grid gap-12 overflow-hidden rounded-2xl bg-black p-8 text-white sm:p-12 lg:grid-cols-[1fr_1.1fr] lg:items-center lg:p-14">
                     <div>
                         <h2 className="text-[36px] leading-[1.06] font-light tracking-[-0.04em] text-balance sm:text-[48px]">Checked while the agent runs, not after.</h2>
                         <p className="mt-5 max-w-md text-[15px] leading-relaxed text-white/60">
                             Most caps check once, when a request starts. An agent can take dozens of paid steps after that. Cencori checks a customer&apos;s budget before each one, so the run stops when the money does.
                         </p>
                     </div>
-                    <ul className="grid grid-cols-2 gap-1.5">
+                    <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-white/[0.12] ring-1 ring-white/[0.12]">
                         {CHECKPOINTS.map((item) => (
-                            <li key={item.label} className="flex min-h-[92px] flex-col justify-between rounded-lg bg-white/[0.06] p-4 transition-colors duration-200 hover:bg-white/[0.1]">
+                            <li key={item.label} className="flex min-h-[92px] flex-col justify-between bg-black p-4 transition-colors duration-200 hover:bg-[#111]">
                                 <HugeiconsIcon className="text-white/55" color="currentColor" icon={item.icon} size={17} strokeWidth={1.6} />
                                 <span className="mt-4 text-[13.5px]">{item.label}</span>
                             </li>
                         ))}
                         <li>
-                            <Link href="/docs/platform/cost-control#budgets-for-your-agents-customers" className="group flex h-full min-h-[92px] flex-col justify-between rounded-lg bg-white p-4 text-[#1D242D] transition-colors hover:bg-white/90">
+                            <Link href="/docs/platform/cost-control#budgets-for-your-agents-customers" className="group flex h-full min-h-[92px] flex-col justify-between bg-white p-4 text-[#1D242D] transition-colors hover:bg-white/90">
                                 <HugeiconsIcon color="currentColor" icon={ArrowUpRight01Icon} size={17} strokeWidth={1.6} />
                                 <span className="mt-4 text-[13.5px] font-medium">How agent budgets work</span>
                             </Link>
