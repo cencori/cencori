@@ -18,7 +18,7 @@ Every model call, embedding, search, and tool execution records project, environ
 ## Budgets and limits
 
 - **Rate/concurrency** (`EMBEDDED_LIMITS`, per tier): run creation returns `429` with `Retry-After` when per-scope rates or concurrent-run caps trip. Bursty tenants are isolated by fair scheduling — one tenant cannot starve the project queue.
-- **Spend budgets**: installations (`budget: { max_spend_usd, window_days }`) and tenants (`metadata.budget`) gate run creation and delegation with `402 budget_exceeded`. Session turns are metered, not gated, to protect p95 latency.
+- **Spend budgets**: installations (`budget: { max_spend_usd, window_days }`) and tenants (`metadata.budget`) gate runs, session turns, each tool step and delegation with `402 budget_exceeded`. See [Cost control](/docs/platform/cost-control#budgets-for-your-agents-customers).
 - **Entitlements**: `embeddedAgents`, `embeddedSkillLibrary`, `embeddedSkillImport`, `embeddedRemoteMcp`, `embeddedBrowserPolicy`, `embeddedSubagents` are tier flags; count caps (`maxTenants`, `maxSkills`, …) are the enforcement mechanism.
 
 ## Managed connector tool calls
