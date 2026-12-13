@@ -115,11 +115,11 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
                 <div className="flex items-center justify-end gap-3">
                     {csvNote && <p className="text-[11px] text-muted-foreground">{csvNote}</p>}
                     {demo ? (
-                        <Button variant="outline" onClick={() => setCsvNote("Demo: the CSV comes from real usage.")} className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
+                        <Button onClick={() => setCsvNote("Demo: the CSV comes from real usage.")} className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
                             <Download className="size-3.5" /> Download CSV
                         </Button>
                     ) : (
-                        <Button asChild variant="outline" className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
+                        <Button asChild className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
                             <a href={`/api/billing/usage-report?orgId=${encodeURIComponent(orgId)}`}>
                                 <Download className="size-3.5" /> Download CSV
                             </a>
