@@ -19,11 +19,11 @@ export function PartnerTemplate({ config }: PartnerTemplateProps) {
                     <div className="pt-12 pb-8">
                         <Reveal>
                             <Link 
-                                href="/partners" 
+                                href="/partners/finder" 
                                 className="inline-flex items-center text-[9px] uppercase tracking-[0.3em] text-muted-foreground hover:text-foreground transition-colors group"
                             >
                                 <span className="mr-3 group-hover:-translate-x-1 transition-transform duration-300">←</span> 
-                                Index / {config.slug}
+                                Partner finder / {config.slug}
                             </Link>
                         </Reveal>
                     </div>
