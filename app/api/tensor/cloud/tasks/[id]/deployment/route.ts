@@ -242,6 +242,8 @@ export async function POST(request: NextRequest, context: Context) {
         machineId,
         // A site of files carries them too: what it sends counts against the account's data.
         limits: access.site,
+        // Made through the Tensor API: the partner's product, so Tensor's badge is left off.
+        ...(task.api_key_id ? { badge: false } : {}),
       },
       config.ticketSecret,
     );

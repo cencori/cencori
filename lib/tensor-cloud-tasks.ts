@@ -76,6 +76,8 @@ export type TensorCloudTask = {
    * from a plain chat (lib/tensor-research.ts), which is never listed as a project or a chat.
    */
   purpose?: "project" | "research";
+  /** Made through a Tensor API key (lib/tensor-api.ts): its own limits, and published without the badge. */
+  api_key_id?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -94,6 +96,8 @@ export async function listRunningFor(admin: Admin, userId: string): Promise<Tens
     .in("status", ["creating", "ready"])
     // Projects only: a bot's computer runs beside them, and is never stopped to make room for one.
     .eq("kind", "project")
+    // Nor are projects made through the Tensor API, which have their own limit (makeRoomForApi).
+    .is("api_key_id", null)
     .or(`running_for.eq.${userId},and(running_for.is.null,user_id.eq.${userId})`);
   if (error) throw error;
   return (data ?? []) as TensorCloudTask[];
@@ -300,6 +304,44 @@ export async function makeRoomFor(
   return true;
 }
 
+/** Projects made through the Tensor API an account may have running at once. */
+export const API_RUNNING_MAX = 5;
+
+/**
+ * Room for one more running project made through the Tensor API: under the limit, nothing is
+ * done; at it, the one used longest ago that is not mid-turn is put to sleep. False when every
+ * one is mid-turn (a turn waiting for room is asked again, lib/tensor-background-turn.ts).
+ */
+export async function makeRoomForApi(
+  admin: Admin,
+  fly: Pick<FlyMachines, "stop">,
+  userId: string,
+  exceptTaskId: string | null,
+): Promise<boolean> {
+  const { data, error } = await admin
+    .from(TABLE)
+    .select("*")
+    .eq("user_id", userId)
+    .not("api_key_id", "is", null)
+    .in("status", ["creating", "ready"]);
+  if (error) throw error;
+  const running = ((data ?? []) as TensorCloudTask[]).filter((task) => task.id !== exceptTaskId);
+  if (running.length < API_RUNNING_MAX) return true;
+  const idle = running
+    .filter((task) => !isMidTurn(task))
+    .sort((a, b) => Date.parse(a.last_connected_at ?? a.created_at) - Date.parse(b.last_connected_at ?? b.created_at));
+  const toStop = idle.slice(0, running.length - API_RUNNING_MAX + 1);
+  if (toStop.length < running.length - API_RUNNING_MAX + 1) return false;
+  for (const task of toStop) {
+    await updateTask(admin, task.id, { status: "stopped" });
+    if (task.machine_id) {
+      const stopped = await fly.stop(task.machine_id);
+      if (!stopped.ok) console.error(`[Tensor Cloud] Putting API sandbox ${task.machine_id} to sleep failed (${stopped.status}): ${stopped.error}`);
+    }
+  }
+  return true;
+}
+
 /** What the site is shown of a task. Never the machine: the browser has no use for where it runs. */
 export function taskJson(task: TensorCloudTask) {
   return {
@@ -322,6 +364,8 @@ export async function listTasks(admin: Admin, userId: string): Promise<TensorClo
     .neq("status", "deleted")
     .neq("status", "spare")
     .neq("purpose", "research")
+    // Projects made through the Tensor API are the partner's product's, not shown on the website.
+    .is("api_key_id", null)
     .order("created_at", { ascending: false })
     .limit(200);
   if (error) throw error;
@@ -376,6 +420,7 @@ export async function listAccessibleTasks(admin: Admin, userId: string): Promise
     .neq("status", "deleted")
     .neq("status", "spare")
     .neq("purpose", "research")
+    .is("api_key_id", null)
     .order("created_at", { ascending: false })
     .limit(200);
   const others = shared.length
@@ -401,6 +446,8 @@ export async function insertTask(
     runningFor?: string | null;
     /** A bot's own computer rather than a project (6800_tensor_computers_apart_from_projects.sql). */
     kind?: "project" | "computer";
+    /** Made through this Tensor API key. */
+    apiKeyId?: string | null;
   },
 ): Promise<TensorCloudTask> {
   const { data, error } = await admin
@@ -408,6 +455,7 @@ export async function insertTask(
     .insert({
       user_id: input.userId,
       ...(input.kind === "computer" ? { kind: "computer" } : {}),
+      ...(input.apiKeyId ? { api_key_id: input.apiKeyId } : {}),
       ...(input.runningFor && input.runningFor !== input.userId ? { running_for: input.runningFor } : {}),
       title: input.title,
       project_name: input.projectName,

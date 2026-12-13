@@ -10,6 +10,7 @@ import {
   insertTask,
   listRunningFor,
   makeRoomFor,
+  makeRoomForApi,
   reconcileTasks,
   updateTask,
   type TensorCloudChat,
@@ -57,6 +58,8 @@ export async function createProject(
     gitToken?: string | null;
     /** A bot's own computer: it runs beside everything else, so nothing is put to sleep for it. */
     kind?: "project" | "computer";
+    /** Made through this Tensor API key: room is made among the account's API projects only. */
+    apiKeyId?: string | null;
   },
 ): Promise<MadeProject> {
   const { owner, viewer, title, projectName, repositoryUrl, repositoryRef, gitToken } = input;
@@ -64,15 +67,16 @@ export async function createProject(
   // The machine acts for the project's owner, and is made where the owner's computers are.
   const fly = new SandboxMachines(config, owner);
     // One running project per person: making this one puts the person's own other one to sleep.
-    const running = computer ? [] : await reconcileTasks(admin, fly, await listRunningFor(admin, viewer));
-    if (!(await makeRoomFor(admin, fly, running, null))) {
+    const api = Boolean(input.apiKeyId);
+    const running = computer || api ? [] : await reconcileTasks(admin, fly, await listRunningFor(admin, viewer));
+    if (!(await makeRoomFor(admin, fly, running, null)) || (api && !(await makeRoomForApi(admin, fly, owner, null)))) {
       return { ok: false, status: 409, error: STILL_WORKING, code: "running_limit" };
     }
 
     // A chat that starts from nothing takes the account's spare workspace when there is one:
     // the machine already exists and only has to start. An imported repository cannot, because
     // a machine is told what to clone when it is created. A team's project is made fresh.
-    if (!repositoryUrl && owner === viewer && !fly.onAgent37 && !computer) {
+    if (!repositoryUrl && owner === viewer && !fly.onAgent37 && !computer && !api) {
       const claimed = await claimSpare(admin, config, {
         userId: viewer,
         title,
@@ -102,6 +106,7 @@ export async function createProject(
       repositoryUrl,
       repositoryRef,
       ...(computer ? { kind: "computer" as const } : {}),
+      ...(api ? { apiKeyId: input.apiKeyId } : {}),
     });
     // The volume first: the machine is created with it mounted, in the same region.
     const volume = await fly.createVolume(task.id);

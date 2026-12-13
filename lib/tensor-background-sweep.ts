@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabaseAdmin";
+import { runApiTurn } from "@/lib/tensor-api";
 import { adoptOrphanedTurns } from "@/lib/tensor-background-turn";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { adoptOrphanedResearch } from "@/lib/tensor-research";
@@ -30,7 +31,11 @@ export function startBackgroundSweep(): void {
     const admin = createAdminClient();
     try {
       const adopted = await adoptOrphanedTurns(admin, cloud, (row) =>
-        row.source === "dayroom" ? runAdoptedDayroomTurn(admin, cloud, row) : runAdoptedTurn(admin, cloud, row),
+        row.source === "dayroom"
+          ? runAdoptedDayroomTurn(admin, cloud, row)
+          : row.source === "api"
+            ? runApiTurn(admin, cloud, row)
+            : runAdoptedTurn(admin, cloud, row),
       );
       if (adopted) console.info(`[Tensor Background] Took up ${adopted} turn(s) left by another server`);
       const research = await adoptOrphanedResearch(admin, cloud);

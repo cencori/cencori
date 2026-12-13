@@ -236,6 +236,8 @@ export function signDeployTicket(
     limits?: Pick<SiteAllowance, "monthlyBytes" | "monthlyAwakeSeconds" | "uploadBytes" | "appBytes"> | null;
     /** "plan": the owner's plan does not include this app at the moment. */
     paused?: boolean;
+    /** "publish": false serves it without the "Built with Tensor" badge (projects made through the Tensor API). */
+    badge?: boolean;
   },
   secret: string,
   now: number = Math.floor(Date.now() / 1000),
@@ -251,6 +253,7 @@ export function signDeployTicket(
       ...(input.action === "publish" && input.machineId ? { kind: "app", machine: input.machineId } : {}),
       ...(input.action === "env" && input.machineId ? { kind: "app", machine: input.machineId } : {}),
       ...(input.action === "plan" && input.paused ? { paused: true } : {}),
+      ...(input.action === "publish" && input.badge === false ? { badge: false } : {}),
       // A site of files carries them too: what it sends counts against the account's data.
       ...((input.action === "publish" || (input.action === "plan" && !input.paused)) && input.limits
         ? {

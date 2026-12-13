@@ -395,15 +395,23 @@ export type BackgroundTurnRow = {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** The Tensor API key that asked for it (source "api"), whose webhook hears how it ended. */
+  api_key_id?: string | null;
 };
 
 export async function queueBackgroundTurn(
   admin: Admin,
-  input: { userId: string; taskId: string; prompt: string; source: string },
+  input: { userId: string; taskId: string; prompt: string; source: string; apiKeyId?: string | null },
 ): Promise<BackgroundTurnRow> {
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ prompt: input.prompt, source: input.source, task_id: input.taskId, user_id: input.userId })
+    .insert({
+      prompt: input.prompt,
+      source: input.source,
+      task_id: input.taskId,
+      user_id: input.userId,
+      ...(input.apiKeyId ? { api_key_id: input.apiKeyId } : {}),
+    })
     .select("*")
     .single();
   if (error) throw error;
