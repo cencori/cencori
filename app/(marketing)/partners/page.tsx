@@ -78,9 +78,6 @@ export default function PartnersPage() {
             <div className="mx-auto max-w-6xl px-4 md:px-6">
                 {/* Hero */}
                 <section className="mb-28">
-                    <Reveal>
-                        <SectionLabel>Partner Network</SectionLabel>
-                    </Reveal>
                     <Reveal delay={0.05}>
                         <h1 className="text-[2.75rem] sm:text-[4rem] font-semibold tracking-[-0.04em] leading-[1.05] mb-8 max-w-3xl">
                             Cencori Partner Network.
@@ -93,7 +90,7 @@ export default function PartnersPage() {
                     </Reveal>
                     <Reveal delay={0.15}>
                         <div className="flex flex-wrap items-center gap-3">
-                            <ArrowButton href={APPLY_URL}>Apply to become a partner</ArrowButton>
+                            <ArrowButton href={APPLY_URL}>Become a partner</ArrowButton>
                             <Button asChild className="h-10 rounded-full px-5 text-sm font-semibold" variant="outline">
                                 <Link href="/partners/finder">Find a partner</Link>
                             </Button>
@@ -172,9 +169,6 @@ export default function PartnersPage() {
                             </p>
                             <div className="mt-8 flex flex-row items-center justify-center gap-3">
                                 <ArrowButton href={APPLY_URL}>Apply now</ArrowButton>
-                                <Button asChild className="h-10 rounded-full px-5 text-sm font-semibold" variant="outline">
-                                    <Link href="/contact">Talk to us</Link>
-                                </Button>
                             </div>
                         </div>
                     </div>
