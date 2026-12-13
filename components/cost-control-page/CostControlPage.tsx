@@ -3,14 +3,17 @@ import Link from "next/link";
 import { codeToHtml } from "shiki";
 import {
     ArrowRight01Icon,
+    ArrowUpRight01Icon,
     Calendar03Icon,
     Cancel01Icon,
     GitForkIcon,
     Globe02Icon,
+    Message01Icon,
     PauseIcon,
     PlayIcon,
     Tick02Icon,
     WhatsappIcon,
+    Wrench01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { getConsoleUrl } from "@/lib/auth-redirect";
@@ -528,111 +531,45 @@ function SeeWhereItGoes() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Mid-run checks: the same agent run against a cap checked once, and
-   against a Cencori budget checked before every step. */
+/* Mid-run checks */
 
-const RUN: { label: string; total: number }[] = [
-    { label: "Run starts", total: 4.1 },
-    { label: "Tool call", total: 9.8 },
-    { label: "Message", total: 15.2 },
-    { label: "Tool call", total: 21.6 },
-    { label: "Tool call", total: 25 },
-    { label: "Handoff", total: 28.3 },
-    { label: "Tool call", total: 31.4 },
-];
-const BUDGET = 25;
-const STOP = RUN.findIndex((step) => step.total >= BUDGET);
-
-function RunTrack({ checked }: { checked: "once" | "every" }) {
-    const stopsHere = checked === "every";
-    const steps = stopsHere ? RUN.slice(0, STOP + 1) : RUN;
-    const final = steps[steps.length - 1]!.total;
-    return (
-        <div className="rounded-xl bg-white p-5 ring-1 ring-black/[0.06] sm:p-7">
-            <div className="mb-7 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-                <p className={cn("text-[15px] font-medium tracking-tight", INK)}>{stopsHere ? "Cencori: checked before every step" : "A cap checked once"}</p>
-                <p className={cn("text-[13px] tabular-nums", stopsHere ? "text-black/55" : "text-red-600")}>
-                    {stopsHere ? `Paused at $${final.toFixed(2)}` : `$${final.toFixed(2)} spent on a $${BUDGET} budget`}
-                </p>
-            </div>
-            <div className="overflow-x-auto pb-1">
-                <ol className="relative grid min-w-[640px] grid-cols-7">
-                    <span aria-hidden className="absolute top-[34px] right-[7%] left-[7%] h-px bg-black/[0.08]" />
-                    <span
-                        aria-hidden
-                        className={cn("absolute top-[34px] left-[7%] h-px origin-left", styles.track, stopsHere ? "bg-[#1D242D]" : "bg-red-400")}
-                        style={{ width: `${((steps.length - 1) / (RUN.length - 1)) * 86}%` }}
-                    />
-                    <span aria-hidden className="absolute top-2 bottom-8 w-px border-l border-dashed border-black/25" style={{ left: `${(100 / RUN.length) * (STOP + 0.5)}%` }}>
-                        <span className="absolute -top-1 left-1.5 text-[10.5px] whitespace-nowrap text-black/45">Budget ${BUDGET}</span>
-                    </span>
-                    {RUN.map((step, index) => {
-                        const reached = index < steps.length;
-                        const over = step.total > BUDGET;
-                        const isStop = stopsHere && index === STOP;
-                        const isChecked = stopsHere ? index < STOP : index === 0;
-                        return (
-                            <li key={index} className={cn("relative flex flex-col items-center text-center", styles.node, !reached && styles.dim)} style={{ animationDelay: `${index * 110}ms` }}>
-                                <span className={cn("mb-2 text-[11px] tabular-nums", over && reached ? "text-red-600" : "text-black/40")}>${step.total.toFixed(2)}</span>
-                                <span
-                                    className={cn(
-                                        "relative z-10 flex size-[22px] items-center justify-center rounded-full ring-4 ring-white",
-                                        isStop ? "bg-red-500 text-white" : isChecked ? "bg-emerald-500 text-white" : reached ? (over ? "bg-red-100" : "bg-black/[0.08]") : "bg-black/[0.05]",
-                                    )}
-                                >
-                                    {isStop ? (
-                                        <HugeiconsIcon color="currentColor" icon={PauseIcon} size={11} strokeWidth={2.4} />
-                                    ) : isChecked ? (
-                                        <HugeiconsIcon color="currentColor" icon={Tick02Icon} size={11} strokeWidth={2.4} />
-                                    ) : null}
-                                </span>
-                                <span className="mt-2.5 text-[12px] text-black/60">{step.label}</span>
-                                {isStop ? <span className="mt-0.5 text-[11px] text-red-600">Budget reached</span> : null}
-                                {!stopsHere && index === 0 ? <span className="mt-0.5 text-[11px] text-emerald-600">Checked</span> : null}
-                            </li>
-                        );
-                    })}
-                </ol>
-            </div>
-        </div>
-    );
-}
-
-const RUNS_ON: { icon: typeof PlayIcon; label: string }[] = [
-    { icon: Calendar03Icon, label: "Scheduled runs" },
-    { icon: Globe02Icon, label: "Your website" },
-    { icon: WhatsappIcon, label: "WhatsApp" },
-    { icon: GitForkIcon, label: "Handoffs between agents" },
+const CHECKPOINTS: { icon: typeof PlayIcon; label: string }[] = [
+    { icon: PlayIcon, label: "Before every run" },
+    { icon: Message01Icon, label: "Before every message" },
+    { icon: Wrench01Icon, label: "Before every tool call" },
+    { icon: Calendar03Icon, label: "On scheduled runs" },
+    { icon: Globe02Icon, label: "On your website" },
+    { icon: WhatsappIcon, label: "On WhatsApp" },
+    { icon: GitForkIcon, label: "On handoffs between agents" },
 ];
 
 function MidRun() {
     return (
         <section className="px-4 pt-28 sm:px-9 sm:pt-36">
-            <div className="mx-auto max-w-[1180px]">
-                <Reveal className="grid gap-6 lg:grid-cols-[1fr_1fr] lg:items-end lg:gap-16">
-                    <h2 className={cn("text-[40px] leading-[1.05] font-light tracking-[-0.04em] text-balance sm:text-[56px]", INK)}>Checked while the agent runs, not after.</h2>
-                    <p className="max-w-md text-[15px] leading-relaxed text-black/55">
-                        Most caps check once, when a request starts. An agent can take dozens of paid steps after that. Cencori checks a customer&apos;s budget before each one.
-                    </p>
-                </Reveal>
-                <Reveal className="mt-12 space-y-1.5 rounded-2xl bg-[#F3F2EE] p-1.5">
-                    <RunTrack checked="once" />
-                    <RunTrack checked="every" />
-                </Reveal>
-                <Reveal className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 text-[13.5px] text-black/60">
-                    <span className="text-black/40">Everywhere it runs:</span>
-                    {RUNS_ON.map((item) => (
-                        <span key={item.label} className="inline-flex items-center gap-2">
-                            <HugeiconsIcon className="text-black/45" color="currentColor" icon={item.icon} size={15} strokeWidth={1.6} />
-                            {item.label}
-                        </span>
-                    ))}
-                    <Link href="/docs/platform/cost-control#budgets-for-your-agents-customers" className="group ml-auto inline-flex items-center gap-1 font-medium text-black/80 hover:text-black">
-                        How agent budgets work
-                        <HugeiconsIcon className="transition-transform duration-200 group-hover:translate-x-0.5" color="currentColor" icon={ArrowRight01Icon} size={13} strokeWidth={1.8} />
-                    </Link>
-                </Reveal>
-            </div>
+            <Reveal className="mx-auto max-w-[1180px]">
+                <div className="grid gap-12 overflow-hidden rounded-2xl bg-[radial-gradient(120%_120%_at_0%_0%,#4A5059_0%,#1F242B_55%,#15191E_100%)] p-8 text-white sm:p-12 lg:grid-cols-[1fr_1.1fr] lg:items-center lg:p-14">
+                    <div>
+                        <h2 className="text-[36px] leading-[1.06] font-light tracking-[-0.04em] text-balance sm:text-[48px]">Checked while the agent runs, not after.</h2>
+                        <p className="mt-5 max-w-md text-[15px] leading-relaxed text-white/60">
+                            Most caps check once, when a request starts. An agent can take dozens of paid steps after that. Cencori checks a customer&apos;s budget before each one, so the run stops when the money does.
+                        </p>
+                    </div>
+                    <ul className="grid grid-cols-2 gap-1.5">
+                        {CHECKPOINTS.map((item) => (
+                            <li key={item.label} className="flex min-h-[92px] flex-col justify-between rounded-lg bg-white/[0.06] p-4 transition-colors duration-200 hover:bg-white/[0.1]">
+                                <HugeiconsIcon className="text-white/55" color="currentColor" icon={item.icon} size={17} strokeWidth={1.6} />
+                                <span className="mt-4 text-[13.5px]">{item.label}</span>
+                            </li>
+                        ))}
+                        <li>
+                            <Link href="/docs/platform/cost-control#budgets-for-your-agents-customers" className="group flex h-full min-h-[92px] flex-col justify-between rounded-lg bg-white p-4 text-[#1D242D] transition-colors hover:bg-white/90">
+                                <HugeiconsIcon color="currentColor" icon={ArrowUpRight01Icon} size={17} strokeWidth={1.6} />
+                                <span className="mt-4 text-[13.5px] font-medium">How agent budgets work</span>
+                            </Link>
+                        </li>
+                    </ul>
+                </div>
+            </Reveal>
         </section>
     );
 }
