@@ -4,6 +4,7 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Download } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getCurrentPeriodSpend } from "@/app/(app)/[orgSlug]/~/billing/actions";
 import { demoPeriodSpend } from "@/lib/billing/demo-data";
@@ -74,53 +75,57 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
                 </p>
             </div>
 
-            <div className="min-w-0 overflow-hidden rounded-lg border border-border/40 bg-muted/20">
-                <Totals spend={spend} />
+            <div className="min-w-0 space-y-3">
+                <div className="overflow-hidden rounded-lg border border-border/40 bg-muted/20">
+                    <Totals spend={spend} />
 
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/30 px-4 py-2.5">
-                    <Select value={view} onValueChange={(value) => setView(value as View)}>
-                        <SelectTrigger aria-label="Group usage by" className="h-7 w-36 rounded-md border-border/50 text-[11px] shadow-none">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {VIEWS.map(([value, label]) => (
-                                <SelectItem key={value} value={value} className="text-xs">{label}</SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} className="size-3 accent-foreground" />
-                        Hide $0 lines
-                    </label>
-                </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/30 px-4 py-2.5">
+                        <Select value={view} onValueChange={(value) => setView(value as View)}>
+                            <SelectTrigger aria-label="Group usage by" className="h-7 w-36 rounded-md border-border/50 text-[11px] shadow-none">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {VIEWS.map(([value, label]) => (
+                                    <SelectItem key={value} value={value} className="text-xs">{label}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} className="size-3 accent-foreground" />
+                            Hide $0 lines
+                        </label>
+                    </div>
 
-                {view === "service" ? (
-                    <CategoryList categories={spend.categories} hideZero={hideZero} open={open} toggle={toggle} />
-                ) : (
-                    <SourceList
-                        lines={view === "endpoint" ? spend.byEndpoint : view === "project" ? spend.byProject : spend.byApiKey}
-                        hideZero={hideZero}
-                        mono={view === "endpoint"}
-                    />
-                )}
-
-                <div className="flex items-center justify-between gap-4 border-t border-border/30 px-4 py-3 text-xs">
-                    <span>{spend.planUsd > 0 ? "Pro plan" : "No plan"}</span>
-                    <span className="font-mono tabular-nums">{spend.planUsd > 0 ? `${money(spend.planUsd)}/mo` : "—"}</span>
-                </div>
-
-                <div className="flex items-center justify-end gap-3 border-t border-border/30 px-4 py-3">
-                    {demo ? (
-                        <button type="button" onClick={() => setCsvNote("Demo: the CSV comes from real usage.")} className="flex items-center gap-1.5 text-[11px] font-medium text-foreground hover:underline">
-                            <Download className="size-3" /> Download CSV
-                        </button>
+                    {view === "service" ? (
+                        <CategoryList categories={spend.categories} hideZero={hideZero} open={open} toggle={toggle} />
                     ) : (
-                        <a href={`/api/billing/usage-report?orgId=${encodeURIComponent(orgId)}`} className="flex items-center gap-1.5 text-[11px] font-medium text-foreground hover:underline">
-                            <Download className="size-3" /> Download CSV
-                        </a>
+                        <SourceList
+                            lines={view === "endpoint" ? spend.byEndpoint : view === "project" ? spend.byProject : spend.byApiKey}
+                            hideZero={hideZero}
+                            mono={view === "endpoint"}
+                        />
+                    )}
+
+                    <div className="flex items-center justify-between gap-4 border-t border-border/30 px-4 py-3 text-xs">
+                        <span>{spend.planUsd > 0 ? "Pro plan" : "No plan"}</span>
+                        <span className="font-mono tabular-nums">{spend.planUsd > 0 ? `${money(spend.planUsd)}/mo` : "—"}</span>
+                    </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-3">
+                    {csvNote && <p className="text-[11px] text-muted-foreground">{csvNote}</p>}
+                    {demo ? (
+                        <Button variant="outline" onClick={() => setCsvNote("Demo: the CSV comes from real usage.")} className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
+                            <Download className="size-3.5" /> Download CSV
+                        </Button>
+                    ) : (
+                        <Button asChild variant="outline" className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
+                            <a href={`/api/billing/usage-report?orgId=${encodeURIComponent(orgId)}`}>
+                                <Download className="size-3.5" /> Download CSV
+                            </a>
+                        </Button>
                     )}
                 </div>
-                {csvNote && <p className="border-t border-border/30 px-4 py-2 text-[11px] text-muted-foreground">{csvNote}</p>}
             </div>
         </section>
     );
