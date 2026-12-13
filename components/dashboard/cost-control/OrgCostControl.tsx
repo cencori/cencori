@@ -80,20 +80,20 @@ export function OrgCostControl({ orgSlug }: { orgSlug: string }) {
             <header className="mb-6">
                 <h1 className="text-base font-medium">Cost control</h1>
                 <p className="mt-0.5 max-w-[70ch] text-xs text-muted-foreground">
-                    Every spending limit in this organization. Each one is checked on its own, and whichever is reached first stops the spend.{" "}
+                    Whichever limit is reached first stops spending.{" "}
                     <a className="underline underline-offset-2 hover:text-foreground" href={getMainSiteUrl("/docs/platform/cost-control")} target="_blank" rel="noreferrer">
                         How limits work
                     </a>
                 </p>
             </header>
 
-            <Section title="Organization" description="One cap on what the organization pays for usage each billing period, across every project. Calls on your own provider keys keep working when it's reached.">
+            <Section title="Organization" description="One cap across every project, each billing period.">
                 <OrgSpendingCap orgSlug={orgSlug} />
             </Section>
 
             <Section
                 title="Projects"
-                description={<>Each project&apos;s monthly budget (alerts at 50, 80 and 100%) and spend cap. Open a project to see its customers&apos; limits.</>}
+                description="A budget and cap for each project. Open one to see its customers."
             >
                 {isLoading || !data ? (
                     <Skeleton className="h-40 w-full rounded-lg" />
@@ -182,11 +182,10 @@ export function OrgCostControl({ orgSlug }: { orgSlug: string }) {
                 )}
             </Section>
 
-            <Section title="Each request" description="A ceiling on one call, set in your code.">
+            <Section title="Each request" description="Set in your code.">
                 <div className="rounded-lg border border-border/40 bg-muted/20 px-4 py-4 text-xs leading-5 text-muted-foreground">
-                    Send <code className="font-mono text-foreground">max_cost_usd</code> with a request. If the call costs more, it returns{" "}
-                    <code className="font-mono text-foreground">402 budget_exceeded</code> instead of its answer, so a loop knows to stop. The call that
-                    crossed the line is still billed.{" "}
+                    Send <code className="font-mono text-foreground">max_cost_usd</code>. A call that costs more returns{" "}
+                    <code className="font-mono text-foreground">402 budget_exceeded</code>.{" "}
                     <a className="underline underline-offset-2 hover:text-foreground" href={getMainSiteUrl("/docs/platform/cost-control#per-request-ceiling")} target="_blank" rel="noreferrer">
                         Docs
                     </a>

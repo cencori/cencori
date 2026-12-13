@@ -41,7 +41,15 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
     const [saving, setSaving] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
 
-    if (isLoading || !state) return null;
+    if (isLoading) return null;
+    // Say so rather than leave the section empty (also before database/brimble/8500 has run).
+    if (!state) {
+        return (
+            <div className="rounded-lg border border-border/40 bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+                Couldn&apos;t load the organization cap. Refresh to try again.
+            </div>
+        );
+    }
 
     const cap = state.capUsd;
     const spend = state.spendUsd;
