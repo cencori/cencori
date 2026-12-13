@@ -95,8 +95,7 @@ function Hero() {
           AI that can&apos;t spend money you didn&apos;t approve.
         </h1>
         <p className="max-w-md text-base leading-relaxed text-black/60 sm:text-lg lg:self-end">
-          Spending limits for your whole organization, each project, each of your customers and every call. Set the
-          ones you need, and see where every dollar goes.
+          Spending limits for your organization, each project, each customer and every call.
         </p>
         <Actions />
       </div>
@@ -116,7 +115,7 @@ const NEST: { scope: string; line: string }[] = [
 function Levels() {
   return (
     <Frame first>
-      <Heading intro="Set a limit at any level. Each one is checked on its own, and whichever is reached first stops the spend.">
+      <Heading intro="Whichever limit is reached first stops spending.">
         Four levels, from your whole organization to one call.
       </Heading>
       <div className="p-6 sm:p-8">
@@ -167,15 +166,14 @@ const LEVELS: Level[] = [
     id: "organization",
     scope: "Organization",
     title: "One cap across every project.",
-    body: "The most your organization pays for usage in a billing period, across all its projects. It counts what you pay beyond your plan's included usage.",
+    body: "The most your organization pays for usage each billing period.",
     facts: [
       { label: "For", value: "Everyone." },
       {
-        label: "When it's reached",
+        label: "When reached",
         value: (
           <>
-            Paid calls return <Mono>403 spending_cap_reached</Mono> until you raise the cap or the period ends. Calls on
-            your own provider keys keep working, and raising the cap resumes paid calls straight away.
+            Paid calls return <Mono>403 spending_cap_reached</Mono>. Your own provider keys keep working.
           </>
         ),
       },
@@ -183,7 +181,7 @@ const LEVELS: Level[] = [
         label: "Alerts",
         value: (
           <>
-            At 50, 80 and 100%: an email to owners and admins, and the <Mono>spending_cap.threshold</Mono> webhook.
+            Email and <Mono>spending_cap.threshold</Mono> at 50, 80 and 100%.
           </>
         ),
       },
@@ -191,13 +189,13 @@ const LEVELS: Level[] = [
         label: "Set it",
         value: (
           <>
-            Billing → Spend limits, or <Mono>PUT /v1/billing/spending-cap</Mono>.
+            Cost control, or <Mono>PUT /v1/billing/spending-cap</Mono>.
           </>
         ),
       },
     ],
     code: {
-      label: "Cap the organization at $500",
+      label: "Cap at $500",
       lang: "bash",
       code: `curl -X PUT https://api.cencori.com/v1/billing/spending-cap \\
   -H "Authorization: Bearer $CENCORI_API_KEY" \\
@@ -207,16 +205,15 @@ const LEVELS: Level[] = [
   {
     id: "project",
     scope: "Project",
-    title: "A budget and a cap for each project.",
-    body: "Give each project a monthly budget to be warned against, and a spend cap that stops it. Keep an experiment from eating into production.",
+    title: "A budget and a cap per project.",
+    body: "Get warned at a budget, stopped at a cap. Keep experiments from eating into production.",
     facts: [
       { label: "For", value: "Everyone." },
       {
-        label: "When it's reached",
+        label: "When reached",
         value: (
           <>
-            With the cap set to stop, paid calls return <Mono>402 spend_cap_reached</Mono> until you raise it or the
-            month ends. Left as advisory, you&apos;re only alerted.
+            Paid calls return <Mono>402 spend_cap_reached</Mono>, or you&apos;re only alerted. Your choice.
           </>
         ),
       },
@@ -224,47 +221,45 @@ const LEVELS: Level[] = [
         label: "Alerts",
         value: (
           <>
-            At 50, 80 and 100% of the budget: an email, and the <Mono>cost.threshold</Mono> webhook.
+            Email and <Mono>cost.threshold</Mono> at 50, 80 and 100%.
           </>
         ),
       },
-      { label: "Set it", value: "Project settings → Budget. Every project's cap is also listed in Billing → Spend limits." },
+      { label: "Set it", value: "Cost control." },
     ],
   },
   {
     id: "customer",
     scope: "Customer",
     title: "Limits for each of your users.",
-    body: "Put each user of your app on a plan with daily and monthly limits on dollars, tokens and requests, a rate per minute, and the models they may use. Name the user in each request and Cencori keeps count.",
+    body: "Daily and monthly limits on dollars, tokens and requests, and which models each user may call.",
     facts: [
-      { label: "For", value: "Anyone with users of their own, whether or not they use agents." },
+      { label: "For", value: "Anyone with users, agents or not." },
       {
-        label: "When it's reached",
+        label: "When reached",
         value: (
           <>
-            Requests return <Mono>429 end_user_quota_exceeded</Mono> with a <Mono>Retry-After</Mono> header. Or let them
-            through: you choose per plan.
+            <Mono>429 end_user_quota_exceeded</Mono>, or let it through. Per plan.
           </>
         ),
       },
-      { label: "Alerts", value: "Overages are flagged in your dashboard, and each user's usage is recorded, ready to bill with your own prices." },
+      { label: "Alerts", value: "Overages flagged in your dashboard." },
       {
         label: "Set it",
         value: (
           <>
-            Models → Revenue → Plans, or <Mono>/v1/rate-plans</Mono> and <Mono>/v1/end-users</Mono>.
+            Revenue → Plans, or <Mono>/v1/rate-plans</Mono>.
           </>
         ),
       },
     ],
     code: {
-      label: "Name the user on each call",
+      label: "Name the user",
       lang: "ts",
-      code: `// Any OpenAI-compatible client pointed at Cencori
-await client.chat.completions.create({
+      code: `await client.chat.completions.create({
   model: 'gpt-5',
   messages,
-  user: 'user_8412', // counted against their plan
+  user: 'user_8412',
 });`,
     },
   },
@@ -272,15 +267,14 @@ await client.chat.completions.create({
     id: "agents",
     scope: "Customer · agents",
     title: "A budget for each customer's agent.",
-    body: "Give every customer's agent its own budget, monthly or over a rolling window. It's checked before every run, every message and every step where the agent calls a tool, so a long run stops when the budget does.",
+    body: "Checked before every run, message and tool call, so a long run stops when the budget does.",
     facts: [
-      { label: "For", value: "Anyone running agents for their customers." },
+      { label: "For", value: "Anyone running agents for customers." },
       {
-        label: "When it's reached",
+        label: "When reached",
         value: (
           <>
-            Pause the customer until you resume them, or refuse their requests with <Mono>402 budget_exceeded</Mono>{" "}
-            until the budget resets.
+            Pause the customer, or refuse with <Mono>402 budget_exceeded</Mono> until it resets.
           </>
         ),
       },
@@ -288,7 +282,7 @@ await client.chat.completions.create({
         label: "Alerts",
         value: (
           <>
-            The <Mono>budget.pause</Mono> webhook when a customer is paused.
+            <Mono>budget.pause</Mono> when a customer is paused.
           </>
         ),
       },
@@ -296,20 +290,16 @@ await client.chat.completions.create({
         label: "Set it",
         value: (
           <>
-            The agent&apos;s Customers page, or <Mono>PATCH /v1/agent-installations/:id</Mono>.
+            Cost control, or <Mono>PATCH /v1/agent-installations/:id</Mono>.
           </>
         ),
       },
     ],
     code: {
-      label: "$25 a month for one customer",
+      label: "$25 a month",
       lang: "ts",
-      code: `await cencori.installations.update(installationId, {
-  budget: {
-    max_spend_usd: 25,
-    window: 'calendar_month',
-    action: 'pause', // or 'alert': refuse, don't pause
-  },
+      code: `await cencori.installations.update(id, {
+  budget: { max_spend_usd: 25, window: 'calendar_month' },
 });`,
     },
   },
@@ -317,23 +307,22 @@ await client.chat.completions.create({
     id: "request",
     scope: "Request",
     title: "A ceiling on one call.",
-    body: "Send max_cost_usd with a request. If the call costs more, you get an error instead of its answer: a clean signal for a loop to stop before it makes the next call.",
+    body: "A call that costs more returns an error, so your loop stops.",
     facts: [
-      { label: "For", value: "Everyone, especially code that calls models in a loop." },
+      { label: "For", value: "Code that calls models in a loop." },
       {
-        label: "When it's reached",
+        label: "When reached",
         value: (
           <>
-            The request returns <Mono>402 budget_exceeded</Mono>. The call that crossed the line is still billed.
+            <Mono>402 budget_exceeded</Mono>. That call is still billed.
           </>
         ),
       },
-      { label: "Alerts", value: "None: the error is the signal." },
       {
         label: "Set it",
         value: (
           <>
-            <Mono>max_cost_usd</Mono> in the request body.
+            <Mono>max_cost_usd</Mono> in the request.
           </>
         ),
       },
@@ -377,15 +366,15 @@ function MidRun() {
         {[
           {
             title: "Most caps check once",
-            body: "A limit checked when a request starts lets the call that crosses it run to the end. An agent can take dozens of steps in one run.",
+            body: "At the start of a request. An agent can take dozens of paid steps after that.",
           },
           {
             title: "Cencori checks every step",
-            body: "A customer's budget is checked again before each step where the agent calls a tool, so the run stops when the money does.",
+            body: "Before each tool call, so the run stops when the money does.",
           },
           {
-            title: "Everywhere the agent runs",
-            body: "On scheduled runs, your website and WhatsApp, and on handoffs between agents: each handoff has its own limit on spend and on calls.",
+            title: "Everywhere it runs",
+            body: "Scheduled runs, your website, WhatsApp, and handoffs between agents.",
           },
         ].map((item) => (
           <div className="bg-white p-6 sm:p-8" key={item.title}>
@@ -399,9 +388,9 @@ function MidRun() {
 }
 
 const VISIBILITY: { title: string; body: string }[] = [
-  { title: "Cost by anything", body: "Break spend down by project, API key, customer, agent, model or day." },
-  { title: "Exports", body: "Read usage through the API, download it as CSV, or export it in the FinOps Foundation's FOCUS format." },
-  { title: "Low credit", body: "Hear when your credit balance drops to a level you choose, by email and the credits.low webhook." },
+  { title: "Cost by anything", body: "By project, API key, customer, agent, model or day." },
+  { title: "Exports", body: "API, CSV, or the FinOps FOCUS format." },
+  { title: "Low credit", body: "Email and credits.low at a balance you choose." },
 ];
 
 function SeeWhereItGoes() {
@@ -428,27 +417,27 @@ function SeeWhereItGoes() {
 export const COST_FAQS: { q: string; a: string }[] = [
   {
     q: "Do I need to use agents?",
-    a: "No. The organization cap, project caps, limits for your users and the per-request ceiling all work on plain model calls. Agent budgets add one more level if you run agents.",
+    a: "No. Every level works on plain model calls. Agent budgets are one more, if you run agents.",
   },
   {
     q: "Which limit applies first?",
-    a: "Each level is checked on its own. Whichever is reached first stops the spend, so a customer's budget can stop them while the project carries on.",
+    a: "Whichever is reached first. A customer can be stopped while the project carries on.",
   },
   {
     q: "Is a cap a hard stop or just an alert?",
-    a: "The organization cap stops paid calls. A project cap stops them or only alerts, as you choose. Limits for your users block or let requests through, per plan. A customer's agent budget pauses the customer or refuses their requests.",
+    a: "The organization cap stops paid calls. Project caps and user plans stop or only alert, your choice. Agent budgets pause the customer or refuse requests.",
   },
   {
-    q: "Do calls on my own provider keys count?",
-    a: "They keep working when your organization reaches its cap, so a cap never takes down traffic you pay your provider for directly.",
+    q: "Do my own provider keys stop at the cap?",
+    a: "No. They keep working when your organization reaches its cap.",
   },
   {
     q: "How do I resume a paused customer?",
-    a: "Raise or remove their budget on the agent's Customers page and save. That resumes them. You can do the same through the API.",
+    a: "Raise or remove their budget in Cost control and save. That resumes them.",
   },
   {
     q: "Can I see what each customer costs me?",
-    a: "Yes. Usage is broken down by project, API key, customer, agent, model and day, in the dashboard and through the API.",
+    a: "Yes, by customer, agent, model and day, in the dashboard and the API.",
   },
 ];
 

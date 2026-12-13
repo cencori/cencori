@@ -9,13 +9,15 @@ Cencori can limit spend at four levels, from your whole organization down to one
 
 | Level | Limits | When it's reached | Set it |
 | :--- | :--- | :--- | :--- |
-| [Organization](#organization-spending-cap) | Everything you pay for usage in a billing period, across every project | `403 spending_cap_reached` on paid calls | **Billing → Spend limits**, `PUT /v1/billing/spending-cap` |
-| [Project](#project-budget-and-spend-cap) | One project's spend each month | `402 spend_cap_reached` (or alerts only) | **Project settings → Budget** |
+| [Organization](#organization-spending-cap) | Everything you pay for usage in a billing period, across every project | `403 spending_cap_reached` on paid calls | **Cost control**, `PUT /v1/billing/spending-cap` |
+| [Project](#project-budget-and-spend-cap) | One project's spend each month | `402 spend_cap_reached` (or alerts only) | **Cost control** |
 | [Your users](#limits-for-your-users) | Each of your users' dollars, tokens, requests and models | `429 end_user_quota_exceeded` (or let through) | **Models → Revenue → Plans**, `/v1/rate-plans` |
-| [Your agents' customers](#budgets-for-your-agents-customers) | What each customer's agent may spend | Customer paused, or `402 budget_exceeded` | Agent → **Customers**, `PATCH /v1/agent-installations/{id}` |
+| [Your agents' customers](#budgets-for-your-agents-customers) | What each customer's agent may spend | Customer paused, or `402 budget_exceeded` | **Cost control**, `PATCH /v1/agent-installations/{id}` |
 | [Request](#per-request-ceiling) | One call | `402 budget_exceeded` | `max_cost_usd` in the request body |
 
 None of these limits need agents. Agent budgets add one more level if you run agents for your customers.
+
+In the dashboard, every limit is on one page: **Cost control**, in your organization's settings. It shows the organization cap, every project's budget and cap, and inside each project its users' plans and its agents' customer budgets. Members can view it; owners and admins can change it.
 
 ## Organization spending cap
 
@@ -23,7 +25,7 @@ The most your organization pays for usage in a billing period, across all its pr
 
 - **When it's reached:** paid calls return `403` with code `spending_cap_reached` until you raise the cap or the period ends. Calls on your own provider keys keep working. Raising the cap resumes paid calls straight away.
 - **Alerts:** at 50, 80 and 100%, owners and admins get an email and every project's webhooks subscribed to `spending_cap.threshold` fire, once per level per period.
-- **Set it:** **Billing → Spend limits** (owners and admins), or with a secret project key:
+- **Set it:** **Cost control** (owners and admins), or with a secret project key:
 
 ```bash
 curl -X PUT https://api.cencori.com/v1/billing/spending-cap \
@@ -39,7 +41,7 @@ Each project can have a **monthly budget**, which you're warned against, and a *
 
 - **When it's reached:** with **Hard stop** on, paid calls in the project return `402` with code `spend_cap_reached` until you raise the cap or the month ends. With it off (advisory), you're only alerted.
 - **Alerts:** at 50, 80 and 100% of the monthly budget, an email and the `cost.threshold` webhook.
-- **Set it:** **Project settings → Budget**. Every project's budget, cap and spend this month are also listed in **Billing → Spend limits**.
+- **Set it:** **Cost control** (each project's **Edit**), or **Project settings → Budget**.
 
 Agent runs, scheduled runs and subagents count toward the project cap like any other call, and a scheduled run doesn't start once the project is at its cap.
 
@@ -74,7 +76,7 @@ It's checked before every run, every message, and every step where the agent cal
 
 - **When it's reached:** with `action: "pause"` (the default), the customer is paused until you resume them. With `action: "alert"`, their requests are refused until the budget's window resets. Either way the refused call returns `402` with code `budget_exceeded`.
 - **Alerts:** the `budget.pause` webhook when a customer is paused.
-- **Set it:** on the agent's **Customers** page (the **Budget** column), or through the API:
+- **Set it:** in **Cost control** (open the project), on the agent's **Customers** page (the **Budget** column), or through the API:
 
 ```ts
 await cencori.installations.update(installationId, {
@@ -94,7 +96,7 @@ await cencori.installations.update(installationId, {
 | `timezone` | For `calendar_month`: when the month starts. Default `UTC` |
 | `action` | `pause` (default) or `alert` |
 
-To resume a paused customer, raise or remove their budget on the **Customers** page and save, or set the installation's `status` back to `active` through the API.
+To resume a paused customer, raise or remove their budget in **Cost control** or on the agent's **Customers** page and save, or set the installation's `status` back to `active` through the API.
 
 A budget can also sit on the customer itself (`metadata.budget` on the tenant), covering every agent they use. When an agent hands work to another agent, each handoff can have its own `budget_limit` and `max_calls` in the manifest's `subagents`.
 
