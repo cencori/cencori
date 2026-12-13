@@ -5,17 +5,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getSpendingCap, updateSpendingCap } from "@/app/(app)/[orgSlug]/~/billing/actions";
+import { demoSpendingCap } from "@/lib/billing/demo-data";
 
 function money(amount: number): string {
     return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /** The organization's monthly spending cap: what it pays beyond included usage, across every project. */
-export function OrgSpendingCap({ orgSlug }: { orgSlug: string }) {
+export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; demo?: boolean }) {
     const queryClient = useQueryClient();
+    const key = ["orgSpendingCap", orgSlug, demo];
     const { data: state, isLoading } = useQuery({
-        queryKey: ["orgSpendingCap", orgSlug],
-        queryFn: () => getSpendingCap(orgSlug),
+        queryKey: key,
+        queryFn: () => (demo ? demoSpendingCap() : getSpendingCap(orgSlug)),
         staleTime: 30 * 1000,
     });
     const [draft, setDraft] = React.useState("");
@@ -36,13 +38,19 @@ export function OrgSpendingCap({ orgSlug }: { orgSlug: string }) {
     async function save(next: number | null) {
         setSaving(true);
         setError(null);
+        if (demo) {
+            // Demo: change the sample data in the browser only.
+            queryClient.setQueryData(key, { ...state!, capUsd: next });
+            setSaving(false);
+            return;
+        }
         const result = await updateSpendingCap(orgSlug, next);
         setSaving(false);
         if ("error" in result) {
             setError(result.error);
             return;
         }
-        await queryClient.invalidateQueries({ queryKey: ["orgSpendingCap", orgSlug] });
+        await queryClient.invalidateQueries({ queryKey: key });
     }
 
     function onSubmit(event: React.FormEvent) {

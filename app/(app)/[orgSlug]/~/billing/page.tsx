@@ -16,6 +16,7 @@ import { CENCORI_PAID_PLANS, isPaidPlanTier, type PaidPlanTier } from '@/lib/bil
 import { isNairaPassOrg } from '@/lib/billing/naira-plan-pass';
 import { forgetPendingCheckout, readPendingCheckout, startBachsCheckout } from '@/lib/billing/bachs-overlay';
 import { includedUsageView } from '@/lib/billing/included-usage';
+import { DEMO_INCLUDED, isBillingDemo } from '@/lib/billing/demo-data';
 
 import { PlanDetails } from "@/components/dashboard/billing/PlanDetails";
 import { CostControl } from "@/components/dashboard/billing/CostControl";
@@ -171,6 +172,8 @@ export default function BillingPage({ params }: PageProps) {
     const businessPlan = useBusinessPlan(org?.id);
     const checkoutId = searchParams.get('checkout_session_id') || searchParams.get('checkout_id');
     const checkoutCancelled = searchParams.get('checkout') === 'cancelled';
+    // ?demo=1 outside production: sample data in the new billing sections, for previewing them.
+    const demo = isBillingDemo(searchParams.get('demo'));
     // Confirmed once the webhook has applied the payment: the plan is on, and
     // for a renewal the paid period has moved past where it was before paying.
     const checkoutConfirmed = checkoutNotice?.kind === 'confirming'
@@ -405,19 +408,26 @@ export default function BillingPage({ params }: PageProps) {
                     />
                 </div>
 
-                <CurrentMonthSpend orgSlug={orgSlug} />
+                {demo && (
+                    <div className="mt-6 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-[11px] text-amber-700 dark:text-amber-300">
+                        Demo data. This month, Payment methods, the included usage line and the organization cap show sample figures; nothing is saved or charged. Remove ?demo=1 to see real data.
+                    </div>
+                )}
+
+                <CurrentMonthSpend orgSlug={orgSlug} demo={demo} />
 
                 <div data-copilot-spot="credits">
                     <CreditBalance
                         orgId={org.id}
                         balance={org.credits_balance || 0}
                         transactions={formattedTransactions}
-                        included={includedUsageView(org.subscription_tier, includedUsage?.included_usage_period, includedUsage?.included_usage_used_usd)}
+                        included={demo ? DEMO_INCLUDED : includedUsageView(org.subscription_tier, includedUsage?.included_usage_period, includedUsage?.included_usage_used_usd)}
                     />
                 </div>
 
                 <div data-copilot-spot="payment_methods">
                     <BillingPortal
+                        demo={demo}
                         orgId={org.id}
                         hasAccount={Boolean(org.bachs_customer_id)}
                         opening={openingPortal}
@@ -440,7 +450,7 @@ export default function BillingPage({ params }: PageProps) {
                     }}
                 />
 
-                <CostControl orgSlug={orgSlug} projects={formattedProjects} />
+                <CostControl orgSlug={orgSlug} projects={formattedProjects} demo={demo} />
 
                 <div data-copilot-spot="invoices">
                     <InvoiceHistory invoices={invoices} />

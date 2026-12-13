@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SavedCard } from "@/lib/billing/saved-cards";
+import { DEMO_CARDS } from "@/lib/billing/demo-data";
 
 type CardsResponse = { cards: SavedCard[]; canManage: boolean };
 
@@ -41,17 +42,19 @@ export function BillingPortal({
     hasAccount,
     opening,
     onOpen,
+    demo = false,
 }: {
+    demo?: boolean;
     orgId: string;
     hasAccount: boolean;
     opening: boolean;
     onOpen: () => void;
 }) {
     const queryClient = useQueryClient();
-    const key = ["savedCards", orgId];
+    const key = ["savedCards", orgId, demo];
     const { data, isLoading, isError } = useQuery<CardsResponse>({
         queryKey: key,
-        queryFn: () => cardsRequest("GET", orgId),
+        queryFn: () => (demo ? { cards: DEMO_CARDS, canManage: true } : cardsRequest("GET", orgId)),
         staleTime: 60 * 1000,
     });
     const [busy, setBusy] = React.useState<string | null>(null);
@@ -64,7 +67,7 @@ export function BillingPortal({
         const outcome = params.get("card");
         if (outcome !== "saved" && outcome !== "cancelled") return;
         setNotice(outcome === "saved" ? "Card saved." : "Adding the card was cancelled.");
-        if (outcome === "saved") void queryClient.invalidateQueries({ queryKey: ["savedCards", orgId] });
+        if (outcome === "saved") void queryClient.invalidateQueries({ queryKey: ["savedCards", orgId, demo] });
         params.delete("card");
         const rest = params.toString();
         window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
@@ -72,6 +75,23 @@ export function BillingPortal({
 
     const cards = data?.cards ?? [];
     const canManage = data?.canManage ?? false;
+
+    /** Demo: act on the sample cards in the browser; nothing reaches Bachs. */
+    function demoAction(method: "POST" | "PATCH" | "DELETE", paymentMethodId?: string): CardsResponse {
+        if (method === "POST") {
+            setNotice("Demo: this would open the payment partner's page to save a card at $0.");
+            return { cards, canManage: true };
+        }
+        const next = method === "DELETE"
+            ? cards.filter((c) => c.id !== paymentMethodId)
+            : cards.map((c) => ({ ...c, isDefault: c.id === paymentMethodId }));
+        if (method === "DELETE" && next.length && !next.some((c) => c.isDefault)) next[0] = { ...next[0], isDefault: true };
+        return { cards: [...next].sort((a, b) => Number(b.isDefault) - Number(a.isDefault)), canManage: true };
+    }
+
+    function request(method: "POST" | "PATCH" | "DELETE", paymentMethodId?: string) {
+        return demo ? Promise.resolve(demoAction(method, paymentMethodId)) : cardsRequest(method, orgId, paymentMethodId);
+    }
 
     async function run(id: string, action: () => Promise<CardsResponse | { url: string }>) {
         setBusy(id);
@@ -127,7 +147,7 @@ export function BillingPortal({
                                             <Button
                                                 variant="ghost"
                                                 disabled={busy !== null}
-                                                onClick={() => void run(card.id, () => cardsRequest("PATCH", orgId, card.id))}
+                                                onClick={() => void run(card.id, () => request("PATCH", card.id))}
                                                 className="h-7 rounded-md px-2.5 text-[11px] font-medium text-muted-foreground shadow-none"
                                             >
                                                 Make default
@@ -136,7 +156,7 @@ export function BillingPortal({
                                         <Button
                                             variant="ghost"
                                             disabled={busy !== null}
-                                            onClick={() => void run(card.id, () => cardsRequest("DELETE", orgId, card.id))}
+                                            onClick={() => void run(card.id, () => request("DELETE", card.id))}
                                             className="h-7 rounded-md px-2.5 text-[11px] font-medium text-muted-foreground shadow-none"
                                         >
                                             {busy === card.id ? "…" : "Remove"}
@@ -181,7 +201,7 @@ export function BillingPortal({
                             <Button
                                 className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none"
                                 disabled={busy !== null}
-                                onClick={() => void run("add", () => cardsRequest("POST", orgId))}
+                                onClick={() => void run("add", () => request("POST"))}
                             >
                                 {busy === "add" ? "Opening…" : "Add card"}
                             </Button>

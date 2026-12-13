@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { getCurrentMonthSpend } from "@/app/(app)/[orgSlug]/~/billing/actions";
+import { demoMonthSpend } from "@/lib/billing/demo-data";
 
 function money(amount: number): string {
     return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -16,10 +17,10 @@ function monthName(period: string, style: "long" | "short" = "long"): string {
  * The month's running total: what usage has cost so far, by service, and where
  * the month lands at the current pace. Refreshes every minute while open.
  */
-export function CurrentMonthSpend({ orgSlug }: { orgSlug: string }) {
+export function CurrentMonthSpend({ orgSlug, demo = false }: { orgSlug: string; demo?: boolean }) {
     const { data: spend } = useQuery({
-        queryKey: ["currentMonthSpend", orgSlug],
-        queryFn: () => getCurrentMonthSpend(orgSlug),
+        queryKey: ["currentMonthSpend", orgSlug, demo],
+        queryFn: () => (demo ? demoMonthSpend() : getCurrentMonthSpend(orgSlug)),
         staleTime: 30 * 1000,
         refetchInterval: 60 * 1000,
     });

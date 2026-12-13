@@ -19,6 +19,7 @@ interface Project {
 interface CostControlProps {
     orgSlug: string;
     projects: Project[];
+    demo?: boolean;
 }
 
 function formatAmount(amount: number | null): string {
@@ -26,7 +27,7 @@ function formatAmount(amount: number | null): string {
     return `$${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
-export function CostControl({ orgSlug, projects }: CostControlProps) {
+export function CostControl({ orgSlug, projects, demo = false }: CostControlProps) {
     const firstProject = projects[0];
 
     return (
@@ -39,7 +40,7 @@ export function CostControl({ orgSlug, projects }: CostControlProps) {
             </div>
 
             <div className="min-w-0 space-y-4">
-            <OrgSpendingCap orgSlug={orgSlug} />
+            <OrgSpendingCap orgSlug={orgSlug} demo={demo} />
             <div className="min-w-0 overflow-hidden rounded-lg border border-border/40 bg-muted/20">
                 <div className="flex items-center justify-between gap-4 border-b border-border/30 bg-muted/50 px-4 py-3">
                     <p className="text-sm font-medium">Projects</p>
