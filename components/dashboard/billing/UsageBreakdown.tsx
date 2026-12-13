@@ -109,13 +109,7 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
                     <span className="font-mono tabular-nums">{spend.planUsd > 0 ? `${money(spend.planUsd)}/mo` : "—"}</span>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/30 px-4 py-3">
-                    <p className="text-[11px] leading-5 text-muted-foreground">
-                        {spend.postpaid.enabled
-                            ? "Included usage first, then your credits, then your card."
-                            : `Paid from your credits as you go${spend.includedAllowanceUsd > 0 ? `, after your ${money(spend.includedAllowanceUsd)} of included usage` : ""}.`}{" "}
-                        Calls on your own provider keys cost nothing.
-                    </p>
+                <div className="flex items-center justify-end gap-3 border-t border-border/30 px-4 py-3">
                     {demo ? (
                         <button type="button" onClick={() => setCsvNote("Demo: the CSV comes from real usage.")} className="flex items-center gap-1.5 text-[11px] font-medium text-foreground hover:underline">
                             <Download className="size-3" /> Download CSV
