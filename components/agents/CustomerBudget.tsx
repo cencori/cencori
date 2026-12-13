@@ -71,7 +71,17 @@ export function BudgetSummary({ item, onEdit, canEdit }: { item: CustomerBudget 
 
 type Form = { amount: string; window: "calendar_month" | "rolling"; days: string; action: "pause" | "alert" };
 
-/** Set, change or remove one customer's budget for this agent. */
+export type BudgetSavePayload = {
+    tenant_id: string;
+    budget: { max_spend_usd: number; window: "calendar_month" | "rolling"; window_days: number; action: "pause" | "alert" } | null;
+    resume: boolean;
+};
+
+/**
+ * Set, change or remove one customer's budget for this agent. Saves through
+ * the agent studio unless `save` is given (the organization's Cost control
+ * page saves through its own action); `save` throws with a message to show.
+ */
 export function CustomerBudgetDialog({
     projectId,
     agentId,
@@ -79,6 +89,7 @@ export function CustomerBudgetDialog({
     item,
     open,
     onOpenChange,
+    save: saveWith,
 }: {
     projectId: string;
     agentId: string;
@@ -86,6 +97,7 @@ export function CustomerBudgetDialog({
     item: CustomerBudget | null;
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    save?: (payload: BudgetSavePayload) => Promise<void>;
 }) {
     const queryClient = useQueryClient();
     const [form, setForm] = useState<Form>({ amount: "", window: "calendar_month", days: "30", action: "pause" });
@@ -111,8 +123,7 @@ export function CustomerBudgetDialog({
         setSaving(remove ? "remove" : "save");
         setError(null);
         try {
-            await postStudioAction(projectId, "set_budget", {
-                agent_id: agentId,
+            const payload: BudgetSavePayload = {
                 tenant_id: item.tenant_id,
                 budget: remove ? null : {
                     max_spend_usd: Number(form.amount),
@@ -121,9 +132,14 @@ export function CustomerBudgetDialog({
                     action: form.action,
                 },
                 resume: paused,
-            });
+            };
+            if (saveWith) {
+                await saveWith(payload);
+            } else {
+                await postStudioAction(projectId, "set_budget", { agent_id: agentId, ...payload });
+                await queryClient.invalidateQueries({ queryKey: studioQueryKey(projectId) });
+            }
             await queryClient.invalidateQueries({ queryKey: budgetsKey(projectId, agentId) });
-            await queryClient.invalidateQueries({ queryKey: studioQueryKey(projectId) });
             toast.success(remove ? "Budget removed" : "Budget saved", {
                 description: paused ? `${customerName} can use the agent again.` : undefined,
             });

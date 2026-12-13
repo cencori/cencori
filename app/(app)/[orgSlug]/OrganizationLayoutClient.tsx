@@ -266,7 +266,7 @@ function OrganizationLayoutShell({
         ? (pathname === "/organization/settings" ? "settings" : pathname.split("/")[1])
         : scopedArea;
     const isOrganizationSettingsView = !isInsideProject
-        && ["settings", "teams", "billing", "usage", "audit-log"].includes(organizationSettingsArea ?? "");
+        && ["settings", "teams", "billing", "cost-control", "usage", "audit-log"].includes(organizationSettingsArea ?? "");
     const [activeView, setActiveView] = useState<"main" | "ai-gateway" | "observability" | "memory" | "copilot" | "agent" | "project-settings" | "settings">(() => {
         if (isAiGatewayPath(pathname)) return "ai-gateway";
         if (isAgentPath(pathname)) return "agent";
@@ -350,7 +350,7 @@ function OrganizationLayoutShell({
         : (scopeProjectSlug ? `${orgBase}/${scopeProjectSlug}/settings` : `${orgBase}/~/projects`);
     const organizationSettingsSection = pendingSubnavEntry === "settings"
         ? "general"
-        : organizationSettingsArea === "teams" || organizationSettingsArea === "billing" || organizationSettingsArea === "usage" || organizationSettingsArea === "audit-log"
+        : organizationSettingsArea === "teams" || organizationSettingsArea === "billing" || organizationSettingsArea === "cost-control" || organizationSettingsArea === "usage" || organizationSettingsArea === "audit-log"
         ? organizationSettingsArea
         : searchParams.get("section") === "advanced" ? "advanced" : searchParams.get("section") === "oauth-apps" ? "oauth-apps" : "general";
     const requestedProjectSettingsTab = searchParams.get("tab");
@@ -535,6 +535,7 @@ function OrganizationLayoutShell({
         { section: "oauth-apps", href: consoleMode ? "/organization/settings?section=oauth-apps" : `${orgBase}/~/settings?section=oauth-apps`, label: "OAuth apps" },
         { section: "teams", href: consoleMode ? "/teams" : `${orgBase}/~/teams`, label: "Teams" },
         { section: "billing", href: consoleMode ? "/billing" : `${orgBase}/~/billing`, label: "Billing" },
+        { section: "cost-control", href: consoleMode ? "/cost-control" : `${orgBase}/~/cost-control`, label: "Cost control" },
         { section: "usage", href: consoleMode ? "/usage" : `${orgBase}/~/usage`, label: "Usage" },
         { section: "audit-log", href: consoleMode ? "/audit-log" : `${orgBase}/~/audit-log`, label: "Audit Log" },
     ];

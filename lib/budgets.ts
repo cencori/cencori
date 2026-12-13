@@ -535,5 +535,10 @@ export async function updateBudgetSettings(
         return { success: false, error: error.message };
     }
 
+    // The gateway caches the cap for five minutes (checkSpendCap): drop it so
+    // a new or raised cap applies to the next request.
+    const client = getRedisClient();
+    if (client) await client.del(getSpendCapConfigKey(projectId)).catch(() => undefined);
+
     return { success: true };
 }

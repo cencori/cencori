@@ -107,34 +107,6 @@ function forConsole<T extends { config_json?: unknown }>(version: T): T {
  * takes a second or more, so it's its own request (only the model pickers
  * ask for it) and kept for a minute per project and organization.
  */
-/**
- * Where a customer's budget for one agent lives: on the installation when the
- * agent is installed for them, else on the customer itself when it's the
- * agent's own website or WhatsApp customer (those have no installation).
- * Enforced by lib/embedded/budgets.ts on every run, turn and tool step.
- */
-type BudgetTarget = { kind: 'installation' | 'tenant'; id: string; tenantId: string; status: string; raw: unknown; metadata?: Record<string, unknown> };
-const channelOwner = (externalId: string) => /^(?:widget|whatsapp):(.+)$/.exec(externalId)?.[1] ?? null;
-
-async function budgetTargets(db: Admin, projectId: string, agentId: string): Promise<BudgetTarget[]> {
-    const [installations, tenants] = await Promise.all([
-        db.from('agent_installations').select('id,tenant_id,status,budget').eq('project_id', projectId).eq('agent_id', agentId).limit(500),
-        db.from('platform_tenants').select('id,external_id,status,metadata').eq('project_id', projectId).in('external_id', [`widget:${agentId}`, `whatsapp:${agentId}`]),
-    ]);
-    if (installations.error) throw new Error(installations.error.message);
-    if (tenants.error) throw new Error(tenants.error.message);
-    const targets: BudgetTarget[] = (installations.data ?? []).map((row) => ({
-        kind: 'installation', id: row.id as string, tenantId: row.tenant_id as string, status: row.status as string, raw: row.budget,
-    }));
-    const installed = new Set(targets.map((target) => target.tenantId));
-    for (const row of tenants.data ?? []) {
-        if (installed.has(row.id as string) || channelOwner(row.external_id as string) !== agentId) continue;
-        const metadata = (row.metadata ?? {}) as Record<string, unknown>;
-        targets.push({ kind: 'tenant', id: row.id as string, tenantId: row.id as string, status: row.status as string, raw: metadata.budget, metadata });
-    }
-    return targets;
-}
-
 const modelsCache = new Map<string, { at: number; body: unknown }>();
 const MODELS_TTL_MS = 60_000;
 
@@ -179,22 +151,9 @@ export async function GET(request: Request, ctx: Context) {
         if (search.get('part') === 'budgets') {
             const agentId = cleanText(search.get('agent_id'), 100);
             if (!agentId || !await scopedAgent(db, projectId, agentId)) return fail('Agent not found in this project.', 404);
-            const { parseBudget, budgetSpend } = await import('@/lib/embedded/budgets');
+            const { budgetTargets, viewBudget } = await import('@/lib/embedded/customer-budgets');
             const targets = await budgetTargets(db, projectId, agentId);
-            const budgets = await Promise.all(targets.map(async (target) => {
-                const budget = parseBudget(target.raw);
-                const usage = budget
-                    ? await budgetSpend(db, { projectId, installationId: target.kind === 'installation' ? target.id : null, tenantId: target.tenantId }, budget)
-                    : null;
-                return {
-                    tenant_id: target.tenantId,
-                    scope: target.kind,
-                    paused: target.kind === 'installation' ? target.status === 'disabled' : target.status === 'suspended',
-                    budget: budget ? { max_spend_usd: budget.max_spend_usd, window: budget.window, window_days: budget.window_days, action: budget.action } : null,
-                    spent: usage?.spent ?? null,
-                    since: usage?.since ?? null,
-                };
-            }));
+            const budgets = await Promise.all(targets.map((target) => viewBudget(db, projectId, target)));
             return NextResponse.json({ budgets }, { headers: { 'Cache-Control': 'private, no-store' } });
         }
         if (search.get('part') === 'models') {
@@ -980,38 +939,13 @@ export async function POST(request: Request, ctx: Context) {
         // Set, change or remove a customer's spend budget for this agent, and
         // optionally resume a customer the budget paused.
         if (body.action === 'set_budget') {
-            const tenantId = cleanText(body.tenant_id, 100);
-            const target = (await budgetTargets(db, projectId, agentId)).find((item) => item.tenantId === tenantId);
-            if (!target) return fail('Install this agent for the customer before giving them a budget.', 404);
-            let budget: Record<string, unknown> | null = null;
-            if (body.budget !== null && body.budget !== undefined) {
-                const input = body.budget as Record<string, unknown>;
-                const max = Number(input.max_spend_usd);
-                if (!Number.isFinite(max) || max <= 0 || max > 1_000_000) return fail('Enter a budget between $0.01 and $1,000,000.');
-                const window = input.window === 'rolling' ? 'rolling' : 'calendar_month';
-                const days = Math.round(Number(input.window_days));
-                if (window === 'rolling' && (!Number.isFinite(days) || days < 1 || days > 365)) return fail('Choose a window of 1 to 365 days.');
-                budget = {
-                    max_spend_usd: Math.round(max * 100) / 100,
-                    window,
-                    ...(window === 'rolling' ? { window_days: days } : { timezone: 'UTC' }),
-                    action: input.action === 'alert' ? 'alert' : 'pause',
-                };
-            }
-            const resume = body.resume === true;
-            if (target.kind === 'installation') {
-                const patch: Record<string, unknown> = { budget: budget ?? {} };
-                if (resume && target.status === 'disabled') patch.status = 'active';
-                const { error } = await db.from('agent_installations').update(patch).eq('project_id', projectId).eq('id', target.id);
-                if (error) return fail('Could not save this budget.', 502);
-            } else {
-                const metadata = { ...(target.metadata ?? {}) };
-                if (budget) metadata.budget = budget; else delete metadata.budget;
-                const patch: Record<string, unknown> = { metadata };
-                if (resume && target.status === 'suspended') patch.status = 'active';
-                const { error } = await db.from('platform_tenants').update(patch).eq('project_id', projectId).eq('id', target.id);
-                if (error) return fail('Could not save this budget.', 502);
-            }
+            const { setCustomerBudget } = await import('@/lib/embedded/customer-budgets');
+            const result = await setCustomerBudget(db, {
+                projectId, agentId, tenantId: cleanText(body.tenant_id, 100),
+                budget: body.budget as Parameters<typeof setCustomerBudget>[1]['budget'], resume: body.resume === true,
+            });
+            if (!result.ok) return fail(result.message, result.status);
+            const budget = result.budget;
             return NextResponse.json({ saved: true, budget });
         }
 

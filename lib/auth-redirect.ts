@@ -320,6 +320,7 @@ export function getConsoleAwareNavigationTarget(
         "/settings",
         "/projects",
         "/billing",
+        "/cost-control",
         "/usage",
         "/teams",
         "/audit-log",

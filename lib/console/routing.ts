@@ -43,6 +43,7 @@ const PROJECT_ROOTS = new Set([
 const ORGANIZATION_ROOTS = new Set([
   "projects",
   "billing",
+  "cost-control",
   "usage",
   "teams",
   "audit-log",
