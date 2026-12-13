@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getCurrentPeriodSpend } from "@/app/(app)/[orgSlug]/~/billing/actions";
 import { demoPeriodSpend } from "@/lib/billing/demo-data";
-import type { CategoryLine, MeterLine, PeriodSpend, SourceLine } from "@/lib/billing/period-spend-view";
+import { freeUsage, type CategoryLine, type FreeLine, type MeterLine, type PeriodSpend, type SourceLine } from "@/lib/billing/period-spend-view";
 
 function money(amount: number): string {
     return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -48,7 +48,6 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
         refetchInterval: 60 * 1000,
     });
     const [view, setView] = React.useState<View>("service");
-    const [hideZero, setHideZero] = React.useState(false);
     const [open, setOpen] = React.useState<Set<string>>(new Set());
     const [csvNote, setCsvNote] = React.useState<string | null>(null);
 
@@ -90,21 +89,18 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
                                 ))}
                             </SelectContent>
                         </Select>
-                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-                            <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} className="size-3 accent-foreground" />
-                            Hide $0 lines
-                        </label>
                     </div>
 
                     {view === "service" ? (
-                        <CategoryList categories={spend.categories} hideZero={hideZero} open={open} toggle={toggle} />
+                        <CategoryList categories={spend.categories} open={open} toggle={toggle} />
                     ) : (
                         <SourceList
                             lines={view === "endpoint" ? spend.byEndpoint : view === "project" ? spend.byProject : spend.byApiKey}
-                            hideZero={hideZero}
                             mono={view === "endpoint"}
                         />
                     )}
+
+                    <FreeUsage lines={freeUsage(spend.categories)} open={open.has("free")} toggle={() => toggle("free")} />
 
                     <div className="flex items-center justify-between gap-4 border-t border-border/30 px-4 py-3 text-xs">
                         <span>{spend.planUsd > 0 ? "Pro plan" : "No plan"}</span>
@@ -159,14 +155,14 @@ function Totals({ spend }: { spend: PeriodSpend }) {
     );
 }
 
-function CategoryList({ categories, hideZero, open, toggle }: { categories: CategoryLine[]; hideZero: boolean; open: Set<string>; toggle: (key: string) => void }) {
-    const shown = categories.filter((c) => !hideZero || c.amountUsd > 0);
-    if (!shown.length) return <p className="px-4 py-8 text-center text-xs text-muted-foreground">No usage yet this period.</p>;
+function CategoryList({ categories, open, toggle }: { categories: CategoryLine[]; open: Set<string>; toggle: (key: string) => void }) {
+    const shown = categories.filter((c) => c.amountUsd > 0);
+    if (!shown.length) return <p className="px-4 py-8 text-center text-xs text-muted-foreground">No paid usage yet this period.</p>;
     return (
         <ul className="divide-y divide-border/30">
             {shown.map((category) => {
                 const isOpen = open.has(category.category);
-                const meters = category.meters.filter((m) => !hideZero || m.amountUsd > 0);
+                const meters = category.meters.filter((m) => m.amountUsd > 0);
                 return (
                     <li key={category.category}>
                         <button
@@ -184,7 +180,7 @@ function CategoryList({ categories, hideZero, open, toggle }: { categories: Cate
                         {isOpen && (
                             <ul className="pb-2">
                                 {meters.map((meter) => (
-                                    <MeterRow key={meter.meter} meter={meter} hideZero={hideZero} open={open} toggle={toggle} />
+                                    <MeterRow key={meter.meter} meter={meter} open={open} toggle={toggle} />
                                 ))}
                             </ul>
                         )}
@@ -195,8 +191,8 @@ function CategoryList({ categories, hideZero, open, toggle }: { categories: Cate
     );
 }
 
-function MeterRow({ meter, hideZero, open, toggle }: { meter: MeterLine; hideZero: boolean; open: Set<string>; toggle: (key: string) => void }) {
-    const details = meter.details.filter((d) => !hideZero || d.amountUsd > 0);
+function MeterRow({ meter, open, toggle }: { meter: MeterLine; open: Set<string>; toggle: (key: string) => void }) {
+    const details = meter.details.filter((d) => d.amountUsd > 0);
     const key = `meter:${meter.meter}`;
     const expandable = details.length > 1 || (details.length === 1 && details[0].detail !== meter.label);
     const isOpen = open.has(key);
@@ -235,9 +231,9 @@ function MeterRow({ meter, hideZero, open, toggle }: { meter: MeterLine; hideZer
     );
 }
 
-function SourceList({ lines, hideZero, mono }: { lines: SourceLine[]; hideZero: boolean; mono: boolean }) {
-    const shown = lines.filter((l) => !hideZero || l.amountUsd > 0);
-    if (!shown.length) return <p className="px-4 py-8 text-center text-xs text-muted-foreground">No usage yet this period.</p>;
+function SourceList({ lines, mono }: { lines: SourceLine[]; mono: boolean }) {
+    const shown = lines.filter((l) => l.amountUsd > 0);
+    if (!shown.length) return <p className="px-4 py-8 text-center text-xs text-muted-foreground">No paid usage yet this period.</p>;
     return (
         <ul className="divide-y divide-border/30">
             {shown.map((line) => (
@@ -250,5 +246,43 @@ function SourceList({ lines, hideZero, mono }: { lines: SourceLine[]; hideZero: 
                 </li>
             ))}
         </ul>
+    );
+}
+
+function FreeUsage({ lines, open, toggle }: { lines: FreeLine[]; open: boolean; toggle: () => void }) {
+    if (!lines.length) return null;
+    return (
+        <div className="border-t border-border/30">
+            <button
+                type="button"
+                onClick={toggle}
+                aria-expanded={open}
+                className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left hover:bg-muted/30"
+            >
+                <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Free usage</span>
+                <span className="flex items-center gap-2">
+                    <span className="font-mono text-xs tabular-nums text-muted-foreground">$0.00</span>
+                    <ChevronDown className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-180")} />
+                </span>
+            </button>
+            {open && (
+                <ul className="pb-2">
+                    {lines.map((line, i) => (
+                        <li key={`${line.label}:${line.detail ?? ""}:${i}`} className="flex items-center justify-between gap-4 py-1.5 pl-7 pr-4 text-[11px] text-muted-foreground">
+                            <span className="truncate">
+                                {line.label}
+                                {line.detail && <span className="text-muted-foreground/70"> · {line.detail}</span>}
+                            </span>
+                            <span className="tabular-nums">{quantity(line.quantity, line.unit)}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {open && (
+                <p className="px-4 pb-3 text-[11px] leading-5 text-muted-foreground/80">
+                    Calls on your own provider keys, free models, and agent runs themselves (their model calls are charged above).
+                </p>
+            )}
+        </div>
     );
 }

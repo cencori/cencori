@@ -47,3 +47,14 @@ describe('period spend', () => {
         expect(line).toBe('2026-11-22,Models,Tokens,"a ""quoted"", model",/v1/chat/completions,Site,Production,1000,tokens,4,10.000000,5.000000');
     });
 });
+
+describe('free usage', () => {
+    it('lists what cost nothing: own-key calls and agent runs, not paid lines', async () => {
+        const { freeUsage } = await import('@/lib/billing/period-spend-view');
+        const spend = buildPeriodSpend({ state, rows, includedAllowanceUsd: 5, planUsd: 20, now: new Date('2026-12-01T23:00:00Z') });
+        expect(freeUsage(spend.categories)).toEqual([
+            { label: 'Tokens', detail: 'claude · your key', quantity: 500, unit: 'tokens' },
+            { label: 'Agent runs', detail: null, quantity: 7, unit: 'runs' },
+        ]);
+    });
+});

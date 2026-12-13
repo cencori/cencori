@@ -201,3 +201,23 @@ export function usageCsv(rows: SummaryRow[], names: { projects?: Record<string, 
         ].map(escape).join(','));
     return [header.join(','), ...lines].join('\n') + '\n';
 }
+
+export interface FreeLine { label: string; detail: string | null; quantity: number; unit: string }
+
+/** Usage that cost nothing (own keys, free models, agent runs themselves), for the breakdown's collapsed "Free usage" row. */
+export function freeUsage(categories: CategoryLine[]): FreeLine[] {
+    const lines: FreeLine[] = [];
+    for (const category of categories) {
+        for (const meter of category.meters) {
+            if (meter.details.length === 0) {
+                if (meter.amountUsd <= 0 && meter.quantity > 0) lines.push({ label: meter.label, detail: null, quantity: meter.quantity, unit: meter.unit });
+                continue;
+            }
+            for (const d of meter.details) {
+                if (d.amountUsd > 0 || d.quantity <= 0) continue;
+                lines.push({ label: meter.label, detail: d.detail === meter.label ? null : d.detail, quantity: d.quantity, unit: meter.unit });
+            }
+        }
+    }
+    return lines;
+}
