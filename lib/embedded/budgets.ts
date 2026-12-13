@@ -18,7 +18,8 @@ export interface SpendBudget {
     action?: 'pause' | 'alert';
 }
 
-function parseBudget(raw: unknown): SpendBudget | null {
+/** A stored budget with its defaults filled in, or null when there is none. */
+export function parseBudget(raw: unknown): SpendBudget | null {
     if (!raw || typeof raw !== 'object') return null;
     const max = (raw as { max_spend_usd?: unknown }).max_spend_usd;
     if (typeof max !== 'number' || !(max > 0)) return null;
@@ -93,6 +94,30 @@ async function spendSince(supabase: Admin, filters: { projectId: string; tenantI
     if (unresolvedError) throw new Error(`Unable to verify unresolved charges: ${unresolvedError.message}`);
     if ((unresolvedCount ?? 0) > 0) throw new Error('Spend budget has an unresolved provider charge; reconcile it before more runs');
     return spent;
+}
+
+/**
+ * What a customer's budget has spent in its current window, for the console.
+ * `spent` is null when it can't be read (an unresolved charge counts as
+ * unknown here; enforcement refuses runs in that case).
+ */
+export async function budgetSpend(
+    supabase: Admin,
+    opts: { projectId: string; installationId?: string | null; tenantId?: string | null },
+    budget: SpendBudget,
+): Promise<{ spent: number | null; since: string }> {
+    const since = windowStart(budget);
+    try {
+        const spent = await spendSince(supabase, {
+            projectId: opts.projectId,
+            installationId: opts.installationId ?? null,
+            tenantId: opts.installationId ? null : opts.tenantId ?? null,
+            since,
+        });
+        return { spent, since };
+    } catch {
+        return { spent: null, since };
+    }
 }
 
 export interface BudgetDecision {

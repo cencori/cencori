@@ -9,12 +9,15 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { StatusBadge } from "@/components/agents/studio";
 import { cn } from "@/lib/utils";
+import { BudgetSummary, CustomerBudgetDialog, useCustomerBudgets } from "@/components/agents/CustomerBudget";
 
 const HEAD_CLASS = "h-8 text-[10px] font-medium uppercase tracking-wider text-muted-foreground";
 
-/** Which customers have this agent, and installing it for more. Customers are created by use (widget, WhatsApp) or through the API, not here. */
+/** Which customers have this agent, installing it for more, and what each may spend. Customers are created by use (widget, WhatsApp) or through the API, not here. */
 export default function AgentCustomersPage() {
-    const { agent, data, canManage, busy, act } = useAgentWorkspace();
+    const { agent, data, canManage, busy, act, projectId } = useAgentWorkspace();
+    const budgets = useCustomerBudgets(projectId, agent.id);
+    const [budgetFor, setBudgetFor] = useState<{ id: string; name: string } | null>(null);
     const installs = new Map(data.installations.filter((item) => item.agent_id === agent.id).map((item) => [item.tenant_id, item] as const));
     const published = !!agent.stable_version_id;
     const [installing, setInstalling] = useState<string | null>(null);
@@ -42,7 +45,7 @@ export default function AgentCustomersPage() {
         <div>
             <header className="mb-6">
                 <h1 className="text-base font-medium">Customers</h1>
-                <p className="mt-0.5 text-xs text-muted-foreground">Who can use this agent. Website and WhatsApp visitors are added when you put the agent there; your own customers are added through the API.</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Who can use this agent, and the most each can spend. Website and WhatsApp visitors are added when you put the agent there; your own customers are added through the API.</p>
             </header>
 
             {!published && (
@@ -59,6 +62,7 @@ export default function AgentCustomersPage() {
                                 <TableRow className="border-b border-border/40 hover:bg-transparent">
                                     <TableHead className={cn(HEAD_CLASS, "px-3")}>Customer</TableHead>
                                     <TableHead className={cn(HEAD_CLASS, "w-[220px]")}>ID in your app</TableHead>
+                                    <TableHead className={cn(HEAD_CLASS, "w-[160px] text-right")}>Budget</TableHead>
                                     <TableHead className={cn(HEAD_CLASS, "w-[160px] pr-3 text-right")}>Access</TableHead>
                                 </TableRow>
                             </TableHeader>
@@ -69,6 +73,13 @@ export default function AgentCustomersPage() {
                                         <TableRow key={tenant.id} className="border-b border-border/40 last:border-b-0 hover:bg-muted/50">
                                             <TableCell className="w-full max-w-0 px-3 py-2 text-xs"><p className="truncate">{tenant.name}</p></TableCell>
                                             <TableCell className="py-2 font-mono text-xs text-muted-foreground"><p className="max-w-[210px] truncate">{tenant.external_id}</p></TableCell>
+                                            <TableCell className="py-2 text-right">
+                                                {budgets.data?.has(tenant.id) ? (
+                                                    <BudgetSummary item={budgets.data.get(tenant.id)} canEdit={canManage} onEdit={() => setBudgetFor({ id: tenant.id, name: tenant.name })} />
+                                                ) : (
+                                                    <span className="text-xs text-muted-foreground">—</span>
+                                                )}
+                                            </TableCell>
                                             <TableCell className="py-2 pr-3 text-right">
                                                 {installation ? (
                                                     <StatusBadge status={installation.status === "active" ? "Installed" : installation.status} />
@@ -89,6 +100,15 @@ export default function AgentCustomersPage() {
                     </div>
                 )}
             </div>
+
+            <CustomerBudgetDialog
+                projectId={projectId}
+                agentId={agent.id}
+                customerName={budgetFor?.name ?? ""}
+                item={budgetFor ? budgets.data?.get(budgetFor.id) ?? null : null}
+                open={!!budgetFor}
+                onOpenChange={(open) => { if (!open) setBudgetFor(null); }}
+            />
         </div>
     );
 }
