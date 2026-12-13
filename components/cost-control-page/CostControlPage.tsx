@@ -5,13 +5,13 @@ import {
     ArrowRight01Icon,
     ArrowUpRight01Icon,
     Calendar03Icon,
-    Cancel01Icon,
+    CancelCircleIcon,
+    CheckmarkCircle02Icon,
     GitForkIcon,
     Globe02Icon,
     Message01Icon,
-    PauseIcon,
+    PauseCircleIcon,
     PlayIcon,
-    Tick02Icon,
     WhatsappIcon,
     Wrench01Icon,
 } from "@hugeicons/core-free-icons";
@@ -113,103 +113,121 @@ function Hero() {
 /* ------------------------------------------------------------------ */
 /* Panels: one small product view per level */
 
+/*
+ * One system for all five: a white card on a pale tint, hairlines instead of
+ * boxes, light-weight figures, 3px meters, ink and greys throughout, and red
+ * only on the one thing that stopped.
+ */
+
+const MUTED = "text-[#1D242D]/45";
+const SOFT = "text-[#1D242D]/65";
+
 function Card({ children, className }: { children: React.ReactNode; className?: string }) {
     return (
-        <div className={cn("mx-auto w-full max-w-[440px] rounded-xl bg-white p-5 text-[12px] text-black/70 shadow-[0_1px_2px_rgba(0,0,0,0.05),0_24px_48px_-24px_rgba(0,0,0,0.25)] ring-1 ring-black/[0.04]", className)}>
+        <div
+            className={cn(
+                "mx-auto w-full max-w-[400px] rounded-[20px] bg-white px-7 py-7 text-[13px] text-[#1D242D] shadow-[0_1px_0_rgba(16,24,40,0.03),0_32px_64px_-32px_rgba(16,24,40,0.22)] ring-1 ring-[#1D242D]/[0.05]",
+                className,
+            )}
+        >
             {children}
         </div>
     );
 }
 
-function Bar({ value, tone = "ink" }: { value: number; tone?: "ink" | "warn" | "stop" | "ok" }) {
-    const color = { ink: "bg-[#1D242D]", warn: "bg-amber-500", stop: "bg-red-500", ok: "bg-emerald-500" }[tone];
+function Eyebrow({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
     return (
-        <div className="h-1.5 overflow-hidden rounded-full bg-black/[0.06]">
-            <div className={cn("h-full rounded-full", color, styles.fill)} style={{ width: `${Math.min(100, value)}%` }} />
+        <div className={cn("flex items-baseline justify-between gap-4 text-[10.5px] tracking-[0.09em] uppercase", MUTED)}>
+            <span>{children}</span>
+            {right ? <span className="tabular-nums">{right}</span> : null}
         </div>
     );
 }
 
-function Status({ tone, children }: { tone: "ok" | "warn" | "stop" | "muted"; children: React.ReactNode }) {
-    const tones = {
-        ok: "bg-emerald-50 text-emerald-700",
-        warn: "bg-amber-50 text-amber-700",
-        stop: "bg-red-50 text-red-700",
-        muted: "bg-black/[0.04] text-black/55",
-    };
-    return <span className={cn("rounded-md px-1.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap", tones[tone])}>{children}</span>;
+function Figure({ value, of }: { value: string; of?: string }) {
+    return (
+        <p className="mt-5 flex items-baseline gap-2">
+            <span className="text-[40px] leading-none font-extralight tracking-[-0.045em] tabular-nums">{value}</span>
+            {of ? <span className={cn("text-[13px] tabular-nums", MUTED)}>{of}</span> : null}
+        </p>
+    );
 }
 
-function Check({ tone = "ok" }: { tone?: "ok" | "stop" | "pause" | "muted" }) {
-    const map = {
-        ok: { icon: Tick02Icon, cls: "bg-emerald-50 text-emerald-600" },
-        stop: { icon: Cancel01Icon, cls: "bg-red-50 text-red-600" },
-        pause: { icon: PauseIcon, cls: "bg-black/[0.06] text-black/70" },
-        muted: { icon: PlayIcon, cls: "bg-black/[0.04] text-black/40" },
-    }[tone];
+function Meter({ value, stopped = false, marks = [] }: { value: number; stopped?: boolean; marks?: number[] }) {
     return (
-        <span className={cn("flex size-5 shrink-0 items-center justify-center rounded-full", map.cls)}>
-            <HugeiconsIcon color="currentColor" icon={map.icon} size={11} strokeWidth={2.2} />
-        </span>
+        <div className="relative h-[3px] rounded-full bg-[#1D242D]/[0.07]">
+            <div className={cn("h-full rounded-full", stopped ? "bg-[#E5484D]" : "bg-[#1D242D]", styles.fill)} style={{ width: `${Math.min(100, value)}%` }} />
+            {marks.map((mark) => (
+                <span key={mark} className="absolute -top-[3px] h-[9px] w-px bg-white" style={{ left: `${mark}%` }} />
+            ))}
+        </div>
     );
+}
+
+function Rule() {
+    return <div className="my-5 h-px bg-[#1D242D]/[0.06]" />;
+}
+
+function Code2({ children, red = false }: { children: React.ReactNode; red?: boolean }) {
+    return <code className={cn("font-mono text-[11.5px] tracking-[-0.01em]", red ? "text-[#D93036]" : SOFT)}>{children}</code>;
 }
 
 function OrganizationPanel() {
     return (
         <Card>
-            <div className="flex items-center justify-between">
-                <p className="font-medium text-black/85">Organization cap</p>
-                <p className="text-black/40">This billing period</p>
+            <Eyebrow right="Cap $500">Organization · this period</Eyebrow>
+            <Figure value="$412.80" of="83% of cap" />
+            <div className="mt-6">
+                <Meter value={82.5} marks={[50, 80]} />
+                <div className={cn("relative mt-2 h-3 text-[10px] tabular-nums", MUTED)}>
+                    <span className="absolute -translate-x-1/2" style={{ left: "50%" }}>50</span>
+                    <span className="absolute -translate-x-1/2" style={{ left: "80%" }}>80</span>
+                    <span className="absolute right-0">100</span>
+                </div>
             </div>
-            <p className={cn("mt-5 text-[34px] leading-none font-light tracking-[-0.03em] tabular-nums", INK)}>
-                $412.80 <span className="text-[15px] tracking-normal text-black/35">of $500.00</span>
-            </p>
-            <div className="relative mt-5">
-                <Bar value={82.5} />
-                {[50, 80, 100].map((mark) => (
-                    <span key={mark} className="absolute top-3 -translate-x-1/2 text-[10px] text-black/35 tabular-nums" style={{ left: `${mark === 100 ? 97 : mark}%` }}>
-                        {mark}%
-                    </span>
+            <Rule />
+            <dl className="space-y-3">
+                {[
+                    { at: "50%", what: <>Alert sent · <Code2>spending_cap.threshold</Code2></> },
+                    { at: "80%", what: "Alert sent" },
+                    { at: "100%", what: <>Paid calls stop · <Code2>403</Code2></>, muted: true },
+                ].map((row) => (
+                    <div key={row.at} className={cn("grid grid-cols-[3rem_1fr] items-baseline", row.muted && "opacity-55")}>
+                        <dt className={cn("tabular-nums", MUTED)}>{row.at}</dt>
+                        <dd className={SOFT}>{row.what}</dd>
+                    </div>
                 ))}
-            </div>
-            <ul className="mt-9 space-y-2.5">
-                <li className="flex items-center gap-2.5"><Check /> Alert at 50%: email and <Mono>spending_cap.threshold</Mono></li>
-                <li className="flex items-center gap-2.5"><Check /> Alert at 80%</li>
-                <li className="flex items-center gap-2.5 text-black/40"><Check tone="muted" /> At 100%: paid calls return <Mono>403</Mono></li>
-            </ul>
-            <p className="mt-5 border-t border-black/[0.06] pt-4 text-black/45">Calls on your own provider keys keep working.</p>
+            </dl>
+            <Rule />
+            <p className={MUTED}>Your own provider keys keep working.</p>
         </Card>
     );
 }
 
 const PROJECT_ROWS = [
-    { name: "production", spent: "$1,204", cap: "$2,000", value: 60, tone: "ink" as const, status: <Status tone="muted">Hard stop</Status> },
-    { name: "staging", spent: "$96", cap: "$100", value: 96, tone: "warn" as const, status: <Status tone="warn">Alerts only</Status> },
-    { name: "experiments", spent: "$50", cap: "$50", value: 100, tone: "stop" as const, status: <Status tone="stop">Stopped · 402</Status> },
+    { name: "production", spent: "$1,204", cap: "$2,000", value: 60, state: "Hard stop" },
+    { name: "staging", spent: "$96", cap: "$100", value: 96, state: "Alerts only" },
+    { name: "experiments", spent: "$50", cap: "$50", value: 100, state: "Stopped · 402", stopped: true },
 ];
 
 function ProjectPanel() {
     return (
         <Card>
-            <div className="flex items-center justify-between">
-                <p className="font-medium text-black/85">Projects</p>
-                <p className="text-black/40">This month</p>
-            </div>
-            <ul className="mt-4 divide-y divide-black/[0.06]">
+            <Eyebrow right="This month">Projects</Eyebrow>
+            <ul className="mt-6 space-y-6">
                 {PROJECT_ROWS.map((row) => (
-                    <li key={row.name} className="py-3.5">
-                        <div className="mb-2 flex items-center justify-between gap-3">
-                            <span className="font-medium text-black/80">{row.name}</span>
-                            <span className="flex items-center gap-2.5">
-                                <span className="tabular-nums text-black/50">{row.spent} <span className="text-black/30">/ {row.cap}</span></span>
-                                {row.status}
+                    <li key={row.name}>
+                        <div className="mb-2.5 flex items-baseline justify-between gap-3">
+                            <span>{row.name}</span>
+                            <span className={cn("tabular-nums", MUTED)}>
+                                <span className={SOFT}>{row.spent}</span> of {row.cap}
                             </span>
                         </div>
-                        <Bar value={row.value} tone={row.tone} />
+                        <Meter value={row.value} stopped={row.stopped} />
+                        <p className={cn("mt-2 text-[11.5px]", row.stopped ? "text-[#D93036]" : MUTED)}>{row.state}</p>
                     </li>
                 ))}
             </ul>
-            <p className="mt-2 text-black/45">Budget alerts at 50, 80 and 100%, by email and <Mono>cost.threshold</Mono>.</p>
         </Card>
     );
 }
@@ -217,58 +235,66 @@ function ProjectPanel() {
 function CustomerPanel() {
     return (
         <Card>
-            <div className="flex items-center justify-between">
-                <div>
-                    <p className="font-mono text-[12px] text-black/85">user_8412</p>
-                    <p className="mt-0.5 text-black/40">Plan: Pro</p>
-                </div>
-                <Status tone="stop">Over plan</Status>
-            </div>
-            <div className="mt-5 space-y-4">
+            <Eyebrow right="Pro plan">Your user</Eyebrow>
+            <p className="mt-5 font-mono text-[15px] tracking-[-0.02em]">user_8412</p>
+            <ul className="mt-6 space-y-5">
                 {[
-                    { label: "Spend today", value: "$5.00 / $5.00", pct: 100, tone: "stop" as const },
-                    { label: "Tokens this month", value: "1.8M / 2M", pct: 90, tone: "ink" as const },
-                    { label: "Requests per minute", value: "41 / 60", pct: 68, tone: "ink" as const },
+                    { label: "Spend today", value: "$5.00", of: "$5.00", pct: 100, stopped: true },
+                    { label: "Tokens this month", value: "1.8M", of: "2M", pct: 90 },
+                    { label: "Requests a minute", value: "41", of: "60", pct: 68 },
                 ].map((row) => (
-                    <div key={row.label}>
-                        <div className="mb-1.5 flex justify-between"><span>{row.label}</span><span className="tabular-nums text-black/50">{row.value}</span></div>
-                        <Bar value={row.pct} tone={row.tone} />
-                    </div>
+                    <li key={row.label}>
+                        <div className="mb-2.5 flex items-baseline justify-between gap-3">
+                            <span className={SOFT}>{row.label}</span>
+                            <span className={cn("tabular-nums", MUTED)}>
+                                <span className={row.stopped ? "text-[#D93036]" : SOFT}>{row.value}</span> of {row.of}
+                            </span>
+                        </div>
+                        <Meter value={row.pct} stopped={row.stopped} />
+                    </li>
                 ))}
-            </div>
-            <div className="mt-5 rounded-lg bg-[#F6F6F3] px-3.5 py-3 font-mono text-[11.5px] leading-relaxed">
-                <p className="text-black/40">Next request</p>
-                <p className="text-red-600">429 end_user_quota_exceeded</p>
+            </ul>
+            <Rule />
+            <div className="flex items-baseline justify-between gap-3">
+                <span className={MUTED}>Next request</span>
+                <Code2 red>429 end_user_quota_exceeded</Code2>
             </div>
         </Card>
     );
 }
 
-const RUN_STEPS: { label: string; cost?: string; tone: "ok" | "stop" | "pause" }[] = [
-    { label: "Run started · budget checked", tone: "ok" },
-    { label: "search_orders", cost: "$0.18", tone: "ok" },
-    { label: "lookup_refund", cost: "$0.22", tone: "ok" },
-    { label: "send_email · budget reached", tone: "stop" },
-    { label: "Customer paused · budget.pause sent", tone: "pause" },
+const RUN_STEPS: { label: string; cost?: string; state: "done" | "stop" | "paused" }[] = [
+    { label: "Run started", state: "done" },
+    { label: "search_orders", cost: "$0.18", state: "done" },
+    { label: "lookup_refund", cost: "$0.22", state: "done" },
+    { label: "send_email", cost: "Budget reached", state: "stop" },
+    { label: "Customer paused", cost: "budget.pause", state: "paused" },
 ];
 
 function AgentsPanel() {
     return (
         <Card>
-            <div className="flex items-center justify-between">
-                <div>
-                    <p className="font-medium text-black/85">Acme Co · Support agent</p>
-                    <p className="mt-0.5 text-black/40">Budget: $25.00 a month</p>
-                </div>
-                <span className="tabular-nums text-black/50">$25.00 spent</span>
-            </div>
-            <div className="mt-4"><Bar value={100} tone="stop" /></div>
-            <ol className="relative mt-5 space-y-3.5 before:absolute before:top-2 before:bottom-2 before:left-[9.5px] before:w-px before:bg-black/[0.08]">
+            <Eyebrow right="Monthly budget">Acme Co · Support agent</Eyebrow>
+            <Figure value="$25.00" of="of $25.00" />
+            <div className="mt-6"><Meter value={100} stopped /></div>
+            <Rule />
+            <ol className="relative space-y-3.5 before:absolute before:top-1.5 before:bottom-1.5 before:left-[3.5px] before:w-px before:bg-[#1D242D]/[0.08]">
                 {RUN_STEPS.map((step) => (
-                    <li key={step.label} className="relative flex items-center gap-3">
-                        <Check tone={step.tone} />
-                        <span className={cn("flex-1", step.tone === "stop" && "text-red-600", step.tone === "pause" && "font-medium text-black/85")}>{step.label}</span>
-                        {step.cost ? <span className="tabular-nums text-black/45">{step.cost}</span> : null}
+                    <li key={step.label} className="relative flex items-baseline gap-4 pl-6">
+                        <HugeiconsIcon
+                            className={cn(
+                                "absolute top-[2px] -left-[4px] bg-white",
+                                step.state === "stop" ? "text-[#E5484D]" : step.state === "paused" ? "text-[#1D242D]" : "text-[#1D242D]/35",
+                            )}
+                            color="currentColor"
+                            icon={step.state === "stop" ? CancelCircleIcon : step.state === "paused" ? PauseCircleIcon : CheckmarkCircle02Icon}
+                            size={15}
+                            strokeWidth={1.6}
+                        />
+                        <span className={cn("flex-1", step.label.includes("_") && "font-mono text-[12px] tracking-[-0.01em]", step.state === "done" ? SOFT : "")}>{step.label}</span>
+                        {step.cost ? (
+                            <span className={cn("text-[11.5px] tabular-nums", step.state === "stop" ? "text-[#D93036]" : step.state === "paused" ? "font-mono text-[11px]" : MUTED)}>{step.cost}</span>
+                        ) : null}
                     </li>
                 ))}
             </ol>
@@ -278,9 +304,9 @@ function AgentsPanel() {
 
 async function RequestPanel() {
     return (
-        <Card className="space-y-4">
-            <div>
-                <p className="mb-2.5 text-black/40">Request</p>
+        <Card>
+            <Eyebrow>Request</Eyebrow>
+            <div className="mt-4">
                 <Code
                     lang="ts"
                     code={`await client.chat.completions.create({
@@ -290,11 +316,13 @@ async function RequestPanel() {
 });`}
                 />
             </div>
-            <div className="rounded-lg bg-[#F6F6F3] px-3.5 py-3">
-                <p className="mb-2 text-black/40">Response</p>
-                <p className="font-mono text-[12px] text-red-600">402 budget_exceeded</p>
-            </div>
-            <p className="text-black/45">The call that crossed the line is still billed.</p>
+            <Rule />
+            <Eyebrow>Response</Eyebrow>
+            <p className="mt-3 flex items-baseline gap-2">
+                <span className="text-[28px] leading-none font-extralight tracking-[-0.04em] text-[#D93036] tabular-nums">402</span>
+                <Code2>budget_exceeded</Code2>
+            </p>
+            <p className={cn("mt-5", MUTED)}>The call that crossed the line is still billed.</p>
         </Card>
     );
 }
@@ -318,7 +346,7 @@ const LEVELS: Level[] = [
         scope: "Organization",
         title: "One cap across every project.",
         body: "The most your organization pays for usage each billing period.",
-        tint: "#ECE9E1",
+        tint: "#F3F1EC",
         facts: [
             { label: "When reached", value: <>Paid calls return <Mono>403 spending_cap_reached</Mono>. Your own provider keys keep working.</> },
             { label: "Alerts", value: <>Email and <Mono>spending_cap.threshold</Mono> at 50, 80 and 100%.</> },
@@ -331,7 +359,7 @@ const LEVELS: Level[] = [
         scope: "Project",
         title: "A budget and a cap per project.",
         body: "Get warned at a budget, stopped at a cap. Keep experiments from eating into production.",
-        tint: "#E3E7E0",
+        tint: "#EEF1EC",
         facts: [
             { label: "When reached", value: <>Paid calls return <Mono>402 spend_cap_reached</Mono>, or you&apos;re only alerted. Your choice.</> },
             { label: "Alerts", value: <>Email and <Mono>cost.threshold</Mono> at 50, 80 and 100%.</> },
@@ -344,7 +372,7 @@ const LEVELS: Level[] = [
         scope: "Your users",
         title: "Limits for each of your users.",
         body: "Daily and monthly limits on dollars, tokens and requests, and which models each user may call. Name the user on each request.",
-        tint: "#E7E4EA",
+        tint: "#F1EFF3",
         facts: [
             { label: "When reached", value: <><Mono>429 end_user_quota_exceeded</Mono>, or let it through. Per plan.</> },
             { label: "Alerts", value: "Overages flagged in your dashboard." },
@@ -357,7 +385,7 @@ const LEVELS: Level[] = [
         scope: "Your agents' customers",
         title: "A budget for each customer's agent.",
         body: "Checked before every run, message and tool call, so a long run stops when the budget does.",
-        tint: "#EEE4DA",
+        tint: "#F5EFE9",
         facts: [
             { label: "When reached", value: <>Pause the customer, or refuse with <Mono>402 budget_exceeded</Mono> until it resets.</> },
             { label: "Alerts", value: <><Mono>budget.pause</Mono> when a customer is paused.</> },
@@ -370,7 +398,7 @@ const LEVELS: Level[] = [
         scope: "Each request",
         title: "A ceiling on one call.",
         body: "A call that costs more returns an error, so your loop stops.",
-        tint: "#E2E5E9",
+        tint: "#EDF0F3",
         facts: [
             { label: "When reached", value: <><Mono>402 budget_exceeded</Mono>. That call is still billed.</> },
             { label: "Set it", value: <><Mono>max_cost_usd</Mono> in the request.</> },
