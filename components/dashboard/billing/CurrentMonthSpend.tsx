@@ -29,12 +29,11 @@ export function CurrentMonthSpend({ orgSlug, demo = false }: { orgSlug: string; 
 
     const month = monthName(spend.period);
     const lastDay = `${monthName(spend.period, "short")} ${spend.daysInMonth}`;
-    const max = Math.max(...spend.services.map((s) => s.amountUsd), 0);
 
     return (
         <section className="grid gap-6 border-t border-border/30 py-9 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-12">
             <div>
-                <h2 className="text-sm font-medium">This month</h2>
+                <h2 className="text-sm font-medium">Usage breakdown</h2>
                 <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
                     What usage has cost so far in {month}, updated as you use Cencori.
                 </p>
@@ -67,7 +66,6 @@ export function CurrentMonthSpend({ orgSlug, demo = false }: { orgSlug: string; 
                         <thead>
                             <tr className="border-b border-border/30 text-muted-foreground">
                                 <th className="px-5 py-2.5 font-normal">Service</th>
-                                <th className="hidden px-5 py-2.5 font-normal sm:table-cell" />
                                 <th className="px-5 py-2.5 text-right font-normal">Charges</th>
                                 <th className="px-5 py-2.5 text-right font-normal">Cost</th>
                             </tr>
@@ -76,11 +74,6 @@ export function CurrentMonthSpend({ orgSlug, demo = false }: { orgSlug: string; 
                             {spend.services.map((s) => (
                                 <tr key={s.service} className="border-b border-border/30 last:border-b-0">
                                     <td className="px-5 py-3">{s.label}</td>
-                                    <td className="hidden w-1/3 px-5 py-3 sm:table-cell">
-                                        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                                            <div className="h-full bg-foreground/60" style={{ width: `${max ? (s.amountUsd / max) * 100 : 0}%` }} />
-                                        </div>
-                                    </td>
                                     <td className="px-5 py-3 text-right tabular-nums text-muted-foreground">{s.charges.toLocaleString("en-US")}</td>
                                     <td className="px-5 py-3 text-right font-mono tabular-nums">{money(s.amountUsd)}</td>
                                 </tr>

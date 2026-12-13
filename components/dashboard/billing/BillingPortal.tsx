@@ -129,9 +129,9 @@ export function BillingPortal({
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-2 text-xs font-medium">
-                                        {brandName(card.brand)} ending {card.last4 ?? "····"}
+                                        {brandName(card.brand)} <span className="tracking-wider">••••</span> {card.last4 ?? "····"}
                                         {card.isDefault && (
-                                            <span className="rounded border border-border/50 px-1.5 py-px text-[10px] font-normal text-muted-foreground">Default</span>
+                                            <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-[10px] font-normal text-emerald-600 dark:text-emerald-400">Default</span>
                                         )}
                                     </div>
                                     <div className={card.expired ? "mt-0.5 text-[11px] text-red-500" : "mt-0.5 text-[11px] text-muted-foreground"}>

@@ -410,11 +410,9 @@ export default function BillingPage({ params }: PageProps) {
 
                 {demo && (
                     <div className="mt-6 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-[11px] text-amber-700 dark:text-amber-300">
-                        Demo data. This month, Payment methods, the included usage line and the organization cap show sample figures; nothing is saved or charged. Remove ?demo=1 to see real data.
+                        Demo data. Usage breakdown, Payment methods, the included usage line and the organization cap show sample figures; nothing is saved or charged. Remove ?demo=1 to see real data.
                     </div>
                 )}
-
-                <CurrentMonthSpend orgSlug={orgSlug} demo={demo} />
 
                 <div data-copilot-spot="credits">
                     <CreditBalance
@@ -424,6 +422,8 @@ export default function BillingPage({ params }: PageProps) {
                         included={demo ? DEMO_INCLUDED : includedUsageView(org.subscription_tier, includedUsage?.included_usage_period, includedUsage?.included_usage_used_usd)}
                     />
                 </div>
+
+                <CurrentMonthSpend orgSlug={orgSlug} demo={demo} />
 
                 <div data-copilot-spot="payment_methods">
                     <BillingPortal
