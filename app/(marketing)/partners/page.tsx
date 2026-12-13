@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Reveal } from "@/components/landing/Reveal";
 import { Button } from "@/components/ui/button";
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, ChartIncreaseIcon, CodeIcon, HandshakeIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { StoriesGrid } from "@/components/stories/StoriesGrid";
 import { getStories, storyHref, type Story } from "@/lib/stories";
@@ -15,6 +15,24 @@ export const metadata: Metadata = {
 
 const PORTAL_URL = "https://partners.cencori.com";
 const APPLY_URL = `${PORTAL_URL}/partners/auth`;
+
+const BENEFITS = [
+    {
+        icon: HandshakeIcon,
+        title: "Co-sell with Cencori",
+        body: "Bring Cencori to the businesses you already work with. We sell alongside you, and you earn on every customer you bring.",
+    },
+    {
+        icon: CodeIcon,
+        title: "Co-build and deploy",
+        body: "Build AI products and agents for your clients on Cencori's models, agent infrastructure and APIs, with the Cencori team behind you.",
+    },
+    {
+        icon: ChartIncreaseIcon,
+        title: "Take customers from ambition to outcome",
+        body: "Your industry knowledge and client relationships, our infrastructure. Together we turn AI plans into products running in production.",
+    },
+];
 
 function ArrowButton({ href, children }: { href: string; children: React.ReactNode }) {
     return (
@@ -139,6 +157,34 @@ export default function PartnersPage() {
                     <Reveal delay={0.2} className="w-full">
                         <LogoRail />
                     </Reveal>
+                </section>
+
+                {/* Benefits */}
+                <section className="mb-28">
+                    <Reveal>
+                        <h2 className="mx-auto mb-12 max-w-3xl text-center text-[2rem] sm:text-[2.75rem] font-semibold tracking-[-0.03em] leading-[1.1] text-balance">
+                            Partnerships that end in production.
+                        </h2>
+                    </Reveal>
+                    <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-border/60">
+                        <Plus className="left-0 top-0" />
+                        <Plus className="left-full top-0" />
+                        <Plus className="left-0 top-full" />
+                        <Plus className="left-full top-full" />
+                        <Plus className="hidden md:block left-1/3 top-0" />
+                        <Plus className="hidden md:block left-2/3 top-0" />
+                        <Plus className="hidden md:block left-1/3 top-full" />
+                        <Plus className="hidden md:block left-2/3 top-full" />
+                        {BENEFITS.map((benefit, i) => (
+                            <Reveal key={benefit.title} delay={i * 0.05}>
+                                <div className="bg-background p-8 h-full flex flex-col">
+                                    <HugeiconsIcon icon={benefit.icon} size={22} strokeWidth={1.5} color="currentColor" />
+                                    <h3 className="mt-10 text-xl font-medium tracking-tight leading-snug">{benefit.title}</h3>
+                                    <p className="mt-3 text-sm text-muted-foreground leading-relaxed">{benefit.body}</p>
+                                </div>
+                            </Reveal>
+                        ))}
+                    </div>
                 </section>
 
                 {/* Stories */}
