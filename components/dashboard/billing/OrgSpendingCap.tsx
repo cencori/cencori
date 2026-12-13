@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { getSpendingCap, updateSpendingCap } from "@/app/(app)/[orgSlug]/~/billing/actions";
@@ -83,20 +85,24 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
     }
 
     return (
-        <div className="rounded-lg border border-border/40 bg-muted/20 p-5">
-            <div className="flex items-start justify-between gap-4">
-                <div>
-                    <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium">Organization cap</p>
-                        <span className={cn("rounded border px-1.5 py-px text-[10px]", status.tone)}>{status.label}</span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                        Monthly limit on paid usage across every project.
-                    </p>
+        <div className="min-w-0 overflow-hidden rounded-lg border border-border/40 bg-muted/20">
+            <div className="flex items-center justify-between gap-4 border-b border-border/30 bg-muted/50 px-4 py-3">
+                <div className="flex items-center gap-2">
+                    <p className="text-sm font-medium">Organization cap</p>
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <button type="button" aria-label="About the organization cap" className="text-muted-foreground transition-colors hover:text-foreground">
+                                <AlertCircle className="size-3.5" />
+                            </button>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-[16rem] text-[11px] leading-4">
+                            Monthly limit on paid usage across every project.
+                        </TooltipContent>
+                    </Tooltip>
+                    <span className={cn("rounded border px-1.5 py-px text-[10px]", status.tone)}>{status.label}</span>
                 </div>
                 {state.canEdit && (
                     <Button
-                        variant={cap === null ? "default" : "outline"}
                         onClick={startEditing}
                         className="h-7 shrink-0 rounded-md px-3 text-[11px] font-medium shadow-none"
                     >
@@ -105,8 +111,9 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
                 )}
             </div>
 
-            {cap !== null && (
-                <div className="mt-5">
+            <div className="px-4 py-4">
+            {cap !== null ? (
+                <div>
                     <div className="flex items-end justify-between gap-4">
                         <div className="font-mono tabular-nums">
                             <span className="text-2xl">{money(spend)}</span>
@@ -138,11 +145,14 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
                             : `${money(Math.max(0, cap - spend))} left this month. Owners and admins are emailed at 50%, 80% and 100%; paid calls pause at the cap.`}
                     </p>
                 </div>
+            ) : (
+                <p className="text-[11px] leading-5 text-muted-foreground">
+                    {state.canEdit
+                        ? "No cap set. Set one to pause paid usage at a monthly amount you choose."
+                        : "No cap set. Only owners and admins can set one."}
+                </p>
             )}
-
-            {!state.canEdit && cap === null && (
-                <p className="mt-3 text-[11px] text-muted-foreground">Only owners and admins can set a cap.</p>
-            )}
+            </div>
 
             <Dialog open={editing} onOpenChange={(open) => { if (!saving) setEditing(open); }}>
                 <DialogContent className="gap-0 overflow-hidden rounded-lg border-border/60 bg-background p-0 sm:max-w-[26rem]">
@@ -150,9 +160,6 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
                         <DialogTitle className="text-sm font-medium tracking-normal">
                             {cap === null ? "Set an organization cap" : "Edit organization cap"}
                         </DialogTitle>
-                        <DialogDescription className="text-[11px] leading-5">
-                            A monthly limit on paid usage across every project. Paid calls pause when it's reached; calls on your own provider keys keep working.
-                        </DialogDescription>
                     </DialogHeader>
 
                     <form onSubmit={onSubmit}>
