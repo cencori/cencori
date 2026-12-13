@@ -125,7 +125,7 @@ function webPrice(endpoint: keyof typeof WEB_PRICES_USD, unit: string): Record<T
     return usagePrice(WEB_PRICES_USD[endpoint], unit);
 }
 
-// A platform price (lib/billing/platform-pricing.ts), charged from January 13, 2027.
+// A platform price (lib/billing/platform-pricing.ts), charged from January 1, 2027.
 function platformPrice(meter: keyof typeof PLATFORM_PRICES_USD, unit: string, per = 1): Record<Tier, MatrixValue> {
     return usagePrice(PLATFORM_PRICES_USD[meter] * per, unit);
 }
@@ -175,7 +175,7 @@ const matrixSections: Array<{
     {
         title: "Memory",
         icon: BrainIcon,
-        description: "Long-term memory for agents and apps. From January 13, 2027, searches and saves are charged per use (see Platform usage).",
+        description: "Long-term memory for agents and apps. From January 1, 2027, searches and saves are charged per use (see Platform usage).",
         rows: [
             {
                 feature: "Memories per project",
@@ -245,7 +245,7 @@ const matrixSections: Array<{
     {
         title: "Platform usage",
         icon: Layers01Icon,
-        description: "Charged from January 13, 2027, from included usage first, then credits or billed afterwards. Usage before then shows on your bill at $0.",
+        description: "Charged from January 1, 2027, from included usage first, then credits or billed afterwards. Usage before then shows on your bill at $0.",
         rows: [
             { feature: "Agent runs (scheduled and subagent runs too)", values: platformPrice("runtime.runs", "/ run") },
             { feature: "Session turns", values: platformPrice("runtime.sessions", "/ turn") },

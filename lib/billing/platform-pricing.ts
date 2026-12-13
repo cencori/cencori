@@ -8,7 +8,7 @@
  * (charge_organization_usage, database/brimble/8500_usage_billing.sql).
  * Enterprise is covered by its contract. Failed work is free.
  *
- * Prices start on PLATFORM_PRICES_START, so customers have 30 days' notice.
+ * Prices start on PLATFORM_PRICES_START, so customers have notice (set 2026-12-13 for January 1, 2027).
  * Before then the usage still shows on the bill's breakdown, at $0.
  *
  * Set against comparable products: LangSmith Deployment ($0.005 a run),

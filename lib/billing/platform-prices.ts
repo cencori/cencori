@@ -5,7 +5,7 @@
  */
 import type { MeterId } from './meters';
 
-export const PLATFORM_PRICES_START = '2027-01-13T00:00:00Z';
+export const PLATFORM_PRICES_START = '2027-01-01T00:00:00Z';
 
 export const PLATFORM_PRICES_USD = {
     /** Per agent run, scheduled and subagent runs included. Agent tests are free. */
