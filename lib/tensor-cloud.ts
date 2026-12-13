@@ -185,7 +185,7 @@ export const DEPLOY_TICKET_TTL_SECONDS = 15 * 60;
 
 /** Names nobody can publish under: they read as the service's own, or as something to trust. */
 const RESERVED_SITE_NAMES = new Set([
-  "www", "app", "api", "admin", "auth", "login", "signin", "signup", "account", "accounts", "billing", "pay", "payments",
+  "www", "app", "api", "domains", "admin", "auth", "login", "signin", "signup", "account", "accounts", "billing", "pay", "payments",
   "mail", "email", "smtp", "ftp", "ns", "ns1", "ns2", "dns", "cdn", "static", "assets", "status", "docs", "help", "support",
   "blog", "dashboard", "console", "preview", "previews", "gateway", "sandbox", "internal", "root", "test", "staging", "dev",
   "cencori", "tensor", "tensorade", "security", "abuse", "postmaster", "webmaster", "localhost",
