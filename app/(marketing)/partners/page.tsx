@@ -47,6 +47,46 @@ function Plus({ className }: { className: string }) {
     );
 }
 
+/**
+ * Partner wordmarks, same files as the landing page rail. Those are drawn for a
+ * light page: black marks flip to white on the dark theme, white marks the other way.
+ */
+const PARTNER_LOGOS = [
+    { name: "Quality", src: "/logos/partners/quality.svg", tone: "black" },
+    { name: "CostGraph", src: "/logos/partners/costgraph.svg", tone: "black", wide: true },
+    { name: "Spitch", src: "/logos/partners/spitch.png", tone: "black" },
+    { name: "Univad", src: "/logos/partners/univad-white.png", tone: "white" },
+    { name: "Celo", src: "/logos/partners/celo.png", tone: "black", small: true },
+] as const;
+
+/** The logos scrolling on a loop: two identical tracks, each sliding its own width. */
+function LogoRail() {
+    const track = (copy: boolean) => (
+        <ul
+            aria-hidden={copy || undefined}
+            className="flex shrink-0 items-center gap-16 pr-16 animate-marquee motion-reduce:[animation-play-state:paused]"
+        >
+            {PARTNER_LOGOS.map((logo) => (
+                <li key={logo.name} className="flex h-8 shrink-0 items-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                        src={logo.src}
+                        alt={copy ? "" : logo.name}
+                        className={`w-auto object-contain opacity-70 ${"wide" in logo ? "h-5" : "small" in logo ? "h-5" : "h-7"} ${logo.tone === "black" ? "dark:invert" : "invert dark:invert-0"}`}
+                    />
+                </li>
+            ))}
+        </ul>
+    );
+    return (
+        <div className="mt-20 flex w-full overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_15%,black_85%,transparent)]">
+            {track(false)}
+            {track(true)}
+            {track(true)}
+        </div>
+    );
+}
+
 function SectionLabel({ children }: { children: React.ReactNode }) {
     return (
         <p className="text-[11px] font-medium uppercase tracking-[0.25em] text-muted-foreground mb-6">
@@ -77,24 +117,27 @@ export default function PartnersPage() {
         <main className="pt-32 pb-24">
             <div className="mx-auto max-w-6xl px-4 md:px-6">
                 {/* Hero */}
-                <section className="mb-28">
+                <section className="mb-28 flex flex-col items-center text-center">
                     <Reveal delay={0.05}>
                         <h1 className="text-[2.75rem] sm:text-[4rem] font-semibold tracking-[-0.04em] leading-[1.05] mb-8 max-w-3xl">
                             Cencori Partner Network.
                         </h1>
                     </Reveal>
                     <Reveal delay={0.1}>
-                        <p className="text-base sm:text-lg text-muted-foreground leading-[1.7] max-w-xl mb-10">
+                        <p className="mx-auto text-base sm:text-lg text-muted-foreground leading-[1.7] max-w-xl mb-10">
                             Build, deploy and run AI and agents with Cencori.
                         </p>
                     </Reveal>
                     <Reveal delay={0.15}>
-                        <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex flex-wrap items-center justify-center gap-3">
                             <ArrowButton href={APPLY_URL}>Become a partner</ArrowButton>
                             <Button asChild className="h-10 rounded-full px-5 text-sm font-semibold" variant="outline">
                                 <Link href="/partners/finder">Find a partner</Link>
                             </Button>
                         </div>
+                    </Reveal>
+                    <Reveal delay={0.2} className="w-full">
+                        <LogoRail />
                     </Reveal>
                 </section>
 
