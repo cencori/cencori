@@ -4,6 +4,8 @@ import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { getSpendingCap, updateSpendingCap } from "@/app/(app)/[orgSlug]/~/billing/actions";
 import { demoSpendingCap } from "@/lib/billing/demo-data";
@@ -11,6 +13,8 @@ import { demoSpendingCap } from "@/lib/billing/demo-data";
 function money(amount: number): string {
     return `$${amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
+
+const PRESETS = [50, 100, 250, 500];
 
 type Status = { label: string; tone: string; bar: string };
 
@@ -90,7 +94,7 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
                         Monthly limit on paid usage across every project.
                     </p>
                 </div>
-                {state.canEdit && !editing && (
+                {state.canEdit && (
                     <Button
                         variant={cap === null ? "default" : "outline"}
                         onClick={startEditing}
@@ -136,41 +140,96 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
                 </div>
             )}
 
-            {editing && (
-                <form onSubmit={onSubmit} className="mt-5 flex flex-wrap items-center gap-2 border-t border-border/30 pt-4">
-                    <div className="relative">
-                        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">$</span>
-                        <Input
-                            autoFocus
-                            type="number"
-                            inputMode="decimal"
-                            min="1"
-                            step="1"
-                            value={draft}
-                            onChange={(event) => setDraft(event.target.value)}
-                            placeholder="100"
-                            aria-label="Monthly spending cap in US dollars"
-                            className="h-7 w-32 pl-5 text-xs"
-                        />
-                    </div>
-                    <Button type="submit" disabled={saving} className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none">
-                        {saving ? "Saving…" : "Save"}
-                    </Button>
-                    <Button type="button" variant="ghost" disabled={saving} onClick={() => setEditing(false)} className="h-7 rounded-md px-3 text-[11px] font-medium text-muted-foreground shadow-none">
-                        Cancel
-                    </Button>
-                    {cap !== null && (
-                        <Button type="button" variant="ghost" disabled={saving} onClick={() => void save(null)} className="ml-auto h-7 rounded-md px-3 text-[11px] font-medium text-red-600 shadow-none hover:text-red-600 dark:text-red-400">
-                            Remove cap
-                        </Button>
-                    )}
-                </form>
-            )}
-
             {!state.canEdit && cap === null && (
                 <p className="mt-3 text-[11px] text-muted-foreground">Only owners and admins can set a cap.</p>
             )}
-            {error && <p role="alert" className="mt-2 text-[11px] text-red-500">{error}</p>}
+
+            <Dialog open={editing} onOpenChange={(open) => { if (!saving) setEditing(open); }}>
+                <DialogContent className="gap-0 overflow-hidden rounded-lg border-border/60 bg-background p-0 sm:max-w-[26rem]">
+                    <DialogHeader className="border-b border-border/60 px-5 py-4 pr-12">
+                        <DialogTitle className="text-sm font-medium tracking-normal">
+                            {cap === null ? "Set an organization cap" : "Edit organization cap"}
+                        </DialogTitle>
+                        <DialogDescription className="text-[11px] leading-5">
+                            A monthly limit on paid usage across every project. Paid calls pause when it's reached; calls on your own provider keys keep working.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={onSubmit}>
+                        <div className="space-y-4 px-5 py-5">
+                            <div className="space-y-1.5">
+                                <Label htmlFor="org-cap-amount" className="text-[11px] font-medium text-foreground/80">
+                                    Monthly cap (USD)
+                                </Label>
+                                <div className="relative">
+                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">$</span>
+                                    <Input
+                                        id="org-cap-amount"
+                                        autoFocus
+                                        type="number"
+                                        inputMode="decimal"
+                                        min="1"
+                                        step="1"
+                                        value={draft}
+                                        onChange={(event) => setDraft(event.target.value)}
+                                        placeholder="100"
+                                        className="h-9 rounded-md border-border/60 bg-muted/20 pl-6 font-mono text-xs shadow-none focus-visible:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring/10"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                                {PRESETS.map((amount) => (
+                                    <button
+                                        key={amount}
+                                        type="button"
+                                        onClick={() => setDraft(String(amount))}
+                                        className={cn(
+                                            "rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors",
+                                            Number(draft) === amount
+                                                ? "border-foreground/40 bg-foreground/5 text-foreground"
+                                                : "border-border/60 text-muted-foreground hover:text-foreground",
+                                        )}
+                                    >
+                                        ${amount}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <p className="rounded-md bg-muted/40 px-3 py-2.5 text-[11px] leading-5 text-muted-foreground">
+                                You've spent <span className="font-mono text-foreground">{money(spend)}</span> beyond included usage this month.
+                                {Number(draft) > 0 && Number(draft) <= spend
+                                    ? " A cap at or below that pauses paid calls straight away."
+                                    : " Owners and admins are emailed at 50%, 80% and 100%."}
+                            </p>
+
+                            {error && <p role="alert" className="text-[11px] text-red-500">{error}</p>}
+                        </div>
+
+                        <div className="flex items-center gap-2 border-t border-border/60 bg-muted/20 px-5 py-4">
+                            {cap !== null && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    disabled={saving}
+                                    onClick={() => void save(null)}
+                                    className="h-8 rounded-md px-3 text-xs font-medium text-red-600 shadow-none hover:text-red-600 dark:text-red-400"
+                                >
+                                    Remove cap
+                                </Button>
+                            )}
+                            <div className="ml-auto flex gap-2">
+                                <Button type="button" variant="outline" disabled={saving} onClick={() => setEditing(false)} className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
+                                    Cancel
+                                </Button>
+                                <Button type="submit" disabled={saving} className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
+                                    {saving ? "Saving…" : cap === null ? "Set cap" : "Save"}
+                                </Button>
+                            </div>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }
