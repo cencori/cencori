@@ -36,6 +36,7 @@ export const CENCORI_PAID_PLANS: Record<PaidPlanTier, PaidPlan> = {
     // The pricing page and the upgrade dialog both list these.
     features: [
       `$${INCLUDED_USAGE_USD.pro} of usage included every month`,
+      "Pay for usage afterwards, billed to your card",
       "10 agents, 10 running at once",
       "100 knowledge bases",
       "100 customers",

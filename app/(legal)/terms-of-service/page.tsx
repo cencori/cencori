@@ -9,7 +9,7 @@ export default function TermsOfServicePage() {
     <div className="container mx-auto py-12 px-4 max-w-4xl">
       <h1 className="text-4xl font-bold mb-6">Terms of Service for Cencori by FohnAI</h1>
       <p className="text-zinc-400 mb-8">
-        Last updated: October 25, 2025
+        Last updated: December 13, 2026
       </p>
 
       <section className="mb-8">
@@ -57,6 +57,9 @@ export default function TermsOfServicePage() {
         <h2 className="text-2xl font-semibold mb-4">6. Paid Services and Billing</h2>
         <p className="text-zinc-300 leading-relaxed mb-4">
           Certain features of the Service may require payment. You agree to pay all fees and applicable taxes associated with your use of paid services. All payments are processed by third-party payment processors, and you agree to their terms and conditions. We reserve the right to change our pricing policies at any time. All fees are non-refundable unless otherwise stated in our refund policy.
+        </p>
+        <p className="text-zinc-300 leading-relaxed mb-4">
+          Usage is paid from included usage, then prepaid credits. On plans that offer it, you may choose to pay for further usage afterwards: by turning this on, you authorize us to charge your saved card, without you being present, for usage in each billing period (from your plan&apos;s renewal day to the same day the next month), and earlier when unbilled usage reaches 80% of your credit limit. Bills under $5 roll into the next period. Our payment processor adds its card fee to each charge. Cards in Nigerian naira are charged at the rate shown on the billing page. If a charge fails we may retry it, and if a bill remains unpaid for 7 days we may pause usage beyond your credits until it is paid. You can turn this off at any time; usage already incurred is then billed.
         </p>
       </section>
 

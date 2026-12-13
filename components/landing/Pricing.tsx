@@ -313,7 +313,7 @@ function getSubPriceLabel(tier: (typeof tiers)[number], currency: Currency) {
     if (monthly === 0) return "Free forever. AI usage from credits";
     const included = includedUsageForTier(tier.name);
     return included > 0
-        ? `Billed monthly. $${included} of usage included, then credits`
+        ? `Billed monthly. $${included} of usage included, then credits or billed afterwards`
         : "Billed monthly. AI usage from credits";
 }
 
