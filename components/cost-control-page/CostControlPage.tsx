@@ -34,7 +34,7 @@ import styles from "./CostControlPage.module.css";
  * Moving parts: ./CostControlMotion.tsx.
  */
 
-const PAGE_BG = "#FCFCF9";
+const PAGE_BG = "#FFFFFF";
 const INK = "text-[#1D242D]";
 
 async function Code({ code, lang }: { code: string; lang: string }) {
