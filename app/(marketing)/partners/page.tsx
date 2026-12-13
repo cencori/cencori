@@ -8,12 +8,11 @@ import { HugeiconsIcon } from "@hugeicons/react";
 export const metadata: Metadata = {
     title: "Partner Network | Cencori",
     description:
-        "Join the Cencori Partner Network. Help businesses build, deploy and run AI products and agents with Cencori, and earn commission on every customer you bring.",
+        "Join the Cencori Partner Network. Build, deploy and run AI and agents with Cencori.",
 };
 
 const PORTAL_URL = "https://partners.cencori.com";
 const APPLY_URL = `${PORTAL_URL}/partners/auth`;
-const SIGN_IN_URL = `${PORTAL_URL}/partners/auth?mode=signin`;
 
 const PARTNER_TYPES = [
     {
@@ -91,19 +90,19 @@ export default function PartnersPage() {
                     </Reveal>
                     <Reveal delay={0.05}>
                         <h1 className="text-[2.75rem] sm:text-[4rem] font-semibold tracking-[-0.04em] leading-[1.05] mb-8 max-w-3xl">
-                            Grow with Cencori.
+                            Cencori Partner Network.
                         </h1>
                     </Reveal>
                     <Reveal delay={0.1}>
                         <p className="text-base sm:text-lg text-muted-foreground leading-[1.7] max-w-xl mb-10">
-                            Help businesses build, deploy and run AI products and agents with Cencori. Earn commission on every customer you bring.
+                            Build, deploy and run AI and agents with Cencori.
                         </p>
                     </Reveal>
                     <Reveal delay={0.15}>
                         <div className="flex flex-wrap items-center gap-3">
                             <ArrowButton href={APPLY_URL}>Apply to become a partner</ArrowButton>
                             <Button asChild className="h-10 rounded-full px-5 text-sm font-semibold" variant="outline">
-                                <a href={SIGN_IN_URL}>Partner sign in</a>
+                                <Link href="/partners/finder">Find a partner</Link>
                             </Button>
                         </div>
                     </Reveal>

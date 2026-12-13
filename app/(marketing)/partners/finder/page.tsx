@@ -127,7 +127,7 @@ export default function PartnersIndexPage() {
                                     Become a Partner.
                                 </h2>
                                 <p className="mt-4 text-base text-muted-foreground text-balance">
-                                    Bring businesses to Cencori and earn commission on every customer you bring.
+                                    Build, deploy and run AI and agents with Cencori.
                                 </p>
                                 <div className="mt-8 flex flex-row items-center justify-center gap-3">
                                     <Button asChild className="group h-10 rounded-full pr-2 pl-5 text-sm font-semibold">
