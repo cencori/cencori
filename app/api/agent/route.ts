@@ -1,4 +1,5 @@
 import { getAuthUser } from "@/lib/auth/get-auth-user";
+import { usageForEndpoint } from "@/lib/billing/meters";
 import { waitUntil } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
@@ -143,7 +144,7 @@ async function recordCopilotUsage(usage: {
     if (error) console.error("[Cencori Agent] Usage not recorded:", error.message);
     if (!usage.billed || !(costUsd > 0)) return;
     // The event id makes the charge traceable; without it, still charge.
-    const charged = await deductCredits(usage.organizationId, costUsd, "Usage charge: Tensor", event?.id, "models");
+    const charged = await deductCredits(usage.organizationId, costUsd, "Usage charge: Tensor", event?.id, usageForEndpoint("tensor"));
     if (!charged) console.error(`[Cencori Agent] Credit deduction failed. org=${usage.organizationId} amount=${costUsd}`);
 }
 

@@ -17,6 +17,7 @@ import { ipAddress, waitUntil } from '@vercel/functions';
 import { checkRateLimit, classifyRateLimitTier, MAX_READ_REQUESTS_PER_WINDOW, READ_BUCKET_SUFFIX, writeLimitForTier, type RateLimitResult } from '@/lib/rate-limit';
 import { checkSpendCap } from '@/lib/budgets';
 import { deductCredits, isCreditBalanceExhausted } from '@/lib/credits';
+import { usageForEndpoint, type UsageRecord } from '@/lib/billing/meters';
 import { extractCencoriApiKeyFromHeaders } from '@/lib/api-keys';
 import { logGatewayEvent } from '@/lib/gateway-reliability';
 import { getCachedApiKeyConfig, getCachedTensorAccess, setCachedApiKeyConfig } from '@/lib/config-cache';
@@ -61,8 +62,13 @@ export interface GatewayContext {
     defaultModel: string | null;
     defaultProvider: string | null;
     endUserBillingEnabled: boolean;
-    /** The request path, so usage charges go on the right bill line (lib/billing/usage-service.ts). */
+    /** The request path, so usage charges go on the right meter (lib/billing/meters.ts). */
     route?: string;
+    /**
+     * What the last logged call used, for its usage charge's meter: set by
+     * logGatewayRequest, read by chargeCreditsForRequest.
+     */
+    billingUsage?: { model?: string; endpoint?: string; tokens?: number; mode?: 'standard' | 'byok' | 'sponsored' | 'free' };
     /** Agent identity is loaded with the API-key cache to avoid a second key lookup. */
     agentId?: string | null;
     /** An agent conversation paid for by the organization's business plan, not credits. */
@@ -1102,6 +1108,15 @@ export function requestBillingMode(
 export async function logGatewayRequest(context: GatewayContext, params: LogRequestParams): Promise<string | null> {
     const latencyMs = Date.now() - context.startTime;
 
+    // The usage charge that follows goes on the bill under this call's meter and model.
+    const tokens = params.totalTokens ?? ((params.promptTokens ?? 0) + (params.completionTokens ?? 0));
+    context.billingUsage = {
+        model: params.model || undefined,
+        endpoint: params.endpoint || undefined,
+        tokens: tokens > 0 ? tokens : undefined,
+        mode: requestBillingMode(context, params),
+    };
+
     // Immutable governance decision record (PRD M0.1/M0.2) — durable delivery
     // via waitUntil (survives past the response) with retry + dead-letter, so
     // the log is provably complete. Independent of the ai_requests insert;
@@ -1322,7 +1337,13 @@ async function chargeCreditsForRequest(context: GatewayContext, costUsd?: number
 
     // Use the cost passed directly from the caller (avoids re-querying ai_requests)
     const amount = costUsd ?? 0;
+    const usage = gatewayUsageRecord(context);
     if (!(amount > 0)) {
+        // Calls on the customer's own keys, and free models, show on the breakdown at $0.
+        if (context.billingUsage) {
+            const { recordFreeUsage } = await import('@/lib/credits');
+            await recordFreeUsage(context.organizationId, usage);
+        }
         return;
     }
 
@@ -1344,14 +1365,31 @@ async function chargeCreditsForRequest(context: GatewayContext, costUsd?: number
         console.warn(`[Gateway] Charge idempotency check failed for ${context.requestId}:`, error);
     }
 
-    const description = 'Usage charge: API';
-    const { usageServiceFor } = await import('@/lib/billing/usage-service');
-    // A context built outside the API-key path (sessions, runs) carries no route; those are model calls.
-    const service = context.route ? usageServiceFor(context.route) : 'models';
-    const charged = await deductCredits(context.organizationId, amount, description, context.requestId, service);
+    const description = `Usage charge: ${usage.endpoint ?? 'API'}`;
+    const charged = await deductCredits(context.organizationId, amount, description, context.requestId, usage);
     if (!charged) {
         console.warn(`[Gateway] Credit deduction failed for request ${context.requestId}. org=${context.organizationId} amount=${amount}`);
     }
+}
+
+/**
+ * The meter a gateway call charges: from the endpoint it was logged under (or
+ * its route), with its model and token count, project and API key. A context
+ * built outside the API-key path (sessions, runs) carries no route; those are
+ * model calls.
+ */
+export function gatewayUsageRecord(context: Pick<GatewayContext, 'route' | 'billingUsage' | 'projectId' | 'apiKeyId'>): UsageRecord {
+    const used = context.billingUsage;
+    const endpoint = used?.endpoint || context.route || '/v1/chat/completions';
+    const base = usageForEndpoint(endpoint);
+    const own = used?.mode === 'byok' ? ' · your key' : used?.mode === 'sponsored' ? ' · sponsored' : '';
+    const quantity = base.unit === 'tokens' ? used?.tokens ?? 0 : 1;
+    return usageForEndpoint(endpoint, {
+        ...(used?.model ? { detail: `${used.model}${own}` } : base.detail ? { detail: `${base.detail}${own}` } : {}),
+        project_id: context.projectId || undefined,
+        api_key_id: context.apiKeyId || undefined,
+        quantity,
+    });
 }
 
 /**

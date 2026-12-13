@@ -1,17 +1,10 @@
 /**
- * The month's included usage as the console shows it. The database applies
- * it when a charge lands (database/brimble/8500_included_usage.sql); this
- * reads the same columns the same way.
+ * The period's included usage as the console shows it. The database applies
+ * it when a charge lands (database/brimble/8500_usage_billing.sql); this
+ * reads the same columns the same way, by billing period (lib/billing/period.ts).
  */
 import { includedUsageForTier } from '@/lib/entitlements';
-
-/** The included-usage month, as the database counts it: Africa/Lagos time, "YYYY-MM". */
-export function currentIncludedPeriod(now: Date = new Date()): string {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit' }).formatToParts(now);
-    const year = parts.find((p) => p.type === 'year')?.value;
-    const month = parts.find((p) => p.type === 'month')?.value;
-    return `${year}-${month}`;
-}
+import { billingPeriod } from '@/lib/billing/period';
 
 export interface IncludedUsageView {
     allowance: number;
@@ -21,12 +14,12 @@ export interface IncludedUsageView {
 /** Null when the plan includes no usage. */
 export function includedUsageView(
     tier: string | null | undefined,
-    period: string | null | undefined,
-    usedUsd: number | string | null | undefined,
+    org: { usage_period_key?: string | null; included_usage_used_usd?: number | string | null; billing_anchor_at?: string | null } | null | undefined,
     now: Date = new Date(),
 ): IncludedUsageView | null {
     const allowance = includedUsageForTier(tier);
     if (!(allowance > 0)) return null;
-    const used = period === currentIncludedPeriod(now) ? Number(usedUsd) || 0 : 0;
+    const current = billingPeriod(org?.billing_anchor_at ?? null, now).key;
+    const used = org?.usage_period_key === current ? Number(org?.included_usage_used_usd) || 0 : 0;
     return { allowance, remaining: Math.max(0, allowance - used) };
 }

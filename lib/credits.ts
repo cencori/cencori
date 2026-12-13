@@ -6,7 +6,7 @@
 
 import { createAdminClient } from './supabaseAdmin';
 import { getCachedCreditsBalance, setCachedCreditsBalance, invalidateCreditsBalance } from './config-cache';
-import { usageServiceFor, type UsageService } from './billing/usage-service';
+import { usageForEndpoint, type UsageRecord } from './billing/meters';
 import type { CapChargeResult } from './billing/spending-cap';
 
 /**
@@ -62,9 +62,10 @@ export async function getCreditsBalanceForGate(organizationId: string): Promise<
         return recent.balance;
     }
     const wallet = await getCreditsBalance(organizationId);
-    // What a paid plan includes this month is spendable too, and is taken
-    // first. Only worth a read when the wallet alone can't answer the gate.
-    const balance = wallet >= GATE_REUSE_MIN_BALANCE_USD ? wallet : wallet + await getIncludedUsageRemaining(organizationId);
+    // What the period's included usage covers, and with billing afterwards
+    // what's left under the credit limit, is spendable too. Only worth a read
+    // when the wallet alone can't answer the gate.
+    const balance = wallet >= GATE_REUSE_MIN_BALANCE_USD ? wallet : wallet + await getBillingHeadroom(organizationId);
     gateBalances.set(organizationId, { balance, at: Date.now() });
     if (gateBalances.size > 10_000) {
         const oldest = gateBalances.keys().next().value;
@@ -74,22 +75,38 @@ export async function getCreditsBalanceForGate(organizationId: string): Promise<
 }
 
 /**
- * What is left of this month's included usage (lib/entitlements.ts
- * INCLUDED_USAGE_USD), read from the database that applies it. 0 when the
- * plan includes none, or before database/brimble/8500_included_usage.sql has
- * run.
+ * What an organization may spend beyond its credit balance: what's left of the
+ * period's included usage, plus, with billing afterwards on and not paused,
+ * what's left under its credit limit (billing_headroom in
+ * database/brimble/8500_usage_billing.sql). 0 before that migration has run.
  */
-export async function getIncludedUsageRemaining(organizationId: string): Promise<number> {
+export async function getBillingHeadroom(organizationId: string): Promise<number> {
     const supabase = createAdminClient();
-    const { data, error } = await supabase.rpc('included_usage_remaining', { p_org_id: organizationId });
+    const { data, error } = await supabase.rpc('billing_headroom', { p_org_id: organizationId });
     if (error) {
         if (error.code !== 'PGRST202' && error.code !== '42883') {
-            console.error('[Credits] Error reading included usage:', error);
+            console.error('[Credits] Error reading billing headroom:', error);
         }
         return 0;
     }
-    const remaining = Number(data);
-    return Number.isFinite(remaining) && remaining > 0 ? remaining : 0;
+    const row = (data ?? {}) as { included_remaining_usd?: number | string; postpaid_headroom_usd?: number | string };
+    const headroom = (Number(row.included_remaining_usd) || 0) + (Number(row.postpaid_headroom_usd) || 0);
+    return Number.isFinite(headroom) && headroom > 0 ? headroom : 0;
+}
+
+/**
+ * Count usage that costs nothing (calls on the customer's own keys, agent
+ * runs) on the usage breakdown. No ledger row, never blocks the caller.
+ */
+export async function recordFreeUsage(organizationId: string, usage: UsageRecord): Promise<void> {
+    try {
+        const { error } = await createAdminClient().rpc('record_free_usage', { p_org_id: organizationId, p_usage: usage });
+        if (error && error.code !== 'PGRST202' && error.code !== '42883') {
+            console.warn('[Credits] Could not record free usage:', error.message);
+        }
+    } catch (error) {
+        console.warn('[Credits] Could not record free usage:', error instanceof Error ? error.message : error);
+    }
 }
 
 /**
@@ -125,8 +142,8 @@ export async function deductCredits(
     amount: number,
     description: string,
     referenceId?: string,
-    /** The bill line it goes on. Read from "Usage charge: <endpoint>" when not given. */
-    service?: UsageService,
+    /** The meter and source it goes on the bill as. Read from "Usage charge: <endpoint>" when not given. */
+    usage?: UsageRecord,
 ): Promise<boolean> {
     if (!(amount > 0)) {
         return true;
@@ -139,7 +156,7 @@ export async function deductCredits(
         description,
         referenceId,
         undefined,
-        service ?? usageServiceFor(description.replace(/^Usage charge:\s*/i, '')),
+        usage ?? usageForEndpoint(description.replace(/^Usage charge:\s*/i, '')),
     );
 }
 
@@ -235,27 +252,28 @@ async function applyCreditDelta(
     description: string,
     referenceId?: string,
     metadata?: Record<string, unknown>,
-    service?: UsageService,
+    usage?: UsageRecord,
 ): Promise<boolean> {
     const supabase = createAdminClient();
 
     if (transactionType === 'usage' && delta < 0) {
         const amount = Math.abs(delta);
 
-        // Takes the month's included usage first, then credits, and records the
-        // service (database/brimble/8500_included_usage.sql). Before that
-        // migration has run, the older functions below charge credits only.
+        // Takes the period's included usage first, then credits, then (with
+        // billing afterwards) the card's unbilled balance, and records the meter
+        // (database/brimble/8500_usage_billing.sql). Before that migration has
+        // run, the older functions below charge credits only.
         const { data: usageData, error: usageError } = await supabase.rpc('charge_organization_usage', {
             p_org_id: organizationId,
             p_amount: amount,
             p_description: description,
             p_reference_id: referenceId ?? null,
             p_metadata: metadata || {},
-            p_service: service ?? null,
+            p_usage: usage ?? null,
         });
         if (!usageError) {
             const charged = (Array.isArray(usageData) ? usageData[0] : usageData) as ({
-                success?: boolean; shortfall?: number; error_message?: string;
+                success?: boolean; shortfall?: number; error_message?: string; bill_due?: boolean;
             } & CapChargeResult) | null;
             await invalidateCreditsBalance(organizationId);
             if (!charged?.success) {
@@ -264,6 +282,10 @@ async function applyCreditDelta(
             }
             if (charged.alert_pct || charged.cap_reached) {
                 void import('@/lib/billing/spending-cap').then(({ handleCapCharge }) => handleCapCharge(organizationId, charged)).catch(() => undefined);
+            }
+            if (charged.bill_due) {
+                // Unbilled usage has reached 80% of the credit limit: bill the card now.
+                void import('@/lib/billing/usage-bills').then(({ requestEarlyBill }) => requestEarlyBill(organizationId)).catch(() => undefined);
             }
             if (Number(charged.shortfall) > 0) {
                 console.warn(`[Credits] Org ${organizationId} went into debt by $${charged.shortfall}; next request will be blocked until top-up.`);
@@ -285,7 +307,7 @@ async function applyCreditDelta(
             p_amount: amount,
             p_description: description,
             p_reference_id: referenceId ?? null,
-            p_metadata: { ...(metadata || {}), ...(service ? { service } : {}) },
+            p_metadata: { ...(metadata || {}), ...(usage ? { service: usage.category, meter: usage.meter } : {}) },
         });
 
         if (!chargeError) {

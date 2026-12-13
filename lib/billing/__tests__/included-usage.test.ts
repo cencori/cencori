@@ -1,28 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { currentIncludedPeriod, includedUsageView } from '@/lib/billing/included-usage';
+import { includedUsageView } from '@/lib/billing/included-usage';
 
 describe('included usage view', () => {
-    it('counts the month on Lagos time', () => {
-        // 23:30 UTC on 31 Dec is already 1 Jan in Lagos (UTC+1).
-        expect(currentIncludedPeriod(new Date('2026-12-31T23:30:00Z'))).toBe('2027-01');
-        expect(currentIncludedPeriod(new Date('2026-12-31T22:30:00Z'))).toBe('2026-12');
+    const anchor = '2026-11-21T09:00:00Z';
+    const now = new Date('2026-12-13T12:00:00Z');
+
+    it('counts what this period used', () => {
+        expect(includedUsageView('pro', { usage_period_key: '2026-11-21', included_usage_used_usd: '1.75', billing_anchor_at: anchor }, now)).toEqual({ allowance: 5, remaining: 3.25 });
     });
 
-    it('shows what is left this month on Pro', () => {
-        const now = new Date('2026-12-13T12:00:00Z');
-        expect(includedUsageView('pro', '2026-12', '1.75', now)).toEqual({ allowance: 5, remaining: 3.25 });
+    it('starts fresh in a new period', () => {
+        expect(includedUsageView('pro', { usage_period_key: '2026-10-21', included_usage_used_usd: 5, billing_anchor_at: anchor }, now)).toEqual({ allowance: 5, remaining: 5 });
+        expect(includedUsageView('pro', { usage_period_key: '2026-11-21', included_usage_used_usd: 5, billing_anchor_at: anchor }, new Date('2026-12-21T00:30:00Z'))).toEqual({ allowance: 5, remaining: 5 });
+        expect(includedUsageView('team', null, now)).toEqual({ allowance: 5, remaining: 5 });
     });
 
-    it("resets when the stored use is last month's", () => {
-        const now = new Date('2026-12-13T12:00:00Z');
-        expect(includedUsageView('pro', '2026-11', 5, now)).toEqual({ allowance: 5, remaining: 5 });
-        expect(includedUsageView('team', null, null, now)).toEqual({ allowance: 5, remaining: 5 });
-    });
-
-    it('never goes below zero, and is null on plans that include none', () => {
-        const now = new Date('2026-12-13T12:00:00Z');
-        expect(includedUsageView('pro', '2026-12', 9, now)).toEqual({ allowance: 5, remaining: 0 });
-        expect(includedUsageView('free', '2026-12', 0, now)).toBeNull();
-        expect(includedUsageView('enterprise', '2026-12', 0, now)).toBeNull();
+    it('never goes below zero, and is null for plans without it', () => {
+        expect(includedUsageView('pro', { usage_period_key: '2026-11-21', included_usage_used_usd: 9, billing_anchor_at: anchor }, now)).toEqual({ allowance: 5, remaining: 0 });
+        expect(includedUsageView('free', null, now)).toBeNull();
+        expect(includedUsageView('enterprise', null, now)).toBeNull();
     });
 });

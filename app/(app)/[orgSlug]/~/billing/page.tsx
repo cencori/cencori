@@ -21,7 +21,7 @@ import { DEMO_INCLUDED, isBillingDemo } from '@/lib/billing/demo-data';
 import { PlanDetails } from "@/components/dashboard/billing/PlanDetails";
 import { CostControl } from "@/components/dashboard/billing/CostControl";
 import { CreditBalance } from "@/components/dashboard/billing/CreditBalance";
-import { CurrentMonthSpend } from "@/components/dashboard/billing/CurrentMonthSpend";
+import { UsageBreakdown } from "@/components/dashboard/billing/UsageBreakdown";
 import { InvoiceHistory } from "@/components/dashboard/billing/InvoiceHistory";
 import { BillingCommunication } from "@/components/dashboard/billing/BillingCommunication";
 import { BillingPortal } from "@/components/dashboard/billing/BillingPortal";
@@ -125,11 +125,11 @@ function useBillingData(orgSlug: string) {
         queryFn: async () => {
             const { data, error } = await supabase
                 .from('organizations')
-                .select('included_usage_period, included_usage_used_usd')
+                .select('usage_period_key, included_usage_used_usd, billing_anchor_at')
                 .eq('id', orgQuery.data!.id)
                 .single();
             if (error || !data) return null;
-            return data as { included_usage_period: string | null; included_usage_used_usd: number | string | null };
+            return data as { usage_period_key: string | null; included_usage_used_usd: number | string | null; billing_anchor_at: string | null };
         },
         staleTime: 30 * 1000,
     });
@@ -419,11 +419,11 @@ export default function BillingPage({ params }: PageProps) {
                         orgId={org.id}
                         balance={org.credits_balance || 0}
                         transactions={formattedTransactions}
-                        included={demo ? DEMO_INCLUDED : includedUsageView(org.subscription_tier, includedUsage?.included_usage_period, includedUsage?.included_usage_used_usd)}
+                        included={demo ? DEMO_INCLUDED : includedUsageView(org.subscription_tier, includedUsage)}
                     />
                 </div>
 
-                <CurrentMonthSpend orgSlug={orgSlug} demo={demo} />
+                <UsageBreakdown orgSlug={orgSlug} orgId={org.id} demo={demo} />
 
                 <div data-copilot-spot="payment_methods">
                     <BillingPortal

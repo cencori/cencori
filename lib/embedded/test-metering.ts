@@ -100,7 +100,9 @@ export async function meterAgentTestUsage(params: {
     let charged = alreadyCharged;
     if (!alreadyCharged) {
         try {
-            charged = await chargeProjectUsageCredits(organizationId, tier, chargeUsd, endpoint, requestId);
+            charged = await chargeProjectUsageCredits(organizationId, tier, chargeUsd, endpoint, requestId, { project_id: projectId });
+            void import('@/lib/credits').then(({ recordFreeUsage }) => import('@/lib/billing/meters').then(({ usageFor }) =>
+                recordFreeUsage(organizationId, usageFor('runtime.tests', { endpoint, project_id: projectId })))).catch(() => undefined);
         } catch {
             charged = false;
         }

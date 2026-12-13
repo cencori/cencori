@@ -310,7 +310,9 @@ export async function delegateSubagent(
         // completion race. The child cannot expose an unpaid managed result.
         let charged = false;
         try {
-            charged = await chargeProjectUsageCredits(opts.organizationId, opts.tier, response.cost.cencoriChargeUsd, 'runs.delegate');
+            charged = await chargeProjectUsageCredits(opts.organizationId, opts.tier, response.cost.cencoriChargeUsd, 'runs.delegate', undefined, { detail: response.model ? `${response.model} · subagents` : 'Subagents', project_id: opts.projectId, quantity: response.usage?.totalTokens ?? 0 });
+            void import('@/lib/credits').then(({ recordFreeUsage }) => import('@/lib/billing/meters').then(({ usageFor }) =>
+                recordFreeUsage(opts.organizationId, usageFor('runtime.delegations', { endpoint: 'runs.delegate', project_id: opts.projectId })))).catch(() => undefined);
         } catch {
             charged = false;
         }

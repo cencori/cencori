@@ -641,11 +641,14 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
     const billingStartedAt = Date.now();
     let charged = false;
     try {
-        charged = await chargeProjectUsageCredits(organizationId, tier, loop.totalCharge, 'runs.execute');
+        charged = await chargeProjectUsageCredits(organizationId, tier, loop.totalCharge, 'runs.execute', undefined, { detail: loop.model ? `${loop.model} · agent runs` : 'Agent runs', project_id: run.project_id, quantity: loop.totalPrompt + loop.totalCompletion });
     } catch {
         charged = false;
     }
     const billingMs = Date.now() - billingStartedAt;
+    // Runs cost only the model calls inside them; each run still counts on the breakdown.
+    void import('@/lib/credits').then(({ recordFreeUsage }) => import('@/lib/billing/meters').then(({ usageFor }) =>
+        recordFreeUsage(organizationId, usageFor('runtime.runs', { endpoint: 'runs.execute', project_id: run.project_id, detail: run.agent_id })))).catch(() => undefined);
 
     // Spend budgets read this row, so it must be committed before the run
     // becomes complete. This contains no prompts or KB snippets.

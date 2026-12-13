@@ -47,12 +47,19 @@ describe('getCreditsBalanceForGate', () => {
     expect(getCachedCreditsBalance).toHaveBeenCalledTimes(2);
   });
 
-  it("adds what's left of the month's included usage when the wallet is low", async () => {
+  it("adds what's left of included usage when the wallet is low", async () => {
     const { getCreditsBalanceForGate } = await load();
     getCachedCreditsBalance.mockResolvedValueOnce(-0.07);
-    rpc.mockResolvedValueOnce({ data: 5, error: null });
+    rpc.mockResolvedValueOnce({ data: { included_remaining_usd: 5, postpaid_headroom_usd: 0 }, error: null });
     expect(await getCreditsBalanceForGate('org')).toBeCloseTo(4.93);
-    expect(rpc).toHaveBeenCalledWith('included_usage_remaining', { p_org_id: 'org' });
+    expect(rpc).toHaveBeenCalledWith('billing_headroom', { p_org_id: 'org' });
+  });
+
+  it('adds what is left under the credit limit with billing afterwards on', async () => {
+    const { getCreditsBalanceForGate } = await load();
+    getCachedCreditsBalance.mockResolvedValueOnce(0);
+    rpc.mockResolvedValueOnce({ data: { included_remaining_usd: '0', postpaid_headroom_usd: '38.5' }, error: null });
+    expect(await getCreditsBalanceForGate('org')).toBeCloseTo(38.5);
   });
 
   it("doesn't read included usage while the wallet alone answers the gate", async () => {

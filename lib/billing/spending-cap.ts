@@ -17,6 +17,8 @@ export const SPENDING_CAP_ALERT_LEVELS = [50, 80, 100] as const;
 /** What a usage charge reports about the cap (charge_organization_usage). */
 export interface CapChargeResult {
     period?: string | null;
+    /** When the period ends (ISO): the reached flag lasts until a day after. */
+    period_ends?: string | null;
     spend_usd?: number | string | null;
     spending_cap_usd?: number | string | null;
     cap_reached?: boolean | null;
@@ -34,12 +36,11 @@ function getRedis(): RedisClient | null {
 
 const reachedKey = (organizationId: string) => `spending_cap:reached:${organizationId}`;
 
-/** Seconds until a day after the period (YYYY-MM) ends, so a stale flag can't outlive its month for long. */
-function secondsUntilAfterPeriod(period: string | null | undefined): number {
-    const match = /^(\d{4})-(\d{2})$/.exec(period ?? '');
-    if (!match) return 3 * 86400;
-    const end = Date.UTC(Number(match[1]), Number(match[2]), 1) + 86400_000;
-    return Math.max(60, Math.ceil((end - Date.now()) / 1000));
+/** Seconds until a day after the period ends, so a stale flag can't outlive its period for long. */
+function secondsUntilAfterPeriod(periodEnds: string | null | undefined): number {
+    const end = periodEnds ? new Date(periodEnds).getTime() : NaN;
+    if (!Number.isFinite(end)) return 3 * 86400;
+    return Math.max(60, Math.ceil((end + 86400_000 - Date.now()) / 1000));
 }
 
 // A gate check runs on every metered request: remember the answer briefly per instance.
@@ -74,11 +75,11 @@ export async function isSpendingCapReached(organizationId: string): Promise<bool
     }
 }
 
-async function setReached(organizationId: string, period: string | null | undefined): Promise<void> {
+async function setReached(organizationId: string, periodEnds: string | null | undefined): Promise<void> {
     remember(organizationId, true);
     const client = getRedis();
     if (!client) return;
-    await client.set(reachedKey(organizationId), period ?? '1', { ex: secondsUntilAfterPeriod(period) }).catch(() => undefined);
+    await client.set(reachedKey(organizationId), periodEnds ?? '1', { ex: secondsUntilAfterPeriod(periodEnds) }).catch(() => undefined);
 }
 
 /** After the cap is raised or removed. */
@@ -93,7 +94,7 @@ export async function clearSpendingCapReached(organizationId: string): Promise<v
 export async function handleCapCharge(organizationId: string, result: CapChargeResult | null | undefined): Promise<void> {
     if (!result) return;
     try {
-        if (result.cap_reached) await setReached(organizationId, result.period);
+        if (result.cap_reached) await setReached(organizationId, result.period_ends);
         const level = Number(result.alert_pct);
         if (SPENDING_CAP_ALERT_LEVELS.includes(level as 50 | 80 | 100)) {
             const spend = Number(result.spend_usd) || 0;
@@ -183,26 +184,21 @@ export async function setSpendingCap(organizationId: string, capUsd: number | nu
     if (error) return { ok: false, error: error.message };
     const result = (Array.isArray(data) ? data[0] : data) as { success?: boolean; error_message?: string; spend_usd?: number | string; cap_reached?: boolean } | null;
     if (!result?.success) return { ok: false, error: result?.error_message ?? 'Could not save the cap' };
-    if (result.cap_reached) {
-        const { currentIncludedPeriod } = await import('@/lib/billing/included-usage');
-        await setReached(organizationId, currentIncludedPeriod());
-    }
+    if (result.cap_reached) await setReached(organizationId, (result as { period_ends?: string }).period_ends);
     else await clearSpendingCapReached(organizationId);
     return { ok: true, spend_usd: Number(result.spend_usd) || 0, cap_reached: Boolean(result.cap_reached) };
 }
 
-/** The cap and this month's spend, for the console and the API. */
-export async function getSpendingCapState(organizationId: string): Promise<{ spending_cap_usd: number | null; spend_usd: number; period: string } | null> {
-    const { data, error } = await createAdminClient().from('organizations')
-        .select('spending_cap_usd, usage_spend_period, usage_spend_usd')
-        .eq('id', organizationId).maybeSingle();
-    if (error || !data) return null;
-    const row = data as { spending_cap_usd?: number | string | null; usage_spend_period?: string | null; usage_spend_usd?: number | string | null };
-    const { currentIncludedPeriod } = await import('@/lib/billing/included-usage');
-    const period = currentIncludedPeriod();
+/** The cap and this period's spend, for the console and the API. */
+export async function getSpendingCapState(organizationId: string): Promise<{ spending_cap_usd: number | null; spend_usd: number; period: string; period_ends: string } | null> {
+    const { getPeriodState } = await import('@/lib/billing/period-spend');
+    const state = await getPeriodState(organizationId);
+    if (!state) return null;
+    const cap = state.spending_cap_usd;
     return {
-        spending_cap_usd: row.spending_cap_usd === null || row.spending_cap_usd === undefined ? null : Number(row.spending_cap_usd),
-        spend_usd: row.usage_spend_period === period ? round2(Number(row.usage_spend_usd) || 0) : 0,
-        period,
+        spending_cap_usd: cap === null || cap === undefined ? null : Number(cap),
+        spend_usd: round2(Number(state.spend_usd) || 0),
+        period: state.period_key,
+        period_ends: state.ends,
     };
 }
