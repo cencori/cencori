@@ -143,6 +143,7 @@ const WEBHOOK_EVENTS = [
   { value: 'rate_limit.exceeded', label: 'Rate Limit Exceeded' },
   { value: 'cost.threshold', label: 'Cost Threshold Reached' },
   { value: 'credits.low', label: 'Credits Running Low' },
+  { value: 'spending_cap.threshold', label: 'Spending Cap Alert' },
   { value: 'model.fallback', label: 'Model Fallback Triggered' },
 ];
 

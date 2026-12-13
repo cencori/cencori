@@ -125,6 +125,8 @@ export const WEBHOOK_EVENTS = {
     COST_THRESHOLD: 'cost.threshold',
     /** The organization's credit balance fell to its alert level (lib/billing/low-credit-alert.ts). */
     CREDITS_LOW: 'credits.low',
+    /** The organization's monthly spending reached 50, 80 or 100% of its cap (lib/billing/spending-cap.ts). */
+    SPENDING_CAP_THRESHOLD: 'spending_cap.threshold',
     // M1 Embedded Agents slice.
     RUN_QUEUED: 'run.queued',
     RUN_STARTED: 'run.started',

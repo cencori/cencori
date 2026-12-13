@@ -806,13 +806,15 @@ async function authenticateGatewayRequest(
         // A zero-balance refusal used to return before any log was written, so an
         // org that ran out of credits saw failing requests and an idle console.
         // Record the refusal like every other pre-provider denial.
+        const { isSpendingCapReached } = await import('@/lib/billing/spending-cap');
+        const capReached = await isSpendingCapReached(organizationId);
         waitUntil(
             logGatewayRefusal({
                 apiKeyId: keyData.id,
                 clientIp,
                 countryCode,
                 endpoint: route,
-                errorMessage: 'Credit balance exhausted',
+                errorMessage: capReached ? 'Spending cap reached' : 'Credit balance exhausted',
                 organizationId,
                 projectId: project.id,
                 requestId,
@@ -822,6 +824,24 @@ async function authenticateGatewayRequest(
                 environment: keyData.environment ?? undefined,
             })
         );
+        // The organization's own monthly cap, not its balance, is what stopped it: say so.
+        if (capReached) {
+            return {
+                success: false,
+                response: addGatewayHeaders(
+                    NextResponse.json(
+                        {
+                            error: 'Spending cap reached',
+                            message: "Your organization has reached the monthly spending cap it set. Paid calls resume when the cap is raised or the month ends. Calls on your own provider keys keep working.",
+                            code: 'spending_cap_reached',
+                            billing_url: '/billing',
+                        },
+                        { status: 403 }
+                    ),
+                    { requestId }
+                ),
+            };
+        }
         // Someone with their own key gets this when the gateway found no key for
         // the provider their model runs on. Say which, or it reads as a billing bug.
         const managedCall = await describeManagedCall({ req, defaultModel: project.default_model });

@@ -480,3 +480,50 @@ export async function setBillingFreezeState(
     revalidatePath(`/${orgSlug}/~/billing`);
     return { success: true };
 }
+
+export type SpendingCapState = {
+    capUsd: number | null;
+    spendUsd: number;
+    canEdit: boolean;
+};
+
+/** Owners and admins may change the spending cap; any member may see it. */
+async function spendingCapAccess(orgSlug: string): Promise<{ orgId: string; canEdit: boolean } | { error: string }> {
+    const orgResult = await getAuthorizedOrgBillingDetails(orgSlug);
+    if ('error' in orgResult) return { error: orgResult.error };
+    const supabase = await createServerClient();
+    const { data: { user } } = await getAuthUser(supabase);
+    if (!user) return { error: 'Unauthorized' };
+    if (orgResult.org.owner_id === user.id) return { orgId: orgResult.org.id, canEdit: true };
+    const { data: membership } = await supabase
+        .from('organization_members')
+        .select('role')
+        .eq('organization_id', orgResult.org.id)
+        .eq('user_id', user.id)
+        .maybeSingle();
+    const role = (membership as { role?: string } | null)?.role;
+    return { orgId: orgResult.org.id, canEdit: role === 'owner' || role === 'admin' };
+}
+
+export async function getSpendingCap(orgSlug: string): Promise<SpendingCapState | null> {
+    const access = await spendingCapAccess(orgSlug);
+    if ('error' in access) return null;
+    const { getSpendingCapState } = await import('@/lib/billing/spending-cap');
+    const state = await getSpendingCapState(access.orgId);
+    if (!state) return null;
+    return { capUsd: state.spending_cap_usd, spendUsd: state.spend_usd, canEdit: access.canEdit };
+}
+
+export async function updateSpendingCap(orgSlug: string, capUsd: number | null): Promise<{ success: true } | { error: string }> {
+    const access = await spendingCapAccess(orgSlug);
+    if ('error' in access) return { error: access.error };
+    if (!access.canEdit) return { error: 'Only owners and admins can change the spending cap.' };
+    if (capUsd !== null && (!Number.isFinite(capUsd) || capUsd <= 0 || capUsd > 1_000_000)) {
+        return { error: 'Enter a cap above $0, up to $1,000,000.' };
+    }
+    const { setSpendingCap } = await import('@/lib/billing/spending-cap');
+    const result = await setSpendingCap(access.orgId, capUsd === null ? null : Math.round(capUsd * 100) / 100);
+    if (!result.ok) return { error: result.error };
+    revalidatePath(`/${orgSlug}/~/billing`);
+    return { success: true };
+}

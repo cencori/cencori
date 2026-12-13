@@ -134,6 +134,54 @@ Changing the level arms the alert again. The `credits.low` webhook payload:
 
 Subscribe to it in **Project settings → Webhooks** (Credits Running Low) or with `POST /v1/webhooks`.
 
+## Included usage on Pro
+
+Pro includes **$5 of usage every month**. It pays for usage before your credits are touched, so a Pro organization with an empty wallet keeps working until the $5 is used. The month runs on Lagos time (WAT), and what's left doesn't roll over.
+
+- Usage on your own provider keys costs nothing and doesn't draw on it.
+- **Billing** shows what's left this month, and marks the charges it paid.
+- Free and Enterprise include none.
+
+## Monthly spending cap
+
+A spending cap stops paid usage once the organization has spent a set amount in a month, across every project. It counts what you pay beyond included usage, and resets each month (Lagos time). There's no cap until you set one.
+
+- At **50%, 80% and 100%** of the cap, owners and admins get an email and every project's webhooks subscribed to `spending_cap.threshold` fire, once per level per month.
+- At 100%, paid calls return `403` with code `spending_cap_reached` until you raise the cap or the month ends. Calls on your own provider keys keep working.
+- Raising the cap resumes paid calls straight away. Levels already passed this month aren't sent again.
+
+Set it in **Billing → Spend limits** (owners and admins), or with a secret project key:
+
+```bash
+# Read the cap and this month's spend
+curl https://api.cencori.com/v1/billing/spending-cap -H "Authorization: Bearer $CENCORI_API_KEY"
+
+# Cap the month at $100; send null to remove the cap
+curl -X PUT https://api.cencori.com/v1/billing/spending-cap \
+  -H "Authorization: Bearer $CENCORI_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "cap_usd": 100 }'
+```
+
+```json
+{
+  "object": "spending_cap",
+  "cap_usd": 100,
+  "spend_usd": 42.17,
+  "period": "2026-12",
+  "cap_reached": false,
+  "alert_levels_pct": [50, 80, 100],
+  "events": ["spending_cap.threshold"]
+}
+```
+
+The `spending_cap.threshold` webhook payload:
+
+```json
+{ "organization_id": "...", "project_id": "...", "level": 80, "spend_usd": 80.4, "spending_cap_usd": 100, "period": "2026-12", "cap_reached": false }
+```
+
+Project budgets (**Project settings → Budget**) still work alongside the organization cap.
+
 ## Recommended Operator Checklist
 
 If you operate your own Cencori deployment:

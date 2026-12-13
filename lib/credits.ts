@@ -7,6 +7,7 @@
 import { createAdminClient } from './supabaseAdmin';
 import { getCachedCreditsBalance, setCachedCreditsBalance, invalidateCreditsBalance } from './config-cache';
 import { usageServiceFor, type UsageService } from './billing/usage-service';
+import type { CapChargeResult } from './billing/spending-cap';
 
 /**
  * Get organization's current credits balance
@@ -53,6 +54,9 @@ const GATE_REUSE_MIN_BALANCE_USD = 1;
 const gateBalances = new Map<string, { balance: number; at: number }>();
 
 export async function getCreditsBalanceForGate(organizationId: string): Promise<number> {
+    // An organization at its own monthly spending cap can't spend, whatever its balance.
+    const { isSpendingCapReached } = await import('./billing/spending-cap');
+    if (await isSpendingCapReached(organizationId)) return 0;
     const recent = gateBalances.get(organizationId);
     if (recent && recent.balance >= GATE_REUSE_MIN_BALANCE_USD && Date.now() - recent.at < GATE_REUSE_MS) {
         return recent.balance;
@@ -250,13 +254,16 @@ async function applyCreditDelta(
             p_service: service ?? null,
         });
         if (!usageError) {
-            const charged = (Array.isArray(usageData) ? usageData[0] : usageData) as {
+            const charged = (Array.isArray(usageData) ? usageData[0] : usageData) as ({
                 success?: boolean; shortfall?: number; error_message?: string;
-            } | null;
+            } & CapChargeResult) | null;
             await invalidateCreditsBalance(organizationId);
             if (!charged?.success) {
                 console.warn(`[Credits] Charge failed for org ${organizationId}: ${charged?.error_message}`);
                 return false;
+            }
+            if (charged.alert_pct || charged.cap_reached) {
+                void import('@/lib/billing/spending-cap').then(({ handleCapCharge }) => handleCapCharge(organizationId, charged)).catch(() => undefined);
             }
             if (Number(charged.shortfall) > 0) {
                 console.warn(`[Credits] Org ${organizationId} went into debt by $${charged.shortfall}; next request will be blocked until top-up.`);

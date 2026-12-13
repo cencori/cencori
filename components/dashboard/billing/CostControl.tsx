@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { OrgSpendingCap } from "./OrgSpendingCap";
 
 interface Project {
     id: string;
@@ -33,10 +34,12 @@ export function CostControl({ orgSlug, projects }: CostControlProps) {
             <div>
                 <h2 className="text-sm font-medium">Spend limits</h2>
                 <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-                    Set monthly budgets and choose whether projects stop when they reach their limit.
+                    Cap what the organization spends each month, and set budgets per project.
                 </p>
             </div>
 
+            <div className="min-w-0 space-y-4">
+            <OrgSpendingCap orgSlug={orgSlug} />
             <div className="min-w-0 overflow-hidden rounded-lg border border-border/40 bg-muted/20">
                 <div className="flex items-center justify-between gap-4 border-b border-border/30 bg-muted/50 px-4 py-3">
                     <p className="text-sm font-medium">Projects</p>
@@ -99,6 +102,7 @@ export function CostControl({ orgSlug, projects }: CostControlProps) {
                         </tbody>
                     </table>
                 </div>
+            </div>
             </div>
         </section>
     );

@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { getCachedCreditsBalance, rpc } = vi.hoisted(() => ({ getCachedCreditsBalance: vi.fn(), rpc: vi.fn() }));
 
 vi.mock('@/lib/supabaseAdmin', () => ({ createAdminClient: () => ({ rpc }) }));
+const { isSpendingCapReached } = vi.hoisted(() => ({ isSpendingCapReached: vi.fn() }));
+vi.mock('@/lib/billing/spending-cap', () => ({ isSpendingCapReached }));
 vi.mock('@/lib/config-cache', () => ({
   getCachedCreditsBalance,
   invalidateCreditsBalance: vi.fn(),
@@ -20,6 +22,8 @@ describe('getCreditsBalanceForGate', () => {
     getCachedCreditsBalance.mockReset();
     rpc.mockReset();
     rpc.mockResolvedValue({ data: 0, error: null });
+    isSpendingCapReached.mockReset();
+    isSpendingCapReached.mockResolvedValue(false);
   });
   afterEach(() => vi.useRealTimers());
 
@@ -62,6 +66,13 @@ describe('getCreditsBalanceForGate', () => {
     const { getCreditsBalanceForGate } = await load();
     getCachedCreditsBalance.mockResolvedValueOnce(0);
     rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'not found' } });
+    expect(await getCreditsBalanceForGate('org')).toBe(0);
+  });
+
+  it('reads zero once the organization reaches its own spending cap, whatever its balance', async () => {
+    const { getCreditsBalanceForGate } = await load();
+    isSpendingCapReached.mockResolvedValueOnce(true);
+    getCachedCreditsBalance.mockResolvedValueOnce(250);
     expect(await getCreditsBalanceForGate('org')).toBe(0);
   });
 });
