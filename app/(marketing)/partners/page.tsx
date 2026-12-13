@@ -211,11 +211,14 @@ export default function PartnersPage() {
 
                 {/* How to become a partner */}
                 <section className="mb-28">
-                    <div className="mb-12 flex flex-col items-center text-center">
+                    <div className="mb-12 flex flex-wrap items-end justify-between gap-6">
                         <Reveal>
                             <h2 className="max-w-3xl text-[2rem] sm:text-[2.75rem] font-semibold tracking-[-0.03em] leading-[1.1] text-balance">
                                 Become a partner in three steps.
                             </h2>
+                        </Reveal>
+                        <Reveal delay={0.05}>
+                            <ArrowButton href={APPLY_URL}>Become a partner</ArrowButton>
                         </Reveal>
                     </div>
                     <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-border/60">
@@ -237,11 +240,6 @@ export default function PartnersPage() {
                             </Reveal>
                         ))}
                     </div>
-                    <Reveal delay={0.1}>
-                        <div className="mt-12 flex justify-center">
-                            <ArrowButton href={APPLY_URL}>Become a partner</ArrowButton>
-                        </div>
-                    </Reveal>
                 </section>
 
                 {/* Stories */}
