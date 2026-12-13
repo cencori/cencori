@@ -39,7 +39,8 @@ const PAGE_BG = "#FFFFFF";
 const INK = "text-[#1D242D]";
 
 async function Code({ code, lang }: { code: string; lang: string }) {
-    const html = await codeToHtml(code, { lang, themes: { light: "min-light", dark: "vesper" }, defaultColor: false });
+    // One light theme with inline colours: the page is always light, whatever the site theme.
+    const html = await codeToHtml(code, { lang, theme: "min-light" });
     return (
         <div
             className="overflow-x-auto font-mono text-[12px] leading-[1.65] [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0"
