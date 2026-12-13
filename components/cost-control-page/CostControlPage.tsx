@@ -460,32 +460,29 @@ function CustomerStory() {
     return (
         <section className="px-4 pt-24 sm:px-9 sm:pt-32">
             <Reveal className="mx-auto max-w-[1180px]">
-                <Link
-                    href="/customers/vbox"
-                    className="group grid overflow-hidden rounded-2xl bg-[radial-gradient(120%_120%_at_0%_0%,#4A5059_0%,#1F242B_55%,#15191E_100%)] text-white lg:grid-cols-[1.1fr_1fr]"
-                >
-                    <div className="flex flex-col justify-between gap-16 p-8 sm:p-12 lg:p-14">
+                <Link href="/customers/vbox" className="group relative isolate flex min-h-[560px] overflow-hidden rounded-2xl bg-[#15191E] text-white lg:min-h-[620px]">
+                    {/* The whole photo is the card. The listener sits left of centre, so the words go on the right, over a shade. */}
+                    <Image
+                        alt=""
+                        className="-z-20 object-cover object-[30%_50%] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                        fill
+                        sizes="(min-width: 1180px) 1180px, 100vw"
+                        src="/stories/vbox-commuter.webp"
+                    />
+                    <span aria-hidden className="absolute inset-0 -z-10 bg-[linear-gradient(to_top,rgba(13,15,18,0.92)_0%,rgba(13,15,18,0.55)_45%,rgba(13,15,18,0.15)_100%)] lg:bg-[linear-gradient(to_left,rgba(13,15,18,0.94)_0%,rgba(13,15,18,0.8)_34%,rgba(13,15,18,0.15)_62%,rgba(13,15,18,0)_100%)]" />
+                    <div className="ml-auto flex w-full flex-col justify-between gap-16 p-8 sm:p-12 lg:w-[46%] lg:p-14">
                         <VboxLogo />
                         <div>
                             <p className="text-[96px] leading-[0.9] font-light tracking-[-0.06em] tabular-nums sm:text-[140px]">75%</p>
                             <p className="mt-4 text-[22px] leading-[1.2] font-light tracking-[-0.02em] sm:text-[26px]">off their monthly AI bill.</p>
-                            <p className="mt-5 max-w-md text-[15px] leading-relaxed text-white/60">
-                                Within a month of moving to Cencori, Vbox went from about $800 a month to about $200, and pays in naira.
+                            <p className="mt-5 max-w-md text-[15px] leading-relaxed text-white/70">
+                                Within a month of moving to Cencori, Vbox went from about $800 a month to about $200, and pays in its local currency.
                             </p>
                         </div>
                         <span className="inline-flex items-center gap-1 text-sm font-medium text-white/85 transition-colors group-hover:text-white">
                             Read the story
                             <HugeiconsIcon className="transition-transform duration-200 group-hover:translate-x-0.5" color="currentColor" icon={ArrowRight01Icon} size={14} strokeWidth={1.8} />
                         </span>
-                    </div>
-                    <div className="relative min-h-[280px] overflow-hidden lg:min-h-[520px]">
-                        <Image
-                            alt=""
-                            className="object-cover object-[38%_50%] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-                            fill
-                            sizes="(min-width: 1024px) 560px, 100vw"
-                            src="/stories/vbox-commuter.webp"
-                        />
                     </div>
                 </Link>
             </Reveal>
