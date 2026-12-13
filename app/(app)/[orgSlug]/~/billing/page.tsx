@@ -415,6 +415,7 @@ export default function BillingPage({ params }: PageProps) {
 
                 <div data-copilot-spot="payment_methods">
                     <BillingPortal
+                        orgId={org.id}
                         hasAccount={Boolean(org.bachs_customer_id)}
                         opening={openingPortal}
                         onOpen={() => void openBillingPortal()}

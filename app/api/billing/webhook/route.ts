@@ -693,6 +693,12 @@ export async function POST(req: NextRequest) {
         break;
       case 'invoice.created':
         break;
+      case 'payment_method.saved': {
+        // A card saved at checkout (a setup checkout, Pro, a naira pass): keep billing_accounts in step.
+        const { handlePaymentMethodSaved } = await import('@/lib/billing/saved-cards');
+        await handlePaymentMethodSaved(event.data, supabase);
+        break;
+      }
     }
 
     const chargeId = 'charge_id' in event.data ? event.data.charge_id : null;

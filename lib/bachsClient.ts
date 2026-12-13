@@ -222,7 +222,41 @@ export type BachsWebhookEvent = BachsWebhookEnvelope & (
       type: 'invoice.created' | 'invoice.paid' | 'invoice.payment_failed';
       data: BachsInvoiceData;
     }
+  | {
+      type: 'payment_method.saved';
+      data: BachsPaymentMethodSavedData;
+    }
 );
+
+/**
+ * A card saved at checkout. The documented fields are the card's; the
+ * customer arrives under one of these names, so all are read.
+ */
+export interface BachsPaymentMethodSavedData {
+  payment_method_id?: string;
+  is_default?: boolean;
+  card_brand?: string;
+  card_last4?: string;
+  customer_id?: string;
+  customer?: string | { id?: string; customer_id?: string } | null;
+  checkout_id?: string | null;
+  metadata?: Record<string, string> | null;
+}
+
+/** A saved card, as GET /v1/customers/{id}/payment-methods lists it (shared by Bachs, not yet in their docs). */
+export interface BachsSavedPaymentMethod {
+  id: string;
+  customer_id: string;
+  type: string;
+  card_brand: string | null;
+  card_last4: string | null;
+  card_exp_month: number | null;
+  card_exp_year: number | null;
+  currency: string | null;
+  status: string;
+  is_default: boolean;
+  created_at: string;
+}
 
 export interface BachsPayin {
   id: string;
@@ -259,7 +293,9 @@ async function bachsFetch<T>(path: string, options: RequestInit = {}): Promise<T
     const body = await res.text().catch(() => '');
     throw new Error(`Bachs API error ${res.status}${body ? `: ${body}` : ''}`);
   }
-  return res.json();
+  // A DELETE can answer 204 with no body.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 /**
@@ -338,6 +374,47 @@ export async function createPortalSession(customerId: string): Promise<{ id: str
   return bachsFetch<{ id: string; url: string }>(
     `/customers/${encodeURIComponent(customerId)}/portal-sessions`,
     { method: 'POST' },
+  );
+}
+
+/**
+ * A checkout that saves a card without charging it ("setup" mode, $0). Only a
+ * USD card can be saved this way; a naira card is saved while the customer
+ * pays (Bachs, 2026-12-13).
+ */
+export async function createCardSetupCheckout(input: {
+  customerId: string;
+  successUrl: string;
+  cancelUrl: string;
+  metadata?: Record<string, string>;
+}): Promise<BachsCheckoutSession> {
+  return createCheckoutSession({
+    customer: { customer_id: input.customerId },
+    save_payment_method: true,
+    success_url: input.successUrl,
+    cancel_url: input.cancelUrl,
+    metadata: input.metadata,
+  });
+}
+
+export async function listSavedPaymentMethods(customerId: string): Promise<BachsSavedPaymentMethod[]> {
+  const page = await bachsFetch<{ items?: BachsSavedPaymentMethod[] }>(
+    `/customers/${encodeURIComponent(customerId)}/payment-methods`,
+  );
+  return page.items ?? [];
+}
+
+export async function setDefaultPaymentMethod(customerId: string, paymentMethodId: string): Promise<BachsSavedPaymentMethod> {
+  return bachsFetch<BachsSavedPaymentMethod>(
+    `/customers/${encodeURIComponent(customerId)}/payment-methods/${encodeURIComponent(paymentMethodId)}/default`,
+    { method: 'POST' },
+  );
+}
+
+export async function removePaymentMethod(customerId: string, paymentMethodId: string): Promise<void> {
+  await bachsFetch<unknown>(
+    `/customers/${encodeURIComponent(customerId)}/payment-methods/${encodeURIComponent(paymentMethodId)}`,
+    { method: 'DELETE' },
   );
 }
 

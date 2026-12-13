@@ -15,6 +15,7 @@ import { resolveConsoleBaseUrl } from "@/lib/auth-redirect";
 import { resolvePublicOrigin } from "@/lib/public-origin";
 import { createCheckoutSession } from "@/lib/bachsClient";
 import { isPlanBillingInterval } from "@/lib/billing/plans";
+import { ensureBachsCustomer } from "@/lib/billing/bachs-plans";
 import {
   NAIRA_PLAN_PASS_PURCHASE_TYPE,
   canBuyNairaPass,
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest) {
   const admin = createAdminClient();
   const { data: organization, error: orgError } = await admin
     .from("organizations")
-    .select("id, slug, name, owner_id, billing_email, subscription_tier, subscription_status, subscription_current_period_end, subscription_id, billing_provider, account_type")
+    .select("id, slug, name, owner_id, billing_email, bachs_customer_id, subscription_tier, subscription_status, subscription_current_period_end, subscription_id, billing_provider, account_type")
     .eq("id", orgId)
     .maybeSingle();
   if (orgError || !organization) return fail("Organization not found", 404);
@@ -80,6 +81,11 @@ export async function POST(req: NextRequest) {
   cancelUrl.searchParams.set("checkout", "cancelled");
 
   try {
+    // The organization's own Bachs customer, so the card saved below belongs to it.
+    const customerId = await ensureBachsCustomer(admin, organization, {
+      email: (organization.billing_email as string | null) || user.email,
+      name: (organization.name as string | null) || user.user_metadata?.full_name || user.email.split("@")[0],
+    });
     const session = await createCheckoutSession({
       // The webhook checks the amount Bachs reports as paid against the
       // plan's price, never this request.
@@ -87,10 +93,10 @@ export async function POST(req: NextRequest) {
       billing_currency: "NGN",
       // Naira methods only: no dollar card or crypto on a naira price.
       payment_method_types: ["NGN_CARD", "NGN_BANK_TRANSFER"],
-      customer: {
-        email: (organization.billing_email as string | null) || user.email,
-        name: (organization.name as string | null) || user.user_metadata?.full_name || user.email.split("@")[0],
-      },
+      customer: { customer_id: customerId },
+      // A naira card can only be saved while the customer pays (Bachs, 2026-12-13): this
+      // payment is the chance. A bank transfer saves nothing.
+      save_payment_method: true,
       success_url: successUrl.toString(),
       cancel_url: cancelUrl.toString(),
       reference,

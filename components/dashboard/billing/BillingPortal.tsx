@@ -1,57 +1,191 @@
 "use client";
 
+import React from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { SavedCard } from "@/lib/billing/saved-cards";
+
+type CardsResponse = { cards: SavedCard[]; canManage: boolean };
+
+async function cardsRequest(method: "GET" | "POST" | "PATCH" | "DELETE", orgId: string, paymentMethodId?: string) {
+    const res = method === "GET"
+        ? await fetch(`/api/billing/cards?orgId=${encodeURIComponent(orgId)}`, { cache: "no-store" })
+        : await fetch("/api/billing/cards", {
+            method,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ orgId, paymentMethodId }),
+        });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || "Something went wrong");
+    return json;
+}
+
+function brandName(brand: string | null): string {
+    if (!brand) return "Card";
+    const b = brand.toLowerCase();
+    if (b === "visa") return "Visa";
+    if (b === "mastercard") return "Mastercard";
+    if (b === "amex" || b === "american_express") return "Amex";
+    if (b === "verve") return "Verve";
+    return brand.charAt(0).toUpperCase() + brand.slice(1);
+}
 
 /**
- * Cards, the subscription and receipts live in the Bachs customer portal
- * (Cencori never holds card details). The org gets a Bachs billing account
- * with its first payment.
+ * The organization's saved cards. Bachs keeps them (Cencori never holds card
+ * details); the default card is the one usage is billed to. The subscription
+ * and receipts stay in the Bachs customer portal.
  */
 export function BillingPortal({
+    orgId,
     hasAccount,
     opening,
     onOpen,
 }: {
+    orgId: string;
     hasAccount: boolean;
     opening: boolean;
     onOpen: () => void;
 }) {
+    const queryClient = useQueryClient();
+    const key = ["savedCards", orgId];
+    const { data, isLoading, isError } = useQuery<CardsResponse>({
+        queryKey: key,
+        queryFn: () => cardsRequest("GET", orgId),
+        staleTime: 60 * 1000,
+    });
+    const [busy, setBusy] = React.useState<string | null>(null);
+    const [error, setError] = React.useState<string | null>(null);
+    const [notice, setNotice] = React.useState<string | null>(null);
+
+    // Back from a Bachs card checkout (?card=saved|cancelled): say so once, and re-read the cards.
+    React.useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        const outcome = params.get("card");
+        if (outcome !== "saved" && outcome !== "cancelled") return;
+        setNotice(outcome === "saved" ? "Card saved." : "Adding the card was cancelled.");
+        if (outcome === "saved") void queryClient.invalidateQueries({ queryKey: ["savedCards", orgId] });
+        params.delete("card");
+        const rest = params.toString();
+        window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
+    }, [orgId, queryClient]);
+
+    const cards = data?.cards ?? [];
+    const canManage = data?.canManage ?? false;
+
+    async function run(id: string, action: () => Promise<CardsResponse | { url: string }>) {
+        setBusy(id);
+        setError(null);
+        try {
+            const result = await action();
+            if ("url" in result) {
+                window.location.href = result.url;
+                return;
+            }
+            queryClient.setQueryData(key, result);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Something went wrong");
+        } finally {
+            setBusy(null);
+        }
+    }
+
     return (
         <section className="grid gap-6 border-t border-border/30 py-9 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-12">
             <div>
                 <h2 className="text-sm font-medium">Payment methods</h2>
                 <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-                    Cards used for subscriptions and prepaid credits.
+                    Cards used for subscriptions, prepaid credits and usage.
                 </p>
             </div>
 
             <div className="overflow-hidden rounded-lg border border-border/40 bg-muted/20">
-                <div className="flex items-start gap-3 bg-muted/50 px-5 py-6">
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/40 bg-background">
-                        <CreditCard className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                    </span>
-                    <div>
-                        <div className="text-xs font-medium">
-                            {hasAccount ? "Managed in the billing portal" : "No saved payment method"}
-                        </div>
-                        <div className="mt-1 text-[11px] leading-5 text-muted-foreground">
-                            {hasAccount
-                                ? "Change your card, cancel the subscription and download receipts on our payment partner's secure portal."
-                                : "Your card is saved securely by our payment partner with your first subscription or credit purchase."}
+                {cards.length > 0 ? (
+                    <ul className="divide-y divide-border/30">
+                        {cards.map((card) => (
+                            <li key={card.id} className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5">
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/40 bg-background">
+                                    <CreditCard className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-2 text-xs font-medium">
+                                        {brandName(card.brand)} ending {card.last4 ?? "····"}
+                                        {card.isDefault && (
+                                            <span className="rounded border border-border/50 px-1.5 py-px text-[10px] font-normal text-muted-foreground">Default</span>
+                                        )}
+                                    </div>
+                                    <div className={card.expired ? "mt-0.5 text-[11px] text-red-500" : "mt-0.5 text-[11px] text-muted-foreground"}>
+                                        {card.expMonth && card.expYear
+                                            ? `${card.expired ? "Expired" : "Expires"} ${String(card.expMonth).padStart(2, "0")}/${String(card.expYear).slice(-2)}`
+                                            : null}
+                                        {card.currency ? `${card.expMonth ? " · " : ""}${card.currency.toUpperCase()}` : null}
+                                    </div>
+                                </div>
+                                {canManage && (
+                                    <div className="flex items-center gap-1">
+                                        {!card.isDefault && (
+                                            <Button
+                                                variant="ghost"
+                                                disabled={busy !== null}
+                                                onClick={() => void run(card.id, () => cardsRequest("PATCH", orgId, card.id))}
+                                                className="h-7 rounded-md px-2.5 text-[11px] font-medium text-muted-foreground shadow-none"
+                                            >
+                                                Make default
+                                            </Button>
+                                        )}
+                                        <Button
+                                            variant="ghost"
+                                            disabled={busy !== null}
+                                            onClick={() => void run(card.id, () => cardsRequest("DELETE", orgId, card.id))}
+                                            className="h-7 rounded-md px-2.5 text-[11px] font-medium text-muted-foreground shadow-none"
+                                        >
+                                            {busy === card.id ? "…" : "Remove"}
+                                        </Button>
+                                    </div>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <div className="flex items-start gap-3 bg-muted/50 px-5 py-6">
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/40 bg-background">
+                            <CreditCard className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                        </span>
+                        <div>
+                            <div className="text-xs font-medium">
+                                {isLoading ? "Loading cards…" : isError ? "Couldn't load your cards" : "No saved card"}
+                            </div>
+                            <div className="mt-1 text-[11px] leading-5 text-muted-foreground">
+                                Cards are saved securely by our payment partner. Add one here, or it's saved when you subscribe to Pro.
+                            </div>
                         </div>
                     </div>
-                </div>
+                )}
 
-                {hasAccount && (
-                    <div className="flex justify-end border-t border-border/30 px-4 py-3 sm:px-5">
-                        <Button
-                            className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none"
-                            onClick={onOpen}
-                            disabled={opening}
-                        >
-                            {opening ? "Opening…" : "Open billing portal"}
-                        </Button>
+                {notice && <p className="border-t border-border/30 px-5 py-2 text-[11px] text-muted-foreground">{notice}</p>}
+                {error && <p role="alert" className="border-t border-border/30 px-5 py-2 text-[11px] text-red-500">{error}</p>}
+
+                {(canManage || hasAccount) && (
+                    <div className="flex flex-wrap justify-end gap-2 border-t border-border/30 px-4 py-3 sm:px-5">
+                        {hasAccount && (
+                            <Button
+                                variant="ghost"
+                                className="h-7 rounded-md px-3 text-[11px] font-medium text-muted-foreground shadow-none"
+                                onClick={onOpen}
+                                disabled={opening}
+                            >
+                                {opening ? "Opening…" : "Subscription and receipts"}
+                            </Button>
+                        )}
+                        {canManage && (
+                            <Button
+                                className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none"
+                                disabled={busy !== null}
+                                onClick={() => void run("add", () => cardsRequest("POST", orgId))}
+                            >
+                                {busy === "add" ? "Opening…" : "Add card"}
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>
