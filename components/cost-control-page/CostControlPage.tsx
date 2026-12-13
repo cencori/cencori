@@ -1,18 +1,12 @@
+import Image from "next/image";
 import Link from "next/link";
 import { codeToHtml } from "shiki";
 import {
     ArrowRight01Icon,
-    ArrowUpRight01Icon,
-    Calendar03Icon,
     Cancel01Icon,
-    GitForkIcon,
-    Globe02Icon,
-    Message01Icon,
     PauseIcon,
     PlayIcon,
     Tick02Icon,
-    WhatsappIcon,
-    Wrench01Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { getConsoleUrl } from "@/lib/auth-redirect";
@@ -425,44 +419,42 @@ function Levels() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Mid-run checks */
+/* A customer story. Vbox's saving came from moving its calls to Cencori,
+   not from a cap, so it's told as what it cost them, nothing more.
+   Source: lib/stories.ts (slug "vbox"). */
 
-const CHECKPOINTS: { icon: typeof PlayIcon; label: string }[] = [
-    { icon: PlayIcon, label: "Before every run" },
-    { icon: Message01Icon, label: "Before every message" },
-    { icon: Wrench01Icon, label: "Before every tool call" },
-    { icon: Calendar03Icon, label: "On scheduled runs" },
-    { icon: Globe02Icon, label: "On your website" },
-    { icon: WhatsappIcon, label: "On WhatsApp" },
-    { icon: GitForkIcon, label: "On handoffs between agents" },
-];
-
-function MidRun() {
+function CustomerStory() {
     return (
         <section className="px-4 pt-24 sm:px-9 sm:pt-32">
             <Reveal className="mx-auto max-w-[1180px]">
-                <div className="grid gap-12 overflow-hidden rounded-2xl bg-[radial-gradient(120%_120%_at_0%_0%,#4A5059_0%,#1F242B_55%,#15191E_100%)] p-8 text-white sm:p-12 lg:grid-cols-[1fr_1.1fr] lg:items-center lg:p-14">
-                    <div>
-                        <h2 className="text-[36px] leading-[1.06] font-light tracking-[-0.04em] text-balance sm:text-[48px]">Checked while the agent runs, not after.</h2>
-                        <p className="mt-5 max-w-md text-[15px] leading-relaxed text-white/60">
-                            Most caps check once, when a request starts. An agent can take dozens of paid steps after that. Cencori checks a customer&apos;s budget before each one, so the run stops when the money does.
-                        </p>
+                <Link
+                    href="/customers/vbox"
+                    className="group grid overflow-hidden rounded-2xl bg-[radial-gradient(120%_120%_at_0%_0%,#4A5059_0%,#1F242B_55%,#15191E_100%)] text-white lg:grid-cols-[1.1fr_1fr]"
+                >
+                    <div className="flex flex-col justify-between gap-16 p-8 sm:p-12 lg:p-14">
+                        <p className="text-[13px] text-white/50">Vbox · Voice AI</p>
+                        <div>
+                            <p className="text-[96px] leading-[0.9] font-light tracking-[-0.06em] tabular-nums sm:text-[140px]">75%</p>
+                            <p className="mt-4 text-[22px] leading-[1.2] font-light tracking-[-0.02em] sm:text-[26px]">off their monthly AI bill.</p>
+                            <p className="mt-5 max-w-md text-[15px] leading-relaxed text-white/60">
+                                Within a month of moving to Cencori, Vbox went from about $800 a month to about $200, and pays in naira.
+                            </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-sm font-medium text-white/85 transition-colors group-hover:text-white">
+                            Read the story
+                            <HugeiconsIcon className="transition-transform duration-200 group-hover:translate-x-0.5" color="currentColor" icon={ArrowRight01Icon} size={14} strokeWidth={1.8} />
+                        </span>
                     </div>
-                    <ul className="grid grid-cols-2 gap-1.5">
-                        {CHECKPOINTS.map((item) => (
-                            <li key={item.label} className="flex min-h-[92px] flex-col justify-between rounded-lg bg-white/[0.06] p-4 transition-colors duration-200 hover:bg-white/[0.1]">
-                                <HugeiconsIcon className="text-white/55" color="currentColor" icon={item.icon} size={17} strokeWidth={1.6} />
-                                <span className="mt-4 text-[13.5px]">{item.label}</span>
-                            </li>
-                        ))}
-                        <li>
-                            <Link href="/docs/platform/cost-control#budgets-for-your-agents-customers" className="group flex h-full min-h-[92px] flex-col justify-between rounded-lg bg-white p-4 text-[#1D242D] transition-colors hover:bg-white/90">
-                                <HugeiconsIcon color="currentColor" icon={ArrowUpRight01Icon} size={17} strokeWidth={1.6} />
-                                <span className="mt-4 text-[13.5px] font-medium">How agent budgets work</span>
-                            </Link>
-                        </li>
-                    </ul>
-                </div>
+                    <div className="relative min-h-[280px] overflow-hidden lg:min-h-[520px]">
+                        <Image
+                            alt=""
+                            className="object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                            fill
+                            sizes="(min-width: 1024px) 560px, 100vw"
+                            src="/stories/vbox-cover-voice.webp"
+                        />
+                    </div>
+                </Link>
             </Reveal>
         </section>
     );
@@ -577,7 +569,7 @@ export function CostControlPage() {
             <Hero />
             <Statement />
             <Levels />
-            <MidRun />
+            <CustomerStory />
             <SeeWhereItGoes />
             <Faq />
             <Cta />
