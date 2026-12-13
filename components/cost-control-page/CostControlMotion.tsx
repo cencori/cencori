@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import { Alert02Icon, CancelCircleIcon, CheckmarkCircle02Icon, PauseCircleIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "@/lib/utils";
 import styles from "./CostControlPage.module.css";
 
@@ -20,11 +22,11 @@ type Tone = "ok" | "warn" | "stop" | "pause";
 /** Place with left or right, and top, as percentages of the hero. */
 export type Pill = { label: string; amount: string; note?: string; tone: Tone; left?: string; right?: string; top: string; delay: number; duration: number };
 
-const TONE_DOT: Record<Tone, string> = {
-    ok: "bg-emerald-500",
-    warn: "bg-amber-500",
-    stop: "bg-red-500",
-    pause: "bg-neutral-800",
+const TONE_ICON: Record<Tone, { icon: typeof CheckmarkCircle02Icon; className: string }> = {
+    ok: { icon: CheckmarkCircle02Icon, className: "text-emerald-500" },
+    warn: { icon: Alert02Icon, className: "text-amber-500" },
+    stop: { icon: CancelCircleIcon, className: "text-red-500" },
+    pause: { icon: PauseCircleIcon, className: "text-neutral-700" },
 };
 
 const TONE_NOTE: Record<Tone, string> = {
@@ -43,7 +45,7 @@ export function HeroPills({ pills }: { pills: Pill[] }) {
                     className={cn(styles.pill, "absolute flex items-center gap-2 rounded-full border border-black/[0.07] bg-white py-1.5 pr-3 pl-2 text-[12px] whitespace-nowrap shadow-[0_1px_2px_rgba(0,0,0,0.04),0_6px_16px_-8px_rgba(0,0,0,0.12)]")}
                     style={{ left: pill.left, right: pill.right, top: pill.top, animationDelay: `${pill.delay}s`, animationDuration: `${pill.duration}s` }}
                 >
-                    <span className={cn("size-2 rounded-full", TONE_DOT[pill.tone])} />
+                    <HugeiconsIcon className={cn("shrink-0", TONE_ICON[pill.tone].className)} color="currentColor" icon={TONE_ICON[pill.tone].icon} size={15} strokeWidth={1.8} />
                     <span className="text-black/75">{pill.label}</span>
                     <span className="h-3 w-px bg-black/10" />
                     <span className="font-medium tabular-nums text-black/85">{pill.amount}</span>
