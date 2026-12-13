@@ -2,7 +2,7 @@
 
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Download } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -116,12 +116,12 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
                     {csvNote && <p className="text-[11px] text-muted-foreground">{csvNote}</p>}
                     {demo ? (
                         <Button onClick={() => setCsvNote("Demo: the CSV comes from real usage.")} className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
-                            <Download className="size-3.5" /> Download CSV
+                            Download CSV
                         </Button>
                     ) : (
                         <Button asChild className="h-8 rounded-md px-3 text-xs font-medium shadow-none">
                             <a href={`/api/billing/usage-report?orgId=${encodeURIComponent(orgId)}`}>
-                                <Download className="size-3.5" /> Download CSV
+                                Download CSV
                             </a>
                         </Button>
                     )}
