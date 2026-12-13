@@ -5,8 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { StoriesGrid } from "@/components/stories/StoriesGrid";
-import { getPartnerStories } from "@/lib/stories";
-import { partnerTestimonials, type PartnerTestimonial } from "@/config/partner-testimonials";
+import { getStories, storyHref, type Story } from "@/lib/stories";
 
 export const metadata: Metadata = {
     title: "Partner Network | Cencori",
@@ -16,21 +15,6 @@ export const metadata: Metadata = {
 
 const PORTAL_URL = "https://partners.cencori.com";
 const APPLY_URL = `${PORTAL_URL}/partners/auth`;
-
-const IS_DEV = process.env.NODE_ENV === "development";
-
-/** Layout previews for local dev only. Never rendered in production. */
-const SAMPLE_STORIES = [
-    { title: "Sample: how an agency ships AI agents for its clients on Cencori", partner: "Sample agency" },
-    { title: "Sample: a consultancy's first year in the Partner Network", partner: "Sample consultancy" },
-    { title: "Sample: bringing Cencori to banks across West Africa", partner: "Sample reseller" },
-];
-
-const SAMPLE_TESTIMONIALS: PartnerTestimonial[] = [
-    { quote: "Sample quote. A partner's words about working with Cencori go here, two or three sentences long, in their own voice.", name: "Sample Name", role: "Founder", company: "Sample Co." },
-    { quote: "Sample quote. Shorter one.", name: "Sample Name", role: "Head of Partnerships", company: "Sample Co." },
-    { quote: "Sample quote. Another partner on what changed for their clients.", name: "Sample Name", role: "CEO", company: "Sample Co." },
-];
 
 function ArrowButton({ href, children }: { href: string; children: React.ReactNode }) {
     return (
@@ -57,28 +41,23 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
     );
 }
 
-function Attribution({ testimonial }: { testimonial: PartnerTestimonial }) {
+function Attribution({ story }: { story: Story }) {
     return (
-        <figcaption className="mt-8 flex items-center gap-3">
-            {testimonial.avatar ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={testimonial.avatar} alt="" className="h-9 w-9 rounded-full object-cover" />
-            ) : null}
-            <span className="text-sm">
-                <span className="block font-medium">{testimonial.name}</span>
-                <span className="block text-muted-foreground">
-                    {testimonial.role}, {testimonial.company}
-                </span>
-            </span>
+        <figcaption className="mt-8 text-sm">
+            <span className="block font-medium">{story.quote!.by}</span>
+            <span className="block text-muted-foreground">Read the story →</span>
         </figcaption>
     );
 }
 
 export default function PartnersPage() {
-    const stories = getPartnerStories();
-    const usingSamples = partnerTestimonials.length === 0 && IS_DEV;
-    const testimonials = usingSamples ? SAMPLE_TESTIMONIALS : partnerTestimonials;
-    const [featured, ...rest] = testimonials;
+    const all = [...getStories()].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+    const stories = all.slice(0, 6);
+    const quoted = all.filter((story) => story.quote);
+    const [featured, ...rest] = [
+        ...quoted.filter((story) => story.featured),
+        ...quoted.filter((story) => !story.featured),
+    ];
 
     return (
         <main className="pt-32 pb-24">
@@ -109,58 +88,45 @@ export default function PartnersPage() {
                 </section>
 
                 {/* Stories */}
-                {(stories.length > 0 || IS_DEV) && (
-                    <section className="mb-28">
-                        <Reveal>
-                            <SectionLabel>Partner stories</SectionLabel>
-                        </Reveal>
+                <section className="mb-28">
+                    <Reveal>
+                        <SectionLabel>Stories</SectionLabel>
+                    </Reveal>
+                    <div className="mb-12 flex flex-wrap items-end justify-between gap-6">
                         <Reveal delay={0.05}>
-                            <h2 className="text-3xl font-semibold tracking-tight text-balance mb-12 max-w-2xl">
-                                How partners build and grow with Cencori.
+                            <h2 className="text-3xl font-semibold tracking-tight text-balance max-w-2xl">
+                                Teams building and running AI on Cencori.
                             </h2>
                         </Reveal>
-                        {stories.length > 0 ? (
-                            <StoriesGrid stories={stories} />
-                        ) : (
-                            <div className="grid grid-cols-1 gap-x-6 gap-y-12 md:grid-cols-3">
-                                {SAMPLE_STORIES.map((story) => (
-                                    <div key={story.title}>
-                                        <span className="flex aspect-square w-full items-center justify-center rounded-xl border border-dashed border-foreground/20 bg-muted text-xs uppercase tracking-[0.25em] text-muted-foreground">
-                                            Sample, dev only
-                                        </span>
-                                        <span className="mt-5 block text-xl font-medium leading-snug tracking-tight">
-                                            {story.title}
-                                        </span>
-                                        <span className="mt-3 block text-base text-muted-foreground">{story.partner}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </section>
-                )}
+                        <Link href="/stories" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                            All stories →
+                        </Link>
+                    </div>
+                    <StoriesGrid stories={stories} />
+                </section>
 
                 {/* Testimonials */}
-                {testimonials.length > 0 && (
+                {featured && (
                     <section className="mb-28">
                         <Reveal>
-                            <SectionLabel>What partners say{usingSamples ? " (sample, dev only)" : ""}</SectionLabel>
+                            <SectionLabel>What they say</SectionLabel>
                         </Reveal>
                         <Reveal delay={0.05}>
-                            <figure className="mb-px border border-border/20 p-8 md:p-12">
+                            <Link href={storyHref(featured)} className="group block mb-px border border-border/20 p-8 md:p-12 hover:bg-foreground/[0.01] transition-colors">
                                 <blockquote className="text-2xl sm:text-3xl font-medium tracking-tight leading-snug text-balance max-w-4xl">
-                                    “{featured.quote}”
+                                    “{featured.quote!.text}”
                                 </blockquote>
-                                <Attribution testimonial={featured} />
-                            </figure>
+                                <Attribution story={featured} />
+                            </Link>
                         </Reveal>
                         {rest.length > 0 && (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-border/20 border border-t-0 border-border/20">
-                                {rest.map((t, i) => (
-                                    <Reveal key={`${t.name}-${i}`} delay={i * 0.05}>
-                                        <figure className="bg-background p-8 h-full flex flex-col">
-                                            <blockquote className="text-base leading-relaxed flex-1">“{t.quote}”</blockquote>
-                                            <Attribution testimonial={t} />
-                                        </figure>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-px bg-border/20 border border-t-0 border-border/20">
+                                {rest.map((story, i) => (
+                                    <Reveal key={story.slug} delay={i * 0.05}>
+                                        <Link href={storyHref(story)} className="bg-background p-8 h-full flex flex-col hover:bg-foreground/[0.01] transition-colors">
+                                            <blockquote className="text-base leading-relaxed flex-1">“{story.quote!.text}”</blockquote>
+                                            <Attribution story={story} />
+                                        </Link>
                                     </Reveal>
                                 ))}
                             </div>
