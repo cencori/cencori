@@ -31,38 +31,38 @@ export default function PartnersIndexPage() {
       <main className="pt-32 pb-24">
                 <div className="mx-auto max-w-6xl px-4 md:px-6">
                     <Reveal>
-                        <h1 className="text-[2.75rem] sm:text-[4rem] font-semibold tracking-[-0.04em] leading-[1.05] mb-12">
+                        <h1 className="text-center text-[2.75rem] sm:text-[4rem] font-semibold tracking-[-0.04em] leading-[1.05] mb-10">
                             Find a Partner
                         </h1>
                     </Reveal>
 
-                    {/* Tabs */}
+                    {/* Tabs: centred, outside the frame */}
                     <Reveal delay={0.05}>
-                        <div role="tablist" aria-label="Partner type" className="relative grid grid-cols-2 sm:flex border border-border/60">
-                            <Plus className="left-0 top-0" />
-                            <Plus className="left-full top-0" />
-                            {TABS.map((t) => (
-                                <button
-                                    key={t.id}
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={tab === t.id}
-                                    onClick={() => setTab(t.id)}
-                                    className={`h-12 border-r border-border/60 px-6 text-sm transition-colors last:border-r-0 sm:last:border-r ${
-                                        tab === t.id
-                                            ? "bg-foreground/[0.05] text-foreground"
-                                            : "text-muted-foreground hover:text-foreground"
-                                    }`}
-                                >
-                                    {t.label}
-                                </button>
-                            ))}
+                        <div className="mb-10 flex justify-center">
+                            <div role="tablist" aria-label="Partner type" className="inline-flex rounded-full border border-border/60 p-1">
+                                {TABS.map((t) => (
+                                    <button
+                                        key={t.id}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={tab === t.id}
+                                        onClick={() => setTab(t.id)}
+                                        className={`h-9 rounded-full px-5 text-sm transition-colors ${
+                                            tab === t.id
+                                                ? "bg-foreground text-background"
+                                                : "text-muted-foreground hover:text-foreground"
+                                        }`}
+                                    >
+                                        {t.label}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                     </Reveal>
 
                     {/* Search, sitting directly on the grid and running its full width */}
                     <Reveal delay={0.05}>
-                        <div className="relative border border-t-0 border-border/60">
+                        <div className="relative border border-border/60">
                             <Plus className="left-0 top-0" />
                             <Plus className="left-full top-0" />
                             <Search className="absolute left-5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
