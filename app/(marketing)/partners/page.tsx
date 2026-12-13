@@ -34,6 +34,19 @@ const BENEFITS = [
     },
 ];
 
+const PARTNER_TYPES = [
+    {
+        title: "Referral Partner",
+        who: "Individuals and businesses",
+        body: "You introduce businesses to Cencori. When a referral becomes a paying customer, you earn an agreed commission.",
+    },
+    {
+        title: "Distribution / Implementation Partner",
+        who: "Agencies, consultancies and technology companies",
+        body: "You sell, build or implement Cencori-powered solutions for your clients on a repeat basis, with commission set by how involved you are.",
+    },
+];
+
 const STEPS = [
     {
         title: "Apply",
@@ -207,6 +220,42 @@ export default function PartnersPage() {
                             </Reveal>
                         ))}
                     </div>
+                </section>
+
+                {/* Ways to partner: one wide split card, to break up the two grids */}
+                <section className="mb-28">
+                    <Reveal>
+                        <div className="relative grid grid-cols-1 lg:grid-cols-2 border border-border/60">
+                            <Plus className="left-0 top-0" />
+                            <Plus className="left-full top-0" />
+                            <Plus className="left-0 top-full" />
+                            <Plus className="left-full top-full" />
+                            <Plus className="hidden lg:block left-1/2 top-0" />
+                            <Plus className="hidden lg:block left-1/2 top-full" />
+                            <div className="relative min-h-[280px] overflow-hidden border-b border-border/60 lg:min-h-[460px] lg:border-b-0 lg:border-r">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                    src="/partners/hero.webp"
+                                    alt=""
+                                    loading="lazy"
+                                    className="absolute inset-0 h-full w-full scale-[1.6] object-cover object-[78%_30%]"
+                                />
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
+                                <p className="absolute bottom-8 left-8 right-8 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-white text-balance">
+                                    Two ways to partner.
+                                </p>
+                            </div>
+                            <div className="flex flex-col divide-y divide-border/60">
+                                {PARTNER_TYPES.map((type) => (
+                                    <div key={type.title} className="flex flex-1 flex-col justify-center p-8 md:p-10">
+                                        <p className="text-xs text-muted-foreground">{type.who}</p>
+                                        <h3 className="mt-6 text-xl font-medium tracking-tight leading-snug">{type.title}</h3>
+                                        <p className="mt-3 text-sm text-muted-foreground leading-relaxed max-w-md">{type.body}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </Reveal>
                 </section>
 
                 {/* How to become a partner */}
