@@ -33,6 +33,18 @@ function ArrowButton({ href, children }: { href: string; children: React.ReactNo
     );
 }
 
+/** A "+" centred on a corner or joint of a bordered block. Position it with top/left classes. */
+function Plus({ className }: { className: string }) {
+    return (
+        <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-10 flex h-3 w-3 -translate-x-1/2 -translate-y-1/2 items-center justify-center font-mono text-[13px] leading-none text-muted-foreground/70 select-none ${className}`}
+        >
+            +
+        </span>
+    );
+}
+
 function SectionLabel({ children }: { children: React.ReactNode }) {
     return (
         <p className="text-[11px] font-medium uppercase tracking-[0.25em] text-muted-foreground mb-6">
@@ -111,8 +123,13 @@ export default function PartnersPage() {
                         <Reveal>
                             <SectionLabel>What they say</SectionLabel>
                         </Reveal>
+                        <div className="relative">
+                        <Plus className="left-0 top-0" />
+                        <Plus className="left-full top-0" />
+                        <Plus className="left-0 top-full" />
+                        <Plus className="left-full top-full" />
                         <Reveal delay={0.05}>
-                            <Link href={storyHref(featured)} className="group block mb-px border border-border/60 p-8 md:p-12 hover:bg-foreground/[0.01] transition-colors">
+                            <Link href={storyHref(featured)} className="group block border border-border/60 p-8 md:p-12 hover:bg-foreground/[0.01] transition-colors">
                                 <blockquote className="text-2xl sm:text-3xl font-medium tracking-tight leading-snug text-balance max-w-4xl">
                                     “{featured.quote!.text}”
                                 </blockquote>
@@ -120,7 +137,13 @@ export default function PartnersPage() {
                             </Link>
                         </Reveal>
                         {rest.length > 0 && (
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-t-0 border-border/60">
+                            <div className="relative grid grid-cols-1 md:grid-cols-3 gap-px bg-border/60 border border-t-0 border-border/60">
+                                <Plus className="left-0 top-0" />
+                                <Plus className="left-full top-0" />
+                                <Plus className="hidden md:flex left-1/3 top-0" />
+                                <Plus className="hidden md:flex left-2/3 top-0" />
+                                <Plus className="hidden md:flex left-1/3 top-full" />
+                                <Plus className="hidden md:flex left-2/3 top-full" />
                                 {rest.map((story, i) => (
                                     <Reveal key={story.slug} delay={i * 0.05}>
                                         <Link href={storyHref(story)} className="bg-background p-8 h-full flex flex-col hover:bg-foreground/[0.01] transition-colors">
@@ -131,14 +154,20 @@ export default function PartnersPage() {
                                 ))}
                             </div>
                         )}
+                        </div>
                     </section>
                 )}
 
                 {/* Finder link */}
                 <Reveal>
+                    <div className="relative mb-20">
+                    <Plus className="left-0 top-0" />
+                    <Plus className="left-full top-0" />
+                    <Plus className="left-0 top-full" />
+                    <Plus className="left-full top-full" />
                     <Link
                         href="/partners/finder"
-                        className="group mb-20 flex items-center justify-between gap-6 border border-border/60 p-8 hover:bg-foreground/[0.01] transition-colors"
+                        className="group flex items-center justify-between gap-6 border border-border/60 p-8 hover:bg-foreground/[0.01] transition-colors"
                     >
                         <div>
                             <h3 className="text-lg font-medium mb-1">Looking for a partner?</h3>
@@ -154,6 +183,7 @@ export default function PartnersPage() {
                             strokeWidth={1.9}
                         />
                     </Link>
+                    </div>
                 </Reveal>
 
                 {/* Apply CTA */}
