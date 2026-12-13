@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   const popular = params.get("sort") === "popular";
   const limit = Math.max(1, Math.min(PAGE, Number.parseInt(params.get("limit") ?? "", 10) || PAGE));
   try {
-    let query = session.admin.from("connectors").select(CONNECTOR_COLUMNS).eq("status", "active").not("composio_toolkit", "is", null);
+    let query = session.admin.from("connectors").select(CONNECTOR_COLUMNS).eq("status", "active").eq("connectable", true);
     if (q) query = query.or(`name.ilike.%${q}%,slug.ilike.%${q}%`);
     if (category) query = query.contains("categories", [category]);
     if (slugs.length) query = query.in("slug", slugs);

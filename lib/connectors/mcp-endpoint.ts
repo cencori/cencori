@@ -24,6 +24,8 @@ export interface ServedConnection {
     state: ManagedState;
     version: string | null;
     operations: ConnectorOperation[];
+    /** Set for an app running its own MCP server (lib/tensor-remote-connectors.ts): its tools are called there. */
+    remote?: { url: string; organizationId: string };
 }
 
 export interface ServedTool {

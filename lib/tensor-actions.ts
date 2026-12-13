@@ -434,7 +434,7 @@ const ACTIONS: Action[] = [
         .from("connectors")
         .select("slug, name, logo_url")
         .eq("status", "active")
-        .not("composio_toolkit", "is", null)
+        .eq("connectable", true)
         .or(`slug.eq.${slugish},name.ilike.${asked.replace(/[%,()]/g, "")}`)
         .limit(5);
       const found = ((data ?? []) as Array<{ slug: string; name: string; logo_url: string | null }>)[0];

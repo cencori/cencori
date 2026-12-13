@@ -27,11 +27,15 @@ export type TensorConnection = {
 
 const COLUMNS = "id, project_id, connector_slug, status, metadata, owner_type, tenant_id, external_user_id, created_at";
 
-/** Tensor's product project, which owns every Tensor user's connections. */
-async function projectOf(admin: Admin): Promise<string> {
+/** Tensor's product project, which owns every Tensor user's connections, and its organization (whose key seals their tokens). */
+async function homeOf(admin: Admin): Promise<{ projectId: string; organizationId: string }> {
   const home = await memoryHome(admin);
   if (!home) throw new Error("Connectors are not available right now.");
-  return home.projectId;
+  return { projectId: home.projectId, organizationId: home.organizationId };
+}
+
+async function projectOf(admin: Admin): Promise<string> {
+  return (await homeOf(admin)).projectId;
 }
 
 /** The user's connections that are not removed, newest first; pending ones re-checked. */
@@ -41,9 +45,10 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
     .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
     .neq("status", "revoked").order("created_at", { ascending: false }).limit(100);
   const { syncManagedStatus, managedStateOf } = await import("@/lib/embedded/managed-connectors");
+  const { remoteStateOf } = await import("@/lib/tensor-remote-connectors");
   const rows = await Promise.all(((data ?? []) as Record<string, unknown>[])
-    .filter((row) => managedStateOf(row.metadata))
-    .map((row) => (row.status === "pending" ? syncManagedStatus(admin as never, row) : row)));
+    .filter((row) => managedStateOf(row.metadata) || remoteStateOf(row.metadata))
+    .map((row) => (row.status === "pending" && managedStateOf(row.metadata) ? syncManagedStatus(admin as never, row) : row)));
   const slugs = [...new Set(rows.map((row) => row.connector_slug as string))];
   const catalog = new Map<string, { name: string; logo_url: string | null }>();
   if (slugs.length > 0) {
@@ -66,9 +71,15 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
  * closes itself (the desktop app's browser has nowhere to go back to).
  */
 export async function startTensorConnection(admin: Admin, userId: string, slug: string, returnUrl: string | null): Promise<{ connectionId: string; authorizeUrl: string | null; status: string }> {
-  const projectId = await projectOf(admin);
+  const { projectId, organizationId } = await homeOf(admin);
   const { data: connector } = await admin.from("connectors")
-    .select("id, slug, name, status, composio_toolkit, composio_auth, composio_scheme").eq("slug", slug).maybeSingle();
+    .select("id, slug, name, status, composio_toolkit, composio_auth, composio_scheme, mcp_url").eq("slug", slug).maybeSingle();
+  // An app with its own MCP server: its own sign-in.
+  const { isRemoteConnector, startRemoteConnection } = await import("@/lib/tensor-remote-connectors");
+  if (connector && (connector as { status?: string }).status === "active" && isRemoteConnector(connector)) {
+    const started = await startRemoteConnection(admin, { projectId, organizationId, userId, connector, returnUrl });
+    return { ...started, status: "pending" };
+  }
   const { isManagedConnector, managedApp } = await import("@/lib/embedded/managed-connectors");
   if (!connector || (connector as { status?: string }).status !== "active" || !isManagedConnector(connector)) {
     throw new TensorConnectorError("That app cannot be connected.", 404);
@@ -123,6 +134,9 @@ async function keyApp(admin: Admin, slug: string) {
 
 /** What an app asks for to connect when it takes keys (its key, a token, an account id), or null when it signs in instead. */
 export async function tensorConnectorKeys(admin: Admin, slug: string): Promise<{ slug: string; name: string; fields: Array<{ name: string; label: string; description: string; secret: boolean; required: boolean; placeholder?: string }> } | null> {
+  const { data: remote } = await admin.from("connectors").select("mcp_url").eq("slug", slug).maybeSingle();
+  const { isRemoteConnector } = await import("@/lib/tensor-remote-connectors");
+  if (isRemoteConnector(remote)) return null;
   const { connector, app } = await keyApp(admin, slug);
   if (app.auth !== "key") return null;
   const { appKeyFields } = await import("@/lib/integrations/composio");
@@ -156,6 +170,11 @@ export async function removeTensorConnection(admin: Admin, userId: string, conne
   const { data: row } = await admin.from("tool_connections").select("id, metadata")
     .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).eq("id", connectionId).maybeSingle();
   if (!row) return false;
+  const { remoteStateOf, revokeRemoteConnection } = await import("@/lib/tensor-remote-connectors");
+  if (remoteStateOf((row as { metadata?: unknown }).metadata)) {
+    await revokeRemoteConnection(admin, connectionId);
+    return true;
+  }
   const { managedStateOf } = await import("@/lib/embedded/managed-connectors");
   const state = managedStateOf((row as { metadata?: unknown }).metadata);
   if (state?.account_id) {
@@ -168,16 +187,21 @@ export async function removeTensorConnection(admin: Admin, userId: string, conne
 
 /** The user's active connections, with their tools, for the MCP server. */
 export async function servedTensorConnections(admin: Admin, userId: string): Promise<ServedConnection[]> {
-  const projectId = await projectOf(admin);
+  const { projectId, organizationId } = await homeOf(admin);
   const { data } = await admin.from("tool_connections").select(COLUMNS)
     .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
     .eq("status", "active").limit(50);
   const { managedStateOf, managedOperations, connectionOwner } = await import("@/lib/embedded/managed-connectors");
+  const { remoteStateOf, remoteOperations } = await import("@/lib/tensor-remote-connectors");
   const rows = ((data ?? []) as Array<Record<string, unknown>>).flatMap((row) => {
     const state = managedStateOf(row.metadata);
     return state ? [{ row, state }] : [];
   });
-  const slugs = [...new Set(rows.map(({ row }) => row.connector_slug as string))];
+  const remoteRows = ((data ?? []) as Array<Record<string, unknown>>).flatMap((row) => {
+    const remote = remoteStateOf(row.metadata);
+    return remote ? [{ row, remote }] : [];
+  });
+  const slugs = [...new Set([...rows, ...remoteRows].map(({ row }) => row.connector_slug as string))];
   const names = new Map<string, string>();
   if (slugs.length > 0) {
     const { data: connectors } = await admin.from("connectors").select("slug, name").in("slug", slugs);
@@ -192,7 +216,22 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
       return null;
     }
   }));
-  return served.filter((connection): connection is ServedConnection => connection !== null);
+  const servedRemote = await Promise.all(remoteRows.map(async ({ row, remote }): Promise<ServedConnection | null> => {
+    try {
+      const slug = row.connector_slug as string;
+      const operations = await remoteOperations(admin, row.id as string, organizationId, remote.url);
+      return {
+        id: row.id as string, slug, name: names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }),
+        // Named by the app for everything that reads a connection's toolkit (a bot's use_app).
+        state: { toolkit: slug, account_id: null }, version: null, operations,
+        remote: { url: remote.url, organizationId },
+      };
+    } catch (error) {
+      console.error("[Tensor Connectors] Listing an app's own tools failed", (error as Error)?.message);
+      return null;
+    }
+  }));
+  return [...served, ...servedRemote].filter((connection): connection is ServedConnection => connection !== null);
 }
 
 /**
@@ -216,6 +255,17 @@ export async function runTensorTool(
     return { ok: false, error: reason === "turn_not_reserved"
       ? "Connected apps can only be used during a task."
       : "You have used your plan's allowance for now. Tell the person; they can add credits to keep going." };
+  }
+  // An app with its own MCP server: called there, and nothing charged (it costs Tensor nothing).
+  if (tool.connection.remote) {
+    const { runRemoteTool, RemoteSignedOut } = await import("@/lib/tensor-remote-connectors");
+    try {
+      const data = await runRemoteTool(admin, tool.connection.id, tool.connection.remote.organizationId, tool.connection.remote.url, tool.operation.name, args);
+      return { ok: true, data };
+    } catch (error) {
+      if (error instanceof RemoteSignedOut) return { ok: false, error: `${tool.connection.name} needs signing in again. Tell the person to reconnect it in Settings.` };
+      return { ok: false, error: (error instanceof Error ? error.message : "The app did not answer.").slice(0, 500) };
+    }
   }
   const { executeOwnerTool } = await import("@/lib/integrations/composio");
   try {

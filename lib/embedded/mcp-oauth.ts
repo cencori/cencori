@@ -262,9 +262,9 @@ export function mcpAuthorizeUrl(discovery: McpAuthDiscovery, opts: { clientId: s
     return url.toString();
 }
 
-type TokenResponse = { access_token: string; refresh_token?: string; expires_in?: number };
+export type TokenResponse = { access_token: string; refresh_token?: string; expires_in?: number };
 
-async function tokenRequest(tokenEndpoint: string, params: Record<string, string>, clientSecret: string | null): Promise<TokenResponse> {
+export async function tokenRequest(tokenEndpoint: string, params: Record<string, string>, clientSecret: string | null): Promise<TokenResponse> {
     const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
     if (clientSecret) headers.Authorization = `Basic ${Buffer.from(`${encodeURIComponent(params.client_id)}:${encodeURIComponent(clientSecret)}`).toString('base64')}`;
     const response = await safeOutboundFetch(tokenEndpoint, {
