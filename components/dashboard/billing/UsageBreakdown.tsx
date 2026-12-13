@@ -4,6 +4,7 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, Download } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getCurrentPeriodSpend } from "@/app/(app)/[orgSlug]/~/billing/actions";
 import { demoPeriodSpend } from "@/lib/billing/demo-data";
 import type { CategoryLine, MeterLine, PeriodSpend, SourceLine } from "@/lib/billing/period-spend-view";
@@ -30,6 +31,8 @@ function dueDate(iso: string): string {
 }
 
 type View = "service" | "endpoint" | "project" | "key";
+
+const VIEWS: ReadonlyArray<readonly [View, string]> = [["service", "By service"], ["endpoint", "By API"], ["project", "By project"], ["key", "By API key"]];
 
 /**
  * The billing period's usage: total spent so far and where it's heading, each
@@ -75,21 +78,16 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
                 <Totals spend={spend} />
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/30 px-4 py-2.5">
-                    <div className="flex rounded-md border border-border/50 p-0.5 text-[11px]">
-                        {([["service", "By service"], ["endpoint", "By API"], ["project", "By project"], ["key", "By API key"]] as const).map(([value, label]) => (
-                            <button
-                                key={value}
-                                type="button"
-                                onClick={() => setView(value)}
-                                className={cn(
-                                    "rounded px-2.5 py-1 transition-colors",
-                                    view === value ? "bg-foreground/10 text-foreground" : "text-muted-foreground hover:text-foreground",
-                                )}
-                            >
-                                {label}
-                            </button>
-                        ))}
-                    </div>
+                    <Select value={view} onValueChange={(value) => setView(value as View)}>
+                        <SelectTrigger aria-label="Group usage by" className="h-7 w-36 rounded-md border-border/50 text-[11px] shadow-none">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {VIEWS.map(([value, label]) => (
+                                <SelectItem key={value} value={value} className="text-xs">{label}</SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                     <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
                         <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} className="size-3 accent-foreground" />
                         Hide $0 lines
