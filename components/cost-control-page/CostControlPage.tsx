@@ -427,6 +427,32 @@ function Levels() {
    not from a cap, so it's told as what it cost them, nothing more.
    Source: lib/stories.ts (slug "vbox"). */
 
+/* Vbox's logo, drawn from public/stories/vbox-mark.jpg: a rounded square with
+   five bars cut out of it, then the wordmark. */
+function VboxLogo() {
+    const bars = [
+        { x: 17, end: 45 },
+        { x: 34, end: 55 },
+        { x: 50, end: 70 },
+        { x: 67, end: 55 },
+        { x: 84, end: 45 },
+    ];
+    return (
+        <span className="inline-flex items-center gap-2.5" aria-label="Vbox" role="img">
+            <svg aria-hidden className="size-8" viewBox="0 0 100 100">
+                <mask id="vbox-bars">
+                    <rect fill="white" height="100" rx="24" width="100" />
+                    {bars.map((bar) => (
+                        <rect key={bar.x} fill="black" height={bar.end - 23} rx="3.2" width="6.4" x={bar.x - 3.2} y="23" />
+                    ))}
+                </mask>
+                <rect fill="white" height="100" mask="url(#vbox-bars)" rx="24" width="100" />
+            </svg>
+            <span className="text-[26px] leading-none font-bold tracking-[-0.04em]">vbox</span>
+        </span>
+    );
+}
+
 function CustomerStory() {
     return (
         <section className="px-4 pt-24 sm:px-9 sm:pt-32">
@@ -436,7 +462,7 @@ function CustomerStory() {
                     className="group grid overflow-hidden rounded-2xl bg-[radial-gradient(120%_120%_at_0%_0%,#4A5059_0%,#1F242B_55%,#15191E_100%)] text-white lg:grid-cols-[1.1fr_1fr]"
                 >
                     <div className="flex flex-col justify-between gap-16 p-8 sm:p-12 lg:p-14">
-                        <p className="text-[13px] text-white/50">Vbox · Voice AI</p>
+                        <VboxLogo />
                         <div>
                             <p className="text-[96px] leading-[0.9] font-light tracking-[-0.06em] tabular-nums sm:text-[140px]">75%</p>
                             <p className="mt-4 text-[22px] leading-[1.2] font-light tracking-[-0.02em] sm:text-[26px]">off their monthly AI bill.</p>
@@ -452,10 +478,10 @@ function CustomerStory() {
                     <div className="relative min-h-[280px] overflow-hidden lg:min-h-[520px]">
                         <Image
                             alt=""
-                            className="object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                            className="object-cover object-[38%_50%] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
                             fill
                             sizes="(min-width: 1024px) 560px, 100vw"
-                            src="/stories/vbox-cover-voice.webp"
+                            src="/stories/vbox-commuter.webp"
                         />
                     </div>
                 </Link>
