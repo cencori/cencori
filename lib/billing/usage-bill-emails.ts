@@ -63,12 +63,8 @@ export async function sendUsageBillEmail(
 ): Promise<void> {
     const { data: org } = await db.from('organizations').select('name, slug, billing_email').eq('id', bill.organization_id).maybeSingle();
     const o = org as { name?: string | null; slug?: string | null; billing_email?: string | null } | null;
-    const { data: members } = await db.from('organization_members')
-        .select('user_id, profiles:user_id(email)')
-        .eq('organization_id', bill.organization_id)
-        .in('role', ['owner', 'admin']);
-    const emails = new Set(((members ?? []) as Array<{ profiles?: { email?: string } | null }>)
-        .map((m) => m.profiles?.email).filter((e): e is string => !!e));
+    const { organizationAdminEmails } = await import('@/lib/billing/org-admin-emails');
+    const emails = new Set(await organizationAdminEmails(db as never, bill.organization_id));
     if (o?.billing_email) emails.add(o.billing_email);
     if (emails.size === 0) return;
 

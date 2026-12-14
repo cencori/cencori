@@ -78,12 +78,8 @@ async function notifyByWebhook(db: ReturnType<typeof createAdminClient>, organiz
 }
 
 async function notifyByEmail(db: ReturnType<typeof createAdminClient>, organizationId: string, orgName: string, payload: { balance_usd: number; alert_level_usd: number; exhausted: boolean }) {
-    const { data: members } = await db.from('organization_members')
-        .select('user_id, profiles:user_id(email)')
-        .eq('organization_id', organizationId)
-        .in('role', ['owner', 'admin']);
-    const emails = ((members ?? []) as Array<{ profiles?: { email?: string } | null }>)
-        .map((m) => m.profiles?.email).filter((e): e is string => !!e);
+    const { organizationAdminEmails } = await import('@/lib/billing/org-admin-emails');
+    const emails = await organizationAdminEmails(db, organizationId);
     if (emails.length === 0) return;
     const escape = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] as string);
     const name = escape(orgName);

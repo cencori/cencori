@@ -352,15 +352,8 @@ async function sendBudgetAlert(
     const { start, end } = getCurrentMonthRange();
 
     // Get organization members to notify
-    const { data: members } = await supabase
-        .from('organization_members')
-        .select('user_id, profiles:user_id(email)')
-        .eq('organization_id', organizationId)
-        .in('role', ['owner', 'admin']);
-
-    const emails = members
-        ?.map((m) => (m.profiles as { email?: string })?.email)
-        .filter((e): e is string => !!e) || [];
+    const { organizationAdminEmails } = await import('@/lib/billing/org-admin-emails');
+    const emails = await organizationAdminEmails(supabase as never, organizationId);
 
     if (emails.length === 0) {
         console.warn('[Budget] No emails found for organization:', organizationId);

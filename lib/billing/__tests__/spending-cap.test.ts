@@ -31,6 +31,7 @@ function table(name: string) {
 vi.mock('@/lib/supabaseAdmin', () => ({ createAdminClient: () => ({ from: table, rpc }) }));
 vi.mock('@/lib/webhooks/trigger', () => ({ triggerWebhooks }));
 vi.mock('@/lib/email/sendbyte', () => ({ sendEmail }));
+vi.mock('@/lib/billing/org-admin-emails', () => ({ organizationAdminEmails: async () => ['owner@acme.test'] }));
 
 async function load() {
     vi.resetModules();
