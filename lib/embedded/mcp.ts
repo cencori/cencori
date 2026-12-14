@@ -23,6 +23,8 @@ export const MCP_MODERN_PROTOCOL_VERSION = '2026-07-28';
 /** Latest handshake-era revision (legacy era spans 2024-10-07 … 2025-11-25). */
 export const MCP_LEGACY_PROTOCOL_VERSION = '2025-11-25';
 const CLIENT_IDENTITY = { name: 'cencori-embedded', version: '1.0' };
+/** The most an MCP server's answer may be; a larger one is refused rather than read into memory. */
+export const MCP_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 interface RpcResult {
     result: unknown;
@@ -36,6 +38,33 @@ async function postJson(url: string, headers: Record<string, string>, body: Reco
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(20000),
     }, { maxRedirects: 0 });
+}
+
+/** A response's text, refused once it passes `maxBytes` rather than read whole into memory. */
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+    if (Number(res.headers.get('content-length') || 0) > maxBytes) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new Error(`MCP response exceeds ${maxBytes} bytes`);
+    }
+    if (!res.body) return res.text();
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => undefined);
+                throw new Error(`MCP response exceeds ${maxBytes} bytes`);
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total).toString('utf8');
 }
 
 function parseRpcBody(text: string, contentType: string, method: string): unknown {
@@ -55,10 +84,10 @@ function parseRpcBody(text: string, contentType: string, method: string): unknow
 async function rpc(url: string, headers: Record<string, string>, method: string, params: Record<string, unknown>): Promise<RpcResult> {
     const res = await postJson(url, headers, { jsonrpc: '2.0', id: Math.floor(Math.random() * 1e9), method, params });
     if (!res.ok) {
-        const text = await res.text().catch(() => '');
+        const text = await readCapped(res, 64 * 1024).catch(() => '');
         throw Object.assign(new Error(`MCP ${method} failed (${res.status}): ${text.slice(0, 300)}`), { httpStatus: res.status });
     }
-    const text = await res.text();
+    const text = await readCapped(res, MCP_MAX_RESPONSE_BYTES);
     return { result: parseRpcBody(text, res.headers.get('content-type') ?? '', method), responseHeaders: res.headers };
 }
 
