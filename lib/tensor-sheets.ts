@@ -1,0 +1,341 @@
+/**
+ * Spreadsheets a bot makes for its person (database/brimble/8930_tensor_sheets.sql), as documents
+ * are (lib/tensor-documents.ts): written with write_sheet in a conversation, opened from a card
+ * there into the panel, edited by the person, and downloaded as Excel or CSV. Each cell is kept as
+ * typed, formulas included; lib/tensor-sheet-calc.ts works them out.
+ */
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+import {
+  cellName,
+  computeSheets,
+  isFormula,
+  literal,
+  MAX_CELL_CHARS,
+  MAX_COLUMNS,
+  MAX_ROWS,
+  MAX_SHEET_NAME_CHARS,
+  MAX_SHEETS,
+  parseCell,
+  shownValue,
+  type Computed,
+  type Sheet,
+} from "@/lib/tensor-sheet-calc";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+const TABLE = "tensor_sheets";
+const COLUMNS = "id, user_id, bot_id, chat_id, title, sheets, created_at, updated_at";
+
+export const MAX_TITLE_CHARS = 200;
+/** The most a spreadsheet's cells may come to, as stored. */
+export const MAX_SHEETS_CHARS = 1_500_000;
+/** The most cells one write_sheet may change at once. */
+export const MAX_CHANGES = 500;
+/** The rows of each sheet a bot is given back when it reads one. */
+const ROWS_READ = 300;
+
+export type TensorSpreadsheet = {
+  id: string;
+  user_id: string;
+  bot_id: string | null;
+  chat_id: string | null;
+  title: string;
+  sheets: Sheet[];
+  created_at: string;
+  updated_at: string;
+};
+
+export class SheetError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A title as kept: one line, trimmed, never empty. */
+export function cleanTitle(value: unknown, fallback = "Untitled spreadsheet"): string {
+  const title = typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS) : "";
+  return title || fallback;
+}
+
+/** A sheet's name as Excel allows it: none of []:*?/\, at most 31 characters, never empty. */
+export function cleanSheetName(value: unknown, fallback: string): string {
+  const name = typeof value === "string" ? value.replace(/[[\]:*?/\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_SHEET_NAME_CHARS).trim() : "";
+  return name || fallback;
+}
+
+/** A cell as kept: its text as typed. Numbers and TRUE/FALSE are written as they would be typed. */
+function cleanCell(value: unknown, where: string): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (typeof value !== "string") throw new SheetError(`Cell ${where} is not text, a number or TRUE/FALSE.`);
+  const text = value.replace(/\r\n?/g, "\n");
+  if (text.length > MAX_CELL_CHARS) throw new SheetError(`Cell ${where} is longer than ${MAX_CELL_CHARS.toLocaleString("en")} characters.`);
+  return text;
+}
+
+/** Rows without the empty cells at their ends, and without empty rows at the bottom. */
+function trimmed(rows: string[][]): string[][] {
+  const out = rows.map((row) => {
+    let end = row.length;
+    while (end > 0 && row[end - 1] === "") end -= 1;
+    return row.slice(0, end);
+  });
+  while (out.length && out[out.length - 1]!.length === 0) out.pop();
+  return out;
+}
+
+/** Names each unique (Excel will not open two sheets of one name), in order. */
+function uniqueNames(sheets: Sheet[]): Sheet[] {
+  const taken = new Set<string>();
+  return sheets.map((sheet) => {
+    let name = sheet.name;
+    for (let n = 2; taken.has(name.toLowerCase()); n += 1) {
+      const suffix = ` (${n})`;
+      name = `${sheet.name.slice(0, MAX_SHEET_NAME_CHARS - suffix.length).trim()}${suffix}`;
+    }
+    taken.add(name.toLowerCase());
+    return name === sheet.name ? sheet : { ...sheet, name };
+  });
+}
+
+/** A spreadsheet's sheets as kept, from what a bot or the panel sent; within every limit, or a SheetError saying which. */
+export function cleanSheets(value: unknown): Sheet[] {
+  if (!Array.isArray(value) || value.length === 0) throw new SheetError("Give the spreadsheet at least one sheet, each with its name and rows.");
+  if (value.length > MAX_SHEETS) throw new SheetError(`A spreadsheet can have at most ${MAX_SHEETS} sheets.`);
+  const sheets = value.map((given, index): Sheet => {
+    const sheet = given && typeof given === "object" ? (given as { name?: unknown; rows?: unknown }) : {};
+    const name = cleanSheetName(sheet.name, `Sheet${index + 1}`);
+    const rows = sheet.rows ?? [];
+    if (!Array.isArray(rows)) throw new SheetError(`The rows of ${name} should be a list of rows, each a list of cells.`);
+    if (rows.length > MAX_ROWS) throw new SheetError(`A sheet can have at most ${MAX_ROWS.toLocaleString("en")} rows; ${name} has ${rows.length.toLocaleString("en")}.`);
+    const cells = rows.map((row, r) => {
+      if (row === null || row === undefined) return [];
+      if (!Array.isArray(row)) throw new SheetError(`Row ${r + 1} of ${name} should be a list of cells.`);
+      if (row.length > MAX_COLUMNS) throw new SheetError(`A sheet can have at most ${MAX_COLUMNS} columns (A to AZ); row ${r + 1} of ${name} has ${row.length}.`);
+      return row.map((cell, c) => cleanCell(cell, `${name}!${cellName(r, c)}`));
+    });
+    return { name, rows: trimmed(cells) };
+  });
+  const kept = uniqueNames(sheets);
+  if (JSON.stringify(kept).length > MAX_SHEETS_CHARS) throw new SheetError("That spreadsheet is too large to keep. Split it into smaller ones.");
+  return kept;
+}
+
+export type CellChange = { sheet?: unknown; cell?: unknown; value?: unknown };
+
+/**
+ * The sheets with some cells changed: each change names its cell ("B3") and, when not the first
+ * sheet, its sheet. A sheet named that is not there yet is added.
+ */
+export function applyChanges(sheets: Sheet[], changes: unknown): Sheet[] {
+  if (!Array.isArray(changes) || changes.length === 0) throw new SheetError("Say which cells to change, each with its cell (like B3) and value.");
+  if (changes.length > MAX_CHANGES) throw new SheetError(`Change at most ${MAX_CHANGES} cells at once, or write the spreadsheet whole.`);
+  const next = sheets.map((sheet) => ({ name: sheet.name, rows: sheet.rows.map((row) => [...row]) }));
+  for (const given of changes as CellChange[]) {
+    const place = typeof given?.cell === "string" ? parseCell(given.cell) : null;
+    if (!place) throw new SheetError(`${JSON.stringify(given?.cell ?? "")} is not a cell. Name cells like B3.`);
+    if (place.row >= MAX_ROWS || place.col >= MAX_COLUMNS) throw new SheetError(`${String(given.cell)} is beyond a sheet's ${MAX_ROWS.toLocaleString("en")} rows and columns A to AZ.`);
+    const wanted = typeof given.sheet === "string" && given.sheet.trim() ? cleanSheetName(given.sheet, "") : "";
+    let sheet = wanted ? next.find((one) => one.name.toLowerCase() === wanted.toLowerCase()) : next[0];
+    if (!sheet) {
+      if (next.length >= MAX_SHEETS) throw new SheetError(`There is no sheet called ${wanted}, and a spreadsheet can have at most ${MAX_SHEETS} sheets.`);
+      sheet = { name: wanted, rows: [] };
+      next.push(sheet);
+    }
+    while (sheet.rows.length <= place.row) sheet.rows.push([]);
+    const row = sheet.rows[place.row]!;
+    while (row.length <= place.col) row.push("");
+    row[place.col] = cleanCell(given.value, `${sheet.name}!${String(given.cell).toUpperCase()}`);
+  }
+  return cleanSheets(next);
+}
+
+export async function createSpreadsheet(
+  admin: Admin,
+  input: { userId: string; botId: string | null; chatId: string | null; title: unknown; sheets: unknown },
+): Promise<TensorSpreadsheet> {
+  const sheets = cleanSheets(input.sheets);
+  const { data, error } = await admin
+    .from(TABLE)
+    .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title: cleanTitle(input.title), sheets })
+    .select(COLUMNS)
+    .single();
+  if (error) throw error;
+  return data as TensorSpreadsheet;
+}
+
+export async function readSpreadsheet(admin: Admin, userId: string, id: string): Promise<TensorSpreadsheet | null> {
+  if (!UUID.test(id)) return null;
+  const { data, error } = await admin.from(TABLE).select(COLUMNS).eq("id", id).eq("user_id", userId).is("archived_at", null).maybeSingle();
+  if (error) throw error;
+  return (data as TensorSpreadsheet | null) ?? null;
+}
+
+/** Their spreadsheets, newest first: of one conversation, or all of theirs (without their cells). */
+export async function listSpreadsheets(admin: Admin, userId: string, options: { chatId?: string; limit?: number } = {}): Promise<TensorSpreadsheet[]> {
+  let query = admin.from(TABLE).select("id, user_id, bot_id, chat_id, title, created_at, updated_at").eq("user_id", userId).is("archived_at", null);
+  if (options.chatId) query = query.eq("chat_id", options.chatId);
+  const { data, error } = await query.order("updated_at", { ascending: false }).limit(Math.min(Math.max(options.limit ?? 20, 1), 100));
+  if (error) throw error;
+  return ((data ?? []) as Omit<TensorSpreadsheet, "sheets">[]).map((row) => ({ ...row, sheets: [] }));
+}
+
+/** The spreadsheet a bot means: by its id, or by its title among the conversation's (then theirs). */
+export async function findSpreadsheet(admin: Admin, userId: string, chatId: string | null, asked: string): Promise<TensorSpreadsheet | null> {
+  const wanted = asked.trim();
+  if (!wanted) return null;
+  if (UUID.test(wanted)) return readSpreadsheet(admin, userId, wanted);
+  const named = (all: TensorSpreadsheet[]) => all.find((one) => one.title.toLowerCase() === wanted.toLowerCase()) ?? null;
+  const found = (chatId ? named(await listSpreadsheets(admin, userId, { chatId, limit: 50 })) : null) ?? named(await listSpreadsheets(admin, userId, { limit: 100 }));
+  return found ? readSpreadsheet(admin, userId, found.id) : null;
+}
+
+/** Keeps a change to a spreadsheet: its title, its sheets, or both. */
+export async function updateSpreadsheet(admin: Admin, userId: string, id: string, change: { title?: unknown; sheets?: unknown }): Promise<TensorSpreadsheet> {
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (change.title !== undefined) patch.title = cleanTitle(change.title);
+  if (change.sheets !== undefined) patch.sheets = cleanSheets(change.sheets);
+  const { data, error } = await admin.from(TABLE).update(patch).eq("id", id).eq("user_id", userId).is("archived_at", null).select(COLUMNS).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new SheetError("That spreadsheet does not exist.", 404);
+  return data as TensorSpreadsheet;
+}
+
+/** Puts a spreadsheet away; it no longer opens or shows. */
+export async function archiveSpreadsheet(admin: Admin, userId: string, id: string): Promise<boolean> {
+  const { data, error } = await admin.from(TABLE).update({ archived_at: new Date().toISOString() }).eq("id", id).eq("user_id", userId).is("archived_at", null).select("id");
+  if (error) throw error;
+  return Array.isArray(data) && data.length > 0;
+}
+
+/** A spreadsheet for its panel or page: its cells as typed and, with them, each cell as shown. */
+export function spreadsheetJson(sheet: TensorSpreadsheet, withSheets = true) {
+  return {
+    id: sheet.id,
+    title: sheet.title,
+    ...(withSheets
+      ? {
+          sheets: sheet.sheets,
+          values: computeSheets(sheet.sheets).map((rows) => rows.map((row) => row.map(shownValue))),
+        }
+      : {}),
+    botId: sheet.bot_id,
+    chatId: sheet.chat_id,
+    createdAt: sheet.created_at,
+    updatedAt: sheet.updated_at,
+  };
+}
+
+/** Formulas that came to an error, for the bot that wrote them: "Sales!D4 =B4/C4 is #DIV/0!". */
+export function formulaProblems(sheets: Sheet[], computed: Computed[][][] = computeSheets(sheets), most = 10): string[] {
+  const found: string[] = [];
+  sheets.forEach((sheet, s) =>
+    sheet.rows.forEach((row, r) =>
+      row.forEach((raw, c) => {
+        const cell = computed[s]?.[r]?.[c];
+        if (found.length < most && isFormula(raw) && cell && "error" in cell) found.push(`${sheet.name}!${cellName(r, c)} ${raw} is ${cell.error}`);
+      }),
+    ),
+  );
+  return found;
+}
+
+/**
+ * A spreadsheet as a bot reads it: each sheet's cells as typed, and what each formula came to. A
+ * long sheet is cut at its first rows, and says so.
+ */
+export function spreadsheetForBot(sheet: TensorSpreadsheet) {
+  const computed = computeSheets(sheet.sheets);
+  return {
+    spreadsheet: sheet.id,
+    title: sheet.title,
+    sheets: sheet.sheets.map((one, s) => {
+      const results: Record<string, string> = {};
+      one.rows.slice(0, ROWS_READ).forEach((row, r) =>
+        row.forEach((raw, c) => {
+          if (isFormula(raw)) results[cellName(r, c)] = shownValue(computed[s]?.[r]?.[c]);
+        }),
+      );
+      return {
+        name: one.name,
+        rows: one.rows.slice(0, ROWS_READ),
+        ...(Object.keys(results).length ? { formula_results: results } : {}),
+        ...(one.rows.length > ROWS_READ ? { note: `Only its first ${ROWS_READ} of ${one.rows.length} rows are shown.` } : {}),
+      };
+    }),
+  };
+}
+
+/** What a bot is told about the spreadsheets of its conversation, so it can change one by name. */
+export function spreadsheetsLine(sheets: TensorSpreadsheet[]): string {
+  if (!sheets.length) return "";
+  const lines = sheets.slice(0, 8).map((one) => `- "${one.title}" (spreadsheet ${one.id}), last changed ${one.updated_at.slice(0, 10)}`);
+  return `Spreadsheets you have made in this conversation, newest first (they may have edited them since; read one with read_sheet before changing it):\n${lines.join("\n")}`;
+}
+
+/** A file name from a title: letters, digits and dashes. */
+export function sheetFileName(title: string, extension: string): string {
+  const base = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "spreadsheet";
+  return `${base}.${extension}`;
+}
+
+/** The errors Excel itself knows; any other is left for Excel to work out again. */
+const EXCEL_ERRORS = new Set(["#N/A", "#REF!", "#NAME?", "#DIV/0!", "#NULL!", "#VALUE!", "#NUM!"]);
+
+/** The spreadsheet as an Excel file: every sheet, formulas kept as formulas (Excel works them out again on opening). */
+export async function spreadsheetXlsx(sheet: TensorSpreadsheet): Promise<Buffer> {
+  const ExcelJS = (await import("exceljs")).default;
+  const book = new ExcelJS.Workbook();
+  book.creator = "Tensor";
+  book.title = sheet.title;
+  book.calcProperties.fullCalcOnLoad = true;
+  const computed = computeSheets(sheet.sheets);
+  sheet.sheets.forEach((one, s) => {
+    const page = book.addWorksheet(one.name);
+    const widths: number[] = [];
+    one.rows.forEach((row, r) =>
+      row.forEach((raw, c) => {
+        if (raw === "") return;
+        const target = page.getCell(r + 1, c + 1);
+        const done = computed[s]?.[r]?.[c];
+        if (isFormula(raw)) {
+          const result = !done ? undefined : "error" in done ? (EXCEL_ERRORS.has(done.error) ? { error: done.error } : undefined) : (done.value ?? undefined);
+          target.value = { formula: raw.slice(1), ...(result !== undefined ? { result } : {}) } as never;
+        } else {
+          const value = literal(raw);
+          target.value = value as never;
+          if (typeof value === "number" && raw.trim().endsWith("%")) target.numFmt = "0.##%";
+        }
+        widths[c] = Math.max(widths[c] ?? 0, Math.min(shownValue(done).length, 50));
+      }),
+    );
+    widths.forEach((width, c) => {
+      if (width) page.getColumn(c + 1).width = Math.max(10, width + 2);
+    });
+  });
+  return Buffer.from(await book.xlsx.writeBuffer());
+}
+
+/**
+ * One sheet as CSV, each cell as shown. Words that a spreadsheet would read as a formula (=, +, -,
+ * @ first) start with ' so opening the file runs nothing.
+ */
+export function sheetCsv(sheet: TensorSpreadsheet, index: number): string {
+  const one = sheet.sheets[index];
+  if (!one) throw new SheetError("That spreadsheet has no such sheet.", 404);
+  const computed = computeSheets(sheet.sheets)[index] ?? [];
+  const width = one.rows.reduce((most, row) => Math.max(most, row.length), 0);
+  const lines = one.rows.map((row, r) =>
+    Array.from({ length: width }, (_, c) => {
+      const done = computed[r]?.[c];
+      let text = shownValue(done);
+      if (done && "value" in done && typeof done.value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+      return /[",\n\r]/.test(text) || /^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    }).join(","),
+  );
+  // With a byte-order mark, so Excel reads ₦ and other signs as they are.
+  return `﻿${lines.join("\r\n")}\r\n`;
+}

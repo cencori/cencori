@@ -419,6 +419,8 @@ export type ChatAction =
   | "use_app"
   | "write_document"
   | "read_document"
+  | "write_sheet"
+  | "read_sheet"
   | "use_project";
 
 export type TracePart =
@@ -497,6 +499,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
       }
       case "write_document":
         return `wrote the document "${action.input.title ?? "a document"}" (document ${action.input.documentId ?? ""})`;
+      case "write_sheet":
+        return `${action.input.changed === "yes" ? "changed" : "made"} the spreadsheet "${action.input.title ?? "a spreadsheet"}" (spreadsheet ${action.input.sheetId ?? ""})`;
       case "remember":
         return `saved to memory: "${action.input.fact ?? ""}"`;
       case "search_chats":

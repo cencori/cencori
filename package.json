@@ -111,6 +111,8 @@
     "date-fns": "^4.1.0",
     "docx": "9.5.1",
     "dotenv": "^17.3.1",
+    "exceljs": "4.4.0",
+    "fast-formula-parser": "1.0.19",
     "framer-motion": "^12.33.0",
     "fumadocs-core": "^16.10.3",
     "fumadocs-mdx": "^15.0.12",

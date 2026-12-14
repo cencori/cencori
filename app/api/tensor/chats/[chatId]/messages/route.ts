@@ -120,7 +120,7 @@ function connectedNote(app: string): string {
 }
 
 /** Steps that show nothing in a bot's conversation: an answer made only of these has said nothing. */
-const QUIET_STEPS = new Set(["use_computer", "my_jobs", "use_app", "connected_apps", "read_document", "web_search", "read_page", "remember", "search_chats", "read_chat", "tensor_actions", "check_usage", "project_status"]);
+const QUIET_STEPS = new Set(["use_computer", "my_jobs", "use_app", "connected_apps", "read_document", "read_sheet", "web_search", "read_page", "remember", "search_chats", "read_chat", "tensor_actions", "check_usage", "project_status"]);
 
 /** Rounds of answering, then acting, that one message may take. */
 const MAX_ROUNDS = 10;
@@ -560,6 +560,62 @@ const JOBS_TOOL = {
   },
 } as const;
 
+/** Spreadsheets it makes for them (lib/tensor-sheets.ts): a card in the conversation, the grid in its panel. */
+const WRITE_SHEET_TOOL = {
+  type: "function",
+  function: {
+    name: "write_sheet",
+    description:
+      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with either changes (a few cells) or sheets (all of it again, whole).",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Its title, short." },
+        sheets: {
+          type: "array",
+          description: "Its sheets, in order: all of them, whole. Leave out when giving changes.",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "The sheet's name (its tab), short." },
+              rows: { type: "array", description: "Its rows, top to bottom; each a list of cells, left to right, as text.", items: { type: "array", items: { type: "string" } } },
+            },
+            required: ["name", "rows"],
+          },
+        },
+        changes: {
+          type: "array",
+          description: "Only to change a few cells of one they have: each cell's new text (empty to clear it).",
+          items: {
+            type: "object",
+            properties: {
+              sheet: { type: "string", description: "The sheet's name. Leave out for the first sheet." },
+              cell: { type: "string", description: "The cell, like B3." },
+              value: { type: "string", description: "What goes in it, as typed." },
+            },
+            required: ["cell", "value"],
+          },
+        },
+        spreadsheet: { type: "string", description: "Only to change one they have: its spreadsheet id. Leave out for a new one." },
+      },
+      required: ["title"],
+    },
+  },
+} as const;
+
+const READ_SHEET_TOOL = {
+  type: "function",
+  function: {
+    name: "read_sheet",
+    description: "Read one of the spreadsheets you made for them, as it is now (with their edits): each sheet's cells as typed, and what its formulas come to. By its spreadsheet id, or its title.",
+    parameters: {
+      type: "object",
+      properties: { spreadsheet: { type: "string", description: "Its spreadsheet id, or its title." } },
+      required: ["spreadsheet"],
+    },
+  },
+} as const;
+
 const READ_DOCUMENT_TOOL = {
   type: "function",
   function: {
@@ -579,13 +635,13 @@ const READ_DOCUMENT_TOOL = {
  */
 const CHAT_APP_TOOLS = [...CHAT_TOOLS, APPS_TOOL, USE_APP_TOOL];
 const CLASSIC_APP_TOOLS = [...CLASSIC_TOOLS, APPS_TOOL, USE_APP_TOOL];
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 // Their apps too: a reminder can go out from their own Gmail.
-const SCHEDULED_TOOLS = [...TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name)), APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
+const SCHEDULED_TOOLS = [...TOOLS.filter((tool) => !UNATTENDED.has(tool.function.name)), APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 
 export const maxDuration = 300;
 
@@ -974,7 +1030,11 @@ export async function POST(request: NextRequest, context: Context) {
   const docsHere = chatBot
     ? await import("@/lib/tensor-documents").then((docs) => docs.listDocuments(admin, user.id, { chatId: chat.id, limit: 8 }).then(docs.documentsLine)).catch(() => "")
     : "";
-  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}${docsHere ? `\n\n${docsHere}` : ""}` : "");
+  // The spreadsheets it has made here, to change one by name (lib/tensor-sheets.ts).
+  const sheetsHere = chatBot
+    ? await import("@/lib/tensor-sheets").then((sheets) => sheets.listSpreadsheets(admin, user.id, { chatId: chat.id, limit: 8 }).then(sheets.spreadsheetsLine)).catch(() => "")
+    : "";
+  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}` : "");
   // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
   const groups = group ? await import("@/lib/tensor-bot-groups") : null;
   // Told first in a group turn: where it is, with whom, and who has answered already (lib/tensor-bot-groups.ts).
@@ -1361,7 +1421,7 @@ export async function POST(request: NextRequest, context: Context) {
             }
             // Shown while it runs: what it is about, never a document's text or what goes to an app.
             const startedWith =
-              action.name === "write_document"
+              action.name === "write_document" || action.name === "write_sheet"
                 ? { title: action.input.title ?? "" }
                 : action.name === "use_app"
                   ? { app: action.input.app ?? "", action: action.input.action ?? "" }
@@ -1446,6 +1506,53 @@ export async function POST(request: NextRequest, context: Context) {
               } catch (error) {
                 const message = error instanceof docs.DocumentError ? error.message : "The document could not be saved just now.";
                 if (!(error instanceof docs.DocumentError)) console.error("[Tensor Chats] Writing a document failed", error);
+                step = { type: "action", name: action.name, input: { title: action.input.title ?? "" }, status: "failed", error: message };
+                result = { error: message };
+              }
+            } else if (action.name === "write_sheet" || action.name === "read_sheet") {
+              const sheets = await import("@/lib/tensor-sheets");
+              try {
+                if (action.name === "read_sheet") {
+                  const found = await sheets.findSpreadsheet(admin, user.id, chat.id, action.input.spreadsheet ?? "");
+                  step = found
+                    ? { type: "action", name: action.name, input: { sheetId: found.id, title: found.title }, status: "done" }
+                    : { type: "action", name: action.name, input: { spreadsheet: action.input.spreadsheet ?? "" }, status: "failed", error: "There is no such spreadsheet." };
+                  result = found ? sheets.spreadsheetForBot(found) : { error: `There is no spreadsheet called ${action.input.spreadsheet}.` };
+                } else {
+                  const given = (key: "sheets" | "changes") => {
+                    if (!action.input[key]) return undefined;
+                    try {
+                      return JSON.parse(action.input[key]!) as unknown;
+                    } catch {
+                      throw new sheets.SheetError(`The ${key} could not be read. Give them again.`);
+                    }
+                  };
+                  const whole = given("sheets");
+                  const changes = given("changes");
+                  const existing = action.input.spreadsheet ? await sheets.findSpreadsheet(admin, user.id, chat.id, action.input.spreadsheet) : null;
+                  if (action.input.spreadsheet && !existing) throw new sheets.SheetError(`There is no spreadsheet called ${action.input.spreadsheet}. Leave spreadsheet out to make a new one.`);
+                  if (changes !== undefined && !existing) throw new sheets.SheetError("Changes are for a spreadsheet they have: give its spreadsheet id, or give sheets for a new one.");
+                  if (whole === undefined && changes === undefined) throw new sheets.SheetError("Give its sheets, or the changes to make.");
+                  const written = existing
+                    ? await sheets.updateSpreadsheet(admin, user.id, existing.id, {
+                        title: action.input.title || existing.title,
+                        sheets: changes !== undefined ? sheets.applyChanges(existing.sheets, changes) : whole,
+                      })
+                    : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title, sheets: whole });
+                  const problems = sheets.formulaProblems(written.sheets);
+                  // Kept on the message: the spreadsheet's id and title, for its card (never its cells).
+                  step = { type: "action", name: action.name, input: { sheetId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
+                  result = {
+                    written: true,
+                    spreadsheet: written.id,
+                    title: written.title,
+                    ...(problems.length ? { formula_errors: problems, fix: "These formulas came to errors: fix them with changes before you tell them it is done." } : {}),
+                    note: "A card for it shows under your message; say in a line what it is, do not paste it.",
+                  };
+                }
+              } catch (error) {
+                const message = error instanceof sheets.SheetError ? error.message : "The spreadsheet could not be saved just now.";
+                if (!(error instanceof sheets.SheetError)) console.error("[Tensor Chats] Writing a spreadsheet failed", error);
                 step = { type: "action", name: action.name, input: { title: action.input.title ?? "" }, status: "failed", error: message };
                 result = { error: message };
               }
@@ -1967,6 +2074,19 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "read_document") {
     const document = text("document", 200);
     return document ? { name: "read_document", input: { document } } : null;
+  }
+  if (call.function.name === "write_sheet") {
+    // Its cells go on as JSON, read again where it is run (lib/tensor-sheets.ts checks each).
+    const list = (key: string) => (Array.isArray(args[key]) ? JSON.stringify(args[key]) : typeof args[key] === "string" && /^\s*\[/.test(args[key] as string) ? (args[key] as string) : "");
+    const sheets = list("sheets");
+    const changes = list("changes");
+    return sheets || changes
+      ? { name: "write_sheet", input: { title: text("title", 200), spreadsheet: text("spreadsheet", 200), ...(sheets ? { sheets } : {}), ...(changes ? { changes } : {}) } }
+      : null;
+  }
+  if (call.function.name === "read_sheet") {
+    const spreadsheet = text("spreadsheet", 200);
+    return spreadsheet ? { name: "read_sheet", input: { spreadsheet } } : null;
   }
   if (call.function.name === "connected_apps") return { name: "connected_apps", input: { app: text("app", 60), action: text("action", 80) } };
   if (call.function.name === "use_app") {
