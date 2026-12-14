@@ -1421,8 +1421,10 @@ export async function POST(request: NextRequest, context: Context) {
             }
             // Shown while it runs: what it is about, never a document's text or what goes to an app.
             const startedWith =
-              action.name === "write_document" || action.name === "write_sheet"
+              action.name === "write_document"
                 ? { title: action.input.title ?? "" }
+                : action.name === "write_sheet"
+                  ? { title: action.input.title ?? "", ...(action.input.spreadsheet ? { spreadsheet: action.input.spreadsheet } : {}) }
                 : action.name === "use_app"
                   ? { app: action.input.app ?? "", action: action.input.action ?? "" }
                   : action.input;
