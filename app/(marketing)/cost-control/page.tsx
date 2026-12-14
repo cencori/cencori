@@ -15,8 +15,9 @@ export const metadata: Metadata = {
     url: "https://cencori.com/cost-control",
     siteName: "Cencori",
     type: "website",
+    images: ["/cost-control/og"],
   },
-  twitter: { card: "summary_large_image", title: "Cencori Cost Control", description },
+  twitter: { card: "summary_large_image", title: "Cencori Cost Control", description, images: ["/cost-control/og"] },
 };
 
 export default function Page() {
