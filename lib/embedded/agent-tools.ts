@@ -13,6 +13,7 @@ import { waitUntil } from '@vercel/functions';
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
 import { isBookingTool } from './owner-alerts';
 import { executeWebhookTool, readWebhookTools, webhookToolDefinitions, type WebhookTool } from './webhook-tools';
+import { guardToolResult } from '@/lib/safety/tool-result-injection';
 import { agentMcpBindings, readAgentIntegrations, readAgentMcpServers, runAgentMcpTool } from './agent-mcp';
 import { APPOINTMENT_DEFINITIONS, APPOINTMENT_TOOL_NAMES, runAppointmentTool } from './appointment-tools';
 import {
@@ -292,10 +293,10 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
             if (call.name === PLACE_ORDER_TOOL && system.sell_products) return placeOrderTool(call.args, context);
             if (appointmentTools.has(call.name)) return runAppointmentTool(call.name, call.args, context);
             const webhook = byName.get(call.name);
-            if (webhook) return executeWebhookTool(webhook, call.args, { organizationId: context.organizationId, signal: context.signal });
+            if (webhook) return guardOutside(await executeWebhookTool(webhook, call.args, { organizationId: context.organizationId, signal: context.signal }), call, context);
             const binding = mcpByName.get(call.name);
             if (binding) {
-                const outcome = await runAgentMcpTool(binding, call.args, context.organizationId, context.projectId, context.agentId);
+                const outcome = guardOutside(await runAgentMcpTool(binding, call.args, context.organizationId, context.projectId, context.agentId), call, context);
                 // The owner hears about each booking the agent makes (owner alerts), without holding up the reply.
                 if (outcome.ok && isBookingTool(binding.tool)) {
                     waitUntil(import('./owner-alerts').then(async ({ notifyBooking }) => {
@@ -313,6 +314,25 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
             }
             return { ok: false, output: `There's no tool named ${call.name}.` };
         },
+    };
+}
+
+/**
+ * Webhook, MCP and connected-app results come from outside: what looks like
+ * injected instructions reaches the model fenced off as data, and is recorded.
+ */
+function guardOutside(outcome: AgentToolOutcome, call: AgentToolCall, context: AgentToolContext): AgentToolOutcome {
+    return {
+        ...outcome,
+        output: guardToolResult(outcome.output, {
+            projectId: context.projectId,
+            tool: call.name,
+            actionId: call.id,
+            surface: context.surface,
+            agentId: context.agentId,
+            runId: context.surface === 'run' ? context.conversationId ?? null : null,
+            sessionId: context.surface === 'conversation' ? context.conversationId ?? null : null,
+        }),
     };
 }
 

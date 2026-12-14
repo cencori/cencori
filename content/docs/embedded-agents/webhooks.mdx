@@ -16,6 +16,7 @@ order: 6
 | `run.cancelled` | A run is cancelled |
 | `run.requires_action` | A run stopped to wait for calls to be approved or given their output |
 | `run.resumed` | A waiting run carries on |
+| `security.incident` | A tool result looked like injected instructions; the agent got it as data only |
 | `action.required` | A tool call is waiting for approval, or for your tool's output |
 | `action.approved` / `action.rejected` | A person decides an action |
 | `action.executed` / `action.failed` | An approved action ran, or failed |
@@ -82,6 +83,7 @@ Ids in `data` are spelled the way the API returns them: `act_…`, `ten_…`, `r
 | `run.cancelled` | `run_id` |
 | `run.requires_action` | `run_id`, `agent_id`, `external_user_id`, `actions` (each with `action_id`, `tool`, `arguments`, `runs_on`) |
 | `run.resumed` | `run_id`, `agent_id` |
+| `security.incident` | `incident_type` (`prompt_injection`), `severity`, `description`, `injection_risk`, `patterns`, `tool`, `action_id`, `surface`, `agent_id`, `run_id` or `session_id` |
 | `action.required` | `action_id`, `tool`, `tenant_id`, `run_id`, `session_id`, `risk_level`, and `expires_at` for actions you create. From a run, also `arguments`, `external_user_id` and `runs_on`: `cencori` (approve and Cencori runs it) or `client` (run it yourself and send `output`) |
 | `action.approved` | `action_id`, `tool`, `tenant_id`, `run_id`, `session_id`, `approved_by` |
 | `action.rejected` | `action_id`, `tool`, `tenant_id`, `run_id`, `session_id`, `rejected_by`, `reason` |

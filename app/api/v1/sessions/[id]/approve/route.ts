@@ -219,8 +219,27 @@ export async function POST(
         }
         // Results that look like injected instructions reach the model fenced off as data;
         // the caller gets every result's verdict in X-Cencori-Tool-Results.
-        const { checkToolResult, wrapUntrusted } = await import('@/lib/safety/tool-result-injection');
+        const { checkToolResult, reportFlaggedToolResult, wrapUntrusted } = await import('@/lib/safety/tool-result-injection');
         const toolResultVerdicts = validatedToolResults.map((result) => checkToolResult(result.action_id, String(result.output ?? '')));
+        // A flagged result is also recorded: a security incident and the security.incident webhook.
+        const pausedToolNames = new Map(
+            (Array.isArray(pausedPayload.actions) ? (pausedPayload.actions as Array<{ action_id?: unknown; tool?: unknown }>) : [])
+                .filter((action) => typeof action.action_id === 'string' && typeof action.tool === 'string')
+                .map((action) => [action.action_id as string, action.tool as string]),
+        );
+        const scanProjectId = gatewayCtx.projectId;
+        const scanEnvironment = gatewayCtx.environment === 'test' ? 'test' : 'production';
+        toolResultVerdicts.forEach((verdict, index) => {
+            if (!verdict.flagged) return;
+            reportFlaggedToolResult(verdict, String(validatedToolResults[index]?.output ?? ''), {
+                projectId: scanProjectId,
+                tool: pausedToolNames.get(verdict.action_id) ?? 'tool',
+                actionId: verdict.action_id,
+                surface: 'session',
+                sessionId,
+                environment: scanEnvironment,
+            });
+        });
         const guardedToolResults = validatedToolResults.map((result, index) => {
             const output = (toolInputPipeline.messages[index]?.content ?? '') as string;
             return { ...result, output: toolResultVerdicts[index]?.flagged ? wrapUntrusted(output) : output };

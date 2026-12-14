@@ -7,7 +7,7 @@
  * a result posted, rejected, or 24 hours pass) the run carries on from there
  * (resumeRunIfReady in lib/embedded/run-execution.ts).
  */
-import { checkToolResult, wrapUntrusted } from '@/lib/safety/tool-result-injection';
+import { checkToolResult, reportFlaggedToolResult, wrapUntrusted } from '@/lib/safety/tool-result-injection';
 
 /** How long a run waits for its calls to be answered. Actions expire at the same time. */
 export const RUN_PAUSE_TTL_MS = 24 * 3600 * 1000;
@@ -69,7 +69,11 @@ export function addTotals(a: RunTotals, b: { totalPrompt: number; totalCompletio
  * What the model is told about a call it was waiting on. `runHere` means
  * approved and Cencori runs it now (one of the agent's own tools).
  */
-export function answerFor(call: PendingCall, a: ActionAnswer | undefined): { content: string; status: 'executed' | 'failed'; runHere?: true } {
+export function answerFor(
+    call: PendingCall,
+    a: ActionAnswer | undefined,
+    source?: { projectId: string; agentId?: string | null; runId: string },
+): { content: string; status: 'executed' | 'failed'; runHere?: true } {
     const status = a?.status ?? 'expired';
     if (status === 'executed') {
         const result = a?.result ?? {};
@@ -78,6 +82,9 @@ export function answerFor(call: PendingCall, a: ActionAnswer | undefined): { con
             const output = typeof raw === 'string' ? raw : JSON.stringify(raw ?? null);
             // The caller's tools return outside text (web pages, emails, job ads): fence off what looks like injected instructions.
             const verdict = checkToolResult(call.action_id, output);
+            if (verdict.flagged && source) {
+                reportFlaggedToolResult(verdict, output, { ...source, tool: call.tool, actionId: call.action_id, surface: 'run' });
+            }
             return { content: (verdict.flagged ? wrapUntrusted(output) : output).slice(0, 100_000), status: 'executed' };
         }
         return { content: JSON.stringify(result.output ?? result ?? null).slice(0, 8000), status: 'executed' };

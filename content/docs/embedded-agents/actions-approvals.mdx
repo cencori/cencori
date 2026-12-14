@@ -179,6 +179,6 @@ if (event.event === 'action.required' && event.data.runs_on === 'client') {
 }
 ```
 
-Outputs that look like injected instructions reach the model marked as untrusted data, as in [sessions](/docs/agents-api/tool-calls). While a run waits, `GET /v1/runs/:id` shows `status: "requires_action"`, and `output.required_actions` lists the calls it's waiting on. A run's model calls are billed as they happen, including the ones before it stopped.
+Outputs that look like injected instructions reach the model marked as untrusted data, as in [sessions](/docs/agents-api/tool-calls), and are recorded as a security incident with a `security.incident` webhook. The same goes for results from the agent's MCP servers, connected apps and webhook tools. While a run waits, `GET /v1/runs/:id` shows `status: "requires_action"`, and `output.required_actions` lists the calls it's waiting on. A run's model calls are billed as they happen, including the ones before it stopped.
 
 Session approvals are mirrored into the actions index after the fact, so one timeline covers both. See [Tool calls and approvals](/docs/agents-api/tool-calls) for the full pause and resume reference.

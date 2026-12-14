@@ -8,6 +8,7 @@ import { assertExecutionAdmissible, executionVersionInputs, resolveAgentRuntimeC
 import { registerRunController, unregisterRunController } from '@/lib/embedded/run-abort';
 import { appendRunEvent } from '@/lib/embedded/runs';
 import { scheduleEmbeddedWebhook } from '@/lib/embedded/dispatch-webhook';
+import { guardToolResult } from '@/lib/safety/tool-result-injection';
 import { decodeRunRequest } from '@/lib/embedded/run-request';
 import { validateJsonSchema } from '@/lib/embedded/json-schema';
 import type { UnifiedMessage, ToolCall, TokenUsage } from '@/lib/providers/base';
@@ -576,7 +577,7 @@ async function runModelLoop(
                         input: connectorOpInput(operation, args),
                         executionKey: tc.id,
                     });
-                    loopMessages = [...loopMessages, { role: 'tool' as const, content: JSON.stringify(out ?? null).slice(0, 8000), toolCallId: tc.id }];
+                    loopMessages = [...loopMessages, { role: 'tool' as const, content: guardToolResult(JSON.stringify(out ?? null).slice(0, 8000), { projectId: run.project_id, tool: tc.function.name, actionId: tc.id, surface: 'run', agentId: run.agent_id, runId }), toolCallId: tc.id }];
                     executedToolCalls.push({ tool: tc.function.name, status: 'executed', action_id: tc.id });
                     await appendRunEvent(supabase as never, runId, 'tool_call.completed', { run_id: runId, tool: tc.function.name, action_id: tc.id, executed_by: 'host' });
                     hooks?.onToolCompleted?.({ tool: tc.function.name, status: 'executed', action_id: tc.id });
@@ -643,7 +644,8 @@ async function runModelLoop(
                     })),
                 };
                 const output = await callMcpTool({ url: server.url, headers, transport: server.transport === 'sse' ? 'sse' : 'streamable-http', tool: parsed.tool, args });
-                loopMessages = [...loopMessages, { role: 'tool' as const, content: typeof output === 'string' ? output : JSON.stringify(output ?? null).slice(0, 8000), toolCallId: tc.id }];
+                const mcpText = typeof output === 'string' ? output.slice(0, 100_000) : JSON.stringify(output ?? null).slice(0, 8000);
+                loopMessages = [...loopMessages, { role: 'tool' as const, content: guardToolResult(mcpText, { projectId: run.project_id, tool: tc.function.name, actionId: tc.id, surface: 'run', agentId: run.agent_id, runId }), toolCallId: tc.id }];
                 executedToolCalls.push({ tool: tc.function.name, status: 'executed', action_id: tc.id });
                 await appendRunEvent(supabase as never, runId, 'tool_call.completed', { run_id: runId, tool: tc.function.name, action_id: tc.id, executed_by: 'host' });
                 // A call to a connected MCP server is priced per call (lib/billing/platform-pricing.ts).
@@ -1026,7 +1028,7 @@ async function driveRun(supabase: ReturnType<typeof createAdminClient>, runId: s
             const answered: UnifiedMessage[] = [];
             priorToolCalls = [...resume.state.executed_tool_calls];
             for (const call of resume.state.pending) {
-                const answer = answerFor(call, resume.answers.get(call.action_id));
+                const answer = answerFor(call, resume.answers.get(call.action_id), { projectId: run.project_id, agentId: run.agent_id, runId });
                 let content = answer.content;
                 let status = answer.status;
                 if (answer.runHere) {
