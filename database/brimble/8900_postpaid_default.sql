@@ -4,8 +4,18 @@
 -- organization with a saved card has billing afterwards turned on, unless
 -- someone in it turned it off. After that, saving a card turns it on. Turning
 -- it off is remembered, so it is never turned back on for them.
+--
+-- The choice lives in its own table, not a column on organizations: adding a
+-- column needs a lock the nightly backup's pg_dump holds for its whole run,
+-- which failed two deploys on 2026-12-14.
 
-ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS postpaid_opted_out boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS public.postpaid_opt_outs (
+    organization_id uuid PRIMARY KEY,
+    opted_out_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.postpaid_opt_outs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.postpaid_opt_outs FROM anon, authenticated;
+GRANT ALL ON TABLE public.postpaid_opt_outs TO service_role;
 
 CREATE OR REPLACE FUNCTION public.set_postpaid(p_org_id uuid, p_enabled boolean)
 RETURNS jsonb
@@ -33,14 +43,15 @@ BEGIN
         SELECT period_key INTO v_key FROM billing_period(o.billing_anchor_at, now());
         UPDATE public.organizations
         SET postpaid_enabled = true,
-            postpaid_opted_out = false,
             postpaid_enabled_at = COALESCE(postpaid_enabled_at, now()),
             -- The period it's turned on in is billed at its end, not straight away.
             last_billed_period_key = COALESCE(last_billed_period_key, v_key)
         WHERE id = p_org_id;
+        DELETE FROM public.postpaid_opt_outs WHERE organization_id = p_org_id;
     ELSE
         -- Off by choice: the default never turns it back on.
-        UPDATE public.organizations SET postpaid_enabled = false, postpaid_opted_out = true WHERE id = p_org_id;
+        UPDATE public.organizations SET postpaid_enabled = false WHERE id = p_org_id;
+        INSERT INTO public.postpaid_opt_outs (organization_id) VALUES (p_org_id) ON CONFLICT DO NOTHING;
     END IF;
     RETURN jsonb_build_object('success', true, 'postpaid_enabled', p_enabled);
 END;
@@ -62,7 +73,7 @@ BEGIN
         WHERE (p_org_id IS NULL OR o.id = p_org_id)
           AND o.subscription_tier IN ('pro', 'team')
           AND NOT COALESCE(o.postpaid_enabled, false)
-          AND NOT o.postpaid_opted_out
+          AND NOT EXISTS (SELECT 1 FROM public.postpaid_opt_outs x WHERE x.organization_id = o.id)
           AND EXISTS (
               SELECT 1 FROM public.billing_accounts b
               WHERE b.organization_id = o.id AND b.default_payment_method_id IS NOT NULL

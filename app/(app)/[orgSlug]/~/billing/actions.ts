@@ -573,13 +573,14 @@ export async function getPostpaidState(orgSlug: string): Promise<PostpaidState |
     const access = await spendingCapAccess(orgSlug);
     if ('error' in access) return null;
     const admin = createAdminClient();
-    const [{ data: org }, { data: account }, { data: headroom }] = await Promise.all([
-        admin.from('organizations').select('subscription_tier, postpaid_enabled, postpaid_opted_out, postpaid_paused_at, unbilled_usage_usd, postpaid_credit_limit_usd, spending_cap_usd').eq('id', access.orgId).maybeSingle(),
+    const [{ data: org }, { data: account }, { data: headroom }, { data: optOut }] = await Promise.all([
+        admin.from('organizations').select('subscription_tier, postpaid_enabled, postpaid_paused_at, unbilled_usage_usd, postpaid_credit_limit_usd, spending_cap_usd').eq('id', access.orgId).maybeSingle(),
         admin.from('billing_accounts').select('default_payment_method_id').eq('organization_id', access.orgId).maybeSingle(),
         admin.rpc('billing_headroom', { p_org_id: access.orgId }),
+        admin.from('postpaid_opt_outs').select('organization_id').eq('organization_id', access.orgId).maybeSingle(),
     ]);
     if (!org) return null;
-    const o = org as { subscription_tier: string | null; postpaid_enabled: boolean | null; postpaid_opted_out?: boolean | null; postpaid_paused_at: string | null; unbilled_usage_usd: number | string | null; postpaid_credit_limit_usd: number | string | null; spending_cap_usd: number | string | null };
+    const o = org as { subscription_tier: string | null; postpaid_enabled: boolean | null; postpaid_paused_at: string | null; unbilled_usage_usd: number | string | null; postpaid_credit_limit_usd: number | string | null; spending_cap_usd: number | string | null };
     const paidPlan = o.subscription_tier === 'pro' || o.subscription_tier === 'team';
     const hasCard = !!(account as { default_payment_method_id?: string | null } | null)?.default_payment_method_id;
     return {
@@ -592,8 +593,8 @@ export async function getPostpaidState(orgSlug: string): Promise<PostpaidState |
         creditLimitUsd: Number(o.postpaid_credit_limit_usd) || 50,
         spendingCapUsd: o.spending_cap_usd == null ? null : Number(o.spending_cap_usd),
         canEdit: access.canEdit,
-        optedOut: !!o.postpaid_opted_out,
-        autoOnAt: paidPlan && !o.postpaid_enabled && !o.postpaid_opted_out && !platformPricesLive() ? PLATFORM_PRICES_START : null,
+        optedOut: !!optOut,
+        autoOnAt: paidPlan && !o.postpaid_enabled && !optOut && !platformPricesLive() ? PLATFORM_PRICES_START : null,
     };
 }
 
