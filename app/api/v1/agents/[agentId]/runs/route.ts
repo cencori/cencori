@@ -101,7 +101,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ agentId: s
         return addGatewayHeaders(embeddedError(403, 'agent_disabled', 'Agent is disabled', { requestId }), { requestId });
     }
 
-    let body: { installation_id?: string; tenant_id?: string; external_user_id?: string; mode?: string; input?: unknown; response_format?: unknown; session_id?: string };
+    let body: { installation_id?: string; tenant_id?: string; external_user_id?: string; mode?: string; input?: unknown; response_format?: unknown; session_id?: string; tools?: unknown };
     try {
         body = await req.json();
     } catch {
@@ -124,7 +124,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ agentId: s
     if (Buffer.byteLength(JSON.stringify(input), 'utf8') > 65_536) {
         return addGatewayHeaders(embeddedError(413, 'input_too_large', 'Run input exceeds the 64 KiB limit', { requestId, param: 'input' }), { requestId });
     }
-    const persistedRequest = encodeRunRequest(input, body.response_format as ReturnType<typeof decodeRunRequest>['responseFormat'], body.mode ?? 'background');
+    // The caller's own tools: the run waits for their output (lib/embedded/run-client-tools.ts).
+    const { checkClientTools } = await import('@/lib/embedded/run-client-tools');
+    const clientTools = checkClientTools(body.tools);
+    if (!clientTools.ok) {
+        return addGatewayHeaders(embeddedError(400, 'invalid_request_error', clientTools.message, { requestId, param: 'tools' }), { requestId });
+    }
+    const persistedRequest = encodeRunRequest(input, body.response_format as ReturnType<typeof decodeRunRequest>['responseFormat'], body.mode ?? 'background', clientTools.tools);
 
     const idempotencyKey = getIdempotencyKey(req.headers);
     if (idempotencyKey) {

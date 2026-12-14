@@ -163,7 +163,7 @@ export {
     type JudgmentModelInfo,
     type JudgmentModelsResponse,
 } from './judgment';
-export { AgentsNamespace, type Agent, type AgentConfig, type AgentListItem, type CreateAgentParams, type UpdateAgentParams, type AgentKey, type CreateAgentKeyParams, type AgentSchedule, type CreateAgentScheduleParams } from './agents';
+export { AgentsNamespace, type Agent, type AgentConfig, type AgentListItem, type CreateAgentParams, type UpdateAgentParams, type AgentKey, type CreateAgentKeyParams, type AgentSchedule, type CreateAgentScheduleParams, type RunTool } from './agents';
 export { ComputeNamespace } from './compute';
 export { WorkflowNamespace } from './workflow';
 export { StorageNamespace } from './storage';

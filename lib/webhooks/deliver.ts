@@ -133,6 +133,9 @@ export const WEBHOOK_EVENTS = {
     RUN_COMPLETED: 'run.completed',
     RUN_FAILED: 'run.failed',
     RUN_CANCELLED: 'run.cancelled',
+    /** A run stopped to wait for calls to be approved or given their output (lib/embedded/run-pauses.ts). */
+    RUN_REQUIRES_ACTION: 'run.requires_action',
+    RUN_RESUMED: 'run.resumed',
     KNOWLEDGE_SOURCE_QUEUED: 'knowledge_source.queued',
     KNOWLEDGE_SOURCE_READY: 'knowledge_source.ready',
     KNOWLEDGE_SOURCE_FAILED: 'knowledge_source.failed',

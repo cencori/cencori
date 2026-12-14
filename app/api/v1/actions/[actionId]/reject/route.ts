@@ -5,6 +5,7 @@ import { embeddedError, dePrefixId, withPrefix } from '@/lib/embedded/http';
 import { emitEmbeddedEvent } from '@/lib/embedded/runs';
 import { actionEventData } from '@/lib/embedded/public-ids';
 import crypto from 'crypto';
+import { waitUntil } from '@vercel/functions';
 
 export async function OPTIONS() {
     return handleCorsPreFlight();
@@ -44,5 +45,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ actionId: 
         return addGatewayHeaders(embeddedError(409, 'concurrent_modification', 'Action was already resolved by another approver', { requestId }), { requestId });
     }
     await emitEmbeddedEvent(action.project_id, 'action.rejected', { ...actionEventData(action), rejected_by: body.rejected_by ?? null, reason: body.reason ?? null });
+    // A run waiting on this call carries on; the model is told it was declined.
+    const runId = (action as { run_id?: string | null }).run_id;
+    if (runId) {
+        waitUntil(import('@/lib/embedded/run-execution')
+            .then(({ resumeRunIfReady }) => resumeRunIfReady(runId))
+            .catch((e) => console.error('[Actions] Could not resume run', runId, e)));
+    }
     return addGatewayHeaders(NextResponse.json({ id: withPrefix('act', action.id), status: 'rejected' }), { requestId });
 }

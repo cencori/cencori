@@ -154,6 +154,31 @@ Results you send back are checked for text that tries to instruct the agent; fla
 
 ## Approvals in a run
 
-A run cannot wait for a person. An MCP or connector call that needs approval becomes a pending action (you receive `action.required`) and the run fails with `approval_required`; approve the action to run the tool. One of the agent's own tools under a `required` rule is not run, and the model is told why. Denied tools are refused in both cases.
+A run waits for a person. When the model calls a tool that needs approval (an MCP or connector call, or one of the agent's own tools under a `required` rule), the call becomes a pending action, you receive `action.required`, and the run stops with status `requires_action`. Other calls in the same step still run.
+
+- **Approve** with `POST /v1/actions/:id/approve`: Cencori runs the tool, and the run carries on with its result.
+- **Reject** with `POST /v1/actions/:id/reject` (optionally with a `reason`): the tool doesn't run, and the model is told it was declined, with your reason.
+- **No answer for 24 hours:** the action expires, and the run carries on as if the call wasn't run.
+
+The run continues once every call it waits on is answered. It sends `run.resumed`, then finishes as usual with `run.completed` or `run.failed`. Cancel a waiting run with `POST /v1/runs/:id/cancel`. Denied tools are refused without waiting.
+
+### Your own tools in a run
+
+Give a run your own tools, which run on your side, in `tools` on `POST /v1/agents/:id/runs`, or on a [schedule](/docs/embedded-agents/schedules). Use the OpenAI function shape, `{ "type": "function", "function": { "name", "description", "parameters" } }`, or just `{ "name", "description", "parameters" }`. You can pass up to 32 tools. Cencori never runs them. When the model calls one, the run waits the same way:
+
+1. You receive `action.required` with `runs_on: "client"`, the `arguments`, the `run_id` and the run's `external_user_id`. A `run.requires_action` webhook lists every call the run is waiting on.
+2. Run the tool on your side.
+3. Send what it returned with `POST /v1/actions/:id/approve` and `{ "output": "..." }`. The output can be a string or any JSON, up to 1 MiB.
+
+```ts
+// Webhook handler
+if (event.event === 'action.required' && event.data.runs_on === 'client') {
+  const { action_id, tool, arguments: args } = event.data;
+  const output = await runMyTool(tool, args);
+  await cencori.actions.approve(action_id, { output });
+}
+```
+
+Outputs that look like injected instructions reach the model marked as untrusted data, as in [sessions](/docs/agents-api/tool-calls). While a run waits, `GET /v1/runs/:id` shows `status: "requires_action"`, and `output.required_actions` lists the calls it's waiting on. A run's model calls are billed as they happen, including the ones before it stopped.
 
 Session approvals are mirrored into the actions index after the fact, so one timeline covers both. See [Tool calls and approvals](/docs/agents-api/tool-calls) for the full pause and resume reference.

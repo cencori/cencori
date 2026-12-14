@@ -6,9 +6,10 @@
  * input. The cron tick (app/api/cron/agent-schedules) claims what's due and
  * starts each run the way POST /v1/agents/:id/runs does: same admission
  * (agent active, tenant active, plan not paused, project spend cap, rate,
- * concurrency, spend gate), same execution (lib/embedded/run-execution.ts), same webhooks. Runs
- * don't wait for people: a tool that needs approval sends action.required and
- * the run fails with approval_required. A failed run is tried again up to
+ * concurrency, spend gate), same execution (lib/embedded/run-execution.ts), same webhooks. A
+ * call that needs a person's approval, or to one of the schedule's own tools,
+ * makes the run wait (requires_action) until it is answered
+ * (lib/embedded/run-pauses.ts). A failed run is tried again up to
  * max_retries times, about ten minutes apart.
  */
 import type { createAdminClient } from '@/lib/supabaseAdmin';
@@ -25,6 +26,7 @@ export interface ScheduleRow {
     id: string; project_id: string; agent_id: string;
     tenant_id: string | null; installation_id: string | null; external_user_id: string | null;
     name: string | null; cron: string; timezone: string; input: unknown; metadata: Record<string, unknown>;
+    tools?: unknown[] | null;
     enabled: boolean; max_retries: number; retry_attempt: number;
     next_run_at: string | null; last_run_at: string | null; last_run_id: string | null;
     last_status: string | null; last_error: string | null; created_at: string; updated_at: string;
@@ -101,7 +103,7 @@ async function fireSchedule(db: Admin, schedule: ScheduleRow, now: Date): Promis
         agent_version_id: runtime.versionId,
         installation_id: schedule.installation_id,
         status: 'queued',
-        input_ref: encodeRunRequest(schedule.input ?? {}, undefined, 'background'),
+        input_ref: encodeRunRequest(schedule.input ?? {}, undefined, 'background', schedule.tools ?? undefined),
         schedule_id: schedule.id,
     } as never).select('id').single();
     if (error || !run) {
@@ -185,6 +187,7 @@ export function serializeSchedule(row: ScheduleRow) {
         cron: row.cron,
         timezone: row.timezone,
         input: row.input,
+        tools: row.tools ?? [],
         metadata: row.metadata ?? {},
         enabled: row.enabled,
         max_retries: row.max_retries,

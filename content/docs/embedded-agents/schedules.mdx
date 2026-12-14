@@ -1,0 +1,114 @@
+---
+title: "Scheduled runs"
+description: "Run an agent on a cron schedule: every morning, every weekday, once a month."
+section: "Embedded Agents"
+order: 9
+---
+
+A schedule runs an agent for you at set times with a fixed input: a daily job search for each of your users, a Monday report, an hourly inbox sweep. Each slot starts an ordinary background [run](/docs/embedded-agents/runs-delegation), so everything a run does (tools, knowledge, webhooks, approvals, billing) works the same.
+
+## Create a schedule
+
+```bash
+curl https://api.cencori.com/v1/agents/$AGENT_ID/schedules \
+  -H "Authorization: Bearer $CENCORI_API_KEY" -H "Content-Type: application/json" \
+  -d '{
+    "name": "Morning job hunt",
+    "cron": "0 8 * * 1-5",
+    "timezone": "Africa/Lagos",
+    "external_user_id": "u_42",
+    "input": { "task": "Find new roles that match my profile and shortlist the best five" },
+    "max_retries": 2
+  }'
+```
+
+```typescript
+const schedule = await cencori.agents.createSchedule(agentId, {
+  cron: '0 8 * * 1-5',
+  timezone: 'Africa/Lagos',
+  external_user_id: user.id,
+  input: { task: 'Find new roles that match my profile and shortlist the best five' },
+  max_retries: 2,
+});
+console.log(schedule.next_run_at);
+```
+
+| Field | | |
+| --- | --- | --- |
+| `cron` | required | Five fields: minute, hour, day of month, month, day of week. `*`, lists (`1,15`), ranges (`1-5`), steps (`*/15`) and names (`mon`, `jan`) work. Day of week 0 and 7 are Sunday. |
+| `timezone` | optional | IANA time zone the cron is read in, e.g. `Africa/Lagos`. Default `UTC`. |
+| `input` | optional | The run's input, up to 64 KiB. Default `{}`. |
+| `tenant_id` / `installation_id` | optional | Run for one tenant, or through one installation (its version, knowledge, connections and rules). |
+| `external_user_id` | optional | Run for one of your end users, so memory and history are theirs. |
+| `max_retries` | optional | 0 to 3. A failed run is tried again about ten minutes later, up to this many times. Default 0. |
+| `name`, `metadata` | optional | Your own labels. |
+| `enabled` | optional | Default `true`. |
+
+A few cron examples:
+
+| Cron | Runs |
+| --- | --- |
+| `0 8 * * *` | 8:00 every day |
+| `30 9 * * mon-fri` | 9:30 on weekdays |
+| `0 */6 * * *` | Every six hours |
+| `0 7 1 * *` | 7:00 on the 1st of each month |
+
+Runs start within about **ten minutes** of their slot. Schedules suit daily, hourly and weekly work, not second-level timing.
+
+## What happens at each slot
+
+1. The slot is claimed once, so a run never starts twice for the same time.
+2. The run passes the same checks as `POST /v1/agents/:id/runs`: the agent, tenant and installation are active, the plan isn't paused, and the rate, concurrency and spend limits allow it. If not, the slot is skipped and `last_status` is `skipped` with the reason in `last_error`; the next slot still runs.
+3. The run executes in the background and sends the usual `run.*` webhooks. The run's `run.queued` payload includes `schedule_id`.
+4. The agent's tools run as in any run: webhook tools call your endpoint, and MCP servers and connections are called directly. A tool that needs a person's approval makes the run wait: you get `action.required`, and the run carries on once someone approves or rejects it. A schedule can also carry your own `tools`, which run on your side. When the model calls one, the run waits for you to send its result with `POST /v1/actions/:id/approve` and `{ "output" }`. See [Approvals in a run](/docs/embedded-agents/actions-approvals#approvals-in-a-run). A waiting run's `last_status` is `requires_action`.
+5. If the run fails and retries are left, the schedule tries again about ten minutes later.
+
+Missed slots (while a schedule was disabled, for example) are not made up.
+
+## Manage schedules
+
+| Method | Path | |
+| --- | --- | --- |
+| `GET` | `/v1/agents/:agentId/schedules` | List, newest first. Filter with `?external_user_id=` |
+| `GET` | `/v1/agents/:agentId/schedules/:scheduleId` | One schedule and its 20 latest runs (`recent_runs`) |
+| `PATCH` | `/v1/agents/:agentId/schedules/:scheduleId` | Change `cron`, `timezone`, `input`, `tools`, `enabled`, `max_retries`, `name`, `metadata`, `external_user_id` (`tools: null` removes them) |
+| `DELETE` | `/v1/agents/:agentId/schedules/:scheduleId` | Remove it. Runs it started stay |
+
+Pause a schedule with `{ "enabled": false }`. Changing `cron` or `timezone`, or turning a schedule back on, sets `next_run_at` to the next slot from now.
+
+SDK: `cencori.agents.listSchedules`, `getSchedule`, `updateSchedule`, `deleteSchedule`.
+
+## The schedule object
+
+```json
+{
+  "id": "sch_6b1f...",
+  "object": "agent_schedule",
+  "agent_id": "ag_...",
+  "tenant_id": "ten_...",
+  "installation_id": null,
+  "external_user_id": "u_42",
+  "name": "Morning job hunt",
+  "cron": "0 8 * * 1-5",
+  "timezone": "Africa/Lagos",
+  "input": { "task": "..." },
+  "metadata": {},
+  "enabled": true,
+  "max_retries": 2,
+  "next_run_at": "2026-12-14T07:00:00.000Z",
+  "last_run_at": "2026-12-11T07:02:11.000Z",
+  "last_run_id": "run_...",
+  "last_status": "completed",
+  "last_error": null,
+  "created_at": "...",
+  "updated_at": "..."
+}
+```
+
+`last_status` is the last run's status (`completed`, `failed`, `cancelled`, ...), or `skipped` when a slot couldn't start. `next_run_at` is `null` while the schedule is disabled.
+
+## Limits and billing
+
+- Up to 10,000 schedules per project, enough for one per end user.
+- A secret project key is required for every schedule operation.
+- Each run is billed like any other run. A schedule itself costs nothing.

@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { runDueSchedules } from '@/lib/embedded/run-schedules';
+import { sweepExpiredRunPauses } from '@/lib/embedded/run-execution';
 import { cronDisabled } from '@/lib/cron';
 
-/** Every ten minutes: start the agent runs whose schedule is due (lib/embedded/run-schedules.ts). */
+/**
+ * Every ten minutes: start the agent runs whose schedule is due (lib/embedded/run-schedules.ts),
+ * and carry on runs that waited a day for calls nobody answered (lib/embedded/run-pauses.ts).
+ */
 const TICK_BUDGET_MS = 240_000;
 
 async function run(req: NextRequest) {
@@ -14,7 +18,8 @@ async function run(req: NextRequest) {
     if (req.headers.get('authorization') !== `Bearer ${cronSecret}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     try {
         const result = await runDueSchedules(createAdminClient(), Date.now() + TICK_BUDGET_MS);
-        return NextResponse.json({ success: true, ...result, timestamp: new Date().toISOString() });
+        const pauses = await sweepExpiredRunPauses(Date.now() + 30_000);
+        return NextResponse.json({ success: true, ...result, expired_waits: pauses, timestamp: new Date().toISOString() });
     } catch (error) {
         console.error('[Cron] Agent schedules failed:', error);
         return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });

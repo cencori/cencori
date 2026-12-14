@@ -322,7 +322,12 @@ export class InstallationsNamespace {
 
 export class RunsNamespace {
     constructor(private config: Required<CencoriConfig>) {}
-    create(agentId: string, params: { installation_id?: string; tenant_id?: string; external_user_id?: string; mode?: string; input?: unknown; response_format?: unknown; session_id?: string }, idempotencyKey?: string, options?: EmbeddedRequestOptions): Promise<unknown> {
+    /**
+     * Start a run. `tools` are your own tools, run on your side: when the model
+     * calls one, the run waits (`requires_action`, with `action.required` for
+     * each call) until you post the result with `actions.approve(id, { output })`.
+     */
+    create(agentId: string, params: { installation_id?: string; tenant_id?: string; external_user_id?: string; mode?: string; input?: unknown; response_format?: unknown; session_id?: string; tools?: import('../agents').RunTool[] }, idempotencyKey?: string, options?: EmbeddedRequestOptions): Promise<unknown> {
         return request(this.config, 'POST', `/v1/agents/${agentId}/runs`, params, idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined, options);
     }
     history(agentId: string, params?: { limit?: number; cursor?: string }): Promise<{ data: unknown[]; next_cursor: string | null }> {
@@ -350,7 +355,11 @@ export class ActionsNamespace {
     get(actionId: string): Promise<unknown> {
         return request(this.config, 'GET', `/v1/actions/${actionId}`);
     }
-    approve(actionId: string, params?: { approved_by?: string }): Promise<unknown> {
+    /**
+     * Approve a call, and Cencori runs it. For a call to one of your own tools
+     * on a run, send what it returned as `output` (a string, or JSON); the run carries on.
+     */
+    approve(actionId: string, params?: { approved_by?: string; output?: unknown }): Promise<unknown> {
         return request(this.config, 'POST', `/v1/actions/${actionId}/approve`, params ?? {});
     }
     reject(actionId: string, params?: { rejected_by?: string; reason?: string }): Promise<unknown> {

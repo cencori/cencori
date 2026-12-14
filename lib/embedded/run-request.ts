@@ -14,8 +14,8 @@ export function isRunResponseFormat(value: unknown): value is RunResponseFormat 
     return Boolean(jsonSchema.schema && typeof jsonSchema.schema === 'object' && !Array.isArray(jsonSchema.schema));
 }
 
-export function encodeRunRequest(input: unknown, responseFormat?: RunResponseFormat, mode = 'background'): Record<string, unknown> {
-    return { [RUN_REQUEST_MARKER]: true, input, ...(responseFormat ? { response_format: responseFormat } : {}), mode };
+export function encodeRunRequest(input: unknown, responseFormat?: RunResponseFormat, mode = 'background', tools?: unknown[]): Record<string, unknown> {
+    return { [RUN_REQUEST_MARKER]: true, input, ...(responseFormat ? { response_format: responseFormat } : {}), mode, ...(tools && tools.length > 0 ? { tools } : {}) };
 }
 
 /**
@@ -74,13 +74,14 @@ export function sameRunRequestBody(stored: unknown, persistedRequest: Record<str
     return false;
 }
 
-export function decodeRunRequest(stored: unknown): { input: unknown; responseFormat?: RunResponseFormat; mode?: string } {
+export function decodeRunRequest(stored: unknown): { input: unknown; responseFormat?: RunResponseFormat; mode?: string; tools?: unknown[] } {
     if (stored && typeof stored === 'object' && !Array.isArray(stored) && (stored as Record<string, unknown>)[RUN_REQUEST_MARKER] === true) {
         const record = stored as Record<string, unknown>;
         return {
             input: record.input ?? {},
             ...(isRunResponseFormat(record.response_format) ? { responseFormat: record.response_format } : {}),
             mode: typeof record.mode === 'string' ? record.mode : undefined,
+            ...(Array.isArray(record.tools) ? { tools: record.tools } : {}),
         };
     }
     // Runs created before this envelope stored only input_ref.

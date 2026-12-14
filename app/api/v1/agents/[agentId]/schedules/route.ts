@@ -2,7 +2,8 @@
  * GET  /v1/agents/:agentId/schedules   This agent's schedules.
  * POST /v1/agents/:agentId/schedules   Run the agent on a schedule:
  *   { cron: "0 8 * * *", timezone?: "Africa/Lagos", input?, name?, metadata?,
- *     tenant_id?, installation_id?, external_user_id?, max_retries?: 0-3, enabled? }
+ *     tenant_id?, installation_id?, external_user_id?, max_retries?: 0-3, enabled?, tools? }
+ * tools: the caller's own tools; a call to one makes the run wait for its output.
  * Runs start within about ten minutes of their time (lib/embedded/run-schedules.ts).
  */
 import { NextRequest, NextResponse } from 'next/server';
@@ -91,6 +92,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ agentId: s
         metadata: checked.fields.metadata ?? {},
         enabled: checked.fields.enabled ?? true,
         max_retries: checked.fields.max_retries ?? 0,
+        ...(checked.fields.tools ? { tools: checked.fields.tools } : {}),
         next_run_at: next.next,
     }).select('*').single();
     if (error || !data) return addGatewayHeaders(embeddedError(500, 'internal_error', 'Could not create the schedule', { requestId }), { requestId });

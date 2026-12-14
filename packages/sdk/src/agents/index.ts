@@ -130,14 +130,17 @@ export class AgentsNamespace {
 
     /**
      * Run the agent on a schedule: a five-field cron in a time zone. Each run
-     * gets `input` and works like any background run: the agent's tools run,
-     * and a tool that needs approval sends `action.required` and fails the
-     * run. Runs start within about ten minutes.
+     * gets `input` and works like any background run. A call to a tool that
+     * needs approval, or to one of your own `tools`, sends `action.required`
+     * and the run waits (`requires_action`): approve it, or run your tool and
+     * post its result with `actions.approve(id, { output })`, and the run
+     * carries on. Runs start within about ten minutes.
      *
      * @example
      * await cencori.agents.createSchedule(agentId, {
      *   cron: '0 8 * * *', timezone: 'Africa/Lagos',
      *   external_user_id: user.id, input: { task: 'daily job hunt' }, max_retries: 2,
+     *   tools: [{ name: 'search_jobs', description: 'Search our job board', parameters: { type: 'object', properties: { query: { type: 'string' } } } }],
      * });
      */
     async createSchedule(agentId: string, params: CreateAgentScheduleParams): Promise<AgentSchedule> {
@@ -178,6 +181,19 @@ export interface CreateAgentScheduleParams {
     /** Tries after a failed run, about ten minutes apart (0-3). Default 0. */
     max_retries?: number;
     enabled?: boolean;
+    /** Your own tools, run on your side. A call to one makes the run wait for its output. Up to 32; `null` on update clears them. */
+    tools?: RunTool[] | null;
+}
+
+/** One of your own tools on a run: Cencori never runs it, you do, and post the result back. */
+export interface RunTool {
+    type?: 'function';
+    /** Either put name/description/parameters here, or inside `function` (OpenAI shape). */
+    name?: string;
+    description?: string;
+    /** JSON schema of the arguments. */
+    parameters?: Record<string, unknown>;
+    function?: { name: string; description?: string; parameters?: Record<string, unknown> };
 }
 
 export interface AgentSchedule {
@@ -191,6 +207,7 @@ export interface AgentSchedule {
     cron: string;
     timezone: string;
     input: unknown;
+    tools: RunTool[];
     metadata: Record<string, unknown>;
     enabled: boolean;
     max_retries: number;

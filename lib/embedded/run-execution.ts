@@ -57,6 +57,9 @@ type PreparedRun = {
     runConnector: RunnerConnectorContext;
     runNetPolicy: import('@/lib/embedded/net-policy').NetworkPolicy;
     ruleFor: (name: string) => import('@/lib/embedded/approval-policy').ApprovalRule | null;
+    /** The caller's own tools (run request or schedule): the run waits for their output. */
+    clientTools: import('@/lib/embedded/run-client-tools').ClientTool[];
+    clientToolNames: Set<string>;
     systemParts: string[];
     baseMessages: UnifiedMessage[];
     preGatewayMs: number;
@@ -90,7 +93,14 @@ type LoopOutcome = {
     totalGatewayMs: number;
     markupPercentage: number;
     executedToolCalls: Array<{ tool: string; status: 'executed' | 'failed'; action_id: string }>;
+    /** Set when the run stopped to wait for calls to be answered (lib/embedded/run-pauses.ts). */
+    paused?: { messages: UnifiedMessage[]; pending: import('@/lib/embedded/run-pauses').PendingCall[]; iteration: number };
 };
+
+/** Every tool the run's model is offered. */
+function allRunTools(prep: PreparedRun): unknown[] {
+    return [...prep.runMcpTools, ...prep.runConnector.tools, ...prep.runAgentTools.toolset.definitions, ...prep.clientTools];
+}
 
 type RunRow = Record<string, unknown> & {
     project_id: string; tenant_id: string | null; agent_id: string;
@@ -109,6 +119,8 @@ async function prepareRunExecution(args: {
     run: RunRow;
     runId: string;
     executorStartedAt: number;
+    /** Carrying on after a wait: the messages are kept, so knowledge isn't looked up again. */
+    resume?: { citations: PreparedRun['citations'] };
 }): Promise<{ prep: PreparedRun }> {
     const { supabase, run, runId, executorStartedAt } = args;
     // Re-verify pause at execution start: admission may long predate it.
@@ -161,7 +173,7 @@ async function prepareRunExecution(args: {
     // Knowledge context: embed the input and retrieve per bound KB (fallback: first chunks).
     const citations: Array<{ chunk_id: string; source_id: string; score: number }> = [];
     const contextSnippets: string[] = [];
-    const { input, responseFormat } = decodeRunRequest(run.input_ref);
+    const { input, responseFormat, tools: requestTools } = decodeRunRequest(run.input_ref);
     const inputText = JSON.stringify(input);
     // Installed skills are independent of KB retrieval; overlap their DB
     // lookups instead of serially extending pre-model latency. Skills
@@ -171,7 +183,8 @@ async function prepareRunExecution(args: {
             .then(({ retrieveTurnSkills }) => retrieveTurnSkills(supabase as never, { installationId: run.installation_id, tenantId: run.tenant_id, versionId: run.agent_version_id }))
             .catch(() => ({ block: null, skill_version_ids: [] as string[], failed: true }))
         : Promise.resolve({ block: null, skill_version_ids: [] as string[] });
-    {
+    if (args.resume) citations.push(...args.resume.citations);
+    else {
         // The agent's own knowledge base, then whatever the installation binds.
         const { agentKnowledgeBaseId } = await import('@/lib/embedded/agent-knowledge');
         const [agentKbId, bound] = await Promise.all([
@@ -299,6 +312,13 @@ async function prepareRunExecution(args: {
         ? readApprovalPolicy(((await supabase.from('agent_installations').select('approval_policy').eq('project_id', run.project_id).eq('id', run.installation_id).maybeSingle()).data as { approval_policy?: unknown } | null)?.approval_policy)
         : readApprovalPolicy(((await supabase.from('agent_configs').select('approval_policy').eq('agent_id', run.agent_id).maybeSingle()).data as { approval_policy?: unknown } | null)?.approval_policy ?? null);
     const ruleFor = (name: string) => ruleForTool(installationPolicy, name);
+    // The caller's own tools. A name the agent already has stays the agent's.
+    const { readClientTools } = await import('@/lib/embedded/run-client-tools');
+    const takenNames = new Set<string>([
+        ...[...runMcpTools, ...runConnectorTools, ...runAgentTools.toolset.definitions].map((t) => ((t as { function?: { name?: string }; name?: string }).function?.name ?? (t as { name?: string }).name ?? '')),
+    ]);
+    const clientTools = readClientTools(requestTools).filter((t) => !takenNames.has(t.function.name));
+    const clientToolNames = new Set(clientTools.map((t) => t.function.name));
 
     const baseMessages: UnifiedMessage[] = [
         ...(systemParts.length > 0 ? [{ role: 'system' as const, content: systemParts.join('\n\n') }] : []),
@@ -310,7 +330,7 @@ async function prepareRunExecution(args: {
             config, model, reasoningEffort, pinnedConnectionId,
             input, inputText, responseFormat, wantsJson,
             citations, skillsFailed: (skills as { failed?: boolean }).failed === true, runSkillsBlock, runSkillIds,
-            runManifest, runSnapshots, runMcpTools, runAgentTools, runNetPolicy, ruleFor,
+            runManifest, runSnapshots, runMcpTools, runAgentTools, runNetPolicy, ruleFor, clientTools, clientToolNames,
             runConnector: { tools: runConnectorTools, snapshots: runConnectorSnapshots, rows: runConnectorRows, configs: runConnectorConfigs },
             systemParts, baseMessages,
             preGatewayMs: Date.now() - executorStartedAt,
@@ -332,6 +352,10 @@ type LoopContext = {
     organizationId: string;
     abortController: AbortController;
     throwIfCancelled: () => Promise<void>;
+    clientToolNames: Set<string>;
+    /** Carrying on after a wait: the round to count from and the calls already made. */
+    startIteration?: number;
+    priorToolCalls?: Array<{ tool: string; status: 'executed' | 'failed'; action_id: string }>;
 };
 
 type LoopHooks = {
@@ -343,9 +367,10 @@ const MAX_TOOL_ITERATIONS = 5;
 
 /**
  * Shared hosted-MCP tool loop: model calls → execute read-classified calls
- * against their granting server, fail loudly on approval-gated calls (a
- * human completes them via the actions API), feed results back, repeat.
- * Bounded at 5 model turns; spend re-checked every iteration.
+ * against their granting server, feed results back, repeat. A call that needs
+ * a person's approval, or one of the caller's own tools, becomes an action and
+ * the loop stops there (outcome.paused); the run waits and carries on when
+ * every call is answered. Bounded at 5 model turns; spend re-checked every iteration.
  */
 async function runModelLoop(
     ctx: LoopContext,
@@ -376,10 +401,43 @@ async function runModelLoop(
     let markupPercentage = 0;
     let model = '';
     let provider = '';
-    const executedToolCalls: Array<{ tool: string; status: 'executed' | 'failed'; action_id: string }> = [];
-    const pendingApprovals: Array<{ action_id: string; tool: string }> = [];
+    const executedToolCalls: Array<{ tool: string; status: 'executed' | 'failed'; action_id: string }> = [...(ctx.priorToolCalls ?? [])];
+    const pending: import('@/lib/embedded/run-pauses').PendingCall[] = [];
+    const { RUN_PAUSE_TTL_MS } = await import('@/lib/embedded/run-pauses');
+    /** Record a call the run waits on: an action, and action.required with what the call would do. */
+    const waitFor = async (
+        iteration: number,
+        tc: { id: string; function: { name: string; arguments?: string } },
+        opts: { risk: string; policy: Record<string, unknown>; runsOn: 'cencori' | 'client'; agentTool?: boolean; args: Record<string, unknown> },
+    ) => {
+        const executionKey = `run_${runId}_i${iteration}_${tc.id}`.slice(0, 64);
+        const { data: action, error } = await supabase.from('actions').insert({
+            project_id: run.project_id,
+            tenant_id: run.tenant_id,
+            run_id: runId,
+            session_id: null,
+            turn_number: null,
+            tool_name: tc.function.name,
+            risk_level: opts.risk,
+            status: 'pending',
+            sanitized_arguments: opts.args,
+            approval_policy: opts.policy,
+            expires_at: new Date(Date.now() + RUN_PAUSE_TTL_MS).toISOString(),
+            execution_key: executionKey,
+        }).select('id').single();
+        const actionId = (action as { id: string } | null)?.id;
+        if (error || !actionId) throw new Error(`Could not record the call to '${tc.function.name}' for approval`);
+        pending.push({
+            action_id: actionId, tool_call_id: tc.id, tool: tc.function.name, arguments: tc.function.arguments || '{}',
+            runs_on: opts.runsOn, ...(opts.agentTool ? { agent_tool: true } : {}),
+        });
+        scheduleEmbeddedWebhook(run.project_id, 'action.required', {
+            action_id: actionId, tool: tc.function.name, tenant_id: run.tenant_id ?? null, run_id: runId, session_id: null,
+            risk_level: opts.risk, runs_on: opts.runsOn, arguments: opts.args, external_user_id: run.external_user_id ?? null,
+        });
+    };
 
-    for (let iteration = 0; ; iteration++) {
+    for (let iteration = ctx.startIteration ?? 0; ; iteration++) {
         if (abortController.signal.aborted) throw new Error('Chat request aborted');
         await throwIfCancelled();
         const startedAt = Date.now();
@@ -411,10 +469,12 @@ async function runModelLoop(
                 loopMessages = [...loopMessages, { role: 'tool' as const, content: `Tool '${tc.function.name}' is not allowed on this installation.`, toolCallId: tc.id }];
                 continue;
             }
-            // The version's own tools (webhook and system) run directly. A run
-            // can't wait for a person, so one that needs approval doesn't run here.
+            // The version's own tools (webhook and system) run directly. One
+            // that needs approval waits for it, then runs when the run carries on.
             if (ctx.runAgentTools.toolset.has(tc.function.name) && rule === 'required') {
-                loopMessages = [...loopMessages, { role: 'tool' as const, content: `Tool '${tc.function.name}' needs a person's approval, which a run cannot wait for. It was not run.`, toolCallId: tc.id }];
+                let ownArgs: Record<string, unknown> = {};
+                try { ownArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch { /* shown as sent */ }
+                await waitFor(iteration, tc, { risk: 'write', policy: { agent_tool: true }, runsOn: 'cencori', agentTool: true, args: ownArgs });
                 continue;
             }
             if (ctx.runAgentTools.toolset.has(tc.function.name)) {
@@ -454,26 +514,15 @@ async function runModelLoop(
                     continue;
                 }
                 if (rule ? rule === 'required' : classification.approval !== 'auto') {
-                    const executionKey = `run_${runId}_i${iteration}_${tc.id}`.slice(0, 64);
-                    const { data: action } = await supabase.from('actions').insert({
-                        project_id: run.project_id,
-                        tenant_id: run.tenant_id,
-                        run_id: runId,
-                        session_id: null,
-                        turn_number: null,
-                        tool_name: tc.function.name,
-                        risk_level: classification.risk,
-                        status: 'pending',
-                        sanitized_arguments: args,
+                    await waitFor(iteration, tc, {
+                        risk: classification.risk,
+                        args,
+                        runsOn: 'cencori',
                         // A managed tool is bound by its own name, so the approve route runs it, not an HTTP call.
-                        approval_policy: operation.managed
+                        policy: operation.managed
                             ? { connection_id: connSnap.id, managed_tool: operation.managed.tool, operation: operation.name }
                             : { connection_id: connSnap.id, op: { name: operation.name, method: operation.method, path: operation.path } },
-                        expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-                        execution_key: executionKey,
-                    }).select('id').single();
-                    pendingApprovals.push({ action_id: (action as { id: string } | null)?.id ?? tc.id, tool: tc.function.name });
-                    if (action) scheduleEmbeddedWebhook(run.project_id, 'action.required', { action_id: (action as { id: string }).id, tool: tc.function.name, tenant_id: run.tenant_id ?? null, run_id: runId, session_id: null, risk_level: classification.risk });
+                    });
                     continue;
                 }
                 if (connSnap.managed && operation.managed) {
@@ -540,6 +589,19 @@ async function runModelLoop(
                 }
                 continue;
             }
+            // The caller's own tools: the run waits for the caller to run it and post the output.
+            if (!parsed && ctx.clientToolNames.has(tc.function.name)) {
+                let clientArgs: Record<string, unknown> = {};
+                try {
+                    clientArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>;
+                } catch {
+                    loopMessages = [...loopMessages, { role: 'tool' as const, content: `Invalid arguments JSON for '${tc.function.name}'`, toolCallId: tc.id }];
+                    progressed = true;
+                    continue;
+                }
+                await waitFor(iteration, tc, { risk: classifyTool(tc.function.name).risk, policy: { runs_on: 'client' }, runsOn: 'client', args: clientArgs });
+                continue;
+            }
             const server = parsed
                 ? [...ctx.runSnapshots.values()].find((s) => s.id.replace(/-/g, '').toLowerCase().startsWith(parsed.serverShort.toLowerCase()) && s.tools.some((t) => t.name === parsed.tool))
                 : undefined;
@@ -557,23 +619,7 @@ async function runModelLoop(
                 continue;
             }
             if (needsApproval) {
-                const executionKey = `run_${runId}_i${iteration}_${tc.id}`.slice(0, 64);
-                const { data: action } = await supabase.from('actions').insert({
-                    project_id: run.project_id,
-                    tenant_id: run.tenant_id,
-                    run_id: runId,
-                    session_id: null,
-                    turn_number: null,
-                    tool_name: tc.function.name,
-                    risk_level: classifyTool(parsed.tool).risk,
-                    status: 'pending',
-                    sanitized_arguments: args,
-                    approval_policy: { mcp_server_id: server.id, mcp_tool: parsed.tool },
-                    expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-                    execution_key: executionKey,
-                }).select('id').single();
-                pendingApprovals.push({ action_id: (action as { id: string } | null)?.id ?? tc.id, tool: tc.function.name });
-                if (action) scheduleEmbeddedWebhook(run.project_id, 'action.required', { action_id: (action as { id: string }).id, tool: tc.function.name, tenant_id: run.tenant_id ?? null, run_id: runId, session_id: null, risk_level: classifyTool(parsed.tool).risk });
+                await waitFor(iteration, tc, { risk: classifyTool(parsed.tool).risk, policy: { mcp_server_id: server.id, mcp_tool: parsed.tool }, runsOn: 'cencori', args });
                 continue;
             }
             const egress = await checkEgress(server.url, ctx.runNetPolicy);
@@ -614,11 +660,13 @@ async function runModelLoop(
             }
         }
 
-        if (pendingApprovals.length > 0) {
-            throw Object.assign(
-                new Error(`Approval required for ${pendingApprovals.length} tool call(s): ${pendingApprovals.map((p) => `${p.tool} (action ${p.action_id})`).join(', ')}. Approve via POST /v1/actions/:id/approve.`),
-                { status: 409, code: 'approval_required', pendingApprovals },
-            );
+        if (pending.length > 0) {
+            return {
+                content: response.content, model, provider,
+                totalPrompt, totalCompletion, totalProviderCost, totalCharge, totalGatewayMs, markupPercentage,
+                executedToolCalls,
+                paused: { messages: loopMessages, pending, iteration },
+            };
         }
         if (!progressed) break;
     }
@@ -659,13 +707,19 @@ type FinalizeArgs = {
     loop: LoopOutcome;
     executorStartedAt: number;
     finish: (patch: Record<string, unknown>, event: string, payload: Record<string, unknown>, webhook: string) => Promise<boolean>;
+    /** Which stretch of model calls this is: a run that waited is charged once per stretch. */
+    segment?: number;
+    /** Totals of the stretches before this one. */
+    prior?: import('@/lib/embedded/run-pauses').RunTotals;
 };
+
 /**
- * Shared completion path: charge, meter, validate output, finish. Totals
- * accumulate across tool-loop iterations in both sync and streaming modes.
+ * Charge and meter one stretch of a run's model calls: when it completes, or
+ * when it stops to wait. A stretch after the first is its own request row.
  */
-async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
-    const { supabase, run, runId, organizationId, tier, prep, loop, executorStartedAt, finish } = args;
+async function chargeRunSegment(args: FinalizeArgs): Promise<{ billingMs: number; meteringMs: number }> {
+    const { supabase, run, runId, organizationId, tier, prep, loop } = args;
+    const segment = args.segment ?? 1;
     const { chargeProjectUsageCredits } = await import('@/lib/project-credit-billing');
     // A managed-key run must debit the wallet just like direct Gateway
     // inference. Charge immediately after provider success, even if later
@@ -702,10 +756,11 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
         agent_id: run.agent_id,
         installation_id: run.installation_id,
         run_id: runId,
-        request_id: `run_${runId}`,
+        request_id: segment > 1 ? `run_${runId}_s${segment}` : `run_${runId}`,
         request_payload: {},
         metadata: {
             run_timing_ms: { pre_gateway: prep.preGatewayMs, gateway_chat: loop.totalGatewayMs, billing: billingMs },
+            ...(segment > 1 ? { run_segment: segment } : {}),
             ...(charged ? {} : { billing_reconciliation_required: true, reason: 'credit_deduction_failed' }),
         },
     });
@@ -720,6 +775,17 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
     // add to it in incrementUsage; a run is billed here instead, so add it here.
     const { incrementSpendCounter } = await import('@/lib/budgets');
     incrementSpendCounter(run.project_id, loop.totalCharge);
+    return { billingMs, meteringMs };
+}
+/**
+ * Shared completion path: charge, meter, validate output, finish. Totals
+ * accumulate across tool-loop iterations in both sync and streaming modes.
+ */
+async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
+    const { supabase, run, runId, organizationId, tier, prep, loop, executorStartedAt, finish } = args;
+    const { billingMs, meteringMs } = await chargeRunSegment(args);
+    const { addTotals, ZERO_TOTALS } = await import('@/lib/embedded/run-pauses');
+    const totals = addTotals(args.prior ?? ZERO_TOTALS, loop);
 
     let output: unknown = loop.content;
     if (prep.wantsJson) {
@@ -753,13 +819,13 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
         manifest_tools: ((prep.runtime.config ?? {}) as { tools?: unknown }).tools ?? [],
         manifest_policy: ((prep.runtime.config ?? {}) as { policy?: unknown }).policy ?? { browser: { enabled: false }, network: { mode: 'none', allowed_hosts: [] } },
         usage: {
-            promptTokens: loop.totalPrompt,
-            completionTokens: loop.totalCompletion,
-            totalTokens: loop.totalPrompt + loop.totalCompletion,
+            promptTokens: totals.prompt,
+            completionTokens: totals.completion,
+            totalTokens: totals.prompt + totals.completion,
         },
         cost: {
-            providerCostUsd: loop.totalProviderCost,
-            cencoriChargeUsd: loop.totalCharge,
+            providerCostUsd: totals.providerCost,
+            cencoriChargeUsd: totals.charge,
             markupPercentage: loop.markupPercentage,
         },
         tool_calls: loop.executedToolCalls,
@@ -841,26 +907,53 @@ async function recordRunFailure(args: {
         scheduleEmbeddedWebhook(run.project_id, 'run.failed', { run_id: runId, error: errorText.slice(0, 300) });
     }
 }
-export async function executeRun(runId: string): Promise<void> {
+type ResumeInput = {
+    state: import('@/lib/embedded/run-pauses').RunPauseState;
+    answers: Map<string, import('@/lib/embedded/run-pauses').ActionAnswer>;
+};
+
+/**
+ * Stop a run to wait: charge the stretch so far, keep its place, move it to
+ * requires_action. False when the run was cancelled meanwhile.
+ */
+async function pauseRun(args: FinalizeArgs & { paused: NonNullable<LoopOutcome['paused']> }): Promise<boolean> {
+    const { supabase, run, runId, prep, loop, paused } = args;
+    await chargeRunSegment(args);
+    const { addTotals, ZERO_TOTALS, RUN_PAUSE_TTL_MS, requiredActions } = await import('@/lib/embedded/run-pauses');
+    const state: import('@/lib/embedded/run-pauses').RunPauseState = {
+        v: 1,
+        messages: paused.messages,
+        pending: paused.pending,
+        iteration: paused.iteration,
+        segment: (args.segment ?? 1) + 1,
+        executed_tool_calls: loop.executedToolCalls,
+        citations: prep.citations,
+        totals: addTotals(args.prior ?? ZERO_TOTALS, loop),
+    };
+    const { error } = await supabase.from('embedded_run_pauses' as never).upsert({
+        run_id: runId, project_id: run.project_id, state, expires_at: new Date(Date.now() + RUN_PAUSE_TTL_MS).toISOString(),
+    } as never, { onConflict: 'run_id' });
+    if (error) throw new Error(`Could not keep the run's place while it waits: ${error.message}`);
+    const actions = requiredActions(paused.pending);
+    const { data: done } = await supabase.from('embedded_runs')
+        .update({ status: 'requires_action', output_ref: { type: 'requires_action', required_actions: actions } })
+        .eq('id', runId).eq('status', 'running').select('id').maybeSingle();
+    if (!done) {
+        await supabase.from('embedded_run_pauses' as never).delete().eq('run_id', runId);
+        return false;
+    }
+    await appendRunEvent(supabase as never, runId, 'run.requires_action', { run_id: runId, actions });
+    scheduleEmbeddedWebhook(run.project_id, 'run.requires_action', { run_id: runId, agent_id: run.agent_id, external_user_id: run.external_user_id ?? null, actions });
+    return true;
+}
+
+/**
+ * Run (or carry on) a claimed run: prepare, model loop, then complete, fail
+ * or stop to wait. Shared by a new run and one resuming after a wait.
+ */
+async function driveRun(supabase: ReturnType<typeof createAdminClient>, runId: string, run: RunRow, resume?: ResumeInput): Promise<'paused' | 'done'> {
     const executorStartedAt = Date.now();
     let attemptedModel: string | null = null;
-    const supabase = createAdminClient();
-    // Atomic claim: only one executor moves queued → running. A run that was
-    // cancelled (or picked up twice) matches zero rows here and is left alone —
-    // this closes the cancel-then-complete overwrite race.
-    const { data: claimed } = await supabase
-        .from('embedded_runs')
-        .update({ status: 'running', started_at: new Date().toISOString() })
-        .eq('id', runId)
-        .eq('status', 'queued')
-        .select('*')
-        .maybeSingle();
-    if (!claimed) return;
-    const run = claimed as Record<string, unknown> & {
-        project_id: string; tenant_id: string | null; agent_id: string;
-        agent_version_id: string | null; installation_id: string | null;
-        external_user_id: string | null; input_ref: Record<string, unknown>;
-    };
     // Cancellation signal: the cancel route aborts this controller so the
     // in-flight provider call stops and failover suppresses retries. The
     // conditional terminal writes below still let a concurrent cancel win.
@@ -873,8 +966,13 @@ export async function executeRun(runId: string): Promise<void> {
         const { data } = await supabase.from('embedded_runs').select('status').eq('id', runId).maybeSingle();
         if ((data as { status?: string } | null)?.status !== 'running') throw new Error('Chat request aborted');
     };
-    await appendRunEvent(supabase as never, runId, 'run.started', { run_id: runId });
-    scheduleEmbeddedWebhook(run.project_id, 'run.started', { run_id: runId, agent_id: run.agent_id });
+    if (resume) {
+        await appendRunEvent(supabase as never, runId, 'run.resumed', { run_id: runId });
+        scheduleEmbeddedWebhook(run.project_id, 'run.resumed', { run_id: runId, agent_id: run.agent_id });
+    } else {
+        await appendRunEvent(supabase as never, runId, 'run.started', { run_id: runId });
+        scheduleEmbeddedWebhook(run.project_id, 'run.started', { run_id: runId, agent_id: run.agent_id });
+    }
 
     // Conditional terminal write: verified so a concurrent cancel wins and the
     // model result is discarded instead of overwriting the cancelled state.
@@ -887,13 +985,11 @@ export async function executeRun(runId: string): Promise<void> {
     };
 
     try {
-        const { prep } = await prepareRunExecution({ supabase, run, runId, executorStartedAt });
+        const { prep } = await prepareRunExecution({ supabase, run, runId, executorStartedAt, ...(resume ? { resume: { citations: resume.state.citations } } : {}) });
         attemptedModel = prep.model;
-        const {
-            organizationId, tier, runtime, config, model, reasoningEffort, pinnedConnectionId,
-            input, responseFormat, citations, runSkillIds,
-        } = prep;
+        const { organizationId, tier, config, model, reasoningEffort, pinnedConnectionId } = prep;
         const { executeGatewayChat } = await import('@/lib/gateway/chat-executor');
+        const tools = allRunTools(prep);
         const callModel = async (messages: UnifiedMessage[]): Promise<ModelCallResult> => {
             const r = await executeGatewayChat({
                 supabase: supabase as never,
@@ -907,7 +1003,7 @@ export async function executeRun(runId: string): Promise<void> {
                     maxTokens: config.max_output_tokens ?? undefined,
                     signal: abortController.signal,
                     ...(reasoningEffort ? { reasoningEffort } : {}),
-                    ...(prep.runMcpTools.length + prep.runConnector.tools.length + prep.runAgentTools.toolset.definitions.length > 0 ? { tools: [...prep.runMcpTools, ...prep.runConnector.tools, ...prep.runAgentTools.toolset.definitions] as never } : {}),
+                    ...(tools.length > 0 ? { tools: tools as never } : {}),
                 },
                 requestId: `run_${runId}`,
                 ...(pinnedConnectionId ? { pinnedConnectionId } : {}),
@@ -921,10 +1017,47 @@ export async function executeRun(runId: string): Promise<void> {
                 provider: r.provider,
             };
         };
+
+        // Carrying on: answer each call the run waited on, then the model goes on from there.
+        let baseMessages = prep.baseMessages;
+        let priorToolCalls: LoopOutcome['executedToolCalls'] = [];
+        if (resume) {
+            const { answerFor } = await import('@/lib/embedded/run-pauses');
+            const answered: UnifiedMessage[] = [];
+            priorToolCalls = [...resume.state.executed_tool_calls];
+            for (const call of resume.state.pending) {
+                const answer = answerFor(call, resume.answers.get(call.action_id));
+                let content = answer.content;
+                let status = answer.status;
+                if (answer.runHere) {
+                    try {
+                        const outcome = await prep.runAgentTools.toolset.run(
+                            { id: call.tool_call_id, name: call.tool, args: call.arguments || '{}' },
+                            {
+                                organizationId, projectId: run.project_id, agentId: run.agent_id, agentName: prep.runAgentTools.agentName, surface: 'run', conversationId: runId,
+                                transcript: (resume.state.messages as UnifiedMessage[]).map((m) => ({ role: m.role, content: m.content ?? '' })),
+                                signal: abortController.signal,
+                            },
+                        );
+                        content = outcome.output;
+                        status = outcome.ok ? 'executed' : 'failed';
+                        await supabase.from('actions').update({ status: outcome.ok ? 'executed' : 'failed', result: { tool: call.tool, output: outcome.output.slice(0, 8000) } }).eq('id', call.action_id);
+                    } catch (e) {
+                        content = `Tool '${call.tool}' failed: ${(e instanceof Error ? e.message : 'unknown').slice(0, 500)}`;
+                        status = 'failed';
+                    }
+                }
+                answered.push({ role: 'tool' as const, content, toolCallId: call.tool_call_id });
+                priorToolCalls.push({ tool: call.tool, status, action_id: call.action_id });
+                await appendRunEvent(supabase as never, runId, 'tool_call.completed', { run_id: runId, tool: call.tool, action_id: call.action_id, executed_by: call.runs_on === 'client' ? 'client' : 'host', status });
+            }
+            baseMessages = [...(resume.state.messages as UnifiedMessage[]), ...answered];
+        }
+
         const loop = await runModelLoop(
             {
                 supabase, run, runId,
-                baseMessages: prep.baseMessages,
+                baseMessages,
                 runMcpTools: prep.runMcpTools,
                 ruleFor: prep.ruleFor,
                 runAgentTools: prep.runAgentTools,
@@ -934,24 +1067,106 @@ export async function executeRun(runId: string): Promise<void> {
                 organizationId,
                 abortController,
                 throwIfCancelled,
+                clientToolNames: prep.clientToolNames,
+                ...(resume ? { startIteration: resume.state.iteration + 1, priorToolCalls } : {}),
             },
             callModel,
         );
-        await finalizeRunExecution(
-            {
-                supabase, run, runId, organizationId, tier,
-                prep,
-                loop,
-                executorStartedAt,
-                finish,
-            },
-        );
-
+        const segmentArgs = {
+            supabase, run, runId, organizationId, tier, prep, loop, executorStartedAt, finish,
+            segment: resume?.state.segment ?? 1,
+            ...(resume ? { prior: resume.state.totals } : {}),
+        };
+        if (loop.paused) return (await pauseRun({ ...segmentArgs, paused: loop.paused })) ? 'paused' : 'done';
+        await finalizeRunExecution(segmentArgs);
     } catch (e) {
         await recordRunFailure({ supabase, run, runId, attemptedModel, executorStartedAt }, e);
     } finally {
         unregisterRunController(runId);
     }
+    return 'done';
+}
+
+export async function executeRun(runId: string): Promise<void> {
+    const supabase = createAdminClient();
+    // Atomic claim: only one executor moves queued → running. A run that was
+    // cancelled (or picked up twice) matches zero rows here and is left alone —
+    // this closes the cancel-then-complete overwrite race.
+    const { data: claimed } = await supabase
+        .from('embedded_runs')
+        .update({ status: 'running', started_at: new Date().toISOString() })
+        .eq('id', runId)
+        .eq('status', 'queued')
+        .select('*')
+        .maybeSingle();
+    if (!claimed) return;
+    const outcome = await driveRun(supabase, runId, claimed as RunRow);
+    // A call may have been answered before the run finished stopping.
+    if (outcome === 'paused') await resumeRunIfReady(runId);
+}
+
+/**
+ * Carry on a waiting run once every call it waits on is answered. Called
+ * after an action is approved, rejected or given its output, and by the
+ * sweep when the wait runs out (`expired`: unanswered calls count as not run).
+ */
+export async function resumeRunIfReady(runId: string, opts: { expired?: boolean } = {}): Promise<'resumed' | 'waiting' | 'not_waiting'> {
+    const supabase = createAdminClient();
+    const { data: pause } = await supabase.from('embedded_run_pauses' as never).select('state').eq('run_id', runId).maybeSingle();
+    if (!pause) return 'not_waiting';
+    const state = (pause as { state: import('@/lib/embedded/run-pauses').RunPauseState }).state;
+    const { actionAnswered } = await import('@/lib/embedded/run-pauses');
+    const ids = state.pending.map((p) => p.action_id);
+    const { data: rows } = ids.length > 0
+        ? await supabase.from('actions').select('id, status, result, error').in('id', ids)
+        : { data: [] };
+    const answers = new Map(((rows ?? []) as import('@/lib/embedded/run-pauses').ActionAnswer[]).map((r) => [r.id, r]));
+    if (opts.expired) {
+        for (const id of ids) {
+            const a = answers.get(id);
+            if (!actionAnswered(a)) answers.set(id, { id, status: 'expired', result: null, error: null });
+        }
+    } else if (!state.pending.every((p) => actionAnswered(answers.get(p.action_id)))) {
+        return 'waiting';
+    }
+    const { data: claimed } = await supabase.from('embedded_runs')
+        .update({ status: 'running', output_ref: null })
+        .eq('id', runId).eq('status', 'requires_action').select('*').maybeSingle();
+    if (!claimed) return 'not_waiting';
+    await supabase.from('embedded_run_pauses' as never).delete().eq('run_id', runId);
+    const outcome = await driveRun(supabase, runId, claimed as RunRow, { state, answers });
+    if (outcome === 'paused') await resumeRunIfReady(runId);
+    return 'resumed';
+}
+
+/**
+ * Runs that waited longer than a day carry on without the unanswered calls
+ * (the model is told they were not run). Pending actions are marked expired.
+ * Run from the agent-schedules cron tick.
+ */
+export async function sweepExpiredRunPauses(deadline: number): Promise<{ resumed: number; cleared: number }> {
+    const supabase = createAdminClient();
+    const counts = { resumed: 0, cleared: 0 };
+    const { data } = await supabase.from('embedded_run_pauses' as never).select('run_id, project_id, state').lt('expires_at', new Date().toISOString()).limit(25);
+    for (const row of (data ?? []) as Array<{ run_id: string; project_id: string; state: import('@/lib/embedded/run-pauses').RunPauseState }>) {
+        if (Date.now() > deadline) break;
+        const { data: runRow } = await supabase.from('embedded_runs').select('status').eq('id', row.run_id).maybeSingle();
+        if ((runRow as { status?: string } | null)?.status !== 'requires_action') {
+            // Cancelled (or gone) while it waited: nothing to carry on.
+            await supabase.from('embedded_run_pauses' as never).delete().eq('run_id', row.run_id);
+            counts.cleared++;
+            continue;
+        }
+        const ids = row.state.pending.map((p) => p.action_id);
+        const { data: expired } = ids.length > 0
+            ? await supabase.from('actions').update({ status: 'expired', resolved_at: new Date().toISOString() }).in('id', ids).eq('status', 'pending').select('id, tool_name, tenant_id, run_id, session_id')
+            : { data: [] };
+        for (const a of (expired ?? []) as Array<{ id: string; tool_name: string; tenant_id: string | null; run_id: string | null; session_id: string | null }>) {
+            scheduleEmbeddedWebhook(row.project_id, 'action.expired', { action_id: a.id, tool: a.tool_name, tenant_id: a.tenant_id, run_id: a.run_id, session_id: a.session_id });
+        }
+        if ((await resumeRunIfReady(row.run_id, { expired: true })) === 'resumed') counts.resumed++;
+    }
+    return counts;
 }
 
 export type StreamEmit = (event: string, data: Record<string, unknown>) => void;
@@ -965,6 +1180,7 @@ export type StreamEmit = (event: string, data: Record<string, unknown>) => void;
 export async function executeRunStream(runId: string, emit: StreamEmit): Promise<void> {
     const executorStartedAt = Date.now();
     let attemptedModel: string | null = null;
+    let pausedHere = false;
     const supabase = createAdminClient();
     const abortController = new AbortController();
     registerRunController(runId, abortController);
@@ -1011,7 +1227,7 @@ export async function executeRunStream(runId: string, emit: StreamEmit): Promise
             pinnedConnectionId: prep.pinnedConnectionId,
             autoRouterInput: {
                 text: prep.baseMessages?.map((m) => m.content ?? '').join('\n') ?? null,
-                tools: [...prep.runMcpTools, ...prep.runConnector.tools, ...prep.runAgentTools.toolset.definitions],
+                tools: allRunTools(prep) as never,
                 hasImage: false,
             },
         });
@@ -1036,7 +1252,7 @@ export async function executeRunStream(runId: string, emit: StreamEmit): Promise
                     stream: true,
                     signal: abortController.signal,
                     ...(prep.reasoningEffort ? { reasoningEffort: prep.reasoningEffort } : {}),
-                    ...(prep.runMcpTools.length + prep.runConnector.tools.length + prep.runAgentTools.toolset.definitions.length > 0 ? { tools: [...prep.runMcpTools, ...prep.runConnector.tools, ...prep.runAgentTools.toolset.definitions] as never } : {}),
+                    ...(allRunTools(prep).length > 0 ? { tools: allRunTools(prep) as never } : {}),
                 },
                 resolved: resolved as never,
                 requestId: `run_${runId}`,
@@ -1101,12 +1317,22 @@ export async function executeRunStream(runId: string, emit: StreamEmit): Promise
                 organizationId: prep.organizationId,
                 abortController,
                 throwIfCancelled,
+                clientToolNames: prep.clientToolNames,
             },
             callModel,
             {
                 onToolCompleted: (info) => emit('tool_call.completed', { run_id: withPrefix('run', runId), ...info }),
             },
         );
+        if (loop.paused) {
+            // The stream ends here; the run carries on in the background once every call is answered.
+            if (await pauseRun({ supabase, run, runId, organizationId: prep.organizationId, tier: prep.tier, prep, loop, executorStartedAt, finish, paused: loop.paused })) {
+                const { requiredActions } = await import('@/lib/embedded/run-pauses');
+                emit('run.requires_action', { run_id: withPrefix('run', runId), status: 'requires_action', actions: requiredActions(loop.paused.pending) });
+                pausedHere = true;
+            }
+            return;
+        }
         await finalizeRunExecution(
             { supabase, run, runId, organizationId: prep.organizationId, tier: prep.tier, prep, loop, executorStartedAt, finish },
         );
@@ -1123,6 +1349,8 @@ export async function executeRunStream(runId: string, emit: StreamEmit): Promise
     } finally {
         unregisterRunController(runId);
     }
+    // A call may have been answered before the run finished stopping.
+    if (pausedHere) await resumeRunIfReady(runId).catch(() => undefined);
 }
 
 // POST /v1/agents/:agentId/runs — idempotent background run creation.

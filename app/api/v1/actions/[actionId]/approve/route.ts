@@ -7,6 +7,18 @@ import { actionEventData } from '@/lib/embedded/public-ids';
 import { executeGmailSend } from '@/lib/embedded/tool-executor';
 import { parseMcpHostedToolName } from '@/lib/embedded/turn-tools';
 import crypto from 'crypto';
+import { waitUntil } from '@vercel/functions';
+
+/** A run waiting on this action carries on once every call it waits on is answered (lib/embedded/run-pauses.ts). */
+function resumeWaitingRun(runId: string | null | undefined) {
+    if (!runId) return;
+    waitUntil(import('@/lib/embedded/run-execution')
+        .then(({ resumeRunIfReady }) => resumeRunIfReady(runId))
+        .catch((e) => console.error('[Actions] Could not resume run', runId, e)));
+}
+
+/** Largest output a caller can post for one of its own tools. */
+const CLIENT_OUTPUT_MAX_BYTES = 1_048_576;
 
 export async function OPTIONS() {
     return handleCorsPreFlight();
@@ -187,6 +199,10 @@ async function dispatchExecution(
 
 // POST /v1/actions/:actionId/approve — idempotent; executes once under execution_key.
 //
+// For a call to one of the caller's own tools on a run (approval_policy.runs_on
+// 'client'), the body carries the tool's result: { output }. Cencori runs
+// nothing; the output is recorded and the waiting run carries on.
+//
 // Delivery semantics: single-claim, at-most-once dispatch with
 // reconciliation — NOT true exactly-once external delivery. Exactly one
 // approver wins the pending → approved claim; that winner dispatches once.
@@ -224,11 +240,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ actionId: 
         return addGatewayHeaders(embeddedError(409, 'invalid_request_error', `Cannot approve action in status ${action.status}`, { requestId }), { requestId });
     }
 
-    let body: { approved_by?: string } = {};
+    let body: { approved_by?: string; output?: unknown } = {};
     try {
         body = await req.json().catch(() => ({}));
     } catch {
         body = {};
+    }
+    const runsOnClient = (action.approval_policy as { runs_on?: string } | null)?.runs_on === 'client';
+    let clientOutput: string | null = null;
+    if (runsOnClient) {
+        if (body.output === undefined || body.output === null) {
+            return addGatewayHeaders(embeddedError(400, 'missing_output', 'This call is to one of your own tools: run it and send its result as output', { requestId, param: 'output' }), { requestId });
+        }
+        clientOutput = typeof body.output === 'string' ? body.output : JSON.stringify(body.output);
+        if (Buffer.byteLength(clientOutput, 'utf8') > CLIENT_OUTPUT_MAX_BYTES) {
+            return addGatewayHeaders(embeddedError(413, 'output_too_large', 'output can be up to 1 MiB', { requestId, param: 'output' }), { requestId });
+        }
     }
 
     // Atomic claim: exactly one approver moves pending → approved. The
@@ -255,17 +282,27 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ actionId: 
     }
     await emitEmbeddedEvent(action.project_id, 'action.approved', { ...actionEventData(action), approved_by: body.approved_by ?? null });
 
+    if (runsOnClient) {
+        const result = { tool: action.tool_name, output: clientOutput };
+        await supabase.from('actions').update({ status: 'executed', result, resolved_at: new Date().toISOString() }).eq('id', action.id);
+        await emitEmbeddedEvent(action.project_id, 'action.executed', actionEventData(action));
+        resumeWaitingRun(action.run_id);
+        return addGatewayHeaders(NextResponse.json({ id: withPrefix('act', action.id), status: 'executed', result: { tool: action.tool_name, received: true } }), { requestId });
+    }
+
     try {
         const { result } = await dispatchExecution(supabase, { ...action, status: 'approved' }, validation.context.organizationId);
         const executed = (result as { executed?: boolean }).executed !== false && (result as { approved?: boolean }).approved !== true;
         await supabase.from('actions').update({ status: executed ? 'executed' : 'approved', result, resolved_at: new Date().toISOString() }).eq('id', action.id);
         // Approved without a dispatch (nothing for Cencori to run): 'action.approved' already went out.
         if (executed) await emitEmbeddedEvent(action.project_id, 'action.executed', actionEventData(action));
+        resumeWaitingRun(action.run_id);
         return addGatewayHeaders(NextResponse.json({ id: withPrefix('act', action.id), status: executed ? 'executed' : 'approved', result }), { requestId });
     } catch (e) {
         const message = e instanceof Error ? e.message : 'Execution failed';
         await supabase.from('actions').update({ status: 'failed', error: message.slice(0, 1000) }).eq('id', action.id);
         await emitEmbeddedEvent(action.project_id, 'action.failed', { ...actionEventData(action), error: message.slice(0, 300) });
+        resumeWaitingRun(action.run_id);
         return addGatewayHeaders(embeddedError(502, 'invalid_request_error', message, { requestId }), { requestId });
     }
 }

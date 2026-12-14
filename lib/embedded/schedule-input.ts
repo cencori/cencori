@@ -4,10 +4,13 @@
  */
 import { isValidTimeZone } from '@/lib/embedded/cron';
 import { computeNextRun } from '@/lib/embedded/run-schedules';
+import { checkClientTools } from '@/lib/embedded/run-client-tools';
 
 export type ScheduleFields = {
     name?: string | null; cron?: string; timezone?: string; input?: unknown; metadata?: Record<string, unknown>;
     enabled?: boolean; max_retries?: number; external_user_id?: string | null;
+    /** The caller's own tools (lib/embedded/run-client-tools.ts); null clears them. */
+    tools?: import('@/lib/embedded/run-client-tools').ClientTool[] | null;
 };
 
 export function checkScheduleFields(body: Record<string, unknown>, creating: boolean): { ok: true; fields: ScheduleFields; next_run_at?: string | null } | { ok: false; message: string; param?: string } {
@@ -43,6 +46,11 @@ export function checkScheduleFields(body: Record<string, unknown>, creating: boo
     if (body.external_user_id !== undefined) {
         if (body.external_user_id !== null && (typeof body.external_user_id !== 'string' || !body.external_user_id.trim())) return { ok: false, message: 'external_user_id must be a string', param: 'external_user_id' };
         fields.external_user_id = (body.external_user_id as string | null) ?? null;
+    }
+    if (body.tools !== undefined) {
+        const checked = checkClientTools(body.tools);
+        if (!checked.ok) return { ok: false, message: checked.message, param: 'tools' };
+        fields.tools = checked.tools.length > 0 ? checked.tools : null;
     }
     return { ok: true, fields };
 }
