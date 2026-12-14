@@ -4,9 +4,10 @@ import { teamFailed, teamJson } from "@/lib/tensor-teams-http";
 import { startTeamCheckout } from "@/lib/tensor-team-plan";
 
 /**
- * A Bachs checkout for a team plan: `{ kind: "period", plan, seats, currency, return_url, name? }`
- * for a month of it, or `{ kind: "seats", seats, currency, return_url }` for seats added to the
- * month running. The webhook applies the payment (purchase_type "tensor_team_plan").
+ * A Bachs checkout for Tensor Team: `{ kind: "period", standard, premium, owner_seat?, currency,
+ * return_url, name? }` for a month of the whole team, or `{ kind: "seats", standard, premium,
+ * currency, return_url }` for seats added to the month running. The webhook applies the payment
+ * (purchase_type "tensor_team_plan").
  */
 export async function POST(request: NextRequest) {
   const session = await authenticateTensorBillingRequest(request);
@@ -23,7 +24,7 @@ export async function POST(request: NextRequest) {
     const checkout = await startTeamCheckout(
       session.admin,
       { email: session.user.email, id: session.user.id, name },
-      { currency, kind, name: body.name, plan: body.plan, returnUrl, seats: body.seats },
+      { currency, kind, name: body.name, ownerSeat: body.owner_seat, premium: body.premium, returnUrl, standard: body.standard },
     );
     return teamJson(checkout);
   } catch (error) {

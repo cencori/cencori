@@ -15,37 +15,40 @@ vi.mock("@/lib/tensor-teams", () => ({
 
 import { addedSeatsPriceMinor, periodPriceMinor, teamPlanInviteUrl, teamPlanReference, teamRunning } from "@/lib/tensor-team-plan";
 
-const pro = { billing_period_days: 30, price_ngn_minor: 1_500_000, price_usd_minor: 1_500 };
+const max = { billing_period_days: 30, price_ngn_minor: 3_000_000, price_usd_minor: 2_000 };
+const ultra = { billing_period_days: 30, price_ngn_minor: 15_000_000, price_usd_minor: 10_000 };
+const plans = { premium: ultra, standard: max };
 const DAY = 86_400_000;
 
-describe("team plan prices", () => {
-  it("charges a month at the plan's price for each seat", () => {
-    expect(periodPriceMinor(pro, 6, "USD")).toBe(9_000);
-    expect(periodPriceMinor(pro, 6, "NGN")).toBe(9_000_000);
-    expect(periodPriceMinor({ ...pro, price_ngn_minor: null }, 6, "NGN")).toBeNull();
+describe("team prices", () => {
+  it("charges a month at each seat's plan price: Standard is Max, Premium is Ultra", () => {
+    expect(periodPriceMinor(plans, { premium: 1, standard: 5 }, "USD")).toBe(20_000);
+    expect(periodPriceMinor(plans, { premium: 2, standard: 0 }, "NGN")).toBe(30_000_000);
+    expect(periodPriceMinor({ ...plans, premium: { ...ultra, price_ngn_minor: null } }, { premium: 1, standard: 1 }, "NGN")).toBeNull();
+    expect(periodPriceMinor({ ...plans, premium: { ...ultra, price_ngn_minor: null } }, { premium: 0, standard: 1 }, "NGN")).toBe(3_000_000);
   });
 
   it("charges added seats for what is left of the month, rounded up", () => {
     const now = Date.UTC(2026, 11, 14);
     const halfLeft = new Date(now + 15 * DAY).toISOString();
-    expect(addedSeatsPriceMinor(pro, 2, "USD", halfLeft, now)).toBe(1_500);
-    expect(addedSeatsPriceMinor(pro, 1, "NGN", new Date(now + 10 * DAY).toISOString(), now)).toBe(500_000);
+    expect(addedSeatsPriceMinor(plans, { premium: 1, standard: 1 }, "USD", halfLeft, now)).toBe(6_000);
+    expect(addedSeatsPriceMinor(plans, { premium: 0, standard: 1 }, "NGN", new Date(now + 10 * DAY).toISOString(), now)).toBe(1_000_000);
   });
 
   it("never charges added seats below the smallest charge, or more than a month", () => {
     const now = Date.UTC(2026, 11, 14);
-    expect(addedSeatsPriceMinor(pro, 1, "USD", new Date(now + 60_000).toISOString(), now)).toBe(100);
-    expect(addedSeatsPriceMinor(pro, 1, "USD", new Date(now + 90 * DAY).toISOString(), now)).toBe(1_500);
-    expect(addedSeatsPriceMinor(pro, 1, "USD", new Date(now - DAY).toISOString(), now)).toBe(100);
+    expect(addedSeatsPriceMinor(plans, { premium: 0, standard: 1 }, "USD", new Date(now + 60_000).toISOString(), now)).toBe(100);
+    expect(addedSeatsPriceMinor(plans, { premium: 0, standard: 1 }, "USD", new Date(now + 90 * DAY).toISOString(), now)).toBe(2_000);
+    expect(addedSeatsPriceMinor(plans, { premium: 1, standard: 0 }, "USD", new Date(now - DAY).toISOString(), now)).toBe(100);
   });
 });
 
 describe("team plan state", () => {
-  it("runs only on a plan with a month still to come", () => {
+  it("runs while its month has time left", () => {
     const now = Date.UTC(2026, 11, 14);
-    expect(teamRunning({ period_ends_at: new Date(now + DAY).toISOString(), plan_code: "pro" }, now)).toBe(true);
-    expect(teamRunning({ period_ends_at: new Date(now - DAY).toISOString(), plan_code: "pro" }, now)).toBe(false);
-    expect(teamRunning({ period_ends_at: null, plan_code: null }, now)).toBe(false);
+    expect(teamRunning({ period_ends_at: new Date(now + DAY).toISOString() }, now)).toBe(true);
+    expect(teamRunning({ period_ends_at: new Date(now - DAY).toISOString() }, now)).toBe(false);
+    expect(teamRunning({ period_ends_at: null }, now)).toBe(false);
   });
 
   it("names payments and invitation links in the shapes Bachs and the site expect", () => {

@@ -5,19 +5,19 @@ import { teamFailed, teamJson } from "@/lib/tensor-teams-http";
 import { inviteToTeam, teamPlanInviteUrl } from "@/lib/tensor-team-plan";
 import { person } from "@/lib/tensor-teams";
 
-const PLAN_NAMES: Record<string, string> = { builder: "Builder", max: "Max", pro: "Pro", starter: "Starter", ultra: "Ultra" };
+const SEAT_NAMES = { premium: "a Premium seat (Tensor Ultra)", standard: "a Standard seat (Tensor Max)" } as const;
 
-/** Invites someone to a seat: `{ email }`, by the team's owner. The link goes to them by email only. */
+/** Invites someone to a seat: `{ email, seat_type }`, by the team's owner. The link goes to them by email only. */
 export async function POST(request: NextRequest) {
   const session = await authenticateTensorBillingRequest(request);
   if (!session) return teamJson({ error: "Your Cencori session is invalid." }, 401);
-  const body = (await request.json().catch(() => null)) as { email?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { email?: unknown; seat_type?: unknown } | null;
   try {
-    const { invite, token, team } = await inviteToTeam(session.admin, session.user.id, body?.email);
+    const { invite, token, team } = await inviteToTeam(session.admin, session.user.id, body?.email, body?.seat_type);
     const inviter = (await person(session.admin, session.user.id).catch(() => null))?.name ?? "Someone";
     await sendTeamPlanInviteEmail({
       inviter,
-      plan: PLAN_NAMES[team.plan_code ?? ""] ?? "",
+      seat: SEAT_NAMES[invite.seatType],
       team: team.name?.trim() || `${inviter}'s team`,
       to: invite.email,
       url: teamPlanInviteUrl(token),
