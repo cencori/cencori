@@ -56,8 +56,6 @@ export function platformPricingNoticeEmail(input: { firstName: string | null; or
   ${h('What changes')}
   <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:0 0 16px;">${rows}</table>
   ${p('Agent tests and built-in tools stay free. Failed work is never charged. Model and web prices don\'t change.')}
-  ${h('Billing afterwards turns on')}
-  ${p(`On Pro, billing afterwards turns on by itself on ${START_LABEL} if you have a saved card. Your agents keep running when your credits run out, and the usage is billed to your card on your renewal date. If you'd rather stop at zero, choose <strong>Keep it off</strong> in your billing settings.`)}
   ${h('See what it would cost you')}
   ${p(`Your usage breakdown already lists this usage at $0, so you can see what it would have cost before prices start.`)}
   <div style="text-align:center;margin:28px 0;">
@@ -78,8 +76,6 @@ export function platformPricingNoticeEmail(input: { firstName: string | null; or
         ...PLATFORM_PRICING_ROWS.map(([what, price]) => `- ${what}: ${price}`),
         '',
         'Agent tests and built-in tools stay free. Failed work is never charged. Model and web prices don\'t change.',
-        '',
-        `On Pro, billing afterwards turns on by itself on ${START_LABEL} if you have a saved card. Your agents keep running when your credits run out, and the usage is billed to your card on your renewal date. If you'd rather stop at zero, choose "Keep it off" in your billing settings.`,
         '',
         `See what it would cost you: ${billingUrl}`,
         'Full prices: https://cencori.com/pricing',
