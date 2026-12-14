@@ -277,7 +277,7 @@ function LineSection({ line, first, index }: { line: Line; first: boolean; index
                 {OUTER_CROSSES.filter(([, y]) => first || y !== "0%").map(([x, y]) => (
                     <Cross key={`${x}-${y}`} x={x} y={y} />
                 ))}
-                <div className="grid gap-6 border-b border-black/10 px-6 pt-16 pb-10 sm:px-8 sm:pt-24 lg:grid-cols-[1.4fr_1fr] lg:items-end lg:gap-x-16">
+                <div className="grid gap-6 px-6 pt-16 pb-10 sm:px-8 sm:pt-24 lg:grid-cols-[1.4fr_1fr] lg:items-end lg:gap-x-16">
                     <div>
                         <p className="font-mono text-[12px] text-black/40 tabular-nums">{String(index + 1).padStart(2, "0")}</p>
                         <h2 className="mt-4 text-4xl leading-[1.05] font-medium tracking-[-0.04em] sm:text-5xl">{line.name}</h2>
