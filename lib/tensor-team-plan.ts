@@ -15,7 +15,7 @@ import { REFILL_LIMITS_MINOR } from "@/lib/tensor-refills";
 import { person, TeamError, type TeamPerson } from "@/lib/tensor-teams";
 
 /**
- * Tensor Team (database/brimble/8910_tensor_team_plans.sql, 8920_tensor_team_seat_types.sql): one
+ * Tensor Business, once called Tensor Team (database/brimble/8910_tensor_team_plans.sql, 8920_tensor_team_seat_types.sql): one
  * person pays for a team's seats, and everyone on a seat has a plan on their own account, with
  * their own projects and their own allowance. A Standard seat is Tensor Max, a Premium seat Tensor
  * Ultra, at those plans' prices; a team mixes them as it likes. The owner holds a seat. A month is
@@ -346,7 +346,7 @@ export async function startTeamCheckout(
     amount = { NGN: addedSeatsPriceMinor(plans, counts, "NGN", endsAt), USD: addedSeatsPriceMinor(plans, counts, "USD", endsAt) };
   }
   const expected = amount[input.currency];
-  if (!expected) throw new TeamError(409, "Tensor Team can't be paid for in this currency.");
+  if (!expected) throw new TeamError(409, "Tensor Business can't be paid for in this currency.");
 
   if (!team) {
     const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 80) : null;
@@ -613,7 +613,7 @@ export async function acceptTeamInvite(admin: Admin, token: string, user: { id: 
   if (mine) {
     throw new TeamError(
       409,
-      mine.role === "owner" ? "You have a team plan of your own. A person can be on one team at a time." : "You're on another team. Leave it before joining this one.",
+      mine.role === "owner" ? "You have Tensor Business of your own. A person can be on one team at a time." : "You're on another team. Leave it before joining this one.",
     );
   }
 
