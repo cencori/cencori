@@ -21,8 +21,11 @@ export async function botOfBusiness(admin: Admin, userId: string, taskId: string
   return bot?.plain_chat_id ? bot : null;
 }
 
-/** The owner's message in the bot's conversation, and the bot's answer to it; null when there is none. */
-export async function answerOnChannel(admin: Admin, bot: Bot, text: string): Promise<string | null> {
+/**
+ * The owner's message in the bot's conversation, and the bot's answer to it; null when there is none.
+ * Any plain chat of theirs works the same way (a classic account's WhatsApp chat, lib/tensor-shared-whatsapp.ts).
+ */
+export async function answerOnChannel(admin: Admin, bot: Pick<Bot, "user_id" | "plain_chat_id">, text: string): Promise<string | null> {
   const [{ readTensorCloudConfig, signChannelToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("next/server"),

@@ -148,6 +148,14 @@ PROJECT_TOOLS.push({
   },
 });
 
+// Texting this project from their own WhatsApp, on Tensor's shared number (lib/tensor-shared-whatsapp.ts).
+PROJECT_TOOLS.push({
+  name: "link_whatsapp",
+  description:
+    "The way for them to text this project from their own WhatsApp: a link that opens WhatsApp to Tensor's number with a message typed in; they send it and they are linked. After that, what they text there comes to this project, and \"@Project\" at the start talks to another of their projects (\"@Tensor\" goes to their plain chat). Give them the link as it is, with a line on what to do. It works for 30 minutes. A business's own number for its customers is not this.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+});
+
 // GitHub, for a project connected to a repository (lib/tensor-github-work.ts): pushing a branch
 // and opening a pull request, so work done here reaches their repository the way a teammate's does.
 PROJECT_TOOLS.push({
@@ -357,6 +365,19 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
     return {
       text: `${made.bot.name} is set and with their bots now; it is starting on the brief. Say so in one short line.`,
       structured: { name: made.bot.name, role: made.bot.role, botId: made.bot.id },
+    };
+  }
+  if (tool === "link_whatsapp") {
+    const { linkWhatsapp, linkedWhatsapp } = await import("@/lib/tensor-shared-whatsapp");
+    const made = await linkWhatsapp(caller.admin, { userId: caller.userId, taskId: caller.taskId });
+    if (!made.ok) return { isError: true, text: made.message, structured: { error: made.message } };
+    const already = await linkedWhatsapp(caller.admin, caller.userId).catch(() => null);
+    // On the bots layout, the number talks to their bots, not to a project.
+    const { botsPreviewFor } = await import("@/lib/tensor-bots");
+    const goes = (await botsPreviewFor(caller.userId)) ? "what they text there goes to their bots (Tensor first, \"@Name\" for another), not to this project" : "what they text there comes to this project";
+    return {
+      text: `Link: ${made.url} (Tensor's number ${made.number}${already ? `; ${already} is linked already` : ""}); ${goes}. Send them the link with a line on what to do; it works for 30 minutes.`,
+      structured: { link: made.url, number: made.number },
     };
   }
   if (tool === "set_up_business") {

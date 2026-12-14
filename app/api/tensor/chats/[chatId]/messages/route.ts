@@ -349,8 +349,18 @@ const MAX_READS = 3;
 
 /** What a chat may do: everything, with scheduling. */
 const CHAT_TOOLS = [...TOOLS, ...SCHEDULE_TOOLS];
-/** For accounts not on the bots layout yet: everything but making bots. */
-const CLASSIC_TOOLS = CHAT_TOOLS.filter((tool) => tool.function.name !== "make_bot");
+/** Classic Tensor's way onto Tensor's shared WhatsApp number (bots use tensor_do's whatsapp.link). */
+const LINK_WHATSAPP_TOOL = {
+  type: "function",
+  function: {
+    name: "link_whatsapp",
+    description:
+      "The way for them to text you from their own WhatsApp: a link that opens WhatsApp to Tensor's number with a message typed in; they send it and they are linked. On their phone it opens WhatsApp at once; on a computer they can open it on their phone. After that, what they text there comes to this chat, and \"@Project\" at the start talks to one of their projects instead (\"@Tensor\" comes back here). Give them the link as it is, with a line on what to do. It works for 30 minutes.",
+    parameters: { type: "object", properties: {} },
+  },
+} as const;
+/** For accounts not on the bots layout yet: everything but making bots, and linking their WhatsApp. */
+const CLASSIC_TOOLS = [...CHAT_TOOLS.filter((tool) => tool.function.name !== "make_bot"), LINK_WHATSAPP_TOOL];
 /** Handing real work to the bot's own computer (lib/tensor-bot-jobs.ts). */
 const WORK_TOOL = {
   type: "function",
@@ -988,7 +998,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: toolsFor(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL>(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -1807,6 +1817,17 @@ export async function POST(request: NextRequest, context: Context) {
               const found = await readChat(admin, { userId: user.id, chatId: action.input.chat_id });
               step = found ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: "No such chat." };
               result = found ?? { error: "No chat of theirs has that id." };
+            } else if (action.name === "link_whatsapp") {
+              const { linkWhatsapp, linkedWhatsapp } = await import("@/lib/tensor-shared-whatsapp");
+              const made = await linkWhatsapp(admin, { userId: user.id, chatId: chat.id }).catch(() => ({ ok: false as const, message: "A link could not be made just now." }));
+              if (made.ok) {
+                const already = await linkedWhatsapp(admin, user.id).catch(() => null);
+                step = { type: "action", ...action, status: "done" };
+                result = { link: made.url, number: made.number, ...(already ? { already_linked: already } : {}), next: "Send them the link; it works for 30 minutes." };
+              } else {
+                step = { type: "action", ...action, status: "failed", error: made.message };
+                result = { error: made.message };
+              }
             } else if (action.name === "check_usage") {
               const usage = await readUsage(admin, user.id);
               step = usage ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: "Usage could not be read." };
@@ -2131,6 +2152,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return project ? { name: "project_status", input: { project } } : null;
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
+  if (call.function.name === "link_whatsapp") return { name: "link_whatsapp", input: {} };
   if (call.function.name === "in_background") {
     const task = text("task", 4000);
     return task ? { name: "in_background", input: { task } } : null;

@@ -17,6 +17,9 @@ import type { InboundMessage, WhatsAppChannel } from "@/lib/channels/whatsapp";
  *   "@Eve" at the start goes to Eve and stays with her. The bot answers in its one conversation
  *   (lib/tensor-bot-channels.ts answerOnChannel), so the apps show both, and the answer goes back
  *   on WhatsApp under the bot's name.
+ * - Accounts not on the bots layout (classic Tensor) have no bots: their messages go to a plain chat
+ *   of theirs (the one they linked from, or a new "WhatsApp" chat), or to one of their projects:
+ *   the one they linked from, or "@Project" at the start, which stays until "@Tensor".
  */
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -116,7 +119,10 @@ export async function finishSharedNumber(admin: Admin, input: { code: string }):
    --------------------------------------------------------------------------- */
 
 /** A one-tap link: WhatsApp opens to Tensor's number with "Hi! Link 123456" typed in. */
-export async function linkWhatsapp(admin: Admin, input: { userId: string; botId?: string | null }): Promise<{ ok: true; url: string; number: string } | { ok: false; message: string }> {
+export async function linkWhatsapp(
+  admin: Admin,
+  input: { userId: string; botId?: string | null; chatId?: string | null; taskId?: string | null },
+): Promise<{ ok: true; url: string; number: string } | { ok: false; message: string }> {
   const live = await liveSharedNumber(admin);
   if (!live) return { ok: false, message: "Tensor's WhatsApp number is not live yet." };
   // One code at a time for them; an old one stops working.
@@ -126,7 +132,14 @@ export async function linkWhatsapp(admin: Admin, input: { userId: string; botId?
     const candidate = String(randomInt(100_000, 1_000_000));
     const { error } = await admin
       .from("tensor_whatsapp_link_codes")
-      .insert({ code: candidate, user_id: input.userId, bot_id: input.botId ?? null, expires_at: new Date(Date.now() + CODE_TTL_MS).toISOString() });
+      .insert({
+        code: candidate,
+        user_id: input.userId,
+        bot_id: input.botId ?? null,
+        chat_id: input.chatId ?? null,
+        task_id: input.taskId ?? null,
+        expires_at: new Date(Date.now() + CODE_TTL_MS).toISOString(),
+      });
     if (!error) code = candidate;
   }
   if (!code) return { ok: false, message: "A link could not be made just now." };
@@ -195,30 +208,41 @@ async function answerOne(
   // Linking: the code they were given, in the message the link typed for them.
   const code = LINK_CODE.exec(text)?.[1];
   if (code) {
-    const { data } = await admin.from("tensor_whatsapp_link_codes").select("user_id, bot_id, expires_at").eq("code", code).maybeSingle();
-    const found = data as { user_id: string; bot_id: string | null; expires_at: string } | null;
+    const { data } = await admin.from("tensor_whatsapp_link_codes").select("user_id, bot_id, chat_id, task_id, expires_at").eq("code", code).maybeSingle();
+    const found = data as { user_id: string; bot_id: string | null; chat_id: string | null; task_id: string | null; expires_at: string } | null;
     if (found && Date.parse(found.expires_at) > Date.now()) {
       await admin.from("tensor_whatsapp_link_codes").delete().eq("code", code);
       await admin
         .from("tensor_whatsapp_links")
-        .upsert({ phone: from, user_id: found.user_id, bot_id: found.bot_id, linked_at: new Date().toISOString() }, { onConflict: "phone" });
+        .upsert(
+          { phone: from, user_id: found.user_id, bot_id: found.bot_id, chat_id: found.chat_id, task_id: found.task_id, linked_at: new Date().toISOString() },
+          { onConflict: "phone" },
+        );
       // What else they wrote ("Hi!") is their first message to the bot.
       text = text.replace(LINK_CODE, "").trim() || "Hi!";
     } else if (!found || Date.parse(found.expires_at) <= Date.now()) {
-      await send.sendText(channel, token, from, "That link has expired. Ask any of your bots in Tensor for a new one.", message.id);
+      await send.sendText(channel, token, from, "That link has expired. Ask Tensor for a new one.", message.id);
       return;
     }
   }
 
-  const { data: link } = await admin.from("tensor_whatsapp_links").select("user_id, bot_id").eq("phone", from).maybeSingle();
+  const { data: link } = await admin.from("tensor_whatsapp_links").select("user_id, bot_id, chat_id, task_id").eq("phone", from).maybeSingle();
   if (!link) {
-    await send.sendText(channel, token, from, "This is Tensor. To text your bots here, open Tensor and ask any of them to link your WhatsApp.", message.id);
+    await send.sendText(channel, token, from, "This is Tensor. To text Tensor here, open Tensor and ask it to link your WhatsApp.", message.id);
     return;
   }
   const userId = link.user_id as string;
   if (!text) {
     // Voice notes, pictures and files: not read on this number yet.
-    await send.sendText(channel, token, from, "Only text messages reach your bots here for now.", message.id);
+    await send.sendText(channel, token, from, "Only text messages reach Tensor here for now.", message.id);
+    return;
+  }
+
+  // Classic Tensor (not on the bots layout): a plain chat of theirs, or one of their projects.
+  const { botsPreviewFor } = await import("@/lib/tensor-bots");
+  if (!(await botsPreviewFor(userId))) {
+    const answer = await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text);
+    if (answer?.trim()) await send.sendText(channel, token, from, answer, message.id);
     return;
   }
 
@@ -240,4 +264,118 @@ async function answerOne(
   // Under its name, so they know who is talking when they have several.
   const named = bots.length > 1 ? `*${bot.name}*\n${answer}` : answer;
   await send.sendText(channel, token, from, named, message.id);
+}
+
+/* ---------------------------------------------------------------------------
+   Classic Tensor: a plain chat, or one of their projects
+   --------------------------------------------------------------------------- */
+
+type ClassicProject = { id: string; name: string };
+
+async function classicProjects(admin: Admin, userId: string): Promise<ClassicProject[]> {
+  const { data } = await admin
+    .from("tensor_cloud_tasks")
+    .select("id, project_name")
+    .eq("user_id", userId)
+    .not("project_name", "is", null)
+    .not("status", "in", "(deleted,failed,spare)")
+    .is("archived_at", null)
+    .order("updated_at", { ascending: false })
+    .limit(200);
+  return ((data ?? []) as Array<{ id: string; project_name: string }>).map((row) => ({ id: row.id, name: row.project_name }));
+}
+
+/**
+ * "@Shop what came in today" → the Shop project; "@Tensor ..." → back to their chat. Names with
+ * spaces are matched as typed ("@Lekki Salon hi"), the longest first. A name that is none of theirs
+ * is left in the text.
+ */
+export function addressedClassic(text: string, projects: ClassicProject[]): { to: ClassicProject | "tensor" | null; rest: string } {
+  if (!text.startsWith("@")) return { to: null, rest: text };
+  const after = text.slice(1);
+  const lower = after.toLowerCase();
+  const rest = (length: number) => after.slice(length).replace(/^[\s,:]+/, "").trim();
+  const ends = (length: number) => length === after.length || /[\s,:]/.test(after[length]!);
+  if (lower.startsWith("tensor") && ends("tensor".length)) return { to: "tensor", rest: rest("tensor".length) };
+  for (const project of [...projects].sort((a, b) => b.name.length - a.name.length)) {
+    const name = project.name.toLowerCase();
+    if (name && lower.startsWith(name) && ends(name.length)) return { to: project, rest: rest(name.length) };
+  }
+  return { to: null, rest: text };
+}
+
+/** The chat they talk to Tensor in from WhatsApp: the one kept, or a new one called WhatsApp. */
+async function classicChat(admin: Admin, userId: string, chatId: string | null): Promise<string | null> {
+  if (chatId) {
+    const { data } = await admin.from("tensor_chats").select("id").eq("id", chatId).eq("user_id", userId).is("archived_at", null).maybeSingle();
+    if (data) return chatId;
+  }
+  const { createPlainChat } = await import("@/lib/tensor-chats");
+  const made = await createPlainChat(admin, userId, "WhatsApp").catch((error) => {
+    console.error("[Tensor WhatsApp] Making a WhatsApp chat failed", error instanceof Error ? error.message : error);
+    return null;
+  });
+  return made?.id ?? null;
+}
+
+/** A project's chat that WhatsApp talks in: its business's chat when it is one, else its latest. */
+async function projectChatFor(admin: Admin, taskId: string): Promise<string | null> {
+  const { data: business } = await admin.from("tensor_project_businesses").select("project_id").eq("task_id", taskId).maybeSingle();
+  if (business) {
+    const { tensorBusinessOf } = await import("@/lib/tensor-business-owner");
+    const found = await tensorBusinessOf(admin, business.project_id as string).catch(() => null);
+    if (found) return found.chatId;
+  }
+  const { data } = await admin
+    .from("tensor_cloud_chats")
+    .select("id")
+    .eq("task_id", taskId)
+    .not("thread_id", "is", null)
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return (data as { id: string } | null)?.id ?? null;
+}
+
+const FROM_WHATSAPP =
+  "[Tensor's note, not written by them: this came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full). Do not mention this note.]";
+
+/** A classic account's message on Tensor's number: answered in their chat or in a project's, and kept there. */
+async function answerClassic(admin: Admin, from: string, link: { userId: string; chatId: string | null; taskId: string | null }, text: string): Promise<string | null> {
+  const projects = await classicProjects(admin, link.userId);
+  const asked = addressedClassic(text, projects);
+  // "@Shop" alone switches to Shop and says hello there.
+  const words = asked.rest || (asked.to ? "Hi!" : text);
+  const project =
+    asked.to === "tensor" ? null : asked.to ?? (link.taskId ? projects.find((one) => one.id === link.taskId) ?? null : null);
+
+  if (project) {
+    const cloudChatId = await projectChatFor(admin, project.id);
+    if (cloudChatId) {
+      await admin.from("tensor_whatsapp_links").update({ task_id: project.id, last_message_at: new Date().toISOString() }).eq("phone", from);
+      const { runInProjectChat } = await import("@/lib/tensor-schedules");
+      const result = await runInProjectChat(admin, {
+        userId: link.userId,
+        taskId: project.id,
+        cloudChatId,
+        prompt: `${FROM_WHATSAPP}\n\n${words}`,
+        busyWaitMs: 3 * 60_000,
+      });
+      if (!result.ok) {
+        console.warn("[Tensor WhatsApp] Answering in a project failed", { task: project.id, error: result.error });
+        return `${project.name} could not answer just now. Try again in a little while.`;
+      }
+      const { toWhatsApp } = await import("@/lib/tensor-business-owner");
+      return `*${project.name}*\n${toWhatsApp(result.message.content).slice(0, 3500)}`;
+    }
+    // A project nobody has talked to yet has no conversation to carry on: their chat answers instead.
+    if (asked.to === project) return `${project.name} has no chat yet. Open it in Tensor once, then text it here.`;
+  }
+
+  const chatId = await classicChat(admin, link.userId, link.chatId);
+  if (!chatId) return null;
+  await admin.from("tensor_whatsapp_links").update({ chat_id: chatId, task_id: null, last_message_at: new Date().toISOString() }).eq("phone", from);
+  const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
+  const answer = await answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words);
+  return answer && projects.length && (asked.to === "tensor" || link.taskId) ? `*Tensor*\n${answer}` : answer;
 }

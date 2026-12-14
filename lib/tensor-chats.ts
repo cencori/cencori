@@ -394,6 +394,7 @@ export type ChatAction =
   | "read_page"
   | "project_status"
   | "check_usage"
+  | "link_whatsapp"
   | "propose_project"
   | "continue_in_project"
   | "remember"
@@ -483,6 +484,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `opened the panel beside the conversation on ${action.input.name ? `"${action.input.name}"` : "your computer"} (${action.input.view ?? "preview"})`;
       case "check_usage":
         return "checked the person's usage";
+      case "link_whatsapp":
+        return "gave them a link to text you from their WhatsApp (it works for 30 minutes)";
       case "use_app": {
         let found = "";
         try {
