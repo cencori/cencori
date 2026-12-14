@@ -17,6 +17,7 @@ import {
 } from "@/lib/bachsClient";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { resolvePublicOrigin } from "@/lib/public-origin";
+import { paidByTeam } from "@/lib/tensor-team-plan";
 
 function appBaseUrl(request: NextRequest): string {
   return resolveTensorCheckoutOrigin(resolvePublicOrigin(request));
@@ -47,6 +48,18 @@ export async function POST(request: NextRequest) {
   try {
     const account = await getOrCreateTensorBillingAccount(session.admin, session.user.id);
     accountId = account.id;
+    // A plan a team pays for is changed by the team's owner, not bought again on top.
+    const { data: seat } = await session.admin
+      .from("basecode_billing_accounts")
+      .select("team_plan_id, entitlement_ends_at, status")
+      .eq("id", account.id)
+      .maybeSingle();
+    if (seat && (await paidByTeam(session.admin, seat as { team_plan_id: string | null; entitlement_ends_at: string | null; status: string }))) {
+      return NextResponse.json(
+        { error: "Your team pays for your plan. Ask its owner to change it, or leave the team first." },
+        { headers: noStoreHeaders(), status: 409 },
+      );
+    }
     const plan = await getTensorPlan(session.admin, input.plan);
     // Naira is one payment for one month; dollars renew by card where the plan has a recurring
     // product. A page that names no currency is one from before there was a choice.

@@ -25,6 +25,7 @@ import {
 import {
   handleTensorPassCharge,
   handleTensorRefillCharge,
+  handleTensorTeamPlanCharge,
   handleTensorSubscriptionCharge,
   handleTensorSubscriptionInvoice,
   handleTensorSubscriptionLifecycle,
@@ -200,6 +201,12 @@ async function handleCollectionSucceeded(
   // One month of a Tensor plan, at a price rather than a product: product-less too.
   if (data.metadata?.purchase_type === 'tensor_pass') {
     await handleTensorPassCharge(data, supabase);
+    return;
+  }
+
+  // A Tensor team plan's month, or seats added to it: product-less too.
+  if (data.metadata?.purchase_type === 'tensor_team_plan') {
+    await handleTensorTeamPlanCharge(data, supabase);
     return;
   }
 

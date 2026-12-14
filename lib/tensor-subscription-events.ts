@@ -25,6 +25,7 @@ import {
   type TensorCurrency,
 } from "@/lib/tensor-billing";
 import { applyRefillPayment } from "@/lib/tensor-refills";
+import { applyTeamPlanCharge } from "@/lib/tensor-team-plan";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -47,6 +48,13 @@ export async function handleTensorRefillCharge(data: BachsCollectionData, admin:
   if (!data.charge_id) throw new Error("Bachs Tensor refill is missing a charge ID");
   const { charge, amountMinor, currency } = await verifiedCharge(data.charge_id);
   await applyRefillPayment(admin, { charge, amountMinor, currency }, data);
+}
+
+/** A team plan's month, or seats added to it, paid once (lib/tensor-team-plan.ts). */
+export async function handleTensorTeamPlanCharge(data: BachsCollectionData, admin: Admin): Promise<void> {
+  if (!data.charge_id) throw new Error("Bachs Tensor team payment is missing a charge ID");
+  const { charge, amountMinor, currency } = await verifiedCharge(data.charge_id);
+  await applyTeamPlanCharge(admin, { charge, amountMinor, currency }, data);
 }
 
 /**

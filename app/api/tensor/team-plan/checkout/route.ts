@@ -1,0 +1,32 @@
+import { NextRequest } from "next/server";
+import { authenticateTensorBillingRequest, tensorCheckoutReturnUrl } from "@/lib/tensor-billing";
+import { teamFailed, teamJson } from "@/lib/tensor-teams-http";
+import { startTeamCheckout } from "@/lib/tensor-team-plan";
+
+/**
+ * A Bachs checkout for a team plan: `{ kind: "period", plan, seats, currency, return_url, name? }`
+ * for a month of it, or `{ kind: "seats", seats, currency, return_url }` for seats added to the
+ * month running. The webhook applies the payment (purchase_type "tensor_team_plan").
+ */
+export async function POST(request: NextRequest) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session || !session.user.email) return teamJson({ error: "Your Cencori session is invalid." }, 401);
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const kind = body?.kind === "seats" ? "seats" : body?.kind === "period" ? "period" : null;
+  if (!body || !kind) return teamJson({ error: "That request is invalid." }, 400);
+  const returnUrl = tensorCheckoutReturnUrl(body.return_url);
+  if (!returnUrl) return teamJson({ error: "Open the checkout from Tensor's billing page." }, 400);
+  const currency = String(body.currency ?? "").toUpperCase() === "NGN" ? "NGN" : "USD";
+  const name =
+    (session.user.user_metadata?.full_name as string | undefined) || session.user.email.split("@")[0];
+  try {
+    const checkout = await startTeamCheckout(
+      session.admin,
+      { email: session.user.email, id: session.user.id, name },
+      { currency, kind, name: body.name, plan: body.plan, returnUrl, seats: body.seats },
+    );
+    return teamJson(checkout);
+  } catch (error) {
+    return teamFailed(error, "Opening a team checkout");
+  }
+}
