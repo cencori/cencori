@@ -20,6 +20,7 @@
  * Seven days unpaid pauses paid calls beyond credits and included usage.
  */
 import { createAdminClient } from '@/lib/supabaseAdmin';
+import { platformPricesLive } from './platform-pricing';
 import { chargeSavedCard, getPayment, type BachsCollectionData, type BachsOffSessionPayment } from '@/lib/bachsClient';
 import { CREDIT_NGN_PER_USD } from '@/lib/billing/credit-pricing';
 import { CATEGORY_LABELS, type UsageCategory } from '@/lib/billing/meters';
@@ -220,7 +221,15 @@ export async function retryFailedBills(organizationId: string, db: Db = createAd
 
 /** The hourly cron. */
 export async function runUsageBilling(db: Db = createAdminClient(), now: Date = new Date()): Promise<Record<string, number>> {
-    const counts = { period_bills: 0, early_bills: 0, retries: 0, checked: 0, warned: 0, paused: 0 };
+    const counts = { defaulted_on: 0, period_bills: 0, early_bills: 0, retries: 0, checked: 0, warned: 0, paused: 0 };
+
+    // 0. Billing afterwards is on by default from the platform price start: Pro
+    //    organizations with a saved card that haven't turned it off.
+    if (platformPricesLive(now)) {
+        const { data: turnedOn, error: defaultError } = await db.rpc('enable_default_postpaid', {});
+        if (defaultError) console.error('[usage-bills] Could not turn on billing afterwards by default', defaultError);
+        else counts.defaulted_on = ((turnedOn ?? []) as string[]).length;
+    }
 
     // 1. Renewal day: period bills ($5+), and final bills.
     const { data: created, error } = await db.rpc('run_period_bills', { p_min_usd: MIN_PERIOD_BILL_USD });

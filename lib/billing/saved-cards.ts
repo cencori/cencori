@@ -148,8 +148,21 @@ export async function handlePaymentMethodSaved(data: BachsPaymentMethodSavedData
     return true;
 }
 
-/** A bill that failed on the old card is charged to the new one straight away. Never throws. */
+/**
+ * A bill that failed on the old card is charged to the new one straight away,
+ * and (from the platform price start) a saved card turns billing afterwards on
+ * unless the organization turned it off. Never throws.
+ */
 async function retryBillsWithNewCard(organizationId: string, db: AdminClient): Promise<void> {
+    try {
+        const { platformPricesLive } = await import('@/lib/billing/platform-pricing');
+        if (platformPricesLive()) {
+            const { error } = await db.rpc('enable_default_postpaid', { p_org_id: organizationId });
+            if (error) console.error('[saved-cards] Could not turn on billing afterwards', { organizationId, error });
+        }
+    } catch (error) {
+        console.error('[saved-cards] Could not turn on billing afterwards', { organizationId, error });
+    }
     try {
         const { retryFailedBills } = await import('@/lib/billing/usage-bills');
         await retryFailedBills(organizationId, db);

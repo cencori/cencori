@@ -82,4 +82,6 @@ export const DEMO_POSTPAID = {
     creditLimitUsd: 250,
     spendingCapUsd: 150,
     canEdit: true,
+    optedOut: false,
+    autoOnAt: null,
 } satisfies import('@/app/(app)/[orgSlug]/~/billing/actions').PostpaidState;

@@ -1,5 +1,6 @@
 'use server'
 import { getAuthUser } from "@/lib/auth/get-auth-user";
+import { PLATFORM_PRICES_START, platformPricesLive } from '@/lib/billing/platform-pricing';
 
 import { createServerClient } from "@/lib/supabaseServer";
 import { createAdminClient } from "@/lib/supabaseAdmin";
@@ -561,6 +562,10 @@ export type PostpaidState = {
     creditLimitUsd: number;
     spendingCapUsd: number | null;
     canEdit: boolean;
+    /** Turned off by someone in the organization: the default never turns it back on. */
+    optedOut: boolean;
+    /** When it turns on by itself (on Pro, with a card, unless turned off); null once that has passed. */
+    autoOnAt: string | null;
 };
 
 /** Billing afterwards: whether it's on, and whether it can be. Any member may see it. */
@@ -569,12 +574,12 @@ export async function getPostpaidState(orgSlug: string): Promise<PostpaidState |
     if ('error' in access) return null;
     const admin = createAdminClient();
     const [{ data: org }, { data: account }, { data: headroom }] = await Promise.all([
-        admin.from('organizations').select('subscription_tier, postpaid_enabled, postpaid_paused_at, unbilled_usage_usd, postpaid_credit_limit_usd, spending_cap_usd').eq('id', access.orgId).maybeSingle(),
+        admin.from('organizations').select('subscription_tier, postpaid_enabled, postpaid_opted_out, postpaid_paused_at, unbilled_usage_usd, postpaid_credit_limit_usd, spending_cap_usd').eq('id', access.orgId).maybeSingle(),
         admin.from('billing_accounts').select('default_payment_method_id').eq('organization_id', access.orgId).maybeSingle(),
         admin.rpc('billing_headroom', { p_org_id: access.orgId }),
     ]);
     if (!org) return null;
-    const o = org as { subscription_tier: string | null; postpaid_enabled: boolean | null; postpaid_paused_at: string | null; unbilled_usage_usd: number | string | null; postpaid_credit_limit_usd: number | string | null; spending_cap_usd: number | string | null };
+    const o = org as { subscription_tier: string | null; postpaid_enabled: boolean | null; postpaid_opted_out?: boolean | null; postpaid_paused_at: string | null; unbilled_usage_usd: number | string | null; postpaid_credit_limit_usd: number | string | null; spending_cap_usd: number | string | null };
     const paidPlan = o.subscription_tier === 'pro' || o.subscription_tier === 'team';
     const hasCard = !!(account as { default_payment_method_id?: string | null } | null)?.default_payment_method_id;
     return {
@@ -587,6 +592,8 @@ export async function getPostpaidState(orgSlug: string): Promise<PostpaidState |
         creditLimitUsd: Number(o.postpaid_credit_limit_usd) || 50,
         spendingCapUsd: o.spending_cap_usd == null ? null : Number(o.spending_cap_usd),
         canEdit: access.canEdit,
+        optedOut: !!o.postpaid_opted_out,
+        autoOnAt: paidPlan && !o.postpaid_enabled && !o.postpaid_opted_out && !platformPricesLive() ? PLATFORM_PRICES_START : null,
     };
 }
 

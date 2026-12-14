@@ -18,7 +18,12 @@ function money(amount: number): string {
 
 const SUGGESTED_CAP = 100;
 
+function dateLabel(iso: string): string {
+    return new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+
 function statusFor(state: PostpaidState): { label: string; tone: string; bar: string } {
+    if (!state.enabled && state.autoOnAt) return { label: `On from ${dateLabel(state.autoOnAt).replace(/, \d{4}$/, "")}`, tone: "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400", bar: "bg-foreground/60" };
     if (!state.enabled) return { label: "Off", tone: "border-border/50 bg-muted/40 text-muted-foreground", bar: "bg-foreground/60" };
     if (state.paused) return { label: "Paused", tone: "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400", bar: "bg-red-500" };
     if (state.outstandingUsd > 0) return { label: "Payment due", tone: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400", bar: "bg-amber-500" };
@@ -28,7 +33,8 @@ function statusFor(state: PostpaidState): { label: string; tone: string; bar: st
 /**
  * Billing afterwards: usage beyond included usage and credits goes on a bill,
  * charged to the default card on the renewal day (or early at 80% of the
- * credit limit). Opt in; Pro with a saved card.
+ * credit limit). On by default on Pro with a saved card, from the platform
+ * price start; turning it off is remembered (database/brimble/8900_postpaid_default.sql).
  */
 export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; demo?: boolean }) {
     const queryClient = useQueryClient();
@@ -38,7 +44,7 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
         queryFn: () => (demo ? DEMO_POSTPAID : getPostpaidState(orgSlug)),
         staleTime: 30 * 1000,
     });
-    const [dialog, setDialog] = React.useState<"on" | "off" | null>(null);
+    const [dialog, setDialog] = React.useState<"on" | "off" | "keep_off" | null>(null);
     const [withCap, setWithCap] = React.useState(true);
     const [capDraft, setCapDraft] = React.useState(String(SUGGESTED_CAP));
     const [saving, setSaving] = React.useState(false);
@@ -50,7 +56,7 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
     const percent = state.creditLimitUsd > 0 ? (owed / state.creditLimitUsd) * 100 : 0;
     const status = statusFor(state);
 
-    function open(kind: "on" | "off") {
+    function open(kind: "on" | "off" | "keep_off") {
         setError(null);
         setWithCap(state!.spendingCapUsd === null);
         setCapDraft(String(SUGGESTED_CAP));
@@ -67,7 +73,7 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
         setSaving(true);
         setError(null);
         if (demo) {
-            queryClient.setQueryData(key, { ...state!, enabled: enabling, spendingCapUsd: cap ?? state!.spendingCapUsd });
+            queryClient.setQueryData(key, { ...state!, enabled: enabling, optedOut: !enabling, autoOnAt: null, spendingCapUsd: cap ?? state!.spendingCapUsd });
             setSaving(false);
             setDialog(null);
             return;
@@ -116,6 +122,15 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
                             <Button variant="outline" onClick={() => open("off")} className="h-7 shrink-0 rounded-md px-3 text-[11px] font-medium shadow-none">
                                 Turn off
                             </Button>
+                        ) : state.autoOnAt ? (
+                            <div className="flex shrink-0 items-center gap-2">
+                                <Button variant="outline" onClick={() => open("keep_off")} className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none">
+                                    Keep it off
+                                </Button>
+                                <Button onClick={() => open("on")} className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none">
+                                    Turn on now
+                                </Button>
+                            </div>
                         ) : (
                             <Button onClick={() => open("on")} className="h-7 shrink-0 rounded-md px-3 text-[11px] font-medium shadow-none">
                                 Turn on
@@ -151,8 +166,12 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
                             {state.reason === "plan_required"
                                 ? "Part of Pro. On other plans, paid usage comes from prepaid credits."
                                 : state.reason === "card_required"
-                                    ? "Save a card above to turn it on. Until then, paid usage comes from prepaid credits."
-                                    : state.canEdit
+                                    ? state.optedOut
+                                        ? "Save a card above to turn it on. Until then, paid usage comes from prepaid credits."
+                                        : "Save a card above and it turns on by itself. Until then, paid usage comes from prepaid credits."
+                                    : state.autoOnAt
+                                        ? `Turns on by itself on ${dateLabel(state.autoOnAt)}, so paid usage keeps going when your credits run out and is billed to your card. Keep it off if you'd rather stop at zero.`
+                                        : state.canEdit
                                         ? "Off. Paid usage stops when your credits run out. Turn it on to keep going and pay afterwards, with a card fee added by our payment processor."
                                         : "Off. Only owners and admins can turn it on."}
                         </p>
@@ -164,7 +183,7 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
                 <DialogContent className="gap-0 overflow-hidden rounded-lg border-border/60 bg-background p-0 sm:max-w-[26rem]">
                     <DialogHeader className="border-b border-border/60 px-5 py-4 pr-12">
                         <DialogTitle className="text-sm font-medium tracking-normal">
-                            {dialog === "on" ? "Turn on billing afterwards" : "Turn off billing afterwards"}
+                            {dialog === "on" ? "Turn on billing afterwards" : dialog === "keep_off" ? "Keep billing afterwards off" : "Turn off billing afterwards"}
                         </DialogTitle>
                     </DialogHeader>
                     <div className="space-y-4 px-5 py-5">
@@ -208,7 +227,7 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
                             </>
                         ) : (
                             <p className="text-[11px] leading-5 text-muted-foreground">
-                                Paid usage will stop when your credits run out.
+                                Paid usage will stop when your credits run out. It stays off until you turn it on again.
                                 {state.unbilledUsd > 0 ? ` The ${money(state.unbilledUsd)} unbilled so far is billed to your card within the hour.` : ""}
                             </p>
                         )}
@@ -224,7 +243,7 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
                             onClick={() => void confirm()}
                             className={cn("h-8 rounded-md px-3 text-xs font-medium shadow-none", dialog === "off" && "bg-red-600 text-white hover:bg-red-600/90")}
                         >
-                            {saving ? "Saving…" : dialog === "on" ? "Turn on" : "Turn off"}
+                            {saving ? "Saving…" : dialog === "on" ? "Turn on" : dialog === "keep_off" ? "Keep it off" : "Turn off"}
                         </Button>
                     </div>
                 </DialogContent>

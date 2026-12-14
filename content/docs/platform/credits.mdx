@@ -192,14 +192,14 @@ curl https://api.cencori.com/v1/billing/current-period -H "Authorization: Bearer
 
 ## Billing afterwards
 
-On Pro, you can keep working when your credits run out and pay for usage afterwards. It's off until an owner or admin turns it on in **Billing → Billing afterwards**, which needs a saved card.
+On Pro, you keep working when your credits run out and pay for usage afterwards. From **January 1, 2027** it's on by default for every Pro organization with a saved card, and it turns on when a Pro organization saves one. An owner or admin can turn it off, or keep it off before then, in **Billing → Billing afterwards**; once turned off it stays off until someone turns it on again.
 
 - **Order**: included usage first, then your credits, then the bill.
 - **When you're charged**: on your renewal day, for the period that just ended. A bill under **$5** rolls into the next period. Your Pro fee is charged separately.
 - **Credit limit**: how much usage can wait for the bill. It starts at **$50**, rises to **$250** after your first paid bill, and to **$1,000** after three months of bills paid on time. When unbilled usage reaches **80%** of the limit, we bill it straight away. At the limit, paid calls stop as if your credits had run out.
 - **Card fee**: our payment processor adds its card fee to each bill, shown as its own line on the invoice. Naira cards are charged at ₦1,500 per dollar; bills are worked out in dollars.
 - **Invoices**: each paid bill has a numbered invoice (PDF) under **Billing → Invoices**.
-- **Spending cap**: when you turn it on, we suggest a $100 cap. Paid calls stop at the cap whether you pay with credits or afterwards.
+- **Spending cap**: when you turn it on yourself, we suggest a $100 cap. Paid calls stop at the cap whether you pay with credits or afterwards.
 
 If a charge fails:
 

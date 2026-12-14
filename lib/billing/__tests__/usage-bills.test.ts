@@ -162,3 +162,16 @@ describe('usage invoice', () => {
         expect(doc.notes?.at(-1)).toBe('Charged ₦3,750.00 to your card at ₦1,500 per dollar.');
     });
 });
+
+describe('billing afterwards by default', () => {
+    it('is turned on by the hourly run only once platform prices start', async () => {
+        const { runUsageBilling } = await import('@/lib/billing/usage-bills');
+        const before = fakeDb({}, { run_period_bills: [], pause_overdue_postpaid: [], enable_default_postpaid: ['a', 'b'] });
+        expect((await runUsageBilling(before.db, new Date('2026-12-20T00:00:00Z'))).defaulted_on).toBe(0);
+        expect(before.rpc).not.toHaveBeenCalledWith('enable_default_postpaid', expect.anything());
+
+        const after = fakeDb({}, { run_period_bills: [], pause_overdue_postpaid: [], enable_default_postpaid: ['a', 'b'] });
+        expect((await runUsageBilling(after.db, new Date('2027-01-01T01:00:00Z'))).defaulted_on).toBe(2);
+        expect(after.rpc).toHaveBeenCalledWith('enable_default_postpaid', {});
+    });
+});
