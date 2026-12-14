@@ -572,6 +572,13 @@ const READ_DOCUMENT_TOOL = {
     },
   },
 } as const;
+/**
+ * Any other conversation (the classic layout, or the bots layout's own chats): what CHAT_TOOLS has,
+ * with their connected apps. Without these, an app they connected showed in their account but could
+ * not be used in the conversation, and the answer said so.
+ */
+const CHAT_APP_TOOLS = [...CHAT_TOOLS, APPS_TOOL, USE_APP_TOOL];
+const CLASSIC_APP_TOOLS = [...CLASSIC_TOOLS, APPS_TOOL, USE_APP_TOOL];
 const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
 const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL];
@@ -901,7 +908,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: toolsFor(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_TOOLS : CLASSIC_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: toolsFor(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
