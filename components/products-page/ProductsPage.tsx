@@ -6,7 +6,7 @@ import { getConsoleUrl } from "@/lib/auth-redirect";
 import { Cross, OUTER_CROSSES } from "@/components/agents-page/iso";
 
 /*
- * /products: everything Cencori does, in the /agents page's frame: one
+ * /products: "Explore our offer", in the /agents page's frame: one
  * bordered column of sections joined edge to edge, crosses where the lines
  * meet, and a grid of plain cells. Unofficial: not in the nav or the
  * sitemap, and not indexed. Only what is live goes here (checked against
@@ -112,14 +112,6 @@ const GROUPS: Group[] = [
         ],
     },
     {
-        id: "scan",
-        title: "Scan",
-        products: [
-            { name: "Cencori Scan", line: "Find secrets, exposed routes and vulnerabilities, and fix them with AI.", href: "/scan" },
-            { name: "Pull request checks", line: "Every pull request scanned through our GitHub App.", href: "/docs/security/scan" },
-        ],
-    },
-    {
         id: "earn",
         title: "Earn",
         products: [
@@ -158,8 +150,6 @@ const GROUPS: Group[] = [
         ],
     },
 ];
-
-const TOTAL = GROUPS.reduce((total, group) => total + group.products.length, 0);
 
 // Where the four columns meet the heading row and the bottom edge (desktop).
 const QUARTER_CROSSES: [x: string, y: string][] = ["25%", "50%", "75%"].flatMap((x): [string, string][] => [
@@ -206,9 +196,8 @@ function GroupSection({ group, first }: { group: Group; first: boolean }) {
                 {OUTER_CROSSES.filter(([, y]) => first || y !== "0%").map(([x, y]) => (
                     <Cross key={`${x}-${y}`} x={x} y={y} />
                 ))}
-                <div className="flex items-baseline justify-between gap-6 border-b border-black/10 px-6 py-8 sm:px-8 sm:py-10">
+                <div className="border-b border-black/10 px-6 py-8 sm:px-8 sm:py-10">
                     <h2 className="text-3xl leading-[1.1] font-medium tracking-[-0.03em] sm:text-4xl">{group.title}</h2>
-                    <span className="font-mono text-[12px] text-black/40 tabular-nums">{String(count).padStart(2, "0")}</span>
                 </div>
                 <div className="relative">
                     {QUARTER_CROSSES.map(([x, y]) => (
@@ -235,14 +224,9 @@ export function ProductsPage() {
     return (
         <div className="bg-background font-inter text-foreground">
             <section className="px-4 pt-20 pb-24 sm:px-9 sm:pt-28 sm:pb-32">
-                <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-x-16">
-                    <h1 className="text-4xl leading-[1.05] font-medium tracking-[-0.04em] text-balance sm:text-5xl lg:text-6xl">
-                        Everything Cencori does.
-                    </h1>
-                    <p className="max-w-md text-base leading-relaxed text-black/60 sm:text-lg lg:self-end">
-                        {TOTAL} products, one API key. Use one or all of them.
-                    </p>
-                </div>
+                <h1 className="mx-auto max-w-7xl text-center text-4xl leading-[1.05] font-medium tracking-[-0.04em] sm:text-5xl lg:text-6xl">
+                    Explore our offer
+                </h1>
             </section>
 
             {GROUPS.map((group, index) => (
