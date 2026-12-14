@@ -17,16 +17,15 @@ export const PLATFORM_PRICING_NOTICE_SUBJECT = `Platform usage pricing starts ${
 const money = (usd: number) => `$${Number(usd.toFixed(6))}`;
 
 export const PLATFORM_PRICING_ROWS: Array<[string, string]> = [
-    ['Agent run (scheduled and subagent runs too)', `${money(PLATFORM_PRICES_USD['runtime.runs'])} per run`],
-    ['Session turn (Sessions API)', `${money(PLATFORM_PRICES_USD['runtime.sessions'])} per turn`],
+    ['Agent run', `${money(PLATFORM_PRICES_USD['runtime.runs'])} per run`],
+    ['Session turn', `${money(PLATFORM_PRICES_USD['runtime.sessions'])} per turn`],
     ['Tool call to your own MCP server', `${money(PLATFORM_PRICES_USD['apps.tool_calls'])} per call`],
-    ['Tool call to an outside app (Composio, managed connectors)', '$0.005 per call (unchanged)'],
     ['Memory search', `${money(PLATFORM_PRICES_USD['memory.searches'])} per search`],
     ['Knowledge base or RAG query', `${money(PLATFORM_PRICES_USD['memory.rag'])} per query`],
     ['Memory saved', `${money(PLATFORM_PRICES_USD['memory.writes'])} per memory`],
     ['Document page read', `${money(PLATFORM_PRICES_USD['vision.documents'])} per page`],
     ['WhatsApp message, sent or received', `${money(PLATFORM_PRICES_USD['channels.whatsapp'])} per message`],
-    ['Trace spans over your plan\'s monthly allowance (Pro)', `${money(PLATFORM_PRICES_USD['observability.traces'] * 100_000)} per 100,000 spans`],
+    ['Trace spans over your plan\'s monthly allowance', `${money(PLATFORM_PRICES_USD['observability.traces'] * 100_000)} per 100,000 spans`],
 ];
 
 export function firstName(name: string | null | undefined): string | null {
