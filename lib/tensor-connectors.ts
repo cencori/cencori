@@ -23,9 +23,11 @@ export type TensorConnection = {
   logo_url: string | null;
   status: string;
   created_at: string;
+  /** Set for an MCP server the person added themselves (lib/tensor-custom-mcp.ts). */
+  custom?: { url: string; host: string; auth: "oauth" | "header" | "none"; tools: number | null; error: string | null } | null;
 };
 
-const COLUMNS = "id, project_id, connector_slug, status, metadata, owner_type, tenant_id, external_user_id, created_at";
+const COLUMNS = "id, project_id, connector_slug, status, metadata, owner_type, tenant_id, external_user_id, created_at, tool_snapshot, last_error";
 
 /** Tensor's product project, which owns every Tensor user's connections, and its organization (whose key seals their tokens). */
 async function homeOf(admin: Admin): Promise<{ projectId: string; organizationId: string }> {
@@ -33,6 +35,9 @@ async function homeOf(admin: Admin): Promise<{ projectId: string; organizationId
   if (!home) throw new Error("Connectors are not available right now.");
   return { projectId: home.projectId, organizationId: home.organizationId };
 }
+
+/** Where Tensor users' connections live; for lib/tensor-custom-mcp.ts. */
+export const tensorConnectorHome = homeOf;
 
 async function projectOf(admin: Admin): Promise<string> {
   return (await homeOf(admin)).projectId;
@@ -55,14 +60,23 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
     const { data: connectors } = await admin.from("connectors").select("slug, name, logo_url").in("slug", slugs);
     for (const row of (connectors ?? []) as Array<{ slug: string; name: string; logo_url: string | null }>) catalog.set(row.slug, row);
   }
-  return rows.map((row) => ({
-    id: row.id as string,
-    connector: row.connector_slug as string,
-    name: catalog.get(row.connector_slug as string)?.name ?? (row.connector_slug as string),
-    logo_url: catalog.get(row.connector_slug as string)?.logo_url ?? null,
-    status: row.status as string,
-    created_at: row.created_at as string,
-  }));
+  const { customOf } = await import("@/lib/tensor-custom-mcp");
+  return rows.map((row) => {
+    const custom = customOf(row.metadata);
+    const url = remoteStateOf(row.metadata)?.url ?? "";
+    const count = Number((row.tool_snapshot as { count?: unknown } | null)?.count);
+    return {
+      id: row.id as string,
+      connector: row.connector_slug as string,
+      name: custom?.name ?? catalog.get(row.connector_slug as string)?.name ?? (row.connector_slug as string),
+      logo_url: custom ? null : catalog.get(row.connector_slug as string)?.logo_url ?? null,
+      status: row.status as string,
+      created_at: row.created_at as string,
+      custom: custom
+        ? { url, host: URL.canParse(url) ? new URL(url).host : "", auth: custom.auth, tools: Number.isFinite(count) ? count : null, error: (row.last_error as string | null) ?? null }
+        : null,
+    };
+  });
 }
 
 /**
@@ -197,10 +211,11 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
     const state = managedStateOf(row.metadata);
     return state ? [{ row, state }] : [];
   });
+  // The catalog's apps first: a server of their own named like one never stands in for it.
   const remoteRows = ((data ?? []) as Array<Record<string, unknown>>).flatMap((row) => {
     const remote = remoteStateOf(row.metadata);
     return remote ? [{ row, remote }] : [];
-  });
+  }).sort((a, b) => Number(Boolean(a.remote.custom)) - Number(Boolean(b.remote.custom)));
   const slugs = [...new Set([...rows, ...remoteRows].map(({ row }) => row.connector_slug as string))];
   const names = new Map<string, string>();
   if (slugs.length > 0) {
@@ -221,7 +236,7 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
       const slug = row.connector_slug as string;
       const operations = await remoteOperations(admin, row.id as string, organizationId, remote.url);
       return {
-        id: row.id as string, slug, name: names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }),
+        id: row.id as string, slug, name: remote.custom?.name ?? names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }),
         // Named by the app for everything that reads a connection's toolkit (a bot's use_app).
         state: { toolkit: slug, account_id: null }, version: null, operations,
         remote: { url: remote.url, organizationId },

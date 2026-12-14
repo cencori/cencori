@@ -23,6 +23,21 @@ const EXPIRY_SKEW_MS = 60_000;
 const TOOLS_TTL_MS = 5 * 60_000;
 /** A sign-in not finished within this long has to be started again. */
 const SIGN_IN_TTL_MS = 15 * 60_000;
+/** The most tools one server offers Tensor; the rest are left out. */
+export const MAX_REMOTE_TOOLS = 100;
+/** A tool's input schema larger than this is replaced by an open object. */
+const MAX_SCHEMA_CHARS = 20_000;
+
+/**
+ * A server a person added themselves (lib/tensor-custom-mcp.ts) rather than one from the catalog:
+ * its name, and how it is reached. `oauth` signs in as catalog servers do; `header` sends a key the
+ * person typed (kept encrypted in `encrypted_access_ref`) in the named header; `none` sends nothing.
+ */
+export interface CustomRemote {
+  name: string;
+  auth: "oauth" | "header" | "none";
+  header_name?: string | null;
+}
 
 /** What a remote connection keeps in `tool_connections.metadata.remote`. */
 export interface RemoteState {
@@ -37,6 +52,8 @@ export interface RemoteState {
   nonce?: string | null;
   started_at?: string | null;
   return_url?: string | null;
+  /** Only for a server the person added themselves; its OAuth fields are empty unless `auth` is oauth. */
+  custom?: CustomRemote | null;
 }
 
 /** The catalog columns a remote connector needs. */
@@ -57,6 +74,11 @@ export function remoteStateOf(metadata: unknown): RemoteState | null {
   return remote as RemoteState;
 }
 
+/** How a remote connection is reached: catalog servers always sign in. */
+export function remoteAuthOf(remote: Pick<RemoteState, "custom">): CustomRemote["auth"] {
+  return remote.custom?.auth ?? "oauth";
+}
+
 /** Where every remote app's sign-in comes back to. */
 export function remoteRedirectUri(): string {
   const base = (process.env.NEXT_PUBLIC_APP_URL || "https://cencori.com").replace(/\/$/, "");
@@ -71,25 +93,8 @@ export async function startRemoteConnection(
   admin: Admin,
   opts: { projectId: string; organizationId: string; userId: string; connector: RemoteConnectorRow & { mcp_url: string }; returnUrl: string | null },
 ): Promise<{ connectionId: string; authorizeUrl: string }> {
-  const { discoverMcpAuth, registerMcpClient, pkcePair } = await import("@/lib/embedded/mcp-oauth");
-  const discovery = await discoverMcpAuth(opts.connector.mcp_url);
-  if (!discovery) throw new Error(`${opts.connector.name} sign-in could not be found.`);
-  const redirectUri = remoteRedirectUri();
-  const client = await registerMcpClient(discovery.server, redirectUri);
-  const { verifier, challenge } = pkcePair();
-  const nonce = randomBytes(16).toString("hex");
-  const remote: RemoteState = {
-    url: opts.connector.mcp_url,
-    resource: discovery.resource,
-    token_endpoint: discovery.server.tokenEndpoint,
-    client_id: client.clientId,
-    client_secret_encrypted: client.clientSecret ? encryptApiKey(client.clientSecret, opts.organizationId) : null,
-    redirect_uri: redirectUri,
-    verifier_encrypted: encryptApiKey(verifier, opts.organizationId),
-    nonce,
-    started_at: new Date().toISOString(),
-    return_url: opts.returnUrl,
-  };
+  const prepared = await prepareRemoteSignIn({ url: opts.connector.mcp_url, name: opts.connector.name, organizationId: opts.organizationId, returnUrl: opts.returnUrl });
+  const { remote } = prepared;
 
   const owner = { project_id: opts.projectId, owner_type: "user", tenant_id: null, external_user_id: opts.userId };
   const { data: pending } = await admin.from("tool_connections").select("id")
@@ -105,10 +110,44 @@ export async function startRemoteConnection(
     if (error || !data) throw new Error(error?.message ?? `Could not start connecting ${opts.connector.name}.`);
     connectionId = (data as { id: string }).id;
   }
+  return { connectionId, authorizeUrl: prepared.authorizeUrl(connectionId) };
+}
 
-  const { mcpAuthorizeUrl } = await import("@/lib/embedded/mcp-oauth");
-  const authorizeUrl = mcpAuthorizeUrl(discovery, { clientId: client.clientId, redirectUri, challenge, state: `${connectionId}.${nonce}` });
-  return { connectionId, authorizeUrl };
+/**
+ * Everything a sign-in to an MCP server needs before its connection row is written: where its
+ * sign-in lives, Cencori registered there, a PKCE pair and a nonce, kept as the state to store.
+ * The sign-in page's address needs the row's id, so it is made afterwards.
+ */
+export async function prepareRemoteSignIn(opts: { url: string; name: string; organizationId: string; returnUrl: string | null; custom?: CustomRemote | null }): Promise<{
+  remote: RemoteState;
+  discovery: import("@/lib/embedded/mcp-oauth").McpAuthDiscovery;
+  authorizeUrl: (connectionId: string) => string;
+}> {
+  const { discoverMcpAuth, registerMcpClient, pkcePair, mcpAuthorizeUrl } = await import("@/lib/embedded/mcp-oauth");
+  const discovery = await discoverMcpAuth(opts.url);
+  if (!discovery) throw new Error(`${opts.name} sign-in could not be found.`);
+  const redirectUri = remoteRedirectUri();
+  const client = await registerMcpClient(discovery.server, redirectUri);
+  const { verifier, challenge } = pkcePair();
+  const nonce = randomBytes(16).toString("hex");
+  const remote: RemoteState = {
+    url: opts.url,
+    resource: discovery.resource,
+    token_endpoint: discovery.server.tokenEndpoint,
+    client_id: client.clientId,
+    client_secret_encrypted: client.clientSecret ? encryptApiKey(client.clientSecret, opts.organizationId) : null,
+    redirect_uri: redirectUri,
+    verifier_encrypted: encryptApiKey(verifier, opts.organizationId),
+    nonce,
+    started_at: new Date().toISOString(),
+    return_url: opts.returnUrl,
+    ...(opts.custom ? { custom: opts.custom } : {}),
+  };
+  return {
+    remote,
+    discovery,
+    authorizeUrl: (connectionId) => mcpAuthorizeUrl(discovery, { clientId: client.clientId, redirectUri, challenge, state: `${connectionId}.${nonce}` }),
+  };
 }
 
 export type RemoteFinish =
@@ -174,7 +213,7 @@ export async function remoteAccessToken(admin: Admin, connectionId: string, orga
     .select("id, status, encrypted_access_ref, encrypted_refresh_ref, expires_at, metadata").eq("id", connectionId).maybeSingle();
   const row = data as TokenRow | null;
   const remote = remoteStateOf(row?.metadata);
-  if (!row || row.status !== "active" || !remote) throw new RemoteSignedOut();
+  if (!row || row.status !== "active" || !remote || remoteAuthOf(remote) !== "oauth") throw new RemoteSignedOut();
   const expiring = !!row.expires_at && Date.parse(row.expires_at) - Date.now() < EXPIRY_SKEW_MS;
   if (!opts.force && !expiring && row.encrypted_access_ref) return decryptApiKey(row.encrypted_access_ref, organizationId);
   if (!row.encrypted_refresh_ref) throw new RemoteSignedOut();
@@ -215,23 +254,65 @@ export function remoteOperation(tool: DiscoveredTool): ConnectorOperation {
     path: "",
     description: tool.description,
     pathParams: [],
-    parameters: tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} },
+    parameters: tool.inputSchema && typeof tool.inputSchema === "object" && schemaFits(tool.inputSchema) ? tool.inputSchema : { type: "object", properties: {} },
   };
+}
+
+function schemaFits(schema: unknown): boolean {
+  try {
+    return JSON.stringify(schema).length <= MAX_SCHEMA_CHARS;
+  } catch {
+    return false;
+  }
 }
 
 const toolCache = new Map<string, { operations: ConnectorOperation[]; expiresAt: number }>();
 
+/** Drops a connection's remembered tools, so the next listing asks the server again. */
+export function toolCacheForget(connectionId: string): void {
+  toolCache.delete(connectionId);
+}
+
 const isUnauthorized = (error: unknown) => (error as { httpStatus?: number } | null)?.httpStatus === 401;
 
-/** Runs `work` with the connection's token, refreshing it once when the server turns it away. */
-async function withToken<T>(admin: Admin, connectionId: string, organizationId: string, work: (token: string) => Promise<T>): Promise<T> {
-  const token = await remoteAccessToken(admin, connectionId, organizationId);
+/**
+ * The headers that reach the server for this connection: a signed-in token (OAuth), the key the
+ * person typed in its header, or nothing.
+ */
+async function remoteHeaders(admin: Admin, connectionId: string, organizationId: string, opts: { force?: boolean } = {}): Promise<Record<string, string>> {
+  const { data } = await admin.from("tool_connections").select("id, status, encrypted_access_ref, metadata").eq("id", connectionId).maybeSingle();
+  const row = data as Pick<TokenRow, "id" | "status" | "encrypted_access_ref" | "metadata"> | null;
+  const remote = remoteStateOf(row?.metadata);
+  if (!row || row.status !== "active" || !remote) throw new RemoteSignedOut();
+  const auth = remoteAuthOf(remote);
+  if (auth === "oauth") return { Authorization: `Bearer ${await remoteAccessToken(admin, connectionId, organizationId, opts)}` };
+  if (auth === "none") return {};
+  const name = remote.custom?.header_name;
+  if (!name || !row.encrypted_access_ref) throw new RemoteSignedOut();
+  return { [name]: decryptApiKey(row.encrypted_access_ref, organizationId) };
+}
+
+/** Runs `work` with the connection's headers, refreshing a token once when the server turns it away. */
+async function withAuth<T>(admin: Admin, connectionId: string, organizationId: string, work: (headers: Record<string, string>) => Promise<T>): Promise<T> {
+  const headers = await remoteHeaders(admin, connectionId, organizationId);
   try {
-    return await work(token);
+    return await work(headers);
   } catch (error) {
     if (!isUnauthorized(error)) throw error;
-    return work(await remoteAccessToken(admin, connectionId, organizationId, { force: true }));
+    // Only a signed-in token can be renewed; a typed key the server refuses has to be replaced.
+    if (!(await isOAuth(admin, connectionId))) {
+      await admin.from("tool_connections").update({ status: "error", last_error: "The server refused the key." }).eq("id", connectionId);
+      toolCache.delete(connectionId);
+      throw new RemoteSignedOut();
+    }
+    return work(await remoteHeaders(admin, connectionId, organizationId, { force: true }));
   }
+}
+
+async function isOAuth(admin: Admin, connectionId: string): Promise<boolean> {
+  const { data } = await admin.from("tool_connections").select("metadata").eq("id", connectionId).maybeSingle();
+  const remote = remoteStateOf((data as { metadata?: unknown } | null)?.metadata);
+  return !!remote && remoteAuthOf(remote) === "oauth";
 }
 
 /** The server's tools for this connection, read live and kept for a few minutes. */
@@ -239,16 +320,18 @@ export async function remoteOperations(admin: Admin, connectionId: string, organ
   const cached = toolCache.get(connectionId);
   if (cached && cached.expiresAt > Date.now()) return cached.operations;
   const { discoverMcpTools } = await import("@/lib/embedded/mcp");
-  const { tools } = await withToken(admin, connectionId, organizationId, (token) => discoverMcpTools({ url, headers: { Authorization: `Bearer ${token}` } }));
-  const operations = tools.filter((tool) => typeof tool?.name === "string" && tool.name).map(remoteOperation);
+  const { tools } = await withAuth(admin, connectionId, organizationId, (headers) => discoverMcpTools({ url, headers }));
+  const operations = tools.filter((tool) => typeof tool?.name === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(tool.name)).slice(0, MAX_REMOTE_TOOLS).map(remoteOperation);
   toolCache.set(connectionId, { operations, expiresAt: Date.now() + TOOLS_TTL_MS });
+  // How many there are, for Settings to show without asking the server.
+  await admin.from("tool_connections").update({ tool_snapshot: { count: operations.length, at: new Date().toISOString() } }).eq("id", connectionId).then(() => undefined, () => undefined);
   return operations;
 }
 
 /** Calls one of the server's tools; its text content comes back as the answer. */
 export async function runRemoteTool(admin: Admin, connectionId: string, organizationId: string, url: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const { callMcpTool } = await import("@/lib/embedded/mcp");
-  const result = await withToken(admin, connectionId, organizationId, (token) => callMcpTool({ url, headers: { Authorization: `Bearer ${token}` }, tool, args }));
+  const result = await withAuth(admin, connectionId, organizationId, (headers) => callMcpTool({ url, headers, tool, args }));
   return remoteResultData(result);
 }
 
