@@ -481,6 +481,24 @@ const DO_TOOL = {
 } as const;
 /** Tensor's own conversation (the bots layout): everything, and its computer. */
 /** Their connected apps, used right here (lib/tensor-chat-apps.ts): what there is, then doing it. */
+/**
+ * Connecting an app from the conversation: Tensor's connection.start (lib/tensor-actions.ts), and
+ * nothing else of tensor_do, so a classic chat can connect Gmail or Chowdeck when they ask. Read
+ * as tensor_do's connection.start (readAction), so its card and key fields are drawn as a bot's are.
+ */
+const CONNECT_APP_TOOL = {
+  type: "function",
+  function: {
+    name: "connect_app",
+    description:
+      "Connect an app for them (Gmail, Google Calendar, Slack, GitHub, Notion, Chowdeck, Paystack…), by its name, when they ask to connect one or ask for something only an app of theirs can do. Say nothing about connecting until this answers: an app may not be available. An app they sign in to shows them a card with a Connect button under your message: do not paste a link; tell them in a line to tap Connect, and once they have, you carry on with what they wanted. An app that is not there to connect: say so plainly, once. An app that takes keys (an API key, a token) shows them a field for each above their message box, and the keys go straight to the app, never through this conversation: tell them in a line to fill them in there. Never ask them to type a key in a message.",
+    parameters: {
+      type: "object",
+      properties: { app: { type: "string", description: "The app, by name." } },
+      required: ["app"],
+    },
+  },
+} as const;
 const APPS_TOOL = {
   type: "function",
   function: {
@@ -633,11 +651,11 @@ const READ_DOCUMENT_TOOL = {
  * with their connected apps. Without these, an app they connected showed in their account but could
  * not be used in the conversation, and the answer said so.
  */
-const CHAT_APP_TOOLS = [...CHAT_TOOLS, APPS_TOOL, USE_APP_TOOL];
-const CLASSIC_APP_TOOLS = [...CLASSIC_TOOLS, APPS_TOOL, USE_APP_TOOL];
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
+const CHAT_APP_TOOLS = [...CHAT_TOOLS, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL];
+const CLASSIC_APP_TOOLS = [...CLASSIC_TOOLS, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 // Their apps too: a reminder can go out from their own Gmail.
@@ -1613,7 +1631,7 @@ export async function POST(request: NextRequest, context: Context) {
                 const ran = refused
                   ? { ok: false as const, error: refused }
                   : !connection
-                    ? { ok: false as const, error: `${action.input.app || "That app"} is not connected. To connect it, use connection.start through tensor_do.` }
+                    ? { ok: false as const, error: `${action.input.app || "That app"} is not connected. To connect it: connect_app (in a scheduled run, with nobody here, tell them it needs connecting).` }
                     : !tool
                       ? { ok: false as const, error: `${connection.name} has no action called ${action.input.action}. Ask connected_apps for its actions.` }
                       : sealed
@@ -2134,6 +2152,11 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "read_sheet") {
     const spreadsheet = text("spreadsheet", 200);
     return spreadsheet ? { name: "read_sheet", input: { spreadsheet } } : null;
+  }
+  // Connecting an app (connect_app): tensor_do's connection.start, and only that.
+  if (call.function.name === "connect_app") {
+    const app = text("app", 80);
+    return app ? { name: "tensor_do", input: { action: "connection.start", input: JSON.stringify({ app }), confirm: "" } } : null;
   }
   if (call.function.name === "connected_apps") return { name: "connected_apps", input: { app: text("app", 60), action: text("action", 80) } };
   if (call.function.name === "use_app") {

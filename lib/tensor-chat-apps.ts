@@ -48,7 +48,7 @@ export function findTool(connection: ServedConnection, action: string): ServedTo
  */
 export function describeApps(connections: ServedConnection[], app?: string, action?: string): Record<string, unknown> {
   if (!app?.trim()) {
-    if (!connections.length) return { apps: [], note: "No apps are connected. To connect one, use connection.start through tensor_do." };
+    if (!connections.length) return { apps: [], note: "No apps are connected. To connect one: connect_app (in a scheduled run, with nobody here, tell them it needs connecting)." };
     return {
       apps: connections.map((connection) => {
         const important = connection.operations.filter((one) => one.managed?.important);
@@ -63,7 +63,7 @@ export function describeApps(connections: ServedConnection[], app?: string, acti
   }
   const connection = findConnection(connections, app);
   if (!connection) {
-    return { error: `${app} is not connected. Their apps: ${connections.map((one) => one.name).join(", ") || "none"}. To connect it, use connection.start through tensor_do.` };
+    return { error: `${app} is not connected. Their apps: ${connections.map((one) => one.name).join(", ") || "none"}. To connect it: connect_app (in a scheduled run, with nobody here, tell them it needs connecting).` };
   }
   if (!action?.trim()) {
     return {
