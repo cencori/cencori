@@ -3,5 +3,5 @@
 # file, which only pulls the image (brimble.toml build.dockerfile). Roll back by
 # pointing this at an older tag. Edit a comment to redeploy the same image.
 # Redeploy: 2026-12-14 (fbf69c3c: migration waited on the nightly backup).
-FROM ghcr.io/cencori/cencori:db86062459c77ca98db88b63aea01e5ee35f2237
+FROM ghcr.io/cencori/cencori:effa2828f06b59976b4c01e6a320bd9adc552015
 # redeploy 2026-11-15T12:08Z
