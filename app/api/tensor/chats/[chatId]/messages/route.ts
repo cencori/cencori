@@ -651,8 +651,14 @@ const READ_DOCUMENT_TOOL = {
  * with their connected apps. Without these, an app they connected showed in their account but could
  * not be used in the conversation, and the answer said so.
  */
-const CHAT_APP_TOOLS = [...CHAT_TOOLS, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL];
-const CLASSIC_APP_TOOLS = [...CLASSIC_TOOLS, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL];
+/**
+ * What a chat with Tensor does beyond talking and searching: its apps, documents and spreadsheets,
+ * and Tensor's own settings (tensor_actions, tensor_do), as a bot's conversation does. Classic
+ * Tensor is where most people are (2026-12-15), so nothing here is a bot's alone.
+ */
+const CHAT_EXTRAS = [ACTIONS_TOOL, DO_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
+const CHAT_APP_TOOLS = [...CHAT_TOOLS, ...CHAT_EXTRAS];
+const CLASSIC_APP_TOOLS = [...CLASSIC_TOOLS, ...CHAT_EXTRAS];
 const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
 const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
@@ -1044,14 +1050,14 @@ export async function POST(request: NextRequest, context: Context) {
   const talks = chatBot ? await (await import("@/lib/tensor-bot-jobs")).talksLine(admin, chatBot).catch(() => "") : "";
   // What it is doing and has done lately, as it truly stands (stalled work settled on the way).
   const work = chatBot ? await (await import("@/lib/tensor-bot-jobs")).workLine(admin, chatBot).catch(() => "") : "";
-  // The documents it has written here, to change one by name (lib/tensor-documents.ts).
-  const docsHere = chatBot
-    ? await import("@/lib/tensor-documents").then((docs) => docs.listDocuments(admin, user.id, { chatId: chat.id, limit: 8 }).then(docs.documentsLine)).catch(() => "")
-    : "";
-  // The spreadsheets it has made here, to change one by name (lib/tensor-sheets.ts).
-  const sheetsHere = chatBot
-    ? await import("@/lib/tensor-sheets").then((sheets) => sheets.listSpreadsheets(admin, user.id, { chatId: chat.id, limit: 8 }).then(sheets.spreadsheetsLine)).catch(() => "")
-    : "";
+  // The documents written here, to change one by name (lib/tensor-documents.ts), in every chat.
+  const docsHere = await import("@/lib/tensor-documents")
+    .then((docs) => docs.listDocuments(admin, user.id, { chatId: chat.id, limit: 8 }).then(docs.documentsLine))
+    .catch(() => "");
+  // The spreadsheets made here, to change one by name (lib/tensor-sheets.ts), in every chat.
+  const sheetsHere = await import("@/lib/tensor-sheets")
+    .then((sheets) => sheets.listSpreadsheets(admin, user.id, { chatId: chat.id, limit: 8 }).then(sheets.spreadsheetsLine))
+    .catch(() => "");
   const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}` : "");
   // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
   const groups = group ? await import("@/lib/tensor-bot-groups") : null;
@@ -1089,6 +1095,8 @@ export async function POST(request: NextRequest, context: Context) {
     // A bot's conversation shows only what it texts, never its tools working.
     (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
+    // A chat without a bot's computer: its documents and spreadsheets all the same.
+    (chatBot && botComputer ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
     whatsappLine +
     vibeLine +
     // Their own account's email: where reminders and schedule emails go.
