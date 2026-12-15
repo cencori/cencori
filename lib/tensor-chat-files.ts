@@ -27,6 +27,27 @@ export function cleanName(name: string): string {
   return clean || "file";
 }
 
+/**
+ * A file's name as it is kept in storage: letters, digits, dots, dashes and underscores only.
+ * Storage refused "Weld Inspection AI Product Explanation, Training Plan and PRD.pdf" with
+ * 502 NobusFosRequestFailed every time (2026-12-15) while files with plain names went in, so
+ * the key never carries a name as typed; the name they gave is still what they see.
+ */
+export function storedName(name: string): string {
+  const dot = name.lastIndexOf(".");
+  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot + 1)] : [name, ""];
+  const safe = (part: string) =>
+    part
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^A-Za-z0-9._-]+/g, "-")
+      .replace(/-{2,}/g, "-")
+      .replace(/^[-.]+|[-.]+$/g, "");
+  const kept = safe(stem).slice(0, 100) || "file";
+  const ending = safe(extension).slice(0, 12);
+  return ending ? `${kept}.${ending}` : kept;
+}
+
 const TEXT_TYPES = /^(text\/|application\/(json|xml|x-yaml|yaml|csv|x-ndjson|javascript|typescript|sql|rtf))/i;
 const TEXT_EXTENSIONS = /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|html?|css|js|jsx|ts|tsx|py|rb|go|rs|java|kt|swift|c|h|cpp|sql|sh|log|ini|toml|env\.example)$/i;
 
@@ -57,7 +78,7 @@ export async function keepChatFile(chatId: string, file: { name: string; type: s
   const { putFile, fileUrl } = await import("@/lib/storage/files");
   const name = cleanName(file.name);
   const type = file.type || "application/octet-stream";
-  const key = `${folderOf(chatId)}${crypto.randomUUID()}/${name}`;
+  const key = `${folderOf(chatId)}${crypto.randomUUID()}/${storedName(name)}`;
   const stored = await putFile("tensor-files", key, file.bytes, type);
   if (stored.error) throw new Error(stored.error);
   // A file whose words cannot be read (a scanned PDF, a broken one) is still kept: its computer can open it.
@@ -79,6 +100,12 @@ export async function keepChatFile(chatId: string, file: { name: string; type: s
 export async function readChatFiles(chatId: string, given: unknown): Promise<ChatFile[]> {
   if (!Array.isArray(given)) return [];
   const { getFile, fileUrl } = await import("@/lib/storage/files");
+  // The name they gave each file, as its upload returned it: the key carries only a safe form of it (storedName).
+  const named = new Map<string, string>();
+  for (const one of given) {
+    const ref = one && typeof one === "object" ? (one as { key?: unknown; name?: unknown }) : null;
+    if (typeof ref?.key === "string" && typeof ref.name === "string" && ref.name.trim()) named.set(ref.key, cleanName(ref.name));
+  }
   const keys = [
     ...new Set(
       given
@@ -88,13 +115,16 @@ export async function readChatFiles(chatId: string, given: unknown): Promise<Cha
   ].slice(0, CHAT_FILES_MAX);
   const files = await Promise.all(
     keys.map(async (key): Promise<ChatFile | null> => {
-      const file = await getFile("tensor-files", key).catch(() => null);
-      if (!file) return null;
+      // Both at once: the file (only to know it is there, and its type and size) and its words.
+      const [file, words] = await Promise.all([getFile("tensor-files", key).catch(() => null), getFile("tensor-files", `${key}.txt`).catch(() => null)]);
+      if (!file) {
+        await words?.body?.cancel().catch(() => undefined);
+        return null;
+      }
       await file.body?.cancel().catch(() => undefined);
-      const words = await getFile("tensor-files", `${key}.txt`).catch(() => null);
       const text = words ? await words.text().catch(() => "") : "";
       return {
-        name: key.split("/").pop() ?? "file",
+        name: named.get(key) ?? key.split("/").pop() ?? "file",
         url: fileUrl("tensor-files", key),
         type: file.headers.get("content-type") ?? "application/octet-stream",
         size: Number(file.headers.get("content-length") ?? 0),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanName, filesNote } from "@/lib/tensor-chat-files";
+import { cleanName, filesNote, storedName } from "@/lib/tensor-chat-files";
 import { contextMessages } from "@/lib/tensor-chats";
 
 describe("files sent to a bot", () => {
@@ -19,5 +19,19 @@ describe("files sent to a bot", () => {
 
   it("says when a file's words could not be read", () => {
     expect(filesNote([{ name: "scan.pdf", url: "u", type: "application/pdf", size: 1, key: "k" }])).toContain("could not be read");
+  });
+});
+
+describe("storedName", () => {
+  it("keeps only safe characters in the storage key", () => {
+    expect(storedName("Weld Inspection AI Product Explanation, Training Plan and PRD.pdf")).toBe("Weld-Inspection-AI-Product-Explanation-Training-Plan-and-PRD.pdf");
+  });
+  it("keeps accents' letters and the extension", () => {
+    expect(storedName("Résumé (final).DOCX")).toBe("Resume-final.DOCX");
+  });
+  it("never ends up empty", () => {
+    expect(storedName("???.pdf")).toBe("file.pdf");
+    expect(storedName("")).toBe("file");
+    expect(storedName(".env")).toBe("env");
   });
 });
