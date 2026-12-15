@@ -26,6 +26,8 @@ export interface ServedConnection {
     operations: ConnectorOperation[];
     /** Set for an app running its own MCP server (lib/tensor-remote-connectors.ts): its tools are called there. */
     remote?: { url: string; organizationId: string };
+    /** Its actions that wait for the person's yes (connectors.asks_first_tools), such as paying. */
+    asksFirst?: string[];
 }
 
 export interface ServedTool {

@@ -38,7 +38,7 @@ describe('MCP OAuth', () => {
         const discovery = await discoverMcpAuth('https://mcp.x.com/mcp');
         expect(discovery).toEqual({
             resource: 'https://mcp.x.com/mcp',
-            server: { issuer: 'https://auth.x.com', authorizationEndpoint: 'https://auth.x.com/authorize', tokenEndpoint: 'https://auth.x.com/token', registrationEndpoint: 'https://auth.x.com/register', scopes: ['read', 'write'] },
+            server: { issuer: 'https://auth.x.com', authorizationEndpoint: 'https://auth.x.com/authorize', tokenEndpoint: 'https://auth.x.com/token', registrationEndpoint: 'https://auth.x.com/register', clientIdMetadata: false, scopes: ['read', 'write'] },
         });
         const authorize = new URL(mcpAuthorizeUrl(discovery!, { clientId: 'c1', redirectUri: 'https://console.cencori.com/api/mcp/oauth/callback', challenge: 'ch', state: 'st' }));
         expect(Object.fromEntries(authorize.searchParams)).toMatchObject({ response_type: 'code', client_id: 'c1', code_challenge: 'ch', code_challenge_method: 'S256', state: 'st', resource: 'https://mcp.x.com/mcp', scope: 'read write' });
@@ -57,15 +57,15 @@ describe('MCP OAuth', () => {
 
     it('surfaces the server\'s reason when registration is refused', async () => {
         fetchMock.mockResolvedValueOnce(json({ error: 'invalid_redirect_uri', error_description: 'plaintext HTTP is allowed only for loopback addresses.' }, 400));
-        await expect(registerMcpClient({ issuer: 'https://refuse.example.com', authorizationEndpoint: 'a', tokenEndpoint: 't', registrationEndpoint: 'https://refuse.example.com/register', scopes: [] }, 'http://console.localhost:3000/cb')).rejects.toThrow(/loopback/);
+        await expect(registerMcpClient({ issuer: 'https://refuse.example.com', authorizationEndpoint: 'a', tokenEndpoint: 't', registrationEndpoint: 'https://refuse.example.com/register', clientIdMetadata: false, scopes: [] }, 'http://console.localhost:3000/cb')).rejects.toThrow(/loopback/);
     });
 
     it('registers as a public client', async () => {
         fetchMock.mockResolvedValueOnce(json({ client_id: 'dyn_1' }, 201));
-        const client = await registerMcpClient({ issuer: 'i', authorizationEndpoint: 'a', tokenEndpoint: 't', registrationEndpoint: 'https://auth.x.com/register', scopes: [] }, 'https://c/cb');
+        const client = await registerMcpClient({ issuer: 'i', authorizationEndpoint: 'a', tokenEndpoint: 't', registrationEndpoint: 'https://auth.x.com/register', clientIdMetadata: false, scopes: [] }, 'https://c/cb');
         expect(client).toEqual({ clientId: 'dyn_1', clientSecret: null });
         expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toMatchObject({ redirect_uris: ['https://c/cb'], token_endpoint_auth_method: 'none' });
-        await expect(registerMcpClient({ issuer: 'i', authorizationEndpoint: 'a', tokenEndpoint: 't', registrationEndpoint: null, scopes: [] }, 'x')).rejects.toThrow(/key/);
+        await expect(registerMcpClient({ issuer: 'i', authorizationEndpoint: 'a', tokenEndpoint: 't', registrationEndpoint: null, clientIdMetadata: false, scopes: [] }, 'x')).rejects.toThrow(/key/);
     });
 
     it('seals state so it can\'t be read, forged or reused late', () => {

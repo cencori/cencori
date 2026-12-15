@@ -218,15 +218,19 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
   }).sort((a, b) => Number(Boolean(a.remote.custom)) - Number(Boolean(b.remote.custom)));
   const slugs = [...new Set([...rows, ...remoteRows].map(({ row }) => row.connector_slug as string))];
   const names = new Map<string, string>();
+  const asksFirst = new Map<string, string[]>();
   if (slugs.length > 0) {
-    const { data: connectors } = await admin.from("connectors").select("slug, name").in("slug", slugs);
-    for (const row of (connectors ?? []) as Array<{ slug: string; name: string }>) names.set(row.slug, row.name);
+    const { data: connectors } = await admin.from("connectors").select("slug, name, asks_first_tools").in("slug", slugs);
+    for (const row of (connectors ?? []) as Array<{ slug: string; name: string; asks_first_tools?: string[] | null }>) {
+      names.set(row.slug, row.name);
+      if (row.asks_first_tools?.length) asksFirst.set(row.slug, row.asks_first_tools);
+    }
   }
   const served = await Promise.all(rows.map(async ({ row, state }): Promise<ServedConnection | null> => {
     try {
       const { operations, version } = await managedOperations(state.toolkit);
       const slug = row.connector_slug as string;
-      return { id: row.id as string, slug, name: names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }), state, version, operations };
+      return { id: row.id as string, slug, name: names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }), state, version, operations, asksFirst: asksFirst.get(slug) };
     } catch {
       return null;
     }
@@ -240,6 +244,8 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
         // Named by the app for everything that reads a connection's toolkit (a bot's use_app).
         state: { toolkit: slug, account_id: null }, version: null, operations,
         remote: { url: remote.url, organizationId },
+        // A server of their own (custom MCP) is not the catalog's app, whatever its name.
+        asksFirst: remote.custom ? undefined : asksFirst.get(slug),
       };
     } catch (error) {
       console.error("[Tensor Connectors] Listing an app's own tools failed", (error as Error)?.message);
@@ -247,6 +253,11 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
     }
   }));
   return [...served, ...servedRemote].filter((connection): connection is ServedConnection => connection !== null);
+}
+
+/** Whether this action waits for the person's yes before it is done (paying for an order, say). */
+export function asksFirst(tool: ServedTool): boolean {
+  return Boolean(tool.connection.asksFirst?.includes(tool.operation.name));
 }
 
 /**
@@ -261,7 +272,14 @@ export async function runTensorTool(
   args: Record<string, unknown>,
   /** The turn it is part of, when known (a conversation's): charged to that turn, not the newest open one. */
   turnKey?: string,
+  /** Their yes to an action that waits for it, checked by the conversation (use_app's confirm). */
+  approved = false,
 ): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  // Paying, and the like: only from a conversation, once they have said yes there. Never from
+  // anywhere that can't ask them (the MCP endpoint a computer uses).
+  if (asksFirst(tool) && !approved) {
+    return { ok: false, error: `${tool.connection.name}'s ${tool.operation.name} waits for the person's yes, so it is only done from a conversation with them, once they agree.` };
+  }
   const turn = turnKey ? { p_turn_key: turnKey } : {};
   const { data: access, error: accessError } = await admin.rpc("basecode_gateway_access", { p_user_id: userId, ...turn });
   const allowed = (access as { allowed?: boolean } | null)?.allowed === true;

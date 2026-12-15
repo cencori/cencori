@@ -501,15 +501,15 @@ const USE_APP_TOOL = {
   function: {
     name: "use_app",
     description:
-      "Do one of a connected app's actions for them, as them: read their email, send or draft one, make a calendar event with a call link and invite people, post a message, and the like. Check what the action takes with connected_apps first. An action that reads is yours to do. One that acts in their name where others see it (sends, invites, posts, pushes) is done when they asked for it: then do it, without asking again. Ask first only when who it goes to or what it says is your own guess. One that removes something waits for their yes. What your earlier messages found (an email's messageId, an event's id) is in the notes on the conversation: use those IDs directly rather than searching again. For a question over a stretch of time (their mail this week, their calendar this month), ask for enough at once (a search by date, a large enough number of results) and fetch the next page when the answer says there is more; never conclude there is little or nothing from one small page.",
+      "Do one of a connected app's actions for them, as them: read their email, send or draft one, make a calendar event with a call link and invite people, post a message, and the like. Check what the action takes with connected_apps first. An action that reads is yours to do. One that acts in their name where others see it (sends, invites, posts, pushes) is done when they asked for it: then do it, without asking again. Ask first only when who it goes to or what it says is your own guess. One that removes something waits for their yes. One marked asks_first (paying for an order, and the like) is never done straight away: calling it gives back a confirm; tell them exactly what it will do (for an order: what, from where, the total, how it is paid) and, once they say yes in their next message, call use_app with only that confirm. Never say yes for them, and never pay on a schedule: there, get it ready and ask them. What your earlier messages found (an email's messageId, an event's id) is in the notes on the conversation: use those IDs directly rather than searching again. For a question over a stretch of time (their mail this week, their calendar this month), ask for enough at once (a search by date, a large enough number of results) and fetch the next page when the answer says there is more; never conclude there is little or nothing from one small page.",
     parameters: {
       type: "object",
       properties: {
         app: { type: "string", description: "The app, by name." },
         action: { type: "string", description: "The action, as connected_apps names it." },
         input: { type: "object", description: "What it takes, as connected_apps describes it." },
+        confirm: { type: "string", description: "Only after their yes: the confirm an earlier call gave back. Then nothing else is needed." },
       },
-      required: ["app", "action"],
     },
   },
 } as const;
@@ -1570,8 +1570,10 @@ export async function POST(request: NextRequest, context: Context) {
                 step = { type: "action", ...action, status: "done" };
                 result = apps.describeApps(served, action.input.app, action.input.action);
               } else {
-                const connection = apps.findConnection(served, action.input.app ?? "");
-                const tool = connection ? apps.findTool(connection, action.input.action ?? "") : null;
+                const { asksFirst } = await import("@/lib/tensor-connectors");
+                const confirms = await import("@/lib/tensor-actions");
+                let connection = apps.findConnection(served, action.input.app ?? "");
+                let tool = connection ? apps.findTool(connection, action.input.action ?? "") : null;
                 let given: Record<string, unknown> = {};
                 try {
                   const parsed = JSON.parse(action.input.input || "{}") as unknown;
@@ -1579,21 +1581,56 @@ export async function POST(request: NextRequest, context: Context) {
                 } catch {
                   // Not an object: the app says what it needs.
                 }
-                const ran = !connection
-                  ? { ok: false as const, error: `${action.input.app} is not connected. To connect it, use connection.start through tensor_do.` }
-                  : !tool
-                    ? { ok: false as const, error: `${connection.name} has no action called ${action.input.action}. Ask connected_apps for its actions.` }
-                    : await runTensorTool(admin, user.id, tool, given, turnKey);
+                // An action that waits for their yes: a confirmation coming back is done as it was
+                // sealed, once they have written since; asked for the first time, it is sealed and
+                // handed back instead of done.
+                let refused: string | null = null;
+                let approved = false;
+                let sealed: string | null = null;
+                if (action.input.confirm) {
+                  const pending = confirms.openAppPending(action.input.confirm);
+                  if (!pending || pending.chat !== chat.id || pending.exp < Date.now()) {
+                    refused = "That confirmation does not hold (it is old, or for something else). Get it ready again and ask them.";
+                  } else if ((await confirms.latestFromThem(admin, chat.id)) === pending.after) {
+                    refused = "They have not answered yet. Ask them, and do it only once they say yes.";
+                  } else {
+                    connection = served.find((one) => one.id === pending.connection) ?? null;
+                    tool = connection ? apps.findTool(connection, pending.action) : null;
+                    given = pending.input;
+                    approved = true;
+                  }
+                } else if (connection && tool && asksFirst(tool)) {
+                  sealed = confirms.sealAppPending({
+                    connection: connection.id,
+                    action: tool.operation.name,
+                    input: given,
+                    chat: chat.id,
+                    after: (await confirms.latestFromThem(admin, chat.id)) ?? "",
+                    exp: Date.now() + 30 * 60_000,
+                  });
+                  if (!sealed) refused = "That can't be done just now.";
+                }
+                const ran = refused
+                  ? { ok: false as const, error: refused }
+                  : !connection
+                    ? { ok: false as const, error: `${action.input.app || "That app"} is not connected. To connect it, use connection.start through tensor_do.` }
+                    : !tool
+                      ? { ok: false as const, error: `${connection.name} has no action called ${action.input.action}. Ask connected_apps for its actions.` }
+                      : sealed
+                        ? { ok: true as const, data: null }
+                        : await runTensorTool(admin, user.id, tool, given, turnKey, approved);
                 // Kept on the message: which app and action, and the IDs it answered with (each with
                 // what it is), never what was sent or read: the next message acts on them directly.
-                const found = ran.ok ? apps.foundIds(ran.data) : [];
+                const found = ran.ok && !sealed ? apps.foundIds(ran.data) : [];
                 const kept = {
                   app: connection?.name ?? action.input.app ?? "",
                   action: tool?.operation.name ?? action.input.action ?? "",
                   ...(found.length ? { found: JSON.stringify(found) } : {}),
+                  // A confirmation waiting for their yes, kept so their next message can use it.
+                  ...(sealed ? { confirm: sealed } : {}),
                 };
                 step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
-                const shown = ran.ok ? apps.resultText(ran.data) : "";
+                const shown = ran.ok && !sealed ? apps.resultText(ran.data) : "";
                 // Diagnosis: what was asked and how much came back (field names and sizes, never content).
                 console.info("[Tensor Chats] App call", {
                   chat: chat.id,
@@ -1606,7 +1643,15 @@ export async function POST(request: NextRequest, context: Context) {
                   shownChars: shown.length,
                   cut: shown.endsWith("ask for fewer, or narrower)"),
                 });
-                result = ran.ok ? { done: true, result: shown } : { error: ran.error };
+                result = sealed
+                  ? {
+                      asks_first: true,
+                      confirm: sealed,
+                      note: "Not done yet: this one waits for their yes. Tell them plainly what it will do (for an order: what, from where, the total, and how it is paid). When they say yes in their next message, call use_app with only this confirm.",
+                    }
+                  : ran.ok
+                    ? { done: true, result: shown }
+                    : { error: ran.error };
               }
             } else if (action.name === "tensor_actions") {
               const { listActions } = await import("@/lib/tensor-actions");
@@ -2095,6 +2140,8 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const input = args.input && typeof args.input === "object" ? JSON.stringify(args.input).slice(0, 20000) : "{}";
     const app = text("app", 60);
     const what = text("action", 80);
+    const confirm = text("confirm", 8000);
+    if (confirm) return { name: "use_app", input: { app, action: what, input: "{}", confirm } };
     return app && what ? { name: "use_app", input: { app, action: what, input } } : null;
   }
   if (call.function.name === "tensor_actions") return { name: "tensor_actions", input: { area: text("area", 20) } };

@@ -37,6 +37,8 @@ export interface McpAuthServer {
     authorizationEndpoint: string;
     tokenEndpoint: string;
     registrationEndpoint: string | null;
+    /** The server takes a client ID that is the URL of a document describing the client (CIMD). */
+    clientIdMetadata: boolean;
     scopes: string[];
 }
 
@@ -145,6 +147,7 @@ async function findMcpAuth(serverUrl: string): Promise<McpAuthDiscovery | null> 
                         authorizationEndpoint: metadata.authorization_endpoint,
                         tokenEndpoint: metadata.token_endpoint,
                         registrationEndpoint: typeof metadata.registration_endpoint === 'string' ? metadata.registration_endpoint : null,
+                        clientIdMetadata: metadata.client_id_metadata_document_supported === true,
                         scopes: Array.isArray(metadata.scopes_supported) ? (metadata.scopes_supported as unknown[]).filter((s): s is string => typeof s === 'string') : [],
                     },
                 };
@@ -163,6 +166,12 @@ const registrationCache = new Map<string, { value: { clientId: string; clientSec
  * so retries don't leave a trail of registered apps.
  */
 export async function registerMcpClient(server: McpAuthServer, redirectUri: string): Promise<{ clientId: string; clientSecret: string | null }> {
+    // A server that registers no one but reads client documents (Chowdeck): Cencori's ID is the
+    // address of its document, served on the same site as the redirect (api/mcp/oauth/client).
+    if (!server.registrationEndpoint && server.clientIdMetadata) {
+        const clientId = mcpClientMetadataUrl(redirectUri);
+        if (clientId) return { clientId, clientSecret: null };
+    }
     // Versioned: bump when the registration details change, so old registrations aren't reused.
     const key = `v2 ${server.issuer} ${redirectUri}`;
     const cached = registrationCache.get(key);
@@ -197,6 +206,41 @@ async function registerClient(server: McpAuthServer, redirectUri: string): Promi
         throw new Error(`The server refused to register Cencori: ${reason.slice(0, 200)}`);
     }
     return { clientId: body.client_id, clientSecret: typeof body.client_secret === 'string' ? body.client_secret : null };
+}
+
+/**
+ * Where Cencori's client document is for a redirect: on the redirect's own site, which the
+ * document lists. Only an https site can be one (a server must be able to fetch it).
+ */
+export function mcpClientMetadataUrl(redirectUri: string): string | null {
+    try {
+        const url = new URL(redirectUri);
+        return url.protocol === 'https:' ? `${url.origin}${MCP_CLIENT_METADATA_PATH}` : null;
+    } catch {
+        return null;
+    }
+}
+
+export const MCP_CLIENT_METADATA_PATH = '/api/mcp/oauth/client';
+
+/** The paths an MCP sign-in comes back to on a Cencori site: Tensor's connectors, and the console's. */
+export const MCP_CALLBACK_PATHS = ['/api/tensor/connectors/callback', '/api/mcp/oauth/callback'] as const;
+
+/** Cencori's client document for a site (CIMD): what a server's approval screen shows, and where it may send people back. */
+export function mcpClientMetadata(origin: string): Record<string, unknown> {
+    return {
+        client_id: `${origin}${MCP_CLIENT_METADATA_PATH}`,
+        client_name: 'Cencori',
+        client_uri: 'https://cencori.com',
+        logo_uri: 'https://cencori.com/logos/logo-w.png',
+        tos_uri: 'https://cencori.com/terms-of-service',
+        policy_uri: 'https://cencori.com/privacy-policy',
+        application_type: 'web',
+        redirect_uris: MCP_CALLBACK_PATHS.map((path) => `${origin}${path}`),
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+    };
 }
 
 export function pkcePair(): { verifier: string; challenge: string } {

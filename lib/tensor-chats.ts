@@ -495,6 +495,9 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         } catch {
           // No IDs kept: what it did is still said.
         }
+        if (action.input.confirm) {
+          return `asked them before doing ${action.input.action ?? "an action"} in ${action.input.app ?? "an app"}; when they say yes, call use_app with confirm "${action.input.confirm}"`;
+        }
         return `used ${action.input.app ?? "an app"} (${action.input.action ?? "an action"})${found ? `; it found: ${found}` : ""}`;
       }
       case "write_document":

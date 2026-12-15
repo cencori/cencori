@@ -664,7 +664,36 @@ function openPending(token: string, secret: string): Pending | null {
   }
 }
 
-async function latestFromThem(admin: Admin, chatId: string): Promise<string | null> {
+/**
+ * The same, for an app's action that waits for their yes (a connector's asks_first_tools, such as
+ * paying for an order): sealed apart from Tensor's own actions, so one never stands for the other.
+ */
+export type AppPending = { connection: string; action: string; input: Record<string, unknown>; chat: string; after: string; exp: number };
+
+export function sealAppPending(pending: AppPending): string | null {
+  const cloud = readTensorCloudConfig();
+  if (!cloud) return null;
+  const body = Buffer.from(JSON.stringify(pending)).toString("base64url");
+  return `${body}.${createHmac("sha256", cloud.taskTokenSecret).update(`tensor-app-confirm.${body}`).digest("base64url")}`;
+}
+
+export function openAppPending(token: string): AppPending | null {
+  const cloud = readTensorCloudConfig();
+  if (!cloud) return null;
+  const [body, signature] = token.split(".");
+  if (!body || !signature) return null;
+  const expected = createHmac("sha256", cloud.taskTokenSecret).update(`tensor-app-confirm.${body}`).digest();
+  const given = Buffer.from(signature, "base64url");
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  try {
+    return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as AppPending;
+  } catch {
+    return null;
+  }
+}
+
+/** The newest message they wrote in this conversation: a confirmation holds once it has changed. */
+export async function latestFromThem(admin: Admin, chatId: string): Promise<string | null> {
   const { data } = await admin.from("tensor_chat_messages").select("id").eq("chat_id", chatId).eq("role", "user").order("created_at", { ascending: false }).limit(1).maybeSingle();
   return (data as { id: string } | null)?.id ?? null;
 }

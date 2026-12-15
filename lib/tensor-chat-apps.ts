@@ -68,7 +68,12 @@ export function describeApps(connections: ServedConnection[], app?: string, acti
   if (!action?.trim()) {
     return {
       app: connection.name,
-      actions: connection.operations.map((one) => ({ action: one.name, does: (one.description ?? "").replace(/\s+/g, " ").slice(0, 160), kind: kindOf(one.method) })),
+      actions: connection.operations.map((one) => ({
+        action: one.name,
+        does: (one.description ?? "").replace(/\s+/g, " ").slice(0, 160),
+        kind: kindOf(one.method),
+        ...(connection.asksFirst?.includes(one.name) ? { asks_first: true } : {}),
+      })),
     };
   }
   const tool = findTool(connection, action);
@@ -78,6 +83,9 @@ export function describeApps(connections: ServedConnection[], app?: string, acti
     action: tool.operation.name,
     does: tool.operation.description ?? "",
     kind: kindOf(tool.operation.method),
+    ...(connection.asksFirst?.includes(tool.operation.name)
+      ? { asks_first: true, note: "This one waits for their yes: calling it gives back a confirm. Tell them exactly what it will do first (for an order: what, from where, the total, and how it is paid), and call use_app with only that confirm once they agree in their next message." }
+      : {}),
     input: tool.operation.parameters ?? { type: "object", properties: {} },
   };
 }
