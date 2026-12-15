@@ -15,11 +15,14 @@ import { REFILL_LIMITS_MINOR } from "@/lib/tensor-refills";
 import { person, TeamError, type TeamPerson } from "@/lib/tensor-teams";
 
 /**
- * Tensor Business, once called Tensor Team (database/brimble/8910_tensor_team_plans.sql, 8920_tensor_team_seat_types.sql): one
- * person pays for a team's seats, and everyone on a seat has a plan on their own account, with
- * their own projects and their own allowance. A Standard seat is Tensor Max, a Premium seat Tensor
- * Ultra, at those plans' prices; a team mixes them as it likes. The owner holds a seat. A month is
- * paid for every seat at once; seats added during a month cost what is left of it.
+ * Tensor Business, once called Tensor Team (database/brimble/8910_tensor_team_plans.sql, 8920_tensor_team_seat_types.sql,
+ * 9120_tensor_team_seat_plans.sql): one person pays for a team's seats, and everyone on a seat has a
+ * plan on their own account, with their own projects and their own allowance. A seat is Tensor
+ * Builder, Pro, Max or Ultra, at that plan's price; a team mixes them as it likes. The owner holds
+ * a seat. A month is paid for every seat at once; seats added during a month cost what is left of it.
+ *
+ * The kinds keep the names the data has had since there were two: "standard" is a Max seat and
+ * "premium" an Ultra seat. People only ever see the plan's name.
  *
  * Errors meant for the person are TeamErrors, which the routes answer with as they are
  * (lib/tensor-teams-http.ts).
@@ -36,12 +39,16 @@ const PAYMENTS = "tensor_team_plan_payments";
 export const TEAM_PLAN_MIN_SEATS = 2;
 export const TEAM_PLAN_MAX_SEATS = 200;
 
-export type SeatType = "standard" | "premium";
-export const SEAT_TYPES: readonly SeatType[] = ["standard", "premium"];
-/** The plan each kind of seat puts on its person's account. */
-export const SEAT_PLAN: Record<SeatType, TensorPaidPlanCode> = { premium: "ultra", standard: "max" };
+export type SeatType = "builder" | "pro" | "standard" | "premium";
+/** Cheapest first. */
+export const SEAT_TYPES: readonly SeatType[] = ["builder", "pro", "standard", "premium"];
+/** The plan each kind of seat puts on its person's account (database/brimble 9120, tensor_team_seat_plan). */
+export const SEAT_PLAN: Record<SeatType, TensorPaidPlanCode> = { builder: "builder", premium: "ultra", pro: "pro", standard: "max" };
+/** What a kind of seat is called where people read it: its plan's name. */
+export const SEAT_NAME: Record<SeatType, string> = { builder: "Builder", premium: "Ultra", pro: "Pro", standard: "Max" };
 export type SeatCounts = Record<SeatType, number>;
-export const isSeatType = (value: unknown): value is SeatType => value === "standard" || value === "premium";
+export const isSeatType = (value: unknown): value is SeatType => typeof value === "string" && (SEAT_TYPES as readonly string[]).includes(value);
+const noSeats = (): SeatCounts => ({ builder: 0, premium: 0, pro: 0, standard: 0 });
 const INVITE_DAYS = 7;
 const CHECKOUT_MINUTES = 30;
 
@@ -52,6 +59,8 @@ export type TeamPlanRow = {
   id: string;
   owner_id: string;
   name: string | null;
+  builder_seats: number;
+  pro_seats: number;
   standard_seats: number;
   premium_seats: number;
   period_starts_at: string | null;
@@ -75,10 +84,12 @@ export function teamRunning(team: Pick<TeamPlanRow, "period_ends_at">, now = Dat
   return Boolean(team.period_ends_at && Date.parse(team.period_ends_at) > now);
 }
 
-export const seatTotal = (counts: SeatCounts) => counts.standard + counts.premium;
-const countsOf = (team: Pick<TeamPlanRow, "standard_seats" | "premium_seats">): SeatCounts => ({
-  premium: team.premium_seats,
-  standard: team.standard_seats,
+export const seatTotal = (counts: SeatCounts) => SEAT_TYPES.reduce((sum, type) => sum + counts[type], 0);
+const countsOf = (team: Pick<TeamPlanRow, "builder_seats" | "pro_seats" | "standard_seats" | "premium_seats">): SeatCounts => ({
+  builder: team.builder_seats ?? 0,
+  premium: team.premium_seats ?? 0,
+  pro: team.pro_seats ?? 0,
+  standard: team.standard_seats ?? 0,
 });
 
 /* ---------------------------------------------------------------------------
@@ -119,10 +130,10 @@ export function addedSeatsPriceMinor(plans: SeatPlans, counts: SeatCounts, curre
   return Math.max(Math.ceil((whole * left) / month), REFILL_LIMITS_MINOR[currency].min);
 }
 
-/** The Max and Ultra plans, which price Standard and Premium seats. */
+/** The Builder, Pro, Max and Ultra plans, which price the seats. */
 export async function seatPlans(admin: Admin): Promise<SeatPlans> {
-  const [standard, premium] = await Promise.all([getTensorPlan(admin, SEAT_PLAN.standard), getTensorPlan(admin, SEAT_PLAN.premium)]);
-  return { premium, standard };
+  const [builder, pro, standard, premium] = await Promise.all(SEAT_TYPES.map((type) => getTensorPlan(admin, SEAT_PLAN[type])));
+  return { builder, premium, pro, standard };
 }
 
 export function teamPlanReference(id: string): string {
@@ -133,7 +144,7 @@ export function teamPlanReference(id: string): string {
    Reading a team
    --------------------------------------------------------------------------- */
 
-const TEAM_COLUMNS = "id, owner_id, name, standard_seats, premium_seats, period_starts_at, period_ends_at";
+const TEAM_COLUMNS = "id, owner_id, name, builder_seats, pro_seats, standard_seats, premium_seats, period_starts_at, period_ends_at";
 
 async function teamById(admin: Admin, id: string): Promise<TeamPlanRow | null> {
   const { data, error } = await admin.from(TEAMS).select(TEAM_COLUMNS).eq("id", id).maybeSingle();
@@ -180,7 +191,7 @@ export async function seatsTaken(admin: Admin, teamId: string): Promise<SeatCoun
 }
 
 function takenOf(seats: Array<{ seat_type: SeatType }>, invites: Array<{ seat_type: SeatType }>): SeatCounts {
-  const taken: SeatCounts = { premium: 0, standard: 0 };
+  const taken = noSeats();
   for (const one of [...seats, ...invites]) taken[isSeatType(one.seat_type) ? one.seat_type : "standard"] += 1;
   return taken;
 }
@@ -276,8 +287,7 @@ export async function teamPlanView(admin: Admin, team: TeamPlanRow, viewerId: st
 export type TeamCheckoutInput = {
   kind: "period" | "seats";
   /** How many of each kind of seat: a month's whole team, or the seats being added. */
-  standard: unknown;
-  premium: unknown;
+  counts: Partial<Record<SeatType, unknown>>;
   /** Which kind of seat the owner holds, when the payment makes the team. */
   ownerSeat?: unknown;
   currency: TensorCurrency;
@@ -285,16 +295,18 @@ export type TeamCheckoutInput = {
   name?: unknown;
 };
 
-function readCounts(standard: unknown, premium: unknown): SeatCounts {
-  const counts = { premium: Number(premium ?? 0), standard: Number(standard ?? 0) };
+function readCounts(given: Partial<Record<SeatType, unknown>>): SeatCounts {
+  const counts = noSeats();
   for (const type of SEAT_TYPES) {
-    if (!Number.isInteger(counts[type]) || counts[type] < 0) throw new TeamError(400, "Choose how many seats of each kind.");
+    const value = Number(given[type] ?? 0);
+    if (!Number.isInteger(value) || value < 0) throw new TeamError(400, "Choose how many seats of each kind.");
+    counts[type] = value;
   }
   return counts;
 }
 
 /**
- * Opens a Bachs checkout for a team's month (`period`: how many Standard and Premium seats) or for
+ * Opens a Bachs checkout for a team's month (`period`: how many seats of each kind) or for
  * seats added to the month running (`seats`). The first month makes the team, with its owner on
  * a seat. Nothing is granted until the payment is verified (applyTeamPlanCharge).
  */
@@ -303,14 +315,14 @@ export async function startTeamCheckout(
   user: { id: string; email: string; name: string },
   input: TeamCheckoutInput,
 ): Promise<{ paymentId: string; checkoutUrl: string; amountMinor: number; currency: TensorCurrency }> {
-  const counts = readCounts(input.standard, input.premium);
+  const counts = readCounts(input.counts);
   const found = await teamOf(admin, user.id);
   if (found && found.role === "member") {
     throw new TeamError(409, "You're on someone else's team. Leave it before starting your own.");
   }
   let team = found?.team ?? null;
   const plans = await seatPlans(admin);
-  const ownerSeat: SeatType = isSeatType(input.ownerSeat) ? input.ownerSeat : counts.standard > 0 ? "standard" : "premium";
+  const ownerSeat: SeatType = isSeatType(input.ownerSeat) ? input.ownerSeat : (SEAT_TYPES.find((type) => counts[type] > 0) ?? "standard");
 
   let amount: { NGN: number | null; USD: number | null };
   if (input.kind === "period") {
@@ -328,7 +340,7 @@ export async function startTeamCheckout(
       const taken = await seatsTaken(admin, team.id);
       const short = SEAT_TYPES.find((type) => counts[type] < taken[type]);
       if (short) {
-        throw new TeamError(409, `Your team uses ${taken[short]} ${short} seats. Take people off, or cancel invitations, to pay for fewer.`);
+        throw new TeamError(409, `Your team uses ${taken[short]} ${SEAT_NAME[short]} seats. Take people off, or cancel invitations, to pay for fewer.`);
       }
     } else if (counts[ownerSeat] < 1) {
       throw new TeamError(400, "Your own seat is one of them: include it.");
@@ -363,12 +375,14 @@ export async function startTeamCheckout(
   const { error: insertError } = await admin.from(PAYMENTS).insert({
     currency: input.currency,
     expected_ngn_minor: amount.NGN,
+    builder_seats: counts.builder,
     expected_usd_minor: amount.USD,
     expires_at: new Date(Date.now() + CHECKOUT_MINUTES * 60_000).toISOString(),
     id: paymentId,
     kind: input.kind,
     paid_by: user.id,
     premium_seats: counts.premium,
+    pro_seats: counts.pro,
     reference,
     standard_seats: counts.standard,
     team_id: team.id,
@@ -498,7 +512,7 @@ export async function inviteToTeam(
   const seated = await Promise.all(seats.map((seat) => person(admin, seat.user_id)));
   if (seated.some((one) => one.email?.toLowerCase() === email)) throw new TeamError(409, "That person is already on your team.");
   if (takenOf(seats, invites)[seatType] >= countsOf(team)[seatType]) {
-    throw new TeamError(409, `Every ${seatType} seat is taken. Add one, or take someone off, to invite more people.`);
+    throw new TeamError(409, `Every ${SEAT_NAME[seatType]} seat is taken. Add one, or take someone off, to invite more people.`);
   }
 
   const token = randomBytes(32).toString("base64url");
@@ -520,18 +534,18 @@ export async function inviteToTeam(
 }
 
 /**
- * Moves someone (the owner included) to the other kind of seat, when one is free. Their plan
+ * Moves someone (the owner included) to another kind of seat, when one is free. Their plan
  * changes at once and its month starts again; the team's month is not changed.
  */
 export async function setSeatType(admin: Admin, ownerId: string, userId: string, rawSeat: unknown): Promise<void> {
   const team = ownerOnly(await teamOf(admin, ownerId));
-  if (!isSeatType(rawSeat)) throw new TeamError(400, "Choose Standard or Premium.");
+  if (!isSeatType(rawSeat)) throw new TeamError(400, "Choose a seat: Builder, Pro, Max or Ultra.");
   const [seats, invites] = await Promise.all([seatsOf(admin, team.id), openInvites(admin, team.id)]);
   const seat = seats.find((one) => one.user_id === userId);
   if (!seat) throw new TeamError(404, "That person isn't on your team.");
   if (seat.seat_type === rawSeat) return;
   if (takenOf(seats, invites)[rawSeat] >= countsOf(team)[rawSeat]) {
-    throw new TeamError(409, `Every ${rawSeat} seat is taken. Add one first.`);
+    throw new TeamError(409, `Every ${SEAT_NAME[rawSeat]} seat is taken. Add one first.`);
   }
   const { error } = await admin.from(SEATS).update({ seat_type: rawSeat }).eq("team_id", team.id).eq("user_id", userId);
   if (error) throw error;

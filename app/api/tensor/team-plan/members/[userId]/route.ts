@@ -5,7 +5,7 @@ import { removeFromTeam, setSeatType } from "@/lib/tensor-team-plan";
 
 type Context = { params: Promise<{ userId: string }> };
 
-/** Moves someone to the other kind of seat: `{ seat_type }`, by the team's owner. */
+/** Moves someone to another kind of seat: `{ seat_type }` (builder, pro, standard = Max, premium = Ultra), by the team's owner. */
 export async function PATCH(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
   if (!session) return teamJson({ error: "Your Cencori session is invalid." }, 401);
