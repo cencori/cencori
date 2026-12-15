@@ -575,6 +575,32 @@ export async function invalidateTensorAccess(userId: string): Promise<void> {
     }
 }
 
+/** Counts a user's voice transcriptions today, like `countTensorHelperCall`; null without Redis. */
+export async function countTensorVoiceCall(userId: string, now = new Date()): Promise<number | null> {
+    if (!redisConfigured) return null;
+    const key = `${CONFIG_PREFIX}tensor-voice:${userId}:${now.toISOString().slice(0, 10)}`;
+    try {
+        const count = await redis.incr(key);
+        if (count === 1) await redis.expire(key, 2 * 24 * 60 * 60);
+        return count;
+    } catch {
+        return null;
+    }
+}
+
+/** Adds to the characters Tensor has read aloud to a user today, and gives the new total; null without Redis. */
+export async function countTensorSpeechChars(userId: string, chars: number, now = new Date()): Promise<number | null> {
+    if (!redisConfigured) return null;
+    const key = `${CONFIG_PREFIX}tensor-speech:${userId}:${now.toISOString().slice(0, 10)}`;
+    try {
+        const total = await redis.incrbyfloat(key, chars);
+        if (total === chars) await redis.expire(key, 2 * 24 * 60 * 60);
+        return total;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Counts one Tensor helper call (a prompt suggestion, a task title) against the user's day.
  *

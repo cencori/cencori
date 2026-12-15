@@ -576,7 +576,9 @@ async function streamSpitch(apiKey: string, p: SynthParams): Promise<ReadableStr
 }
 
 async function streamElevenLabs(apiKey: string, p: SynthParams): Promise<ReadableStream<Uint8Array>> {
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(p.voice)}`, {
+    // ElevenLabs' /stream endpoint sends audio as it is made (unlike the others above), so
+    // playback can start before the whole passage is spoken.
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(p.voice)}/stream`, {
         method: 'POST',
         headers: { 'xi-api-key': apiKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: p.input, model_id: p.model }),

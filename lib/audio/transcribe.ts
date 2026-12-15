@@ -14,13 +14,14 @@
  *   - deepgram    nova-3                 metadata.duration + words + diarization
  *   - assemblyai  assemblyai-universal   async upload→create→poll + diarization
  *   - spitch      spitch-stt             African languages, sentence timestamps
+ *   - elevenlabs  scribe_v3 / scribe_v2  word timestamps + diarization
  */
 
 import type { GatewayContext } from '@/lib/gateway-middleware';
 import { decryptApiKey } from '@/lib/encryption';
 import { audioDurationSeconds } from './duration';
 
-export type STTProvider = 'openai' | 'deepgram' | 'assemblyai' | 'spitch' | 'groq';
+export type STTProvider = 'openai' | 'deepgram' | 'assemblyai' | 'spitch' | 'groq' | 'elevenlabs';
 
 export interface TranscribeRequest {
     file: File;
@@ -88,6 +89,8 @@ export const STT_MODELS: Record<string, ModelInfo> = {
     'nova-3': { provider: 'deepgram', description: 'Deepgram Nova-3 (fast, diarization)', diarization: true },
     'assemblyai-universal': { provider: 'assemblyai', description: 'AssemblyAI Universal (long-form, diarization)', diarization: true },
     'spitch-stt': { provider: 'spitch', description: 'Spitch STT — Yoruba, Hausa, Igbo, English, Amharic', diarization: false },
+    'scribe_v3': { provider: 'elevenlabs', description: 'ElevenLabs Scribe v3 (99 languages, diarization)', diarization: true },
+    'scribe_v2': { provider: 'elevenlabs', description: 'ElevenLabs Scribe v2 (diarization)', diarization: true },
     // Groq serves these on its free developer plan, which bills nothing — but
     // the free tier was retired 2026-09-23, so they bill like any other model
     // and need model_pricing rows (none exist yet) or transcription 503s.
@@ -132,6 +135,7 @@ const ENV_KEYS: Record<STTProvider, string | undefined> = {
     assemblyai: process.env.ASSEMBLYAI_API_KEY,
     spitch: process.env.SPITCH_API_KEY,
     groq: process.env.GROQ_API_KEY,
+    elevenlabs: process.env.ELEVENLABS_API_KEY,
 };
 
 async function getProviderKey(ctx: GatewayContext, provider: STTProvider): Promise<{ key: string; usesByok: boolean } | null> {
@@ -183,6 +187,9 @@ export async function transcribeAudio(ctx: GatewayContext, req: TranscribeReques
             break;
         case 'spitch':
             result = await transcribeSpitch(apiKey, model, req);
+            break;
+        case 'elevenlabs':
+            result = await transcribeElevenLabs(apiKey, model, req, diarize);
             break;
         case 'groq':
             // Groq serves the OpenAI transcription API verbatim — same multipart
@@ -440,6 +447,60 @@ async function transcribeSpitch(apiKey: string, model: string, req: TranscribeRe
         language: data.detected_language || req.language,
         segments: segments.length ? segments : undefined,
         provider: 'spitch',
+        model,
+    };
+}
+
+interface ScribeWord {
+    text?: string;
+    start?: number;
+    end?: number;
+    type?: 'word' | 'spacing' | 'audio_event';
+    speaker_id?: string | null;
+}
+
+/**
+ * ElevenLabs Scribe (POST /v1/speech-to-text, multipart `file` + `model_id`).
+ * Its answer has word timings but no duration. Scribe bills every second of
+ * the upload, so the file is measured when its format can be read; otherwise
+ * the last word's end stands in, and audio with no words at all is billed one
+ * second rather than failing a call that was already paid for.
+ */
+async function transcribeElevenLabs(apiKey: string, model: string, req: TranscribeRequest, diarize: boolean): Promise<TranscriptionResult> {
+    const form = new FormData();
+    form.append('file', req.file);
+    form.append('model_id', model);
+    form.append('timestamps_granularity', 'word');
+    form.append('tag_audio_events', 'false');
+    if (diarize) form.append('diarize', 'true');
+    if (req.language) form.append('language_code', req.language);
+
+    const res = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
+        method: 'POST',
+        headers: { 'xi-api-key': apiKey },
+        body: form,
+        signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    });
+    if (!res.ok) return upstreamError('elevenlabs', res);
+    const data = (await res.json()) as { text?: string; language_code?: string; words?: ScribeWord[] };
+
+    const words: TranscriptWord[] = (data.words || [])
+        .filter((w) => w.type === undefined || w.type === 'word')
+        .map((w) => ({
+            start: Number(w.start || 0),
+            end: Number(w.end || w.start || 0),
+            word: String(w.text ?? ''),
+            speaker: w.speaker_id ?? undefined,
+        }));
+    const lastEnd = Math.max(0, ...(data.words || []).map((w) => Number(w.end || 0)));
+    const measured = audioDurationSeconds(await req.file.arrayBuffer());
+
+    return {
+        text: (data.text || '').trim(),
+        durationSeconds: Math.max(measured ?? 0, lastEnd) || 1,
+        language: data.language_code || req.language,
+        words: words.length ? words : undefined,
+        provider: 'elevenlabs',
         model,
     };
 }
