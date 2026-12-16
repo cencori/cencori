@@ -348,9 +348,10 @@ async function answerOne(
     return;
   }
 
-  // Classic Tensor (not on the bots layout): a plain chat of theirs, or one of their projects.
-  const { botsPreviewFor } = await import("@/lib/tensor-bots");
-  if (!(await botsPreviewFor(userId))) {
+  // Classic Tensor (not on the bots layout): a plain chat of theirs, or one of their projects. It is
+  // the dashboard they are on that decides, not whether they could switch to the bots one.
+  const [{ botsPreviewFor }, { readDashboard }] = await Promise.all([import("@/lib/tensor-bots"), import("@/lib/tensor-dashboards")]);
+  if (!(await botsPreviewFor(userId)) || (await readDashboard(admin, userId)) === "classic") {
     const answer = await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text);
     if (answer?.trim()) await send.sendText(channel, token, from, answer, message.id);
     return;
@@ -371,8 +372,8 @@ async function answerOne(
   const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
   const answer = await answerOnChannel(admin, bot, asked.rest || text);
   if (!answer?.trim()) return;
-  // Under its name, so they know who is talking when they have several.
-  const named = bots.length > 1 ? `*${bot.name}*\n${answer}` : answer;
+  // Another bot than Tensor (they asked it with "@Name") answers under its name; Tensor needs none.
+  const named = bots.length > 1 && bot.kind !== "tensor" ? `*${bot.name}*\n${answer}` : answer;
   await send.sendText(channel, token, from, named, message.id);
 }
 

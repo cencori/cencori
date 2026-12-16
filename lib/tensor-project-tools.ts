@@ -373,8 +373,8 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
     if (!made.ok) return { isError: true, text: made.message, structured: { error: made.message } };
     const already = await linkedWhatsapp(caller.admin, caller.userId).catch(() => null);
     // On the bots layout, the number talks to their bots, not to a project.
-    const { botsPreviewFor } = await import("@/lib/tensor-bots");
-    const goes = (await botsPreviewFor(caller.userId)) ? "what they text there goes to their bots (Tensor first, \"@Name\" for another), not to this project" : "what they text there comes to this project";
+    const [{ botsPreviewFor }, { readDashboard }] = await Promise.all([import("@/lib/tensor-bots"), import("@/lib/tensor-dashboards")]);
+    const goes = (await botsPreviewFor(caller.userId)) && (await readDashboard(caller.admin, caller.userId)) !== "classic" ? "what they text there goes to their bots (Tensor first, \"@Name\" for another), not to this project" : "what they text there comes to this project";
     return {
       text: `Link: ${made.url} (Tensor's number ${made.number}${already ? `; ${already} is linked already` : ""}); ${goes}. Send them the link with a line on what to do; it works for 30 minutes.`,
       structured: { link: made.url, number: made.number },
