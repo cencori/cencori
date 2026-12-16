@@ -282,6 +282,21 @@ function addressed(text: string, bots: Bot[]): { bot: Bot | null; rest: string }
   return bot ? { bot, rest: text.slice(match[0].length).trim() } : { bot: null, rest: text };
 }
 
+/** A voice note's words ("" when it is silent); null when it could not be fetched or heard. */
+async function heardOnWhatsApp(channel: WhatsAppChannel, token: string, userId: string, audio: { id: string; mimeType: string | null }): Promise<string | null> {
+  try {
+    const [{ downloadMedia }, { hear }] = await Promise.all([import("@/lib/channels/whatsapp"), import("@/lib/tensor-hearing")]);
+    const media = await downloadMedia(channel, token, audio.id, audio.mimeType ?? "audio/ogg");
+    const heard = await hear(userId, media.bytes, media.mimeType);
+    if (heard.ok) return heard.text;
+    console.warn("[Tensor WhatsApp] A voice note was not heard", heard.code);
+    return null;
+  } catch (error) {
+    console.error("[Tensor WhatsApp] A voice note could not be fetched", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
 /** Each sender's newest message on Tensor's number, as this server has seen them. */
 const latestFrom = new Map<string, string>();
 
@@ -353,9 +368,18 @@ async function answerOne(
     return;
   }
   const userId = link.user_id as string;
+  // A voice note: what they said, marked so Tensor knows they spoke it.
+  if (!text && message.audio) {
+    const said = await heardOnWhatsApp(channel, token, userId, message.audio);
+    if (said === null) {
+      await send.sendText(channel, token, from, "That voice note could not be heard. Try again, or type it.", message.id);
+      return;
+    }
+    text = said ? `[Voice note] ${said}` : "";
+  }
   if (!text) {
-    // Voice notes, pictures and files: not read on this number yet.
-    await send.sendText(channel, token, from, "Only text messages reach Tensor here for now.", message.id);
+    // Pictures and files: not read on this number yet.
+    await send.sendText(channel, token, from, "Only text and voice notes reach Tensor here for now.", message.id);
     return;
   }
 
