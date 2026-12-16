@@ -68,6 +68,8 @@ export function plainMessageJson(row: PlainChatMessageRow) {
     createdAt: row.created_at,
     ...(row.bot_id ? { botId: row.bot_id } : {}),
     ...(row.files?.length ? { files: filesJson(row.files) } : {}),
+    // Their pictures, where they are kept (lib/tensor-chat-images.ts), so they still show after a reload.
+    ...(row.images?.length ? { images: row.images } : {}),
   };
 }
 
