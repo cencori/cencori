@@ -297,6 +297,9 @@ export async function runTensorTool(
       return { ok: true, data };
     } catch (error) {
       if (error instanceof RemoteSignedOut) return { ok: false, error: `${tool.connection.name} needs signing in again. Tell the person to reconnect it in Settings.` };
+      const { McpToolError } = await import("@/lib/embedded/mcp");
+      // The app answered and refused: its own reason, so the person hears why and what to do.
+      if (error instanceof McpToolError) return { ok: false, error: `${tool.connection.name} refused this and did not do it. Its reason: ${error.reason}` };
       return { ok: false, error: (error instanceof Error ? error.message : "The app did not answer.").slice(0, 500) };
     }
   }

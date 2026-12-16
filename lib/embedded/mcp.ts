@@ -311,9 +311,32 @@ export async function callMcpTool(opts: { url: string; headers?: Record<string, 
     return assertToolResult(result);
 }
 
+/** A tool that answered with isError: the server's own reason, as readable text. */
+export class McpToolError extends Error {
+    constructor(readonly reason: string) {
+        super(`MCP tool error: ${reason}`);
+        this.name = 'McpToolError';
+    }
+}
+
+/** The reason a failed tool result gives: its text parts joined, else its structured content, else its content. */
+export function toolErrorReason(result: unknown): string {
+    const value = result as { content?: unknown; structuredContent?: unknown };
+    const texts = Array.isArray(value.content)
+        ? value.content
+            .filter((part): part is { type: 'text'; text: string } => part?.type === 'text' && typeof part.text === 'string')
+            .map((part) => part.text.trim())
+            .filter(Boolean)
+        : [];
+    const reason = texts.length
+        ? texts.join('\n')
+        : JSON.stringify(value.structuredContent ?? value.content ?? 'unknown');
+    return reason.slice(0, 800);
+}
+
 function assertToolResult(result: unknown): unknown {
     if (result && typeof result === 'object' && (result as { isError?: boolean }).isError) {
-        throw new Error(`MCP tool error: ${JSON.stringify((result as { content?: unknown }).content ?? 'unknown').slice(0, 300)}`);
+        throw new McpToolError(toolErrorReason(result));
     }
     return result;
 }
