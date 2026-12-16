@@ -982,9 +982,14 @@ export async function POST(request: NextRequest, context: Context) {
 
   const upstreamAbort = new AbortController();
   const origin = new URL(request.url).origin;
-  // Work already in the background does not start more of it, nor ask them questions in a card.
+  // Work already in the background does not start more of it, nor ask them questions in a card;
+  // nor does WhatsApp, where no card is seen (questions are asked in the text there).
   const toolsFor = <T extends { function: { name: string } }>(tools: readonly T[]): T[] =>
-    backgroundRun ? tools.filter((tool) => tool.function.name !== "in_background" && tool.function.name !== "ask_questions") : [...tools];
+    backgroundRun
+      ? tools.filter((tool) => tool.function.name !== "in_background" && tool.function.name !== "ask_questions")
+      : channelRun
+        ? tools.filter((tool) => tool.function.name !== "ask_questions")
+        : [...tools];
   /** One model call: the conversation so far, with the search tool while searches remain. */
   const callModel = (messages: ChatMessage[], withTools: boolean, force?: string) =>
     inference(
@@ -1114,7 +1119,12 @@ export async function POST(request: NextRequest, context: Context) {
     // In a group, the framing again last, as the words closest to its answer.
     (groupFraming ? `\n\n${groupFraming}` : "") +
     // From WhatsApp: answered as a WhatsApp text.
-    (channelRun ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full)." : "") +
+    (channelRun
+      ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full). " +
+        "No card or button reaches WhatsApp, only your words: walk them through anything in the text itself. Ask what you need to know there, a question or two at a time. " +
+        "To build something, say what you would make and ask them to say go; when they do, start it (propose_project or continue_in_project with start), so it never waits on a button they cannot see. " +
+        "Anything that has to happen in the app (signing in to an app, confirming a payment), tell them plainly to open Tensor for that step."
+      : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
     (bots || chatBot ? `\n\n${TEXTING_STYLE}` : "") +
