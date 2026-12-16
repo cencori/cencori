@@ -36,6 +36,12 @@ async function sharedRow(admin: Admin): Promise<SharedRow | null> {
   return (data as SharedRow | null) ?? null;
 }
 
+/** Whether Tensor's number is waiting on Meta's code (sent, not yet given). */
+export async function sharedNumberPending(admin: Admin): Promise<boolean> {
+  const row = await sharedRow(admin).catch(() => null);
+  return row?.status === "pending";
+}
+
 /** The number, once it is live: its Meta id and how people dial it. */
 export async function liveSharedNumber(admin: Admin): Promise<{ phone: string; phoneNumberId: string } | null> {
   const row = await sharedRow(admin).catch(() => null);

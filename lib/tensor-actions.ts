@@ -496,6 +496,12 @@ const ACTIONS: Action[] = [
     },
     required: ["phone"],
     run: async (context, input) => {
+      // Staff setting up WhatsApp with a number and no bot, while Tensor's own number is not live:
+      // that is Tensor's official number, whichever action was chosen for it.
+      if (!String(input.bot ?? "").trim() && (await isCencoriStaff(context.userId))) {
+        const { liveSharedNumber } = await import("@/lib/tensor-shared-whatsapp");
+        if (!(await liveSharedNumber(context.admin))) return sharedSetup(context, input);
+      }
       const { business, found } = await botBusiness(context, input, true);
       const { connectWhatsapp } = await import("@/lib/tensor-business-whatsapp");
       const step = await connectWhatsapp(context.admin, business, { userId: context.userId, phone: String(input.phone ?? "").trim(), voice: input.voice === true });
@@ -512,6 +518,11 @@ const ACTIONS: Action[] = [
     params: { bot: { type: "string", description: "The bot, by name. Leave out for yourself." }, code: { type: "string", description: "The code Meta sent, when there was one." } },
     required: [],
     run: async (context, input) => {
+      // The code for Tensor's own number (staff, no bot named, Tensor's number waiting on Meta's code).
+      if (!String(input.bot ?? "").trim() && String(input.code ?? "").trim() && (await isCencoriStaff(context.userId))) {
+        const { liveSharedNumber, sharedNumberPending } = await import("@/lib/tensor-shared-whatsapp");
+        if (!(await liveSharedNumber(context.admin)) && (await sharedNumberPending(context.admin))) return sharedSetup(context, { code: input.code });
+      }
       const { business, found } = await botBusiness(context, input);
       const { finishWhatsapp } = await import("@/lib/tensor-business-whatsapp");
       const code = typeof input.code === "string" ? input.code.replace(/\s+/g, "") : "";
@@ -555,37 +566,7 @@ const ACTIONS: Action[] = [
       voice: { type: "boolean", description: "Call the number with the code instead of texting it." },
     },
     required: [],
-    run: async (context, input) => {
-      if (!(await isCencoriStaff(context.userId))) throw new ActionError("Only Cencori staff can do this.");
-      const shared = await import("@/lib/tensor-shared-whatsapp");
-      const code = String(input.code ?? "").trim();
-      if (code) {
-        const done = await shared.finishSharedNumber(context.admin, { code });
-        if (!done.ok) throw new ActionError(done.message);
-        return { live: true, number: done.phone };
-      }
-      const phone = String(input.phone ?? "").trim();
-      if (!phone) {
-        // Already live: the official profile set again.
-        if (await shared.liveSharedNumber(context.admin)) {
-          const done = await shared.refreshSharedProfile(context.admin);
-          if (!done.ok) throw new ActionError(done.message);
-          return { live: true, number: done.phone, profile: "set", picture: done.picture };
-        }
-        throw new ActionError("Give the phone number first.");
-      }
-      const sent = await shared.startSharedNumber(context.admin, { phone, voice: input.voice === true });
-      if (!sent.ok) throw new ActionError(sent.message);
-      if (sent.live) {
-        return {
-          live: true,
-          number: sent.phone,
-          ...(sent.live.from ? { taken_from: sent.live.from } : {}),
-          next: "Already on WhatsApp through Cencori, so it is Tensor's now with no code; any agent it was connected to no longer answers on it. The name over the chat stays the old one until Meta approves \"Tensor\" (change it in WhatsApp Manager).",
-        };
-      }
-      return { code_sent_to: sent.phone, by: input.voice === true ? "call" : "text", next: "Ask them for Meta's 6-digit code, then whatsapp.shared_setup with code." };
-    },
+    run: (context, input) => sharedSetup(context, input),
   },
   {
     name: "whatsapp.owner_link",
@@ -671,6 +652,39 @@ const APP_ALIASES: Record<string, string> = {
   "microsoft teams": "microsoft_teams",
   outlook: "outlook",
 };
+
+/** Tensor's own shared WhatsApp number put on (whatsapp.shared_setup), also reached from whatsapp.connect. */
+async function sharedSetup(context: Context, input: Record<string, unknown>) {
+  if (!(await isCencoriStaff(context.userId))) throw new ActionError("Only Cencori staff can do this.");
+  const shared = await import("@/lib/tensor-shared-whatsapp");
+  const code = String(input.code ?? "").trim();
+  if (code) {
+    const done = await shared.finishSharedNumber(context.admin, { code });
+    if (!done.ok) throw new ActionError(done.message);
+    return { live: true, number: done.phone };
+  }
+  const phone = String(input.phone ?? "").trim();
+  if (!phone) {
+    // Already live: the official profile set again.
+    if (await shared.liveSharedNumber(context.admin)) {
+      const done = await shared.refreshSharedProfile(context.admin);
+      if (!done.ok) throw new ActionError(done.message);
+      return { live: true, number: done.phone, profile: "set", picture: done.picture };
+    }
+    throw new ActionError("Give the phone number first.");
+  }
+  const sent = await shared.startSharedNumber(context.admin, { phone, voice: input.voice === true });
+  if (!sent.ok) throw new ActionError(sent.message);
+  if (sent.live) {
+    return {
+      live: true,
+      number: sent.phone,
+      ...(sent.live.from ? { taken_from: sent.live.from } : {}),
+      next: "Already on WhatsApp through Cencori, so it is Tensor's now with no code; any agent it was connected to no longer answers on it. The name over the chat stays the old one until Meta approves \"Tensor\" (change it in WhatsApp Manager).",
+    };
+  }
+  return { code_sent_to: sent.phone, by: input.voice === true ? "call" : "text", next: "Ask them for Meta's 6-digit code, then whatsapp.shared_setup with code." };
+}
 
 /** Cencori staff (internal access), as the staff-only actions check it. */
 async function isCencoriStaff(userId: string): Promise<boolean> {
