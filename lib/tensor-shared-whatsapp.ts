@@ -282,6 +282,9 @@ function addressed(text: string, bots: Bot[]): { bot: Bot | null; rest: string }
   return bot ? { bot, rest: text.slice(match[0].length).trim() } : { bot: null, rest: text };
 }
 
+/** Each sender's newest message on Tensor's number, as this server has seen them. */
+const latestFrom = new Map<string, string>();
+
 /** Each message to Tensor's number: linking, or one of their bots answering. */
 export async function handleSharedMessages(admin: Admin, phoneNumberId: string, messages: InboundMessage[]): Promise<void> {
   const token = process.env.META_SYSTEM_USER_TOKEN;
@@ -293,9 +296,17 @@ export async function handleSharedMessages(admin: Admin, phoneNumberId: string, 
   for (const message of messages) bySender.set(message.from, [...(bySender.get(message.from) ?? []), message]);
   await Promise.all(
     [...bySender.entries()].map(async ([from, theirs]) => {
+      latestFrom.set(from, theirs[theirs.length - 1]!.id);
+      // A reply quotes their message only when they have written again since it (in this delivery or
+      // a later one), so it is clear which one it answers; otherwise it is a plain text, as with a person.
+      const send: Pick<typeof import("@/lib/channels/whatsapp"), "markReadAndTyping" | "sendText"> = {
+        markReadAndTyping,
+        sendText: (to, accessToken, phone, text, replyTo) =>
+          sendText(to, accessToken, phone, text, replyTo && latestFrom.get(from) !== replyTo ? replyTo : undefined),
+      };
       for (const message of theirs) {
         try {
-          await answerOne(admin, channel, token, from, message, { markReadAndTyping, sendText });
+          await answerOne(admin, channel, token, from, message, send);
         } catch (error) {
           console.error("[Tensor WhatsApp] A message could not be answered", error instanceof Error ? error.message : error);
         }
