@@ -6,6 +6,8 @@
  * and billed as Tensor's. ElevenLabs Flash v2.5, streamed as it is made, so the first words play
  * while the rest is still being spoken. The client sends a reply a few sentences at a time.
  *
+ * In the voice they chose (lib/tensor-voices.ts, kept on their profile), or the default.
+ *
  * A passage is capped, and a day's characters are counted per person: reading aloud is not
  * checked against the plan, as speaking a prompt is not, and the count keeps one account from
  * spending the product key at scale.
@@ -19,8 +21,6 @@ import { countTensorSpeechChars } from "@/lib/config-cache";
 /** The product's own Cencori key. Server-only: it is never sent to a client. */
 const PRODUCT_KEY = process.env.BASECODE_GATEWAY_API_KEY?.trim();
 const MODEL = "eleven_flash_v2_5";
-/** Tensor's voice, an ElevenLabs voice id; ElevenLabs' Rachel when none is set. */
-const VOICE = process.env.TENSOR_ELEVENLABS_VOICE_ID?.trim() || "21m00Tcm4TlvDq8ikWAM";
 /** One passage: a few paragraphs. The client sends a reply in pieces. */
 const MAX_CHARS = 2_500;
 /** About 40 minutes of speech a day ($2.40 at ElevenLabs' list price). */
@@ -53,6 +53,12 @@ export async function POST(req: NextRequest): Promise<Response> {
     return json({ error: "Tensor's voice is resting until tomorrow.", code: "tensor_speech_limit" }, 429);
   }
 
+  const { readProfileRow } = await import("@/lib/tensor-profile");
+  const { elevenLabsVoiceFor } = await import("@/lib/tensor-voices");
+  const { createAdminClient } = await import("@/lib/supabaseAdmin");
+  const profile = await readProfileRow(createAdminClient(), session.user.id).catch(() => null);
+  const voice = elevenLabsVoiceFor(profile?.tensor_voice);
+
   const { POST: speak } = await import("@/app/api/ai/audio/speech/route");
   const upstream = await speak(
     new NextRequest(`${new URL(req.url).origin}/api/ai/audio/speech`, {
@@ -62,7 +68,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         "Content-Type": "application/json",
         "X-Cencori-User-IP": req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "",
       },
-      body: JSON.stringify({ input: text, model: MODEL, voice: VOICE, response_format: "mp3", stream: true }),
+      body: JSON.stringify({ input: text, model: MODEL, voice, response_format: "mp3", stream: true }),
       signal: req.signal,
     }),
   );

@@ -469,7 +469,7 @@ const ACTIONS_TOOL = {
       "What you can do in Tensor itself for them, as they could in its screens: their projects' settings (Quality, a site's password, environment variables, renaming, archiving, unpublishing, deleting), their bots (yourself included), their bots on WhatsApp (connecting a number, linking their own WhatsApp), their connected apps, and their memory. Look here whenever they ask you to change, check, turn on or off, or remove something in Tensor, before saying it cannot be done. Building, changing code, previewing and publishing stay with work_on_computer.",
     parameters: {
       type: "object",
-      properties: { area: { type: "string", enum: ["projects", "bots", "connections", "memory", "channels"], description: "Only one area's actions. Leave out for all." } },
+      properties: { area: { type: "string", enum: ["projects", "bots", "connections", "memory", "channels", "profile"], description: "Only one area's actions. Leave out for all." } },
     },
   },
 } as const;

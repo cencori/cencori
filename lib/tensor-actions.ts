@@ -27,7 +27,7 @@ type Param = { type: "string" | "boolean"; description: string; enum?: string[] 
 
 type Action = {
   name: string;
-  area: "projects" | "bots" | "connections" | "memory" | "channels";
+  area: "projects" | "bots" | "connections" | "memory" | "channels" | "profile";
   description: string;
   params: Record<string, Param>;
   required?: string[];
@@ -576,6 +576,23 @@ const ACTIONS: Action[] = [
       const link = await ownerTapLink(context.admin, business, context.userId);
       if (!link.ok) throw new ActionError(link.message);
       return { bot: found.name, link: link.url, number: link.number, next: "Send them the link: one tap and a message, and their WhatsApp is linked." };
+    },
+  },
+  {
+    name: "profile.voice",
+    area: "profile",
+    description:
+      "Change the voice you speak in when you read a reply aloud or talk with them in voice mode: river (relaxed, neutral, American; everyone's to begin with), george (warm storyteller, British), matilda (knowledgeable, professional, American), ify (clear, confident, Nigerian woman) or fisayo (warm, smooth and deep, Nigerian man). They can also choose in Settings, General, where each can be heard.",
+    params: { voice: { type: "string", description: "river, george, matilda, ify or fisayo." } },
+    required: ["voice"],
+    run: async (context, input) => {
+      const { tensorVoice } = await import("@/lib/tensor-voices");
+      const voice = tensorVoice(input.voice);
+      if (!voice) throw new ActionError("That is not one of your voices: river, george, matilda, ify or fisayo.");
+      const { writeProfile } = await import("@/lib/tensor-profile");
+      const written = await writeProfile(context.admin, context.userId, { tensor_voice: voice.key });
+      if (written.error) throw new ActionError(written.error);
+      return { voice: voice.name };
     },
   },
   {

@@ -8,6 +8,8 @@ export type TensorProfile = {
   firstName: string | null;
   lastName: string | null;
   username: string | null;
+  /** Tensor's voice for them, a key from lib/tensor-voices.ts; null is the default. */
+  voice: string | null;
 };
 
 /**
@@ -82,6 +84,7 @@ export function profileJson(
     firstName: (row?.first_name as string | null) ?? metaFirst ?? null,
     lastName: (row?.last_name as string | null) ?? (metaRest.join(" ") || null),
     username: (row?.username as string | null) ?? null,
+    voice: (row?.tensor_voice as string | null) ?? null,
   };
 }
 

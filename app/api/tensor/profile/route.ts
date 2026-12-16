@@ -66,6 +66,18 @@ export async function PATCH(request: NextRequest) {
     patch.username = username.value;
   }
 
+  if ("voice" in body) {
+    const { tensorVoice } = await import("@/lib/tensor-voices");
+    const voice = body.voice === null ? null : tensorVoice(body.voice);
+    if (body.voice !== null && !voice) {
+      return NextResponse.json(
+        { error: "That is not one of Tensor's voices." },
+        { headers: noStoreHeaders(), status: 400 },
+      );
+    }
+    patch.tensor_voice = voice?.key ?? null;
+  }
+
   const written = await writeProfile(session.admin, session.user.id, patch);
   if (written.error) {
     return NextResponse.json(
