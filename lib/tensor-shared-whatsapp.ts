@@ -109,9 +109,42 @@ export async function finishSharedNumber(admin: Admin, input: { code: string }):
     if (!/already registered/i.test(error instanceof Error ? error.message : "")) return { ok: false, message: explainMetaError(error).message };
   }
   await subscribeAppToWaba(meta.wabaId, meta.token).catch((error) => console.error("[Tensor WhatsApp] Subscribing the app failed", error instanceof Error ? error.message : error));
+  await officialProfile(row.phone_number_id, meta.token).catch((error) => console.error("[Tensor WhatsApp] Setting the profile failed", error instanceof Error ? error.message : error));
   const { encryptApiKey } = await import("@/lib/encryption");
   await admin.from("tensor_shared_whatsapp").update({ status: "live", pin_encrypted: encryptApiKey(pin, PIN_LABEL), updated_at: new Date().toISOString() }).eq("id", 1);
   return { ok: true, phone: `+${row.phone}` };
+}
+
+/**
+ * What people see when they open Tensor's chat on WhatsApp: Tensor's mark, by Cencori, and where
+ * Tensor lives. The name over the chat is the number's display name ("Tensor"), which Meta approves.
+ */
+async function officialProfile(phoneNumberId: string, token: string): Promise<{ picture: "set" | "none" | "failed" }> {
+  const { setBusinessProfile } = await import("@/lib/channels/whatsapp");
+  const [{ readFile }, path] = await Promise.all([import("node:fs/promises"), import("node:path")]);
+  const bytes = await readFile(path.join(process.cwd(), "public", "brand", "tensor-whatsapp.png")).catch(() => null);
+  return setBusinessProfile(phoneNumberId, token, {
+    about: "Tensor, by Cencori. The official Tensor on WhatsApp.",
+    description: "Tensor is Cencori's AI. Link your WhatsApp from Tensor, then text it here as you do in the app.",
+    websites: ["https://tensorade.app", "https://cencori.com"],
+    vertical: "PROF_SERVICES",
+    ...(bytes ? { picture: { bytes: new Uint8Array(bytes), type: "image/png" as const } } : {}),
+  });
+}
+
+/** The live number's profile set again (after the picture or the words change). */
+export async function refreshSharedProfile(admin: Admin): Promise<{ ok: true; phone: string; picture: "set" | "none" | "failed" } | { ok: false; message: string }> {
+  const meta = account();
+  if (!meta) return { ok: false, message: "Cencori's WhatsApp account is not set up on this server." };
+  const live = await liveSharedNumber(admin);
+  if (!live) return { ok: false, message: "Tensor's WhatsApp number is not live yet." };
+  try {
+    const done = await officialProfile(live.phoneNumberId, meta.token);
+    return { ok: true, phone: `+${live.phone}`, picture: done.picture };
+  } catch (error) {
+    const { explainMetaError } = await import("@/lib/channels/whatsapp-own-number");
+    return { ok: false, message: explainMetaError(error).message };
+  }
 }
 
 /* ---------------------------------------------------------------------------

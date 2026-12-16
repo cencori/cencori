@@ -779,3 +779,51 @@ export async function readWhatsAppCatalog(channel: WhatsAppChannel, accessToken:
         throw error;
     }
 }
+
+/**
+ * A number's WhatsApp profile: what people see when they open its chat (about, description,
+ * websites, picture). The picture goes up through Meta's upload API first (META_APP_ID), and a
+ * picture refused there leaves the rest set; `picture` in the answer says which happened.
+ */
+export async function setBusinessProfile(
+    phoneNumberId: string,
+    accessToken: string,
+    profile: { about?: string; description?: string; websites?: string[]; email?: string; vertical?: string; picture?: { bytes: Uint8Array; type: 'image/png' | 'image/jpeg' } },
+): Promise<{ picture: 'set' | 'none' | 'failed' }> {
+    let handle: string | null = null;
+    let picture: 'set' | 'none' | 'failed' = 'none';
+    if (profile.picture) {
+        handle = await uploadForProfile(accessToken, profile.picture).catch((error) => {
+            console.error('[WhatsApp] Uploading the profile picture failed', error instanceof Error ? error.message : error);
+            return null;
+        });
+        picture = handle ? 'set' : 'failed';
+    }
+    await graph('POST', `/${encodeURIComponent(phoneNumberId)}/whatsapp_business_profile`, accessToken, {
+        messaging_product: 'whatsapp',
+        ...(profile.about ? { about: profile.about.slice(0, 139) } : {}),
+        ...(profile.description ? { description: profile.description.slice(0, 512) } : {}),
+        ...(profile.websites?.length ? { websites: profile.websites.slice(0, 2) } : {}),
+        ...(profile.email ? { email: profile.email } : {}),
+        ...(profile.vertical ? { vertical: profile.vertical } : {}),
+        ...(handle ? { profile_picture_handle: handle } : {}),
+    });
+    return { picture };
+}
+
+/** Meta's resumable upload, in one piece: a session on the app, then the bytes; its handle names the file. */
+async function uploadForProfile(accessToken: string, file: { bytes: Uint8Array; type: string }): Promise<string> {
+    const appId = process.env.META_APP_ID;
+    if (!appId) throw new Error('META_APP_ID is not set');
+    const session = await graph<{ id?: string }>('POST', `/${encodeURIComponent(appId)}/uploads?file_length=${file.bytes.byteLength}&file_type=${encodeURIComponent(file.type)}`, accessToken);
+    if (!session.id) throw new Error('Meta gave no upload session');
+    const response = await safeOutboundFetch(`${GRAPH}/${session.id}`, {
+        method: 'POST',
+        headers: { Authorization: `OAuth ${accessToken}`, file_offset: '0', 'Content-Type': file.type },
+        body: file.bytes as BodyInit,
+        signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
+    });
+    const json = await response.json().catch(() => null) as { h?: string; error?: { message?: string } } | null;
+    if (!response.ok || !json?.h) throw new Error(json?.error?.message ?? `Upload failed (${response.status})`);
+    return json.h;
+}

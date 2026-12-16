@@ -530,7 +530,16 @@ const ACTIONS: Action[] = [
     run: async (context) => {
       const { linkWhatsapp, linkedWhatsapp } = await import("@/lib/tensor-shared-whatsapp");
       const made = await linkWhatsapp(context.admin, { userId: context.userId, botId: context.self ?? null });
-      if (!made.ok) throw new ActionError(made.message);
+      if (!made.ok) {
+        // Not live yet, and asked by Cencori staff: "set up WhatsApp" means putting the number on.
+        const { liveSharedNumber } = await import("@/lib/tensor-shared-whatsapp");
+        if (!(await liveSharedNumber(context.admin)) && (await isCencoriStaff(context.userId))) {
+          throw new ActionError(
+            "Tensor's own WhatsApp number is not on WhatsApp yet, and they are Cencori staff, so they can put it on now: ask for the number to use (with its country code; one not signed in to WhatsApp anywhere), then whatsapp.shared_setup with it. Meta texts that number a 6-digit code (or calls, with voice), and whatsapp.shared_setup with the code makes it live, with Tensor's official profile.",
+          );
+        }
+        throw new ActionError(made.message);
+      }
       const already = await linkedWhatsapp(context.admin, context.userId).catch(() => null);
       return { link: made.url, number: made.number, ...(already ? { already_linked: already } : {}), next: "Send them the link; it works for 30 minutes." };
     },
@@ -539,7 +548,7 @@ const ACTIONS: Action[] = [
     name: "whatsapp.shared_setup",
     area: "channels",
     description:
-      "Cencori staff only: put Tensor's own shared WhatsApp number on WhatsApp. First with the phone number (Meta texts it a 6-digit code, or calls with voice), then again with the code.",
+      "Cencori staff only: put Tensor's own shared WhatsApp number on WhatsApp, as Tensor's official account (Tensor's picture, by Cencori, tensorade.app). This is what \"set up WhatsApp\" means from staff while the number is not live. First with the phone number (Meta texts it a 6-digit code, or calls with voice), then again with the code. Once live, with neither, it sets the official profile again.",
     params: {
       phone: { type: "string", description: "The number, with its country code." },
       code: { type: "string", description: "Meta's 6-digit code, on the second call." },
@@ -547,9 +556,7 @@ const ACTIONS: Action[] = [
     },
     required: [],
     run: async (context, input) => {
-      const [{ adminUsers }, { checkInternalAccess }] = await Promise.all([import("@/lib/auth/admin-users"), import("@/lib/internal-access")]);
-      const { data } = await adminUsers.getUserById(context.userId);
-      if (!(await checkInternalAccess(context.userId, data?.user?.email ?? undefined))) throw new ActionError("Only Cencori staff can do this.");
+      if (!(await isCencoriStaff(context.userId))) throw new ActionError("Only Cencori staff can do this.");
       const shared = await import("@/lib/tensor-shared-whatsapp");
       const code = String(input.code ?? "").trim();
       if (code) {
@@ -558,7 +565,15 @@ const ACTIONS: Action[] = [
         return { live: true, number: done.phone };
       }
       const phone = String(input.phone ?? "").trim();
-      if (!phone) throw new ActionError("Give the phone number first.");
+      if (!phone) {
+        // Already live: the official profile set again.
+        if (await shared.liveSharedNumber(context.admin)) {
+          const done = await shared.refreshSharedProfile(context.admin);
+          if (!done.ok) throw new ActionError(done.message);
+          return { live: true, number: done.phone, profile: "set", picture: done.picture };
+        }
+        throw new ActionError("Give the phone number first.");
+      }
       const sent = await shared.startSharedNumber(context.admin, { phone, voice: input.voice === true });
       if (!sent.ok) throw new ActionError(sent.message);
       return { code_sent_to: sent.phone, by: input.voice === true ? "call" : "text", next: "Ask them for Meta's 6-digit code, then whatsapp.shared_setup with code." };
@@ -648,6 +663,13 @@ const APP_ALIASES: Record<string, string> = {
   "microsoft teams": "microsoft_teams",
   outlook: "outlook",
 };
+
+/** Cencori staff (internal access), as the staff-only actions check it. */
+async function isCencoriStaff(userId: string): Promise<boolean> {
+  const [{ adminUsers }, { checkInternalAccess }] = await Promise.all([import("@/lib/auth/admin-users"), import("@/lib/internal-access")]);
+  const { data } = await adminUsers.getUserById(userId);
+  return checkInternalAccess(userId, data?.user?.email ?? undefined);
+}
 
 export function listActions(area?: string): Array<{ name: string; description: string; params: Record<string, Param>; required: string[]; asks_first: boolean }> {
   return ACTIONS.filter((action) => !area || action.area === area).map((action) => ({
