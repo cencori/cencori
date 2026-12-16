@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { geminiCallId, geminiCallSignature, geminiToolCalls, SKIP_THOUGHT_SIGNATURE, toGeminiSchema, toGeminiToolConfig, toGeminiTools } from '../gemini-tools';
-import { toGeminiMessages } from '../utils';
+import { GeminiProvider } from '../gemini';
+import { toGeminiContents, toGeminiMessages } from '../utils';
 
 describe('Gemini function calling', () => {
     it('reduces JSON Schema to what Gemini accepts', () => {
@@ -55,7 +56,7 @@ describe('Gemini function calling', () => {
         expect(geminiCallSignature('call_openai_123')).toBeUndefined();
     });
 
-    it('rebuilds tool turns: calls with signatures, then one function turn of results', () => {
+    it('rebuilds tool turns: calls with signatures, then one user turn of results', () => {
         const id1 = geminiCallId('sigA');
         const id2 = geminiCallId();
         const { history, prompt } = toGeminiMessages([
@@ -102,5 +103,66 @@ describe('Gemini function calling', () => {
             history: [{ role: 'user', parts: [{ text: 'Hi' }] }, { role: 'model', parts: [{ text: 'Hello' }] }],
             prompt: 'Bye',
         });
+    });
+});
+
+// Gemini 4 (Hydrogen, Neon) answers a `function` turn with
+// "400 Bad Request: Role 'function' is not supported. Please use a valid role: user, model."
+describe('Gemini tool results go back as user turns', () => {
+    const id1 = geminiCallId('sigA');
+    const id2 = geminiCallId();
+    const toolLoop = [
+        { role: 'user' as const, content: 'Find bugs' },
+        { role: 'assistant' as const, content: '', tool_calls: [
+            { id: id1, type: 'function' as const, function: { name: 'search', arguments: '{"q":"bug"}' } },
+            { id: id2, type: 'function' as const, function: { name: 'count', arguments: '{}' } },
+        ] },
+        { role: 'tool' as const, content: '2 issues', toolCallId: id1 },
+        { role: 'tool' as const, content: '7', toolCallId: id2 },
+    ];
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('puts parallel results in one user turn, apart from the user message after it', () => {
+        const contents = toGeminiContents([...toolLoop, { role: 'assistant', content: 'Found 2.' }, { role: 'user', content: 'Go on' }]);
+        expect(contents.map((m) => m.role)).toEqual(['user', 'model', 'user', 'model', 'user']);
+        expect(contents[2].parts).toEqual([
+            { functionResponse: { name: 'search', response: { content: '2 issues' } } },
+            { functionResponse: { name: 'count', response: { content: '7' } } },
+        ]);
+        expect(contents[4].parts).toEqual([{ text: 'Go on' }]);
+    });
+
+    it('keeps a user message that follows results directly in a turn of its own', () => {
+        const contents = toGeminiContents([...toolLoop, { role: 'user', content: 'Go on' }]);
+        expect(contents.map((m) => m.role)).toEqual(['user', 'model', 'user', 'user']);
+        expect(contents[2].parts).toHaveLength(2);
+        expect(contents[3].parts).toEqual([{ text: 'Go on' }]);
+    });
+
+    it('sends only user and model roles on the wire, results last or in history', async () => {
+        const bodies: Array<{ contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> }> = [];
+        vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
+            bodies.push(JSON.parse(init.body));
+            return new Response('data: {"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]}}]}\r\n\r\n', {
+                status: 200,
+                headers: { 'content-type': 'text/event-stream' },
+            });
+        }));
+        const provider = new GeminiProvider('test-key');
+        const run = async (messages: unknown) => {
+            for await (const chunk of provider.stream({ model: 'gemini-4-hydrogen', messages } as never)) void chunk;
+        };
+        await run(toolLoop);
+        await run([...toolLoop, { role: 'assistant', content: 'Found 2.' }, { role: 'user', content: 'Go on' }]);
+
+        expect(bodies).toHaveLength(2);
+        expect(bodies[0].contents.map((c) => c.role)).toEqual(['user', 'model', 'user']);
+        expect(bodies[1].contents.map((c) => c.role)).toEqual(['user', 'model', 'user', 'model', 'user']);
+        for (const body of bodies) {
+            expect(Object.keys(body.contents[2].parts[0])).toEqual(['functionResponse']);
+            // The signature still rides on the call it belongs to.
+            expect(body.contents[1].parts[0]).toMatchObject({ functionCall: { name: 'search' }, thoughtSignature: 'sigA' });
+        }
     });
 });
