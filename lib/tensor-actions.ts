@@ -487,7 +487,7 @@ const ACTIONS: Action[] = [
     name: "whatsapp.connect",
     area: "channels",
     description:
-      "Put a bot (yourself, or another of theirs) on WhatsApp with one of their numbers; any bot can go on WhatsApp. Meta then texts (or calls, with voice) that number a code: ask them for it and give it to whatsapp.verify. A number still on the WhatsApp Business app gives back a link instead, to sign in with Meta (their app keeps working on the number); send it to them.",
+      "Put one of their bots (yourself, or another of theirs) on WhatsApp with a number of their own, for that bot alone; any bot can go on WhatsApp. Not Tensor's own official number, shared by everyone: when Cencori staff give a number to set up WhatsApp and name no bot, that is whatsapp.shared_setup, never this. Meta then texts (or calls, with voice) that number a code: ask them for it and give it to whatsapp.verify. A number still on the WhatsApp Business app gives back a link instead, to sign in with Meta (their app keeps working on the number); send it to them.",
     params: {
       bot: { type: "string", description: "The bot, by name. Leave out for yourself." },
       phone: { type: "string", description: "The number, with its country code (+234…)." },
