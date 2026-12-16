@@ -79,8 +79,12 @@ export async function startSharedNumber(
     // Already on WhatsApp through Cencori's own account (one of our agents' numbers): it is taken
     // over as it is, with no code, since only Meta's app can text a number that is in use.
     if (found && found.status === "CONNECTED") {
-      const adopted = await adoptConnectedNumber(admin, { phoneNumberId: found.id, e164: number.e164, token: meta.token, wabaId: meta.wabaId });
-      return { ok: true, phone: number.pretty, live: { from: adopted.from } };
+      try {
+        const adopted = await adoptConnectedNumber(admin, { phoneNumberId: found.id, e164: number.e164, token: meta.token, wabaId: meta.wabaId });
+        return { ok: true, phone: number.pretty, live: { from: adopted.from } };
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : "The number could not be taken over." };
+      }
     }
     const phoneNumberId = found?.id ?? (await addPhoneNumber(meta.wabaId, meta.token, { cc: number.cc, phoneNumber: number.national, verifiedName: DISPLAY_NAME }));
     await requestVerificationCode(phoneNumberId, meta.token, input.voice ? "VOICE" : "SMS");
@@ -109,9 +113,10 @@ async function adoptConnectedNumber(
     .select("id, project_id, metadata")
     .eq("connector_slug", "whatsapp-channel")
     .eq("metadata->>phone_number_id", input.phoneNumberId);
+  const channels = (rows ?? []) as Array<{ id: string; project_id: string; metadata: Record<string, unknown> | null }>;
   let pin: string | null = null;
   let from: string | null = null;
-  for (const row of (rows ?? []) as Array<{ id: string; project_id: string; metadata: Record<string, unknown> | null }>) {
+  for (const row of channels) {
     const metadata = row.metadata ?? {};
     const { data: project } = await admin.from("projects").select("name, organization_id").eq("id", row.project_id).maybeSingle();
     from ??= (project as { name?: string } | null)?.name ?? null;
@@ -124,11 +129,8 @@ async function adoptConnectedNumber(
         // Unreadable: Tensor's number is live without it; moving it again would need a new code.
       }
     }
-    await admin
-      .from("tool_connections")
-      .update({ metadata: { ...metadata, enabled: false, moved_to_tensor_at: new Date().toISOString() } })
-      .eq("id", row.id);
   }
+  // Tensor's first: only once it is saved does the agent let go, so a failed save leaves it as it was.
   const { error } = await admin.from("tensor_shared_whatsapp").upsert(
     {
       id: 1,
@@ -141,7 +143,13 @@ async function adoptConnectedNumber(
     },
     { onConflict: "id" },
   );
-  if (error) throw new Error("The number could not be saved.");
+  if (error) throw new Error(`The number could not be saved as Tensor's (database: ${error.message}).`);
+  for (const row of channels) {
+    await admin
+      .from("tool_connections")
+      .update({ metadata: { ...(row.metadata ?? {}), enabled: false, moved_to_tensor_at: new Date().toISOString() } })
+      .eq("id", row.id);
+  }
   const { subscribeAppToWaba } = await import("@/lib/channels/whatsapp");
   await subscribeAppToWaba(input.wabaId, input.token).catch((failure) => console.error("[Tensor WhatsApp] Subscribing the app failed", failure instanceof Error ? failure.message : failure));
   await officialProfile(input.phoneNumberId, input.token).catch((failure) => console.error("[Tensor WhatsApp] Setting the profile failed", failure instanceof Error ? failure.message : failure));
