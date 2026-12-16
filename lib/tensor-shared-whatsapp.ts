@@ -64,7 +64,10 @@ function channelFor(phoneNumberId: string): WhatsAppChannel {
    --------------------------------------------------------------------------- */
 
 /** Step one: the number on Cencori's WhatsApp account, and Meta's code sent to it. */
-export async function startSharedNumber(admin: Admin, input: { phone: string; voice?: boolean }): Promise<{ ok: true; phone: string } | { ok: false; message: string }> {
+export async function startSharedNumber(
+  admin: Admin,
+  input: { phone: string; voice?: boolean },
+): Promise<{ ok: true; phone: string; live?: { from: string | null } } | { ok: false; message: string }> {
   const meta = account();
   if (!meta) return { ok: false, message: "Cencori's WhatsApp account is not set up on this server (STUDIO_WABA_ID, META_SYSTEM_USER_TOKEN)." };
   const { readNumber, explainMetaError } = await import("@/lib/channels/whatsapp-own-number");
@@ -73,6 +76,12 @@ export async function startSharedNumber(admin: Admin, input: { phone: string; vo
   if (!number) return { ok: false, message: "That is not a phone number." };
   try {
     const found = await findPhoneNumber(meta.wabaId, meta.token, number.e164);
+    // Already on WhatsApp through Cencori's own account (one of our agents' numbers): it is taken
+    // over as it is, with no code, since only Meta's app can text a number that is in use.
+    if (found && found.status === "CONNECTED") {
+      const adopted = await adoptConnectedNumber(admin, { phoneNumberId: found.id, e164: number.e164, token: meta.token, wabaId: meta.wabaId });
+      return { ok: true, phone: number.pretty, live: { from: adopted.from } };
+    }
     const phoneNumberId = found?.id ?? (await addPhoneNumber(meta.wabaId, meta.token, { cc: number.cc, phoneNumber: number.national, verifiedName: DISPLAY_NAME }));
     await requestVerificationCode(phoneNumberId, meta.token, input.voice ? "VOICE" : "SMS");
     const { error } = await admin
@@ -83,6 +92,60 @@ export async function startSharedNumber(admin: Admin, input: { phone: string; vo
   } catch (error) {
     return { ok: false, message: explainMetaError(error).message };
   }
+}
+
+/**
+ * A number already registered on Cencori's account, made Tensor's: the agent it was connected to
+ * stops answering on it (its channel turned off, kept so it can be seen), its registration PIN is
+ * kept for Tensor's number, and Tensor's official profile goes on it.
+ */
+async function adoptConnectedNumber(
+  admin: Admin,
+  input: { phoneNumberId: string; e164: string; token: string; wabaId: string },
+): Promise<{ from: string | null }> {
+  const { decryptApiKey, encryptApiKey } = await import("@/lib/encryption");
+  const { data: rows } = await admin
+    .from("tool_connections")
+    .select("id, project_id, metadata")
+    .eq("connector_slug", "whatsapp-channel")
+    .eq("metadata->>phone_number_id", input.phoneNumberId);
+  let pin: string | null = null;
+  let from: string | null = null;
+  for (const row of (rows ?? []) as Array<{ id: string; project_id: string; metadata: Record<string, unknown> | null }>) {
+    const metadata = row.metadata ?? {};
+    const { data: project } = await admin.from("projects").select("name, organization_id").eq("id", row.project_id).maybeSingle();
+    from ??= (project as { name?: string } | null)?.name ?? null;
+    const sealed = typeof metadata.registration_pin_encrypted === "string" ? metadata.registration_pin_encrypted : null;
+    const organizationId = (project as { organization_id?: string } | null)?.organization_id;
+    if (!pin && sealed && organizationId) {
+      try {
+        pin = decryptApiKey(sealed, organizationId);
+      } catch {
+        // Unreadable: Tensor's number is live without it; moving it again would need a new code.
+      }
+    }
+    await admin
+      .from("tool_connections")
+      .update({ metadata: { ...metadata, enabled: false, moved_to_tensor_at: new Date().toISOString() } })
+      .eq("id", row.id);
+  }
+  const { error } = await admin.from("tensor_shared_whatsapp").upsert(
+    {
+      id: 1,
+      phone: input.e164,
+      phone_number_id: input.phoneNumberId,
+      status: "live",
+      pin_encrypted: pin ? encryptApiKey(pin, PIN_LABEL) : null,
+      code_sent_at: null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "id" },
+  );
+  if (error) throw new Error("The number could not be saved.");
+  const { subscribeAppToWaba } = await import("@/lib/channels/whatsapp");
+  await subscribeAppToWaba(input.wabaId, input.token).catch((failure) => console.error("[Tensor WhatsApp] Subscribing the app failed", failure instanceof Error ? failure.message : failure));
+  await officialProfile(input.phoneNumberId, input.token).catch((failure) => console.error("[Tensor WhatsApp] Setting the profile failed", failure instanceof Error ? failure.message : failure));
+  return { from };
 }
 
 /** Step two: Meta's code, and the number registered and live. */

@@ -576,6 +576,14 @@ const ACTIONS: Action[] = [
       }
       const sent = await shared.startSharedNumber(context.admin, { phone, voice: input.voice === true });
       if (!sent.ok) throw new ActionError(sent.message);
+      if (sent.live) {
+        return {
+          live: true,
+          number: sent.phone,
+          ...(sent.live.from ? { taken_from: sent.live.from } : {}),
+          next: "Already on WhatsApp through Cencori, so it is Tensor's now with no code; any agent it was connected to no longer answers on it. The name over the chat stays the old one until Meta approves \"Tensor\" (change it in WhatsApp Manager).",
+        };
+      }
       return { code_sent_to: sent.phone, by: input.voice === true ? "call" : "text", next: "Ask them for Meta's 6-digit code, then whatsapp.shared_setup with code." };
     },
   },
