@@ -22,7 +22,7 @@ import {
     streamSignal,
 } from './base';
 import { getPricingFromDB } from './pricing';
-import { toGeminiMessages } from './utils';
+import { toGeminiContents, toGeminiMessages } from './utils';
 import { geminiToolCalls, toGeminiToolConfig, toGeminiTools } from './gemini-tools';
 import type { UnifiedMessage } from './base';
 import { InvalidRequestError, normalizeProviderError, ServiceUnavailableError } from './errors';
@@ -141,18 +141,19 @@ export class GeminiProvider extends AIProvider {
             const model = this.client.getGenerativeModel(this.modelParams(request));
 
             // Convert unified format to Gemini format
-            const { history, prompt } = toGeminiMessages(await resolveMessageImages(request.messages));
+            const messages = await resolveMessageImages(request.messages);
+            const { prompt } = toGeminiMessages(messages);
 
-            const chat = model.startChat({
-                history,
+            // One generateContent call with the full contents, not a chat session:
+            // the session sends tool results under the `function` role, which
+            // Gemini 4 refuses (see toGeminiContents).
+            const result = await model.generateContent({
+                contents: toGeminiContents(messages),
                 generationConfig: {
                     temperature: request.temperature ?? 0.7,
                     maxOutputTokens: request.maxTokens ?? defaultGeminiMaxTokens(request.model),
                 },
-            });
-
-            // Send the message
-            const result = await chat.sendMessage(prompt, { signal });
+            }, { signal });
             const response = result.response;
             const parts = response.candidates?.[0]?.content?.parts as Parameters<typeof geminiToolCalls>[0];
             // Visible text only: thought parts aren't part of the answer. A reply
@@ -235,17 +236,13 @@ export class GeminiProvider extends AIProvider {
         try {
             const model = this.client.getGenerativeModel(this.modelParams(request));
 
-            const { history, prompt } = toGeminiMessages(await resolveMessageImages(request.messages));
-
-            const chat = model.startChat({
-                history,
+            const result = await model.generateContentStream({
+                contents: toGeminiContents(await resolveMessageImages(request.messages)),
                 generationConfig: {
                     temperature: request.temperature ?? 0.7,
                     maxOutputTokens: request.maxTokens ?? defaultGeminiMaxTokens(request.model),
                 },
-            });
-
-            const result = await chat.sendMessageStream(prompt, {
+            }, {
                 signal: streamSignal(request.signal),
             });
 

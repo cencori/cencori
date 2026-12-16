@@ -171,8 +171,11 @@ export type GeminiPart =
     | { functionResponse: { name: string; response: Record<string, unknown> } };
 
 export interface GeminiMessage {
-    /** `function` carries tool results back after a `model` turn that called tools. */
-    role: 'user' | 'model' | 'function';
+    /**
+     * Tool results go back as a `user` turn of functionResponse parts. The older
+     * `function` role is refused by Gemini 4 ("Role 'function' is not supported").
+     */
+    role: 'user' | 'model';
     parts: GeminiPart[];
 }
 
@@ -377,7 +380,7 @@ export function toGeminiMessages(messages: UnifiedMessage[]): {
     prompt: string | GeminiPart[];
 } {
     // Tool turns: an assistant turn's calls become functionCall parts (with
-    // their thought signatures), and the tool results after it one `function`
+    // their thought signatures), and the tool results after it one `user`
     // turn of functionResponse parts, named after the call they answer.
     const callNames = new Map<string, string>();
     const contents: GeminiMessage[] = [];
@@ -404,8 +407,10 @@ export function toGeminiMessages(messages: UnifiedMessage[]): {
         if (msg.role === 'tool' && msg.toolCallId && callNames.has(msg.toolCallId)) {
             const part: GeminiPart = { functionResponse: { name: callNames.get(msg.toolCallId)!, response: { content: msg.content } } };
             const previous = contents[contents.length - 1];
-            if (previous?.role === 'function') previous.parts.push(part);
-            else contents.push({ role: 'function', parts: [part] });
+            // Parallel results share one turn; a result never folds into a plain user turn.
+            const resultsTurn = previous?.role === 'user' && previous.parts.every((p) => 'functionResponse' in p);
+            if (resultsTurn) previous.parts.push(part);
+            else contents.push({ role: 'user', parts: [part] });
             continue;
         }
         contents.push({ role: msg.role === 'assistant' ? 'model' : 'user', parts: toGeminiParts(msg) });
@@ -422,6 +427,19 @@ export function toGeminiMessages(messages: UnifiedMessage[]): {
             ? lastParts[0].text
             : lastParts,
     };
+}
+
+/**
+ * The whole conversation as one `contents` list for generateContent.
+ *
+ * The adapter sends this instead of a chat session: the SDK's chat session
+ * stamps `function` on a turn of tool results and refuses them under `user`,
+ * so it cannot produce a request Gemini 4 accepts. The last turn goes out as
+ * `user`, exactly as it did when it was the chat prompt.
+ */
+export function toGeminiContents(messages: UnifiedMessage[]): GeminiMessage[] {
+    const { history, prompt } = toGeminiMessages(messages);
+    return [...history, { role: 'user', parts: typeof prompt === 'string' ? [{ text: prompt }] : prompt }];
 }
 
 /**
