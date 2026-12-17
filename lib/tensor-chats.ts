@@ -432,6 +432,8 @@ export type ChatAction =
   | "scheduled_run"
   | "make_bot"
   | "work_on_computer"
+  | "rename_yourself"
+  | "save_their_name"
   | "open_panel"
   | "ask_bot"
   | "pass_project"
@@ -556,6 +558,10 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `ran their scheduled task "${action.input.title ?? ""}" on its own (they were not there; this answer was posted and emailed to them)`;
       case "work_on_computer":
         return `handed this job to your computer: "${(action.input.job ?? "").slice(0, 200)}" (a card under your answer follows it; its result comes into this conversation when it is done)`;
+      case "rename_yourself":
+        return action.input.name ? `took the name "${action.input.name}" they gave you (it shows over your face now)` : "went back to the name Tensor";
+      case "save_their_name":
+        return `saved their name, ${action.input.name ?? ""}`;
       case "make_bot":
         return `made the bot "${action.input.name ?? "a bot"}" (it is with their bots now, and its first turn is setting it up)`;
       case "research_report":

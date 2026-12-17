@@ -21,7 +21,7 @@ describe("the one chat's hello", () => {
   it("asks someone new their name and offers to be renamed", () => {
     const note = homeGreetingNote({ name: null, returning: false, latest: null, tensorName: null }, today);
     expect(note).toContain("ask their name");
-    expect(note).toContain("profile.tensor_name");
+    expect(note).toContain("rename_yourself");
   });
 
   it("welcomes someone back by name with their latest project", () => {
@@ -33,6 +33,6 @@ describe("the one chat's hello", () => {
 
   it("does not offer a new name once they gave one", () => {
     const note = homeGreetingNote({ name: "Bola", returning: true, latest: null, tensorName: "Ada" }, today);
-    expect(note).not.toContain("profile.tensor_name");
+    expect(note).not.toContain("rename_yourself");
   });
 });

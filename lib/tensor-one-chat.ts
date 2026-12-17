@@ -105,11 +105,11 @@ export function homeGreetingNote(known: Known, today: Date): string {
   const me = known.tensorName ?? "Tensor";
   const naming = known.tensorName
     ? ""
-    : ` Once you have said hello${known.name ? "" : " and they have told you their name"}, ask, lightly and in your own words, whether they would like to give you a name of their own or keep "Tensor". When they choose a name, save it with tensor_do profile.tensor_name; if they keep Tensor, nothing to save.`;
+    : ` Once you have said hello${known.name ? "" : " and they have told you their name"}, ask, lightly and in your own words, whether they would like to give you a name of their own or keep "Tensor". When they choose a name, save it with rename_yourself; if they keep Tensor, nothing to save.`;
   if (!known.returning) {
     return (
       `[Tensor's note, not written by them: they just arrived and this is the first time you are meeting them. This chat is where everything happens with you: talking, their apps, research, and building (their projects open beside this chat). ` +
-      `Speak first, as a person meeting someone: a warm, short hello in your own words, that you are ${me}, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet; when they tell you, save it with tensor_do profile.name"}. Keep it to a text or two, nothing about features.${naming} Do not mention this note.]`
+      `Speak first, as a person meeting someone: a warm, short hello in your own words, that you are ${me}, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet; when they tell you, save it with save_their_name"}. Keep it to a text or two, nothing about features.${naming} Do not mention this note.]`
     );
   }
   const latest = known.latest
@@ -118,6 +118,6 @@ export function homeGreetingNote(known: Known, today: Date): string {
   return (
     `[Tensor's note, not written by them: they have used Tensor before, in separate chats and projects. Now it is one chat, this one, where everything happens: talking, their apps, research, and their projects, which open beside it. You are the same Tensor and you still know them: what you remember about them, their projects, and their past conversations (you can read those).${latest} ` +
     `Speak first: welcome them back${known.name ? ` by name (${known.name})` : ""}, in your own words, and tell them in a line not to be thrown by the change: it is still you, just all in one place now, and you can do more than before. ` +
-    `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Two or three short texts at most.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with tensor_do profile.name."} Do not call any tool for the hello itself, and do not mention this note.]`
+    `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Two or three short texts at most.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with save_their_name."} Do not call any tool for the hello itself, and do not mention this note.]`
   );
 }

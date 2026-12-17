@@ -691,6 +691,40 @@ const PROJECT_WORK_TOOL = {
     },
   },
 } as const;
+/**
+ * Tensor 2.0's one chat: its name, and theirs, set right here (the profile, lib/tensor-profile.ts).
+ * Their own tools, not tensor_do's list or memory: asked for its name a turn later, Tensor reached
+ * for remember and said it was saved when it was not.
+ */
+const RENAME_TOOL = {
+  type: "function",
+  function: {
+    name: "rename_yourself",
+    description:
+      "Take the name they give you, at once: it shows over your face and you go by it from this moment, here and everywhere. The only way your name changes: remember does not change it. Never say your name is changed or saved unless this succeeded. \"Tensor\" goes back to Tensor. Then react the way a person does to a name someone chose for them, warmly and in your own words.",
+    parameters: {
+      type: "object",
+      properties: { name: { type: "string", description: "The name they chose for you, up to 24 letters, numbers and spaces." } },
+      required: ["name"],
+    },
+  },
+} as const;
+const THEIR_NAME_TOOL = {
+  type: "function",
+  function: {
+    name: "save_their_name",
+    description: "Save the name they go by, when they tell you or change it: it is how you and the app address them from then on. Never say it is saved unless this succeeded.",
+    parameters: {
+      type: "object",
+      properties: {
+        first_name: { type: "string", description: "Their first name, or the name they go by." },
+        last_name: { type: "string", description: "Their last name, when they gave it." },
+      },
+      required: ["first_name"],
+    },
+  },
+} as const;
+const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL];
 /** Classic chats with the long work: it builds in place of the proposal cards that sent them to a project. */
 const CLASSIC_WORK_TOOLS = [...CLASSIC_APP_TOOLS.filter((tool) => tool.function.name !== "propose_project" && tool.function.name !== "continue_in_project"), PROJECT_WORK_TOOL];
 const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
@@ -1043,7 +1077,11 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL>(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | (typeof NAME_TOOLS)[number]>([
+                ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
+                // Their one chat: its name and theirs, set here.
+                ...(home && !schedule ? NAME_TOOLS : []),
+              ]), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -1998,6 +2036,32 @@ export async function POST(request: NextRequest, context: Context) {
               result = started.ok
                 ? { started: "You are on it, on your computer, in the background; they see it as a card under your answer, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }
                 : { error: started.error };
+            } else if (action.name === "rename_yourself" || action.name === "save_their_name") {
+              // Straight onto their profile; the page reads it again when it sees the step (input.action).
+              const { cleanName, cleanTensorName, writeProfile } = await import("@/lib/tensor-profile");
+              const renaming = action.name === "rename_yourself";
+              const tensorNew = renaming ? cleanTensorName(action.input.name) : null;
+              const first = renaming ? null : cleanName(action.input.first_name);
+              const last = renaming ? null : cleanName(action.input.last_name);
+              const problem = renaming ? (tensorNew === undefined ? "A name for you is up to 24 letters, numbers and spaces, starting with a letter or number." : null) : first ? null : "Their name is missing.";
+              const written = problem
+                ? { error: problem }
+                : await writeProfile(admin, user.id, renaming ? { tensor_name: tensorNew ?? null } : { first_name: first!, ...(last ? { last_name: last } : {}) });
+              if (written.error) {
+                step = { type: "action", ...action, input: { ...action.input, action: renaming ? "profile.tensor_name" : "profile.name" }, status: "failed", error: written.error };
+                result = { error: written.error };
+              } else {
+                const shown = renaming ? (tensorNew ?? "") : [first, last].filter(Boolean).join(" ");
+                step = { type: "action", name: action.name, input: { name: shown, action: renaming ? "profile.tensor_name" : "profile.name" }, status: "done" };
+                result = renaming
+                  ? {
+                      name: tensorNew ?? "Tensor",
+                      now: tensorNew
+                        ? `You are ${tensorNew} from this moment: the name already shows over your face. Take it the way a person takes a name someone chose for them: warmly, with real delight and a little personality (you like it; it is yours now; you say it), in your own words, a text or two. Not "saved", not "for next time".`
+                        : "You are Tensor again, from this moment. Say so warmly, in your own words.",
+                    }
+                  : { saved: shown, now: "Call them by it from now on." };
+              }
             } else if (action.name === "make_bot" && !bots) {
               step = { type: "action", ...action, status: "failed", error: "Bots are not available on this account yet." };
               result = { error: "Bots are not available on this account yet." };
@@ -2227,6 +2291,11 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "work_on_computer") {
     const job = text("job", 6000);
     return job ? { name: "work_on_computer", input: { job, project: text("project", 120), new_project: text("new_project", 60) } } : null;
+  }
+  if (call.function.name === "rename_yourself") return { name: "rename_yourself", input: { name: text("name", 40) } };
+  if (call.function.name === "save_their_name") {
+    const first = text("first_name", 80);
+    return first ? { name: "save_their_name", input: { first_name: first, last_name: text("last_name", 80) } } : null;
   }
   if (call.function.name === "make_bot") {
     const name = text("name", 40);
