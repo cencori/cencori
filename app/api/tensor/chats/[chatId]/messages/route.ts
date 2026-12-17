@@ -411,6 +411,22 @@ const PANEL_TOOL = {
     },
   },
 } as const;
+/** The one chat (Tensor 2.0) showing them one of their projects in the panel beside it. Same name as the bots' tool, so the page opens it the same way. */
+const HOME_PANEL_TOOL = {
+  type: "function",
+  function: {
+    name: "open_panel",
+    description:
+      "Open one of their projects in the panel beside this chat, on its preview (the running site as it is now, not the published one) or its files. Use it whenever they want to see, look at, open or preview a project, instead of sending a link: they see it right there. Name the project; leave it out for the one they worked on last.",
+    parameters: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "One of their projects, by name. Leave out for the one they worked on last." },
+        view: { type: "string", enum: ["preview", "code"], description: "The preview (default) or the files." },
+      },
+    },
+  },
+} as const;
 /** A bot asking another of its owner's bots for work (lib/tensor-bot-jobs.ts, asked_by_bot_id). */
 const ASK_BOT_TOOL = {
   type: "function",
@@ -739,7 +755,7 @@ const THEIR_NAME_TOOL = {
     },
   },
 } as const;
-const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL];
+const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, HOME_PANEL_TOOL];
 /** Classic chats with the long work: it builds in place of the proposal cards that sent them to a project. */
 const CLASSIC_WORK_TOOLS = [...CLASSIC_APP_TOOLS.filter((tool) => tool.function.name !== "propose_project" && tool.function.name !== "continue_in_project"), PROJECT_WORK_TOOL];
 const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
@@ -1908,6 +1924,17 @@ export async function POST(request: NextRequest, context: Context) {
                 : "answer" in asked
                   ? { answered: `${other!.name} answered you (between the two of you): ${asked.answer}`, next: "Tell them what matters from it, in your own words." }
                   : { asked: `${other!.name} is doing it on their computer. When it is done, they tell you, here, and you pass it on. Say in one line that ${other!.name} is on it.` };
+            } else if (action.name === "open_panel" && !chatBot) {
+              // The one chat: one of their projects, by name, or the latest; the page opens it beside the chat as this arrives.
+              const live = projects.filter((item) => item.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+              const target = action.input.project ? (live.find((item) => sameName(item.name, action.input.project!)) ?? null) : (live[0] ?? null);
+              const view = action.input.view === "code" ? "code" : "preview";
+              step = target
+                ? { type: "action", ...action, input: { projectId: target.id!, name: target.name, view }, status: "done" }
+                : { type: "action", ...action, status: "failed", error: "No project by that name." };
+              result = target
+                ? { opened: `${target.name} is open in the panel beside the chat, on its ${view === "code" ? "files" : "preview"}; its computer wakes if it was asleep, which can take a few seconds. Say so in a few words of your own; no link.` }
+                : { error: `No project called "${action.input.project}". Theirs: ${live.slice(0, 12).map((item) => item.name).join(", ") || "none yet"}.` };
             } else if (action.name === "open_panel") {
               // A project on the bot's computer, by name, or the one it worked on last; the page opens it as this arrives.
               const named = action.input.project ? onComputer.find((item) => sameName(item.name, action.input.project)) : null;
