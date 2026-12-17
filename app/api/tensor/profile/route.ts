@@ -4,6 +4,7 @@ import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import {
   cleanName,
+  cleanTensorAvatar,
   profileJson,
   readProfileRow,
   validateUsername,
@@ -76,6 +77,17 @@ export async function PATCH(request: NextRequest) {
       );
     }
     patch.tensor_voice = voice?.key ?? null;
+  }
+
+  if ("tensorAvatar" in body) {
+    const avatar = body.tensorAvatar === null ? null : cleanTensorAvatar(body.tensorAvatar);
+    if (body.tensorAvatar !== null && !avatar) {
+      return NextResponse.json(
+        { error: "That face could not be read." },
+        { headers: noStoreHeaders(), status: 400 },
+      );
+    }
+    patch.tensor_avatar = avatar ? JSON.stringify(avatar) : null;
   }
 
   const written = await writeProfile(session.admin, session.user.id, patch);

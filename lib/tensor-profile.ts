@@ -10,6 +10,8 @@ export type TensorProfile = {
   username: string | null;
   /** Tensor's voice for them, a key from lib/tensor-voices.ts; null is the default. */
   voice: string | null;
+  /** Tensor's face for them ({ person, tone, background }, the avatar maker's); null is the robot. */
+  tensorAvatar: TensorAvatar | null;
 };
 
 /**
@@ -85,7 +87,33 @@ export function profileJson(
     lastName: (row?.last_name as string | null) ?? (metaRest.join(" ") || null),
     username: (row?.username as string | null) ?? null,
     voice: (row?.tensor_voice as string | null) ?? null,
+    tensorAvatar: readTensorAvatar(row?.tensor_avatar),
   };
+}
+
+export type TensorAvatar = { person: string; tone: string; background: string };
+
+/**
+ * A face as the avatar maker sends it, checked for shape only (the web knows the faces): short
+ * words, and a background colour as #rrggbb. Null for anything else.
+ */
+export function cleanTensorAvatar(value: unknown): TensorAvatar | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const word = (one: unknown) => (typeof one === "string" && /^[\p{L}\p{N} '\-]{1,40}$/u.test(one) ? one : null);
+  const person = word(raw.person);
+  const tone = word(raw.tone);
+  const background = typeof raw.background === "string" && /^#[0-9a-f]{6}$/i.test(raw.background) ? raw.background : null;
+  return person && tone && background ? { person, tone, background } : null;
+}
+
+function readTensorAvatar(value: unknown): TensorAvatar | null {
+  if (typeof value !== "string") return null;
+  try {
+    return cleanTensorAvatar(JSON.parse(value));
+  } catch {
+    return null;
+  }
 }
 
 export async function readProfileRow(admin: Admin, userId: string) {
