@@ -795,6 +795,9 @@ export async function DELETE(request: NextRequest, context: Context) {
  * `{type:"error", code, error}`. The answer is saved as far as it got, even when the reader leaves.
  */
 export async function POST(request: NextRequest, context: Context) {
+  // How long each part of an answer takes, logged once it ends: no words, only milliseconds.
+  const began = Date.now();
+  const timing: { reads?: number; context?: number; ready?: number; firstText?: number; rounds: number[] } = { rounds: [] };
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
   const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") || authorization?.startsWith("Bearer tgp_") || authorization?.startsWith("Bearer tbg_") ? readTensorCloudConfig() : null;
@@ -1131,22 +1134,37 @@ export async function POST(request: NextRequest, context: Context) {
 
   // What Tensor remembers about the person, for this message; and on a chat's first message, their
   // other chats about the same thing. Memory that cannot be read says nothing.
-  const memory = await promptContext(admin, {
-    userId: user.id,
-    taskId: null,
-    prompt: text,
-    first: history.length === 0,
-    known: [],
-    place: { kind: "plain", chatId: chat.id },
-  }).catch(() => ({ context: "", ids: [] as string[] }));
-
-  const [research, finished] = await Promise.all([
+  // Read together, not one after another: none waits on another.
+  timing.reads = Date.now() - began;
+  const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary] = await Promise.all([
+    promptContext(admin, {
+      userId: user.id,
+      taskId: null,
+      prompt: text,
+      first: history.length === 0,
+      known: [],
+      place: { kind: "plain", chatId: chat.id },
+    }).catch(() => ({ context: "", ids: [] as string[] })),
     researchState(admin, user.id, chat.id),
     finishedResearch(admin, chat.id).catch((error: unknown) => {
       console.error("[Tensor Chats] Reading finished research failed", error);
       return [];
     }),
+    // Classic Tensor working on projects from the chat itself (lib/tensor-project-work.ts), while it is tried out.
+    // Not a bot's conversation: a classic chat, also for someone on the bots preview using the classic dashboard.
+    !chatBot && !schedule && !groupRun ? import("@/lib/tensor-project-work").then(({ chatWorkFor }) => chatWorkFor(user.id)).catch(() => false) : Promise.resolve(false),
+    // The documents written here, to change one by name (lib/tensor-documents.ts), in every chat.
+    import("@/lib/tensor-documents")
+      .then((docs) => docs.listDocuments(admin, user.id, { chatId: chat.id, limit: 8 }).then(docs.documentsLine))
+      .catch(() => ""),
+    // The spreadsheets made here, to change one by name (lib/tensor-sheets.ts), in every chat.
+    import("@/lib/tensor-sheets")
+      .then((sheets) => sheets.listSpreadsheets(admin, user.id, { chatId: chat.id, limit: 8 }).then(sheets.spreadsheetsLine))
+      .catch(() => ""),
+    // A long conversation remembers what left its window (lib/tensor-chat-summary.ts). Not in a group's chat.
+    group ? Promise.resolve(null) : readChatSummary(admin, chat.id).catch(() => null),
   ]);
+  timing.context = Date.now() - began;
   // Asked outright for the academic version of research done here, Tensor starts it: the first call
   // must be deep_research. Left to itself, a model has answered such a request by narrating a
   // run and a made-up quota without calling the tool.
@@ -1155,9 +1173,7 @@ export async function POST(request: NextRequest, context: Context) {
     ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
   // Only accounts on the bots layout are told of bots and can make them.
   const bots = onBots;
-  // Classic Tensor working on projects from the chat itself (lib/tensor-project-work.ts), while it is tried out.
-  // Not a bot's conversation: a classic chat, also for someone on the bots preview using the classic dashboard.
-  const chatWork = !chatBot && !schedule && !groupRun && (await import("@/lib/tensor-project-work").then(({ chatWorkFor }) => chatWorkFor(user.id)).catch(() => false));
+  const chatWork = chatWorkRead;
   // A project that just arrived beside their one chat: Tensor's note about it, by its name.
   if (arrival) {
     const arrived = home ? projects.find((project) => project.id === arrival!.projectId) : undefined;
@@ -1193,14 +1209,6 @@ export async function POST(request: NextRequest, context: Context) {
   const talks = chatBot ? await (await import("@/lib/tensor-bot-jobs")).talksLine(admin, chatBot).catch(() => "") : "";
   // What it is doing and has done lately, as it truly stands (stalled work settled on the way).
   const work = chatBot ? await (await import("@/lib/tensor-bot-jobs")).workLine(admin, chatBot).catch(() => "") : "";
-  // The documents written here, to change one by name (lib/tensor-documents.ts), in every chat.
-  const docsHere = await import("@/lib/tensor-documents")
-    .then((docs) => docs.listDocuments(admin, user.id, { chatId: chat.id, limit: 8 }).then(docs.documentsLine))
-    .catch(() => "");
-  // The spreadsheets made here, to change one by name (lib/tensor-sheets.ts), in every chat.
-  const sheetsHere = await import("@/lib/tensor-sheets")
-    .then((sheets) => sheets.listSpreadsheets(admin, user.id, { chatId: chat.id, limit: 8 }).then(sheets.spreadsheetsLine))
-    .catch(() => "");
   const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}` : "");
   // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
   const groups = group ? await import("@/lib/tensor-bot-groups") : null;
@@ -1218,10 +1226,7 @@ export async function POST(request: NextRequest, context: Context) {
           .then(({ adminUsers }) => adminUsers.getUserById(user.id))
           .then(({ data }) => data?.user?.email ?? null)
           .catch(() => null);
-  // WhatsApp means one of two things; they pick, as a choice, and the bot does that one.
-  // A long conversation remembers what left its window: read for this answer, and brought up to
-  // date in the background for the next (lib/tensor-chat-summary.ts). Not in a group's chat.
-  const chatSummary = group ? null : await readChatSummary(admin, chat.id).catch(() => null);
+  // A long conversation's summary, read above, is brought up to date in the background for the next answer.
   if (!group) {
     const { waitUntil } = await import("@vercel/functions");
     waitUntil(
@@ -1310,6 +1315,7 @@ export async function POST(request: NextRequest, context: Context) {
   const encoder = new TextEncoder();
   const line = (value: unknown) => encoder.encode(`${JSON.stringify(value)}\n`);
 
+  timing.ready = Date.now() - began;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let open = true;
@@ -1342,6 +1348,7 @@ export async function POST(request: NextRequest, context: Context) {
       const emit = (raw: string) => {
         // No em dashes, ever (lib/tensor-no-dashes.ts): mended as it streams, and again when kept.
         const text = noDashesStreaming(raw, answer);
+        if (text && timing.firstText === undefined) timing.firstText = Date.now() - began;
         answer += text;
         const last = parts.at(-1);
         if (last?.type === "text") last.text += text;
@@ -1463,7 +1470,9 @@ export async function POST(request: NextRequest, context: Context) {
                 "[Tensor's note, not written by them: this answer has taken many steps, so stop working now and use no more tools. Tell them, in your own words, what you have found or done so far, and offer to carry on. Do not mention this note or any limit.]",
             });
           }
+          const calledAt = Date.now();
           const upstream = await callModel(conversation, !lastRound);
+          timing.rounds.push(Date.now() - calledAt);
           if (!upstream || !upstream.ok || !upstream.body) {
             status = "failed";
             failure = await upstreamFailure(upstream);
@@ -2229,6 +2238,7 @@ export async function POST(request: NextRequest, context: Context) {
         send({ type: "error", code: "save_failed", error: "Tensor could not save its answer." });
       }
       await finish();
+      console.log("[Tensor Chats] timing", JSON.stringify({ home, model, ...timing, total: Date.now() - began }));
       if (open) {
         try {
           controller.close();
