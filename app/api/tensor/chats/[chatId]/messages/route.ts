@@ -757,6 +757,8 @@ export async function POST(request: NextRequest, context: Context) {
   let greeting = false;
   /** An app they just connected from a bot's Connect card: the bot carries on with what it waited for. */
   let connectedApp = "";
+  /** The project open beside the chat (classic Tensor's panel): which, on what view, which file. */
+  let besideProject: { projectId: string; view: "preview" | "code"; file: string | null } | null = null;
   /**
    * What they sent while it was still answering, in order, sent once that answer was done: kept
    * after it, then answered together (or each in turn) in one answer.
@@ -773,7 +775,7 @@ export async function POST(request: NextRequest, context: Context) {
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown };
     if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     hold = body.hold === true && !serverRun;
     if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
@@ -787,6 +789,14 @@ export async function POST(request: NextRequest, context: Context) {
     text = typeof body.content === "string" ? body.content.trim() : "";
     greeting = body.greeting === true && !serverRun;
     if (typeof body.connected === "string" && !serverRun) connectedApp = body.connected.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60);
+    const panel = body.panel as { projectId?: unknown; view?: unknown; file?: unknown } | null | undefined;
+    if (panel && !serverRun && typeof panel.projectId === "string" && isUuid(panel.projectId)) {
+      besideProject = {
+        projectId: panel.projectId,
+        view: panel.view === "code" ? "code" : "preview",
+        file: typeof panel.file === "string" && panel.file.trim() ? panel.file.trim().replace(/[\r\n]/g, " ").slice(0, 300) : null,
+      };
+    }
     if (typeof body.timeZone === "string" && body.timeZone.length < 64) {
       timeZone = safeTimeZone(body.timeZone);
       toldTimeZone = timeZone === body.timeZone;
@@ -1117,6 +1127,11 @@ export async function POST(request: NextRequest, context: Context) {
           .then(({ data }) => data?.user?.email ?? null)
           .catch(() => null);
   // WhatsApp means one of two things; they pick, as a choice, and the bot does that one.
+  // The project open beside this chat (classic): "this", "here" and "the page" are it, and work goes there.
+  const shownProject = besideProject && !chatBot ? projects.find((project) => project.id === besideProject!.projectId) ?? null : null;
+  const panelLine = shownProject
+    ? `\n\nBeside this chat they have their project ${shownProject.name} open, on its ${besideProject!.view === "code" ? `code${besideProject!.file ? ` (the file ${besideProject!.file})` : ""}` : "live preview"}${shownProject.address ? `; it is published at ${shownProject.address}` : ""}. Unless they say otherwise, what they ask about ("this", "here", "the page", "the site", "the code") is that project${chatWork ? `: look at it and change it with work_on_computer, project "${shownProject.name}". They are watching it there, so say it is updating in the panel beside them, not in a link.` : "."}`
+    : "";
   const whatsappLine = chatBot
     ? "\n\nWhen they want WhatsApp and have not said which of these they mean, ask with ask_questions, one question with two options in plain words: texting you and their other bots from their own WhatsApp (whatsapp.link: one tap, nothing to set up), or putting their business on its own WhatsApp number that its customers text (whatsapp.connect). Then do the one they pick, at once. Never connect WhatsApp as an app, and never ask for a WhatsApp Business Account id."
     : "";
@@ -1139,6 +1154,7 @@ export async function POST(request: NextRequest, context: Context) {
     // A chat without a bot's computer: its documents and spreadsheets all the same.
     (chatBot && botComputer ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
     whatsappLine +
+    panelLine +
     vibeLine +
     // Their own account's email: where reminders and schedule emails go.
     (ownerEmail ? `\n\nTheir Tensor account's email, where your reminders and schedule emails go: ${ownerEmail}.` : "") +
