@@ -1334,6 +1334,7 @@ export async function POST(request: NextRequest, context: Context) {
       if (saved) send({ type: "message", message: plainMessageJson(saved) });
 
       let answer = "";
+      let shownAt: string | undefined;
       /** How the answer unfolds: its text, and each search between, in order. */
       const parts: TracePart[] = [];
       // A scheduled run's answer says which schedule it is, above what it found.
@@ -1348,7 +1349,12 @@ export async function POST(request: NextRequest, context: Context) {
       const emit = (raw: string) => {
         // No em dashes, ever (lib/tensor-no-dashes.ts): mended as it streams, and again when kept.
         const text = noDashesStreaming(raw, answer);
-        if (text && timing.firstText === undefined) timing.firstText = Date.now() - began;
+        if (text && timing.firstText === undefined) {
+          timing.firstText = Date.now() - began;
+          // Its place in the conversation: when its first words showed, so what they sent after
+          // that stays below it, as on their screen.
+          shownAt = new Date().toISOString();
+        }
         answer += text;
         const last = parts.at(-1);
         if (last?.type === "text") last.text += text;
@@ -2198,6 +2204,7 @@ export async function POST(request: NextRequest, context: Context) {
             content: noDashes(answer),
             status,
             model,
+            createdAt: shownAt,
             // In a group, which bot this is (and its work done in the background, which may be in one).
             ...((groupRun || backgroundRun) && chatBot ? { botId: chatBot.id } : {}),
           });

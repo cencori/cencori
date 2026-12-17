@@ -165,6 +165,8 @@ export async function addPlainMessage(
     images?: string[];
     /** Files they sent with it, kept, with their words. */
     files?: ChatFile[];
+    /** When it showed (an answer: its first words), when not now: its place in the conversation. */
+    createdAt?: string;
   },
 ): Promise<PlainChatMessageRow> {
   const { data, error } = await admin
@@ -179,6 +181,7 @@ export async function addPlainMessage(
       ...(message.botId ? { bot_id: message.botId } : {}),
       ...(message.images?.length ? { images: message.images } : {}),
       ...(message.files?.length ? { files: message.files } : {}),
+      ...(message.createdAt ? { created_at: message.createdAt } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single();
