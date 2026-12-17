@@ -1,3 +1,4 @@
+import { readChatSummary, refreshChatSummary, summaryLine } from "@/lib/tensor-chat-summary";
 import { comesBack } from "@/lib/tensor-allowance";
 import { CHAT_FILES_MAX, readChatFiles } from "@/lib/tensor-chat-files";
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
@@ -1127,6 +1128,17 @@ export async function POST(request: NextRequest, context: Context) {
           .then(({ data }) => data?.user?.email ?? null)
           .catch(() => null);
   // WhatsApp means one of two things; they pick, as a choice, and the bot does that one.
+  // A long conversation remembers what left its window: read for this answer, and brought up to
+  // date in the background for the next (lib/tensor-chat-summary.ts). Not in a group's chat.
+  const chatSummary = group ? null : await readChatSummary(admin, chat.id).catch(() => null);
+  if (!group) {
+    const { waitUntil } = await import("@vercel/functions");
+    waitUntil(
+      refreshChatSummary(admin, { chatId: chat.id, userId: user.id, messages: history }).catch((failure) =>
+        console.error("[Tensor Chats] Bringing the summary up to date failed", failure instanceof Error ? failure.message : failure),
+      ),
+    );
+  }
   // The project open beside this chat (classic): "this", "here" and "the page" are it, and work goes there.
   const shownProject = besideProject && !chatBot ? projects.find((project) => project.id === besideProject!.projectId) ?? null : null;
   const panelLine = shownProject
@@ -1155,6 +1167,8 @@ export async function POST(request: NextRequest, context: Context) {
     (chatBot && botComputer ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
     whatsappLine +
     panelLine +
+    // What this conversation said before the part sent below (a long chat's summary).
+    summaryLine(chatSummary) +
     vibeLine +
     // Their own account's email: where reminders and schedule emails go.
     (ownerEmail ? `\n\nTheir Tensor account's email, where your reminders and schedule emails go: ${ownerEmail}.` : "") +

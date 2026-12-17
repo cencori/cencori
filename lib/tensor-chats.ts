@@ -136,14 +136,16 @@ export async function readPlainMessages(
   admin: SupabaseClient,
   chatId: string,
 ): Promise<PlainChatMessageRow[]> {
+  // The newest thousand, oldest first: a long conversation keeps its latest, and what came before
+  // is in its summary (lib/tensor-chat-summary.ts).
   const { data, error } = await admin
     .from("tensor_chat_messages")
     .select(MESSAGE_COLUMNS)
     .eq("chat_id", chatId)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false })
     .limit(1000);
   if (error) throw error;
-  return (data ?? []) as PlainChatMessageRow[];
+  return ((data ?? []) as PlainChatMessageRow[]).reverse();
 }
 
 export async function addPlainMessage(
@@ -357,12 +359,25 @@ export function plainChatInstructions(
   ].join("\n");
 }
 
+type ContextMessage = Pick<PlainChatMessageRow, "role" | "content" | "status"> & { images?: string[] | null; files?: ChatFile[] | null };
+
 /** The conversation to send, newest messages kept first when it is long. */
-export function contextMessages(
-  messages: (Pick<PlainChatMessageRow, "role" | "content" | "status"> & { images?: string[] | null; files?: ChatFile[] | null })[],
-): { role: "user" | "assistant"; content: string }[] {
+export function contextMessages(messages: ContextMessage[]): { role: "user" | "assistant"; content: string }[] {
+  return contextWindow(messages).kept;
+}
+
+/**
+ * How many of the messages, from the start, are left out of what is sent (too old for the window):
+ * what the conversation's summary has to carry instead.
+ */
+export function leftOutOfContext(messages: ContextMessage[]): number {
+  return contextWindow(messages).start;
+}
+
+function contextWindow(messages: ContextMessage[]): { kept: { role: "user" | "assistant"; content: string }[]; start: number } {
   const kept: { role: "user" | "assistant"; content: string }[] = [];
   let characters = 0;
+  let start = messages.length;
   for (let index = messages.length - 1; index >= 0 && kept.length < CONTEXT_MESSAGES; index -= 1) {
     const message = messages[index];
     if (!message.content) continue;
@@ -374,10 +389,13 @@ export function contextMessages(
     characters += content.length;
     if (characters > CONTEXT_CHARACTERS && kept.length > 0) break;
     kept.unshift({ role: message.role, content });
+    start = index;
   }
   // A conversation sent to a model starts with the person, not with an answer.
   while (kept[0]?.role === "assistant") kept.shift();
-  return kept;
+  // Nothing was left out when the window reached the first message, even past empty ones.
+  if (kept.length < CONTEXT_MESSAGES && start > 0 && messages.slice(0, start).every((message) => !message.content)) start = 0;
+  return { kept, start };
 }
 
 export function isUuid(value: unknown): value is string {
