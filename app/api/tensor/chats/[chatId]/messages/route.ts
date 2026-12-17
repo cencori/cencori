@@ -1167,7 +1167,8 @@ export async function POST(request: NextRequest, context: Context) {
     // Tensor's conversation on the bots layout: its own computer, and texting short.
     (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
     // A bot's conversation shows only what it texts, never its tools working.
-    (chatBot ? `\n\n${TOOLS_UNSEEN}` : "") +
+    // So does their one chat (Tensor 2.0), which shows Tensor's answers as texts.
+    (chatBot || home ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
     // A chat without a bot's computer: its documents and spreadsheets all the same.
     (chatBot && botComputer ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
