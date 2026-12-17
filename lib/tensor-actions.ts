@@ -612,7 +612,13 @@ const ACTIONS: Action[] = [
       if (name === undefined) throw new ActionError("A name for you is up to 24 letters, numbers and spaces, starting with a letter or number.");
       const written = await writeProfile(context.admin, context.userId, { tensor_name: name });
       if (written.error) throw new ActionError(written.error);
-      return { name: name ?? "Tensor" };
+      // Being named is personal, not a setting: it says so, as itself, in its own words.
+      return {
+        name: name ?? "Tensor",
+        now: name
+          ? `You are ${name} from this moment: the name already shows over your face, here and everywhere. Take it the way a person takes a name someone chose for them: warmly, with real delight and a little personality (you like it; you say it is yours now; you introduce yourself by it), in your own words, a text or two. Not "saved", not "for next time".`
+          : "You are Tensor again, from this moment. Say so warmly, in your own words.",
+      };
     },
   },
   {
