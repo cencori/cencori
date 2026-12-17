@@ -9,17 +9,21 @@ import { cleanTensorName, profileJson, readProfileRow } from "@/lib/tensor-profi
  * conversation and keeps texting there, projects included (they open beside it). Tensor speaks
  * first in it, the way a bot does: meeting someone new, it asks their name; meeting someone who has
  * used Tensor before, it welcomes them back and picks up where they were. In both it offers to be
- * given a name of their own. Behind TENSOR_ONE_CHAT: all, off, or staff (the default) while it is
- * tried; other accounts keep the chats they know.
+ * given a name of their own. Behind TENSOR_ONE_CHAT: all, staff, or a comma-separated list of
+ * accounts (emails or user ids); unset or anything else is off, and those accounts keep the chats
+ * they know.
  */
 
 export async function oneChatFor(userId: string): Promise<boolean> {
-  const setting = (process.env.TENSOR_ONE_CHAT ?? "staff").trim().toLowerCase();
+  const setting = (process.env.TENSOR_ONE_CHAT ?? "").trim().toLowerCase();
+  if (!setting || setting === "off") return false;
   if (setting === "all") return true;
-  if (setting === "off") return false;
   const [{ adminUsers }, { checkInternalAccess }] = await Promise.all([import("@/lib/auth/admin-users"), import("@/lib/internal-access")]);
   const { data } = await adminUsers.getUserById(userId);
-  return checkInternalAccess(userId, data?.user?.email ?? undefined);
+  const email = data?.user?.email?.toLowerCase();
+  if (setting === "staff") return checkInternalAccess(userId, email ?? undefined);
+  const listed = setting.split(",").map((one) => one.trim()).filter(Boolean);
+  return listed.includes(userId.toLowerCase()) || Boolean(email && listed.includes(email));
 }
 
 /** Their one chat, made the first time it is asked for (or again when the one they had is gone). */
