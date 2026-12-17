@@ -12,6 +12,8 @@ export type TensorProfile = {
   voice: string | null;
   /** Tensor's face for them ({ person, tone, background }, the avatar maker's); null is the robot. */
   tensorAvatar: TensorAvatar | null;
+  /** The name they gave Tensor (Tensor 2.0); null is "Tensor". */
+  tensorName: string | null;
 };
 
 /**
@@ -88,6 +90,7 @@ export function profileJson(
     username: (row?.username as string | null) ?? null,
     voice: (row?.tensor_voice as string | null) ?? null,
     tensorAvatar: readTensorAvatar(row?.tensor_avatar),
+    tensorName: cleanTensorName(row?.tensor_name) ?? null,
   };
 }
 
@@ -153,4 +156,18 @@ export async function writeProfile(
   }
   console.error("[Tensor Profile] Could not write profile", { code: error.code, detail });
   return { error: "Your profile could not be saved." };
+}
+
+/**
+ * A name for Tensor as they give it: one to 24 letters, numbers, spaces, dots, apostrophes and
+ * hyphens, starting with a letter or number. "Tensor" itself, or nothing, is no name of their own
+ * (null). Undefined when it is not a name at all, so a bad one is refused rather than cleared.
+ */
+export function cleanTensorName(value: unknown): string | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") return undefined;
+  const name = value.replace(/\s+/g, " ").trim();
+  if (!name || name.toLowerCase() === "tensor") return null;
+  if (name.length > 24 || !/^[\p{L}\p{N}][\p{L}\p{N} .'-]*$/u.test(name)) return undefined;
+  return name;
 }

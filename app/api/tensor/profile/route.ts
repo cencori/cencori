@@ -5,6 +5,7 @@ import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import {
   cleanName,
   cleanTensorAvatar,
+  cleanTensorName,
   profileJson,
   readProfileRow,
   validateUsername,
@@ -79,6 +80,16 @@ export async function PATCH(request: NextRequest) {
     patch.tensor_voice = voice?.key ?? null;
   }
 
+  if ("tensorName" in body) {
+    const name = cleanTensorName(body.tensorName);
+    if (name === undefined) {
+      return NextResponse.json(
+        { error: "A name for Tensor is up to 24 letters, numbers and spaces." },
+        { headers: noStoreHeaders(), status: 400 },
+      );
+    }
+    patch.tensor_name = name;
+  }
   if ("tensorAvatar" in body) {
     const avatar = body.tensorAvatar === null ? null : cleanTensorAvatar(body.tensorAvatar);
     if (body.tensorAvatar !== null && !avatar) {

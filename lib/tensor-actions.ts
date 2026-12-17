@@ -600,6 +600,41 @@ const ACTIONS: Action[] = [
     },
   },
   {
+    name: "profile.tensor_name",
+    area: "profile",
+    description:
+      "Give yourself the name they choose for you (Tensor 2.0: they can rename you). It shows over your face and is the name you go by from then on. \"Tensor\", or an empty name, goes back to Tensor. Up to 24 letters, numbers and spaces.",
+    params: { name: { type: "string", description: "The name they chose for you." } },
+    required: ["name"],
+    run: async (context, input) => {
+      const { cleanTensorName, writeProfile } = await import("@/lib/tensor-profile");
+      const name = cleanTensorName(input.name);
+      if (name === undefined) throw new ActionError("A name for you is up to 24 letters, numbers and spaces, starting with a letter or number.");
+      const written = await writeProfile(context.admin, context.userId, { tensor_name: name });
+      if (written.error) throw new ActionError(written.error);
+      return { name: name ?? "Tensor" };
+    },
+  },
+  {
+    name: "profile.name",
+    area: "profile",
+    description: "Save the name they go by (their first name, and last name if they gave it), when they tell you or change it.",
+    params: {
+      first_name: { type: "string", description: "Their first name, or the name they go by." },
+      last_name: { type: "string", description: "Their last name, when they gave it." },
+    },
+    required: ["first_name"],
+    run: async (context, input) => {
+      const { cleanName, writeProfile } = await import("@/lib/tensor-profile");
+      const first = cleanName(input.first_name);
+      if (!first) throw new ActionError("Their name is missing.");
+      const last = cleanName(input.last_name);
+      const written = await writeProfile(context.admin, context.userId, { first_name: first, ...(last ? { last_name: last } : {}) });
+      if (written.error) throw new ActionError(written.error);
+      return { name: [first, last].filter(Boolean).join(" ") };
+    },
+  },
+  {
     name: "memory.list",
     area: "memory",
     description: "What Tensor remembers about them, each with its id, and whether memory is on.",

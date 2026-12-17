@@ -872,8 +872,12 @@ export async function POST(request: NextRequest, context: Context) {
       ? (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("id", (groupRun ?? backgroundRun)!.botId).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
       : (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("plain_chat_id", chat.id).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
     : null;
-  // Saying hello first: only in a bot's own conversation.
-  if (greeting && !chatBot) return json({ error: "A bot says hello first only in its own conversation." }, 403);
+  // Tensor 2.0: their one chat (lib/tensor-one-chat.ts), where classic Tensor says hello first too.
+  const oneChat = !chatBot && !groupRun && !backgroundRun && !scheduledRun ? await import("@/lib/tensor-one-chat") : null;
+  const home = oneChat ? await oneChat.isHomeChat(admin, user.id, chat.id).catch(() => false) : false;
+  const tensorName = !chatBot && oneChat ? await oneChat.tensorNameFor(admin, user.id).catch(() => null) : null;
+  // Saying hello first: in a bot's own conversation, and in their one chat.
+  if (greeting && !chatBot && !home) return json({ error: "A bot says hello first only in its own conversation." }, 403);
   // Kept for times set where no browser says it: a project's chats.
   if (toldTimeZone && !scheduledRun) waitUntil(keepUserTimeZone(admin, user.id, timeZone));
   let schedule: ScheduleRow | null = null;
@@ -989,6 +993,8 @@ export async function POST(request: NextRequest, context: Context) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
+    // Their one chat's hello: meeting them, or welcoming them back to Tensor in one place.
+    if (greeting && home && oneChat) text = oneChat.homeGreetingNote(await oneChat.whoTheyAre(admin, user, chat.id, projects), new Date());
     if (followIds.length) {
       // Their messages are kept already, where they sent them.
       await updatePlainChat(admin, chat.id, { touch: true });
@@ -1157,7 +1163,7 @@ export async function POST(request: NextRequest, context: Context) {
     (groupFraming ? `${groupFraming}\n\n` : "") +
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${withoutVoice(botInstructions(chatBot, true, "conversation"))}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
-    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots) +
+    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName) +
     // Tensor's conversation on the bots layout: its own computer, and texting short.
     (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
     // A bot's conversation shows only what it texts, never its tools working.
@@ -1183,7 +1189,7 @@ export async function POST(request: NextRequest, context: Context) {
       : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
-    (bots || chatBot ? `\n\n${TEXTING_STYLE}` : "") +
+    (bots || chatBot || home ? `\n\n${TEXTING_STYLE}` : "") +
     (personality ? `\n\nWho they want you to be, in their words. This wins over everything above where they differ, in how you talk and how you work: ${personality}` : "");
   const conversation: ChatMessage[] = [
     { role: "system", content: systemPrompt(research) },
