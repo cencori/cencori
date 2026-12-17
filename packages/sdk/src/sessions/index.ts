@@ -1,5 +1,15 @@
 import type { CencoriConfig } from '../types';
 
+
+/** The injection verdict on one tool result you sent back. */
+export interface ToolResultSafety {
+    action_id: string;
+    flagged: boolean;
+    /** 0–1; flagged at 0.7 or above. */
+    injection_risk: number;
+    patterns: string[];
+}
+
 export interface Session {
     id: string;
     status: 'active' | 'paused' | 'completed' | 'failed';
@@ -175,6 +185,29 @@ export class SessionsNamespace {
             throw new Error(`Cencori API error: ${err.error?.message || response.statusText}`);
         }
         return response.body;
+    }
+
+    /**
+     * Like approveStream, plus the injection verdict on each tool result you
+     * sent (the X-Cencori-Tool-Results header). A flagged result still reaches
+     * the agent, fenced off as data; this is for logging or review.
+     *
+     * @example
+     * const { stream, tool_results } = await cencori.sessions.approveStreamWithSafety(id, { action_id, tool_results: [{ action_id, output }] });
+     * for (const r of tool_results) if (r.flagged) console.warn('suspicious tool result', r.action_id, r.patterns);
+     */
+    async approveStreamWithSafety(sessionId: string, params: ApproveRejectParams): Promise<{ stream: ReadableStream<Uint8Array> | null; tool_results: ToolResultSafety[] }> {
+        const response = await this.approve(sessionId, params);
+        if (!response.ok) {
+            const err = await response.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(`Cencori API error: ${err.error?.message || response.statusText}`);
+        }
+        let toolResults: ToolResultSafety[] = [];
+        try {
+            const header = response.headers.get('x-cencori-tool-results');
+            if (header) toolResults = JSON.parse(header) as ToolResultSafety[];
+        } catch { /* no verdicts */ }
+        return { stream: response.body, tool_results: toolResults };
     }
 
     async reject(sessionId: string, params: ApproveRejectParams & { reason?: string }): Promise<{ id: string; action_id: string; resolution: string; status: string }> {

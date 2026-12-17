@@ -199,6 +199,13 @@ Every approve response carries each result's verdict in the `X-Cencori-Tool-Resu
 ]
 ```
 
+In the SDK, `sessions.approveStreamWithSafety` gives you the stream and these verdicts together:
+
+```typescript
+const { stream, tool_results } = await cencori.sessions.approveStreamWithSafety(sessionId, { action_id, tool_results: [{ action_id, output }] });
+const flagged = tool_results.filter((r) => r.flagged);
+```
+
 A result is flagged at `injection_risk` 0.7 or above. Each flagged result is also recorded as a security incident in your project's logs, and sent as a `security.incident` webhook. You don't have to do anything for the agent to be protected.
 
 The same check runs on every tool result an installed agent gets, wherever it runs: its webhook tools, MCP servers and connected apps, in conversations, runs and the dashboard's test chat.

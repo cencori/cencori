@@ -1049,6 +1049,9 @@ async function driveRun(supabase: ReturnType<typeof createAdminClient>, runId: s
                         status = 'failed';
                     }
                 }
+                if (answer.flagged) {
+                    await appendRunEvent(supabase as never, runId, 'tool_result.flagged', { run_id: runId, tool: call.tool, action_id: call.action_id, injection_risk: answer.flagged.injection_risk, patterns: answer.flagged.patterns });
+                }
                 answered.push({ role: 'tool' as const, content, toolCallId: call.tool_call_id });
                 priorToolCalls.push({ tool: call.tool, status, action_id: call.action_id });
                 await appendRunEvent(supabase as never, runId, 'tool_call.completed', { run_id: runId, tool: call.tool, action_id: call.action_id, executed_by: call.runs_on === 'client' ? 'client' : 'host', status });

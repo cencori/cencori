@@ -359,7 +359,17 @@ export class ActionsNamespace {
      * Approve a call, and Cencori runs it. For a call to one of your own tools
      * on a run, send what it returned as `output` (a string, or JSON); the run carries on.
      */
-    approve(actionId: string, params?: { approved_by?: string; output?: unknown }): Promise<unknown> {
+    /**
+     * Approve a call, or post the output of one of your own tools. The answer's
+     * `result.safety` is the injection verdict on the output: a flagged one
+     * reaches the agent fenced off as data, and is recorded as a security incident.
+     */
+    approve(actionId: string, params?: { approved_by?: string; output?: unknown }): Promise<{
+        id: string;
+        status: string;
+        result: (Record<string, unknown> & { safety?: { flagged: boolean; injection_risk: number; patterns: string[] } }) | null;
+        deduped?: boolean;
+    }> {
         return request(this.config, 'POST', `/v1/actions/${actionId}/approve`, params ?? {});
     }
     reject(actionId: string, params?: { rejected_by?: string; reason?: string }): Promise<unknown> {

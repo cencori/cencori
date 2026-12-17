@@ -69,7 +69,7 @@ Missed slots (while a schedule was disabled, for example) are not made up.
 
 | Method | Path | |
 | --- | --- | --- |
-| `GET` | `/v1/agents/:agentId/schedules` | List, newest first. Filter with `?external_user_id=` |
+| `GET` | `/v1/agents/:agentId/schedules` | List, newest first, up to `?limit=` (1–100, default 100) a page. Filter with `?external_user_id=`. Pass the `next_cursor` you got back as `?cursor=` for the next page; it is `null` on the last |
 | `GET` | `/v1/agents/:agentId/schedules/:scheduleId` | One schedule and its 20 latest runs (`recent_runs`) |
 | `PATCH` | `/v1/agents/:agentId/schedules/:scheduleId` | Change `cron`, `timezone`, `input`, `tools`, `enabled`, `max_retries`, `name`, `metadata`, `external_user_id` (`tools: null` removes them) |
 | `DELETE` | `/v1/agents/:agentId/schedules/:scheduleId` | Remove it. Runs it started stay |

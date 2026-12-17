@@ -8,6 +8,7 @@ import { executeGmailSend } from '@/lib/embedded/tool-executor';
 import { parseMcpHostedToolName } from '@/lib/embedded/turn-tools';
 import crypto from 'crypto';
 import { waitUntil } from '@vercel/functions';
+import { checkToolResult } from '@/lib/safety/tool-result-injection';
 
 /** A run waiting on this action carries on once every call it waits on is answered (lib/embedded/run-pauses.ts). */
 function resumeWaitingRun(runId: string | null | undefined) {
@@ -283,19 +284,24 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ actionId: 
     await emitEmbeddedEvent(action.project_id, 'action.approved', { ...actionEventData(action), approved_by: body.approved_by ?? null });
 
     if (runsOnClient) {
-        const result = { tool: action.tool_name, output: clientOutput };
+        const safety = toolResultSafety(action.id, clientOutput);
+        const result = { tool: action.tool_name, output: clientOutput, safety };
         await supabase.from('actions').update({ status: 'executed', result, resolved_at: new Date().toISOString() }).eq('id', action.id);
-        await emitEmbeddedEvent(action.project_id, 'action.executed', actionEventData(action));
+        await emitEmbeddedEvent(action.project_id, 'action.executed', { ...actionEventData(action), safety });
         resumeWaitingRun(action.run_id);
-        return addGatewayHeaders(NextResponse.json({ id: withPrefix('act', action.id), status: 'executed', result: { tool: action.tool_name, received: true } }), { requestId });
+        return addGatewayHeaders(NextResponse.json({ id: withPrefix('act', action.id), status: 'executed', result: { tool: action.tool_name, received: true, safety } }), { requestId });
     }
 
     try {
-        const { result } = await dispatchExecution(supabase, { ...action, status: 'approved' }, validation.context.organizationId);
-        const executed = (result as { executed?: boolean }).executed !== false && (result as { approved?: boolean }).approved !== true;
+        const dispatched = await dispatchExecution(supabase, { ...action, status: 'approved' }, validation.context.organizationId);
+        const executed = (dispatched.result as { executed?: boolean }).executed !== false && (dispatched.result as { approved?: boolean }).approved !== true;
+        // What came back from outside carries the same injection verdict as the caller's own tools.
+        const result = executed && 'output' in dispatched.result
+            ? { ...dispatched.result, safety: toolResultSafety(action.id, dispatched.result.output) }
+            : dispatched.result;
         await supabase.from('actions').update({ status: executed ? 'executed' : 'approved', result, resolved_at: new Date().toISOString() }).eq('id', action.id);
         // Approved without a dispatch (nothing for Cencori to run): 'action.approved' already went out.
-        if (executed) await emitEmbeddedEvent(action.project_id, 'action.executed', actionEventData(action));
+        if (executed) await emitEmbeddedEvent(action.project_id, 'action.executed', { ...actionEventData(action), ...(result.safety ? { safety: result.safety } : {}) });
         resumeWaitingRun(action.run_id);
         return addGatewayHeaders(NextResponse.json({ id: withPrefix('act', action.id), status: executed ? 'executed' : 'approved', result }), { requestId });
     } catch (e) {
@@ -305,4 +311,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ actionId: 
         resumeWaitingRun(action.run_id);
         return addGatewayHeaders(embeddedError(502, 'invalid_request_error', message, { requestId }), { requestId });
     }
+}
+
+/**
+ * The injection verdict on a tool result, kept on the action as result.safety.
+ * A flagged result reaches the agent fenced off as data when its run carries
+ * on, and is recorded as a security incident then.
+ */
+function toolResultSafety(actionId: string, output: unknown): { flagged: boolean; injection_risk: number; patterns: string[] } {
+    const text = typeof output === 'string' ? output : JSON.stringify(output ?? null);
+    const verdict = checkToolResult(actionId, text);
+    return { flagged: verdict.flagged, injection_risk: verdict.injection_risk, patterns: verdict.patterns };
 }

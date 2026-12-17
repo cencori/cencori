@@ -147,9 +147,25 @@ export class AgentsNamespace {
         return this.request<AgentSchedule>('POST', `/v1/agents/${agentId}/schedules`, params);
     }
 
-    async listSchedules(agentId: string, params?: { external_user_id?: string }): Promise<{ data: AgentSchedule[]; next_cursor: string | null }> {
-        const query = params?.external_user_id ? `?external_user_id=${encodeURIComponent(params.external_user_id)}` : '';
-        return this.request('GET', `/v1/agents/${agentId}/schedules${query}`);
+    /**
+     * Newest first, up to `limit` (1–100, default 100) a page. Pass the
+     * `next_cursor` you got back as `cursor` for the next page; it is null on the last.
+     *
+     * @example
+     * let cursor: string | undefined;
+     * do {
+     *   const page = await cencori.agents.listSchedules(agentId, { cursor });
+     *   for (const schedule of page.data) seen.add(schedule.external_user_id);
+     *   cursor = page.next_cursor ?? undefined;
+     * } while (cursor);
+     */
+    async listSchedules(agentId: string, params?: { external_user_id?: string; cursor?: string; limit?: number }): Promise<{ data: AgentSchedule[]; next_cursor: string | null }> {
+        const search = new URLSearchParams();
+        if (params?.external_user_id) search.set('external_user_id', params.external_user_id);
+        if (params?.cursor) search.set('cursor', params.cursor);
+        if (params?.limit) search.set('limit', String(params.limit));
+        const query = search.toString();
+        return this.request('GET', `/v1/agents/${agentId}/schedules${query ? `?${query}` : ''}`);
     }
 
     /** The schedule and its 20 most recent runs. */

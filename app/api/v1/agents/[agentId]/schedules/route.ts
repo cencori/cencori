@@ -39,11 +39,20 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ agentId: st
     const a = await auth(req, agentId);
     if ('response' in a) return a.response;
     const externalUserId = req.nextUrl.searchParams.get('external_user_id');
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.nextUrl.searchParams.get('limit') ?? '100', 10) || 100));
+    // Newest first; the cursor is the last row's created_at and id, so schedules made in the same instant aren't skipped.
+    const after = decodeScheduleCursor(req.nextUrl.searchParams.get('cursor'));
+    if (after === 'invalid') return addGatewayHeaders(embeddedError(400, 'invalid_cursor', 'cursor is not one this endpoint returned', { requestId: a.requestId, param: 'cursor' }), { requestId: a.requestId });
     let query = a.db.from('agent_run_schedules').select('*').eq('project_id', a.projectId).eq('agent_id', agentId);
     if (externalUserId) query = query.eq('external_user_id', externalUserId);
-    const { data, error } = await query.order('created_at', { ascending: false }).limit(100);
+    if (after) query = query.or(`created_at.lt.${after.createdAt},and(created_at.eq.${after.createdAt},id.lt.${after.id})`);
+    const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit + 1);
     if (error) return addGatewayHeaders(embeddedError(500, 'internal_error', 'Could not list schedules', { requestId: a.requestId }), { requestId: a.requestId });
-    return addGatewayHeaders(NextResponse.json({ data: ((data ?? []) as ScheduleRow[]).map(serializeSchedule), next_cursor: null }), { requestId: a.requestId });
+    const rows = (data ?? []) as ScheduleRow[];
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1] as (ScheduleRow & { id: string; created_at: string }) | undefined;
+    const nextCursor = rows.length > limit && last ? Buffer.from(JSON.stringify([last.created_at, last.id])).toString('base64url') : null;
+    return addGatewayHeaders(NextResponse.json({ data: page.map(serializeSchedule), next_cursor: nextCursor }), { requestId: a.requestId });
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ agentId: string }> }) {
@@ -97,4 +106,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ agentId: s
     }).select('*').single();
     if (error || !data) return addGatewayHeaders(embeddedError(500, 'internal_error', 'Could not create the schedule', { requestId }), { requestId });
     return addGatewayHeaders(NextResponse.json(serializeSchedule(data as ScheduleRow), { status: 201 }), { requestId });
+}
+
+/** A next_cursor this endpoint returned: [created_at, id] as base64url JSON. */
+function decodeScheduleCursor(raw: string | null): { createdAt: string; id: string } | null | 'invalid' {
+    if (!raw) return null;
+    try {
+        const [createdAt, id] = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as [unknown, unknown];
+        if (typeof createdAt !== 'string' || Number.isNaN(Date.parse(createdAt))) return 'invalid';
+        if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return 'invalid';
+        return { createdAt, id };
+    } catch {
+        return 'invalid';
+    }
 }
