@@ -116,6 +116,21 @@ function followNote(messages: string[]): string {
 }
 
 /** Said to the bot, never shown, when they connect an app from its card: it carries on. */
+/**
+ * Tensor 2.0's one chat: a project they just made or brought in (the Projects page, or code dropped
+ * here) is open beside the chat, and Tensor speaks first about it, in place of the fresh chat a
+ * project used to open on.
+ */
+function arrivalNote(name: string, how: "new" | "github" | "code", canWork: boolean): string {
+  if (how === "new") {
+    return `[Tensor's note, not written by them: they just created a new project, "${name}". It is open beside this chat, empty for now. Speak first: a line in your own words that it is ready, and ask what they want to build in it; if this conversation already says what, start it with work_on_computer on project "${name}" instead of asking. Do not mention this note.]`;
+  }
+  const from = how === "github" ? "from GitHub" : "from a folder or zip they uploaded";
+  return canWork
+    ? `[Tensor's note, not written by them: they just brought their code into a new project, "${name}" (${from}). It is open beside this chat. Speak first: a quick line in your own words that you have it and are taking a look, then start work_on_computer on project "${name}" with this job: look through the code without changing anything; what it is, what it is built with, whether it runs (start its preview if it can), and what is most worth doing next. When it comes back, tell them like a colleague who just opened their repo. Do not mention this note.]`
+    : `[Tensor's note, not written by them: they just brought their code into a new project, "${name}" (${from}). It is open beside this chat. Speak first: a line in your own words that you have it, and ask what they want to do with it. Do not mention this note.]`;
+}
+
 function connectedNote(app: string): string {
   return `[Tensor's note, not written by them: they just connected ${app} from the card under your message. If you were waiting on it to do something for them, do it now, with it, and tell them it is done. If not, say in a few words that it is connected and what it lets you do. Do not mention this note.]`;
 }
@@ -792,6 +807,8 @@ export async function POST(request: NextRequest, context: Context) {
   let greeting = false;
   /** An app they just connected from a bot's Connect card: the bot carries on with what it waited for. */
   let connectedApp = "";
+  /** A project they just made or brought in, open beside their one chat: Tensor speaks first about it. */
+  let arrival: { projectId: string; how: "new" | "github" | "code" } | null = null;
   /** The project open beside the chat (classic Tensor's panel): which, on what view, which file. */
   let besideProject: { projectId: string; view: "preview" | "code"; file: string | null } | null = null;
   /**
@@ -810,7 +827,7 @@ export async function POST(request: NextRequest, context: Context) {
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown };
     if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     hold = body.hold === true && !serverRun;
     if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
@@ -824,6 +841,10 @@ export async function POST(request: NextRequest, context: Context) {
     text = typeof body.content === "string" ? body.content.trim() : "";
     greeting = body.greeting === true && !serverRun;
     if (typeof body.connected === "string" && !serverRun) connectedApp = body.connected.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60);
+    const arrived = body.arrived as { projectId?: unknown; how?: unknown } | null | undefined;
+    if (arrived && !serverRun && typeof arrived.projectId === "string" && isUuid(arrived.projectId)) {
+      arrival = { projectId: arrived.projectId, how: arrived.how === "github" || arrived.how === "code" ? arrived.how : "new" };
+    }
     const panel = body.panel as { projectId?: unknown; view?: unknown; file?: unknown } | null | undefined;
     if (panel && !serverRun && typeof panel.projectId === "string" && isUuid(panel.projectId)) {
       besideProject = {
@@ -855,8 +876,9 @@ export async function POST(request: NextRequest, context: Context) {
     images = [];
     fileRefs = [];
   }
-  if (connectedApp) {
-    text = connectedNote(connectedApp);
+  if (connectedApp || arrival) {
+    // An arrival's words come once its project is known (below).
+    text = connectedApp ? connectedNote(connectedApp) : "(arrived)";
     images = [];
     fileRefs = [];
   }
@@ -933,7 +955,7 @@ export async function POST(request: NextRequest, context: Context) {
 
   // Sent while it was answering: kept now, where it was sent (after their last message, before the
   // answer being written), and answered when that answer is done (`follow`).
-  if (hold && !scheduledRun && !greeting && !connectedApp && !more.length && !followIds.length) {
+  if (hold && !scheduledRun && !greeting && !connectedApp && !arrival && !more.length && !followIds.length) {
     // Kept without a turn, so not billed: never more than a person could type in a minute.
     const { count } = await admin
       .from("tensor_chat_messages")
@@ -1039,7 +1061,7 @@ export async function POST(request: NextRequest, context: Context) {
         keptNow.push(saved.id);
       }
       await updatePlainChat(admin, chat.id, { touch: true });
-    } else if (!schedule && !greeting && !connectedApp && !groupRun && !backgroundRun) {
+    } else if (!schedule && !greeting && !connectedApp && !arrival && !groupRun && !backgroundRun) {
       // Their pictures kept too, so one can go into a project (lib/tensor-chat-images.ts).
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
       saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files });
@@ -1120,6 +1142,15 @@ export async function POST(request: NextRequest, context: Context) {
   // Classic Tensor working on projects from the chat itself (lib/tensor-project-work.ts), while it is tried out.
   // Not a bot's conversation: a classic chat, also for someone on the bots preview using the classic dashboard.
   const chatWork = !chatBot && !schedule && !groupRun && (await import("@/lib/tensor-project-work").then(({ chatWorkFor }) => chatWorkFor(user.id)).catch(() => false));
+  // A project that just arrived beside their one chat: Tensor's note about it, by its name.
+  if (arrival) {
+    const arrived = home ? projects.find((project) => project.id === arrival!.projectId) : undefined;
+    if (!arrived) {
+      await finish();
+      return json({ error: "That project is not beside this chat." }, 404);
+    }
+    text = arrivalNote(arrived.name, arrival.how, chatWork);
+  }
   // How they want Tensor to talk, set in its profile (the bots layout).
   // How they want this one to be, in their words: the bot's own, or Tensor's outside a bot's conversation.
   const personality = chatBot
@@ -2140,12 +2171,12 @@ export async function POST(request: NextRequest, context: Context) {
           );
           // Kept for other chats to find, and read for anything worth remembering, after the answer.
           if (status === "complete" && answer.trim()) {
-            const turnKey = saved ? `plain:${saved.id}` : greeting ? `hello:${message.id}` : connectedApp ? `connected:${message.id}` : more.length ? `more:${message.id}` : followIds.length ? `follow:${message.id}` : `schedule:${schedule?.id}:${message.id}`;
-            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : greeting ? "(opened the conversation)" : connectedApp ? `(connected ${connectedApp})` : [...more, ...heldTexts].length ? [...more, ...heldTexts].join("\n\n") : text, answer };
+            const turnKey = saved ? `plain:${saved.id}` : greeting ? `hello:${message.id}` : connectedApp ? `connected:${message.id}` : arrival ? `arrived:${message.id}` : more.length ? `more:${message.id}` : followIds.length ? `follow:${message.id}` : `schedule:${schedule?.id}:${message.id}`;
+            const turn = { userId: user.id, place: { kind: "plain" as const, chatId: chat.id }, turnKey, prompt: schedule ? schedule.task : greeting ? "(opened the conversation)" : connectedApp ? `(connected ${connectedApp})` : arrival ? "(a project arrived)" : [...more, ...heldTexts].length ? [...more, ...heldTexts].join("\n\n") : text, answer };
             // A scheduled run is recorded for other chats to find; there is nothing from them in it to learn.
             waitUntil(
               recordTurn(admin, turn).then((kept) =>
-                kept && !schedule && !greeting && !connectedApp ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: [...more, ...heldTexts].length ? [...more, ...heldTexts].join("\n\n") : text, answer, source: "plain-chat" }) : undefined,
+                kept && !schedule && !greeting && !connectedApp && !arrival ? learnFromTurn(admin, { userId: user.id, taskId: null, prompt: [...more, ...heldTexts].length ? [...more, ...heldTexts].join("\n\n") : text, answer, source: "plain-chat" }) : undefined,
               ),
             );
           }
