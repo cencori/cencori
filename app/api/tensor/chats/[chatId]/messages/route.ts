@@ -669,6 +669,29 @@ const READ_DOCUMENT_TOOL = {
 const CHAT_EXTRAS = [ACTIONS_TOOL, DO_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 const CHAT_APP_TOOLS = [...CHAT_TOOLS, ...CHAT_EXTRAS];
 const CLASSIC_APP_TOOLS = [...CLASSIC_TOOLS, ...CHAT_EXTRAS];
+/**
+ * Classic Tensor's long work (lib/tensor-project-work.ts): from this chat, on one of their projects
+ * or a new one, in the background. Same name as a bot's work tool, so the apps show it the same way.
+ */
+const PROJECT_WORK_TOOL = {
+  type: "function",
+  function: {
+    name: "work_on_computer",
+    description:
+      "Do real work on one of their projects, in the background while this chat goes on: building a site or app, writing or changing code and files, previewing or publishing, anything long. You are the one doing the work, on the project's own computer: speak of it as yourself working, never as handing it over or sending them somewhere. Name the project in project (one of theirs, as listed), or give new_project, named for what it is, to start something new. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use. It runs in the background: a card follows it here, and when it is done you tell them in this chat what came of it. Say in a few words of your own that you are on it. Agree what to build first when it is not clear; once they want it done, start it.",
+    parameters: {
+      type: "object",
+      properties: {
+        job: { type: "string", description: "The job, complete enough that nothing has to be explained again." },
+        project: { type: "string", description: "The project it is on, by name." },
+        new_project: { type: "string", description: "A new project to start for this, by name (one to four words)." },
+      },
+      required: ["job"],
+    },
+  },
+} as const;
+/** Classic chats with the long work: it builds in place of the proposal cards that sent them to a project. */
+const CLASSIC_WORK_TOOLS = [...CLASSIC_APP_TOOLS.filter((tool) => tool.function.name !== "propose_project" && tool.function.name !== "continue_in_project"), PROJECT_WORK_TOOL];
 const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
 const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
@@ -1003,7 +1026,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL>(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL>(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -1039,6 +1062,9 @@ export async function POST(request: NextRequest, context: Context) {
     ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
   // Only accounts on the bots layout are told of bots and can make them.
   const bots = onBots;
+  // Classic Tensor working on projects from the chat itself (lib/tensor-project-work.ts), while it is tried out.
+  // Not a bot's conversation: a classic chat, also for someone on the bots preview using the classic dashboard.
+  const chatWork = !chatBot && !schedule && !groupRun && (await import("@/lib/tensor-project-work").then(({ chatWorkFor }) => chatWorkFor(user.id)).catch(() => false));
   // How they want Tensor to talk, set in its profile (the bots layout).
   // How they want this one to be, in their words: the bot's own, or Tensor's outside a bot's conversation.
   const personality = chatBot
@@ -1122,7 +1148,7 @@ export async function POST(request: NextRequest, context: Context) {
     (channelRun
       ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full). " +
         "No card or button reaches WhatsApp, only your words: walk them through anything in the text itself. Ask what you need to know there, a question or two at a time. " +
-        "To build something, say what you would make and ask them to say go; when they do, start it (propose_project or continue_in_project with start), so it never waits on a button they cannot see. " +
+        "To build something, say what you would make and ask them to say go; when they do, start it at once, so it never waits on a button they cannot see. " +
         "Anything that has to happen in the app (signing in to an app, confirming a payment), tell them plainly to open Tensor for that step."
       : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
@@ -1909,9 +1935,28 @@ export async function POST(request: NextRequest, context: Context) {
                     console.error("[Tensor Chats] Starting a job failed", failure);
                     return { ok: false as const, error: "The job could not be started just now." };
                   })
-                : { ok: false as const, error: "Only a bot's own conversation has a computer." };
+                : chatWork
+                  ? await import("@/lib/tensor-project-work")
+                      .then(({ startProjectWork }) =>
+                        startProjectWork(admin, { userId: user.id, plainChatId: chat.id, job: action.input.job ?? "", project: action.input.project || null, newProject: action.input.new_project || null }),
+                      )
+                      .catch((failure) => {
+                        console.error("[Tensor Chats] Starting project work failed", failure);
+                        return { ok: false as const, error: "The work could not be started just now." };
+                      })
+                  : { ok: false as const, error: "Only a bot's own conversation has a computer." };
               step = started.ok
-                ? { type: "action", ...action, input: { job: started.job.job.slice(0, 300), jobId: started.job.id, project: action.input.new_project || action.input.project || "" }, status: "done" }
+                ? {
+                    type: "action",
+                    ...action,
+                    input: {
+                      job: started.job.job.slice(0, 300),
+                      jobId: started.job.id,
+                      project: ("project" in started ? (started.project as string) : null) ?? (action.input.new_project || action.input.project || ""),
+                      ...("projectChatId" in started ? { chatId: started.projectChatId as string } : {}),
+                    },
+                    status: "done",
+                  }
                 : { type: "action", ...action, status: "failed", error: started.error };
               result = started.ok
                 ? { started: "You are on it, on your computer, in the background; they see it as a card under your answer, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }

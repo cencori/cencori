@@ -17,7 +17,10 @@ const TABLE = "tensor_bot_jobs";
 
 export type BotJob = {
   id: string;
-  bot_id: string;
+  /** Null for classic Tensor's work on a project from a chat (lib/tensor-project-work.ts). */
+  bot_id: string | null;
+  /** That work's project. */
+  task_id?: string | null;
   user_id: string;
   plain_chat_id: string;
   job: string;
@@ -427,7 +430,12 @@ const STALLED_AFTER_MS = { computer: 10 * 60_000, background: 10 * 60_000 } as c
 export async function settleIfStalled(admin: Admin, job: BotJob): Promise<boolean> {
   if (job.status !== "running") return false;
   const background = job.job.startsWith(BACKGROUND_MARK);
-  const limit = background ? STALLED_AFTER_MS.background : STALLED_AFTER_MS.computer;
+  const projectWork = !job.bot_id;
+  const limit = projectWork
+    ? (await import("@/lib/tensor-project-work")).PROJECT_WORK_STALLED_AFTER_MS
+    : background
+      ? STALLED_AFTER_MS.background
+      : STALLED_AFTER_MS.computer;
   const minutes = Math.round((Date.now() - Date.parse(job.started_at)) / 60_000);
   if (Date.now() - Date.parse(job.started_at) < limit) return false;
   const why = `It stopped without finishing: nothing came back in ${minutes} minutes.`;
@@ -440,6 +448,10 @@ export async function settleIfStalled(admin: Admin, job: BotJob): Promise<boolea
     .select("id")
     .maybeSingle();
   if (!taken) return false;
+  if (projectWork) {
+    await (await import("@/lib/tensor-project-work")).settleStalledProjectWork(admin, job, why);
+    return true;
+  }
   const { data } = await admin.from("tensor_bots").select("*").eq("id", job.bot_id).maybeSingle();
   const bot = data as Bot | null;
   if (!bot) return true;
