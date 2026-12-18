@@ -14,8 +14,6 @@ import { DitherCanvas, type DitherVariant } from "./DitherCanvas";
 import { HomeUsageStats } from "./HomeUsageStats";
 import { PromptCachingCard } from "./PromptCachingCard";
 import { BusinessHomeLoading, useBusinessHome } from "./BusinessHomeRedirect";
-import memoryArt from "@/public/console/explore-memory.webp";
-import multimodalArt from "@/public/console/explore-multimodal.webp";
 
 interface ConsoleHomeOverviewProps {
     orgSlug: string;
@@ -149,14 +147,15 @@ const EXPLORE_APIS: ExploreApi[] = [
         docsHref: "/docs/api/sessions",
     },
     {
-        image: memoryArt,
-        brightness: 0.45,
+        dither: "contours",
+        ditherColors: ["#000000", "#2a1248", "#7a3fd1", "#dcc4ff"],
         title: "Memory API",
         description: "Give any chat long-term memory with one field, or write and search it directly.",
         docsHref: "/docs/api/memory",
     },
     {
-        image: multimodalArt,
+        dither: "streaks",
+        ditherColors: ["#000000", "#4a1a06", "#d9480f", "#ffb37a"],
         title: "Multimodal API",
         description: "Generate images, speak and transcribe, and read images through one API key.",
         docsHref: "/docs/api/images",

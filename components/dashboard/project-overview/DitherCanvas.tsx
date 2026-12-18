@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-export type DitherVariant = "clouds" | "ripples";
+export type DitherVariant = "clouds" | "ripples" | "contours" | "streaks";
 
 interface DitherCanvasProps {
     // Image to dither (same-origin). Without one, the generated `variant` is
@@ -123,9 +123,46 @@ function rippleField(cols: number, rows: number, t: number): Float32Array {
     return out;
 }
 
+// Contour lines over a slowly shifting noise surface, like a topographic map:
+// layers, brighter where the ground is high.
+function contourField(cols: number, rows: number, t: number): Float32Array {
+    const out = new Float32Array(cols * rows);
+    const scale = 1.3 / Math.max(cols, rows);
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+            const height = fbm(x * scale + t * 0.03, y * scale - t * 0.02);
+            const bands = height * 11;
+            const offset = bands - Math.floor(bands);
+            const line = Math.max(0, 1 - Math.abs(offset - 0.5) * 2) ** 3;
+            const glow = Math.min(1, Math.max(0, (height - 0.3) * 2.2));
+            out[y * cols + x] = Math.min(1, line * (0.5 + glow) * 1.2);
+        }
+    }
+    return out;
+}
+
+// Diagonal light streaks that waver and fade in and out, like a long exposure.
+function streakField(cols: number, rows: number, t: number): Float32Array {
+    const out = new Float32Array(cols * rows);
+    const size = Math.max(cols, rows);
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+            const across = (x * 0.8 - y) / size;
+            const along = (x + y * 0.8) / size;
+            const wobble = fbm(along * 2.5 + t * 0.08, across * 1.5) * 0.35;
+            const band = ((Math.sin((across + wobble) * 22 + t * 0.4) + 1) / 2) ** 5;
+            const fade = Math.min(1, Math.max(0, (fbm(across * 3 + 5, along * 1.2 - t * 0.1) - 0.3) * 2.6));
+            out[y * cols + x] = Math.min(1, band * fade * 1.4);
+        }
+    }
+    return out;
+}
+
 const FIELDS: Record<DitherVariant, (cols: number, rows: number, t: number) => Float32Array> = {
     clouds: cloudField,
     ripples: rippleField,
+    contours: contourField,
+    streaks: streakField,
 };
 
 function imageField(img: HTMLImageElement, cols: number, rows: number): Float32Array {
