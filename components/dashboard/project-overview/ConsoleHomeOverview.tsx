@@ -12,6 +12,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { useDisplayCurrency } from "@/hooks/useDisplayCurrency";
 import { DitherCanvas, type DitherVariant } from "./DitherCanvas";
 import { HomeUsageStats } from "./HomeUsageStats";
+import { PromptCachingCard } from "./PromptCachingCard";
 import { BusinessHomeLoading, useBusinessHome } from "./BusinessHomeRedirect";
 import memoryArt from "@/public/console/explore-memory.webp";
 import multimodalArt from "@/public/console/explore-multimodal.webp";
@@ -228,7 +229,7 @@ export function ConsoleHomeOverview({
                 </div>
             </article>
 
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 
                 <article className="rounded-md bg-muted/60 p-5">
                     <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -291,6 +292,8 @@ export function ConsoleHomeOverview({
                         </Button>
                     </div>
                 </article>
+
+                <PromptCachingCard orgSlug={orgSlug} />
             </div>
 
             <HomeUsageStats orgSlug={orgSlug} />
