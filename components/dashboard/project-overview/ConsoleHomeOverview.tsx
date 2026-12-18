@@ -134,6 +134,8 @@ type ExploreApi = {
     // Render the slot through the ordered-dither effect: the image if set,
     // otherwise this generated variant.
     dither?: DitherVariant;
+    // CSS background for a card without artwork yet.
+    gradient?: string;
     title: string;
     description: string;
     docsHref: string;
@@ -158,6 +160,13 @@ const EXPLORE_APIS: ExploreApi[] = [
         title: "Multimodal API",
         description: "Generate images, speak and transcribe, and read images through one API key.",
         docsHref: "/docs/api/images",
+    },
+    {
+        gradient:
+            "radial-gradient(circle at 78% 30%, rgba(59, 130, 246, 0.55) 0%, transparent 55%), radial-gradient(circle at 22% 78%, rgba(139, 92, 246, 0.5) 0%, transparent 60%), radial-gradient(circle at 60% 85%, rgba(20, 184, 166, 0.35) 0%, transparent 55%), #07070a",
+        title: "Web API",
+        description: "Search the web, and fetch or extract pages, with sources your agent can cite.",
+        docsHref: "/docs/api/web",
     },
 ];
 
@@ -301,10 +310,10 @@ export function ConsoleHomeOverview({
             <h2 className="mb-3 mt-8 text-sm font-medium tracking-[-0.02em]">
                 Explore our API
             </h2>
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {EXPLORE_APIS.map((api) => (
                     <article key={api.title} className="flex flex-col overflow-hidden rounded-md bg-muted/60">
-                        <div className="relative aspect-[16/9] w-full bg-foreground/[0.04]">
+                        <div className="relative aspect-[16/9] w-full bg-foreground/[0.04]" style={api.gradient ? { background: api.gradient } : undefined}>
                             {api.dither ? (
                                 <DitherCanvas src={api.image?.src} variant={api.dither} className="absolute inset-0 h-full w-full" />
                             ) : api.image && (
@@ -312,8 +321,8 @@ export function ConsoleHomeOverview({
                                     src={api.image}
                                     alt=""
                                     fill
-                                    // The cards top out near 440px (a third of the 1360px page).
-                                    sizes="(min-width: 1360px) 440px, (min-width: 768px) 33vw, 100vw"
+                                    // The cards top out near 330px (a quarter of the 1360px page).
+                                    sizes="(min-width: 1360px) 330px, (min-width: 1024px) 25vw, (min-width: 640px) 50vw, 100vw"
                                     placeholder="blur"
                                     priority
                                     className="object-cover"
@@ -326,10 +335,10 @@ export function ConsoleHomeOverview({
                                 </span>
                             </div>
                         </div>
-                        <div className="flex flex-1 flex-col p-5">
-                            <p className="text-lg font-medium tracking-tight">{api.title}</p>
+                        <div className="flex flex-1 flex-col p-4">
+                            <p className="text-base font-medium tracking-tight">{api.title}</p>
                             <p className="mt-1 text-xs text-muted-foreground">{api.description}</p>
-                            <div className="mt-auto flex items-center gap-2 pt-5">
+                            <div className="mt-auto flex items-center gap-2 pt-4">
                                 <Button asChild size="sm" className="h-7 text-xs">
                                     <Link href={api.docsHref}>Get Docs</Link>
                                 </Button>
