@@ -134,8 +134,8 @@ type ExploreApi = {
     // Render the slot through the ordered-dither effect: the image if set,
     // otherwise this generated variant.
     dither?: DitherVariant;
-    // CSS background for a card without artwork yet.
-    gradient?: string;
+    // Palette for the dither, darkest first (default: greys).
+    ditherColors?: string[];
     title: string;
     description: string;
     docsHref: string;
@@ -162,8 +162,8 @@ const EXPLORE_APIS: ExploreApi[] = [
         docsHref: "/docs/api/images",
     },
     {
-        gradient:
-            "radial-gradient(circle at 78% 30%, rgba(59, 130, 246, 0.55) 0%, transparent 55%), radial-gradient(circle at 22% 78%, rgba(139, 92, 246, 0.5) 0%, transparent 60%), radial-gradient(circle at 60% 85%, rgba(20, 184, 166, 0.35) 0%, transparent 55%), #07070a",
+        dither: "ripples",
+        ditherColors: ["#000000", "#0b2a4d", "#1f6fd1", "#8fd8ff"],
         title: "Web API",
         description: "Search the web, and fetch or extract pages, with sources your agent can cite.",
         docsHref: "/docs/api/web",
@@ -313,9 +313,9 @@ export function ConsoleHomeOverview({
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {EXPLORE_APIS.map((api) => (
                     <article key={api.title} className="flex flex-col overflow-hidden rounded-md bg-muted/60">
-                        <div className="relative aspect-[16/9] w-full bg-foreground/[0.04]" style={api.gradient ? { background: api.gradient } : undefined}>
+                        <div className="relative aspect-[16/9] w-full bg-foreground/[0.04]">
                             {api.dither ? (
-                                <DitherCanvas src={api.image?.src} variant={api.dither} className="absolute inset-0 h-full w-full" />
+                                <DitherCanvas src={api.image?.src} variant={api.dither} colors={api.ditherColors} className="absolute inset-0 h-full w-full" />
                             ) : api.image && (
                                 <Image
                                     src={api.image}

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-export type DitherVariant = "clouds";
+export type DitherVariant = "clouds" | "ripples";
 
 interface DitherCanvasProps {
     // Image to dither (same-origin). Without one, the generated `variant` is
@@ -95,8 +95,37 @@ function cloudField(cols: number, rows: number, t: number): Float32Array {
     return out;
 }
 
+// Rings spreading from a few slowly drifting points and crossing each other,
+// like signals across a network: bright where the waves meet.
+function rippleField(cols: number, rows: number, t: number): Float32Array {
+    const out = new Float32Array(cols * rows);
+    const size = Math.max(cols, rows);
+    const sources = [
+        { x: 0.22 + 0.06 * Math.sin(t * 0.21), y: 0.35 + 0.08 * Math.cos(t * 0.17) },
+        { x: 0.74 + 0.07 * Math.cos(t * 0.19), y: 0.28 + 0.06 * Math.sin(t * 0.23) },
+        { x: 0.55 + 0.05 * Math.sin(t * 0.13), y: 0.82 + 0.05 * Math.cos(t * 0.29) },
+    ];
+    const k = 34 / size;
+    for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+            let sum = 0;
+            for (const source of sources) {
+                const dx = x - source.x * cols;
+                const dy = y - source.y * rows;
+                const d = Math.sqrt(dx * dx + dy * dy);
+                // A thin bright ring (the raised cosine, sharpened), fading with distance.
+                const ring = ((Math.cos(d * k - t * 1.6) + 1) / 2) ** 8;
+                sum += ring * Math.exp(-d / (size * 0.45));
+            }
+            out[y * cols + x] = Math.min(1, sum * 1.1);
+        }
+    }
+    return out;
+}
+
 const FIELDS: Record<DitherVariant, (cols: number, rows: number, t: number) => Float32Array> = {
     clouds: cloudField,
+    ripples: rippleField,
 };
 
 function imageField(img: HTMLImageElement, cols: number, rows: number): Float32Array {
