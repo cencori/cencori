@@ -191,7 +191,7 @@ function getSurfaceLabel(pathname: string, section: string | null) {
     if (/\/agents\/[^/]+/.test(pathname)) return "Agents / Agent";
     if (pathname.includes("/agents")) return "Agents";
     if (pathname.includes("/memory")) return "Memory";
-    if (/\/tensor(\/|$)/.test(pathname)) return "Copilot";
+    if (/\/copilot(\/|$)/.test(pathname)) return "Copilot";
     if (pathname.startsWith("/account/")) return "Account";
     if (pathname.includes("/observability")) {
         const label = section && section !== "overview" ? section : "overview";

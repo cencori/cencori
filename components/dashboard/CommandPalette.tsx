@@ -417,7 +417,7 @@ export function CommandPalette({
             id: "copilot",
             label: "Copilot",
             icon: navIcon(AirdropIcon),
-            action: () => navigate(consoleMode ? "/tensor" : `/${orgSlug}/${projectSlug}/tensor`),
+            action: () => navigate(consoleMode ? "/copilot" : `/${orgSlug}/${projectSlug}/copilot`),
             keywords: ["copilot", "assistant", "ask", "chat", "ai"],
           },
           {

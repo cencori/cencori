@@ -125,9 +125,10 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       ...portableRedirects,
-      // The console copilot became Tensor on 2026-12-04; old links and bookmarks follow it.
-      { source: "/copilot/:path*", has: [consoleHost], destination: "/tensor/:path*", permanent: false },
-      { source: "/:org/:project/copilot/:path*", destination: "/:org/:project/tensor/:path*", permanent: false },
+      // The console copilot was called Tensor at /tensor from 2026-12-04 to 2026-12-18; links and
+      // bookmarks from then follow it back to /copilot.
+      { source: "/tensor/:path*", has: [consoleHost], destination: "/copilot/:path*", permanent: false },
+      { source: "/:org/:project/tensor/:path*", destination: "/:org/:project/copilot/:path*", permanent: false },
       // Arcie was retired on 2026-11-29: agents are built with the Agents SDK on Agent Infrastructure.
       { source: "/arcie", destination: "/agents", permanent: true },
       { source: "/arcie/docs", destination: "/docs/agents-sdk/overview", permanent: true },
