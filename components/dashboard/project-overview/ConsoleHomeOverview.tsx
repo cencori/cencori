@@ -220,19 +220,11 @@ export function ConsoleHomeOverview({
                 </h1>
             </header>
 
-            <h2 className="mb-3 text-sm font-medium tracking-[-0.02em]">
-                Setup
-            </h2>
-            <article className="relative flex min-h-44 flex-col overflow-hidden rounded-md bg-muted/60 p-5">
-                <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                        background:
-                            "radial-gradient(circle 340px at 88% 50%, rgba(139, 92, 246, 0.55) 0%, rgba(139, 92, 246, 0.18) 38%, transparent 68%), radial-gradient(circle 220px at 95% 28%, rgba(59, 130, 246, 0.45) 0%, transparent 70%), radial-gradient(circle 220px at 96% 74%, rgba(249, 115, 22, 0.42) 0%, transparent 70%), radial-gradient(circle 170px at 89% 55%, rgba(250, 204, 21, 0.32) 0%, transparent 70%), radial-gradient(circle 170px at 101% 52%, rgba(239, 68, 68, 0.32) 0%, transparent 70%)",
-                    }}
-                />
-                <div className="relative z-10 flex items-center justify-end gap-2">
+            <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 className="text-sm font-medium tracking-[-0.02em]">
+                    Setup
+                </h2>
+                <div className="flex items-center gap-2">
                     <Button
                         type="button"
                         size="sm"
@@ -251,6 +243,17 @@ export function ConsoleHomeOverview({
                         </Link>
                     </Button>
                 </div>
+            </div>
+
+            <article className="relative flex min-h-44 flex-col overflow-hidden rounded-md bg-muted/60 p-5">
+                <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                        background:
+                            "radial-gradient(circle 340px at 88% 50%, rgba(139, 92, 246, 0.55) 0%, rgba(139, 92, 246, 0.18) 38%, transparent 68%), radial-gradient(circle 220px at 95% 28%, rgba(59, 130, 246, 0.45) 0%, transparent 70%), radial-gradient(circle 220px at 96% 74%, rgba(249, 115, 22, 0.42) 0%, transparent 70%), radial-gradient(circle 170px at 89% 55%, rgba(250, 204, 21, 0.32) 0%, transparent 70%), radial-gradient(circle 170px at 101% 52%, rgba(239, 68, 68, 0.32) 0%, transparent 70%)",
+                    }}
+                />
                 {/* Phones: title at the top, buttons pinned bottom right. From sm up: one row along the bottom. */}
                 <div className="relative z-10 flex flex-1 flex-col justify-between gap-4 sm:mt-auto sm:flex-none sm:flex-row sm:items-end sm:pt-3">
                     <div className="min-w-0">
