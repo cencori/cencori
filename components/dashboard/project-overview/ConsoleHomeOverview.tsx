@@ -13,6 +13,14 @@ import { useDisplayCurrency } from "@/hooks/useDisplayCurrency";
 import { DitherCanvas, type DitherVariant } from "./DitherCanvas";
 import { HomeUsageStats } from "./HomeUsageStats";
 import { PromptCachingCard } from "./PromptCachingCard";
+import { HugeiconsIcon } from "@hugeicons/react";
+import PlayCircleIcon from "@hugeicons/core-free-icons/PlayCircleIcon";
+import KeySquareIcon from "@hugeicons/core-free-icons/KeySquareIcon";
+import MoneySavingJarIcon from "@hugeicons/core-free-icons/MoneySavingJarIcon";
+import WebhookIcon from "@hugeicons/core-free-icons/WebhookIcon";
+import UserAdd01Icon from "@hugeicons/core-free-icons/UserAdd01Icon";
+import Key01Icon from "@hugeicons/core-free-icons/Key01Icon";
+import ThreeDRotateIcon from "@hugeicons/core-free-icons/ThreeDRotateIcon";
 import { BusinessHomeLoading, useBusinessHome } from "./BusinessHomeRedirect";
 
 interface ConsoleHomeOverviewProps {
@@ -191,15 +199,44 @@ export function ConsoleHomeOverview({
 
     const greeting = greetingForHour(new Date().getHours());
     const billingHref = consoleMode ? "/billing" : `/${orgSlug}/~/billing`;
+    const projectHref = (subpath: string) => (consoleMode ? `/${subpath}` : `/${orgSlug}/${projectSlug}/${subpath}`);
+    const orgHref = (subpath: string) => (consoleMode ? `/${subpath}` : `/${orgSlug}/~/${subpath}`);
+    // Shortcuts to the pages people go to next, each an existing page.
+    const quickActions = [
+        { icon: PlayCircleIcon, title: "Try a model", description: "Send a prompt in the playground.", href: projectHref("ai-gateway/playground") },
+        { icon: KeySquareIcon, title: "Bring your own key", description: "Use your own provider keys.", href: projectHref("ai-gateway/providers") },
+        { icon: MoneySavingJarIcon, title: "Set a spending cap", description: "Limit what you spend a month.", href: orgHref("cost-control") },
+        { icon: WebhookIcon, title: "Add a webhook", description: "Get events where you need them.", href: projectHref("webhooks") },
+        { icon: UserAdd01Icon, title: "Invite a teammate", description: "Work on projects together.", href: orgHref("teams") },
+    ];
     const businessHome = useBusinessHome(orgSlug, projectSlug, projectId);
     if (businessHome) return <BusinessHomeLoading />;
 
     return (
         <section className="mx-auto w-full max-w-[1360px] px-0 pt-0 pb-6 sm:px-6 sm:py-8">
-            <header className="mb-6">
+            <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
                 <h1 className="text-base font-medium">
                     Good {greeting}{firstName ? `, ${firstName}` : ""}
                 </h1>
+                <div className="flex items-center gap-2">
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="h-7 gap-1.5 text-xs"
+                        disabled={!projectId}
+                        onClick={() => setShowGenerateKeyDialog(true)}
+                    >
+                        <HugeiconsIcon icon={Key01Icon} className="!h-3.5 !w-3.5" />
+                        Get API key
+                    </Button>
+                    <Button asChild size="sm" className="h-7 gap-1.5 text-xs">
+                        <Link href={projectHref("agents/new")}>
+                            <HugeiconsIcon icon={ThreeDRotateIcon} className="!h-3.5 !w-3.5" />
+                            Build an agent
+                        </Link>
+                    </Button>
+                </div>
             </header>
 
             <h2 className="mb-3 text-sm font-medium tracking-[-0.02em]">
@@ -302,6 +339,25 @@ export function ConsoleHomeOverview({
                 </article>
 
                 <PromptCachingCard orgSlug={orgSlug} />
+            </div>
+
+            <h2 className="mb-3 mt-8 text-sm font-medium tracking-[-0.02em]">
+                Quick actions
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {quickActions.map((action) => (
+                    <Link
+                        key={action.title}
+                        href={action.href}
+                        className="group flex items-start gap-3 rounded-md bg-muted/60 p-4 transition-colors hover:bg-muted"
+                    >
+                        <HugeiconsIcon icon={action.icon} className="mt-0.5 !h-4 !w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
+                        <span className="min-w-0">
+                            <span className="block text-sm font-medium tracking-tight">{action.title}</span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground">{action.description}</span>
+                        </span>
+                    </Link>
+                ))}
             </div>
 
             <HomeUsageStats orgSlug={orgSlug} />
