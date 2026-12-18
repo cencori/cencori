@@ -1,4 +1,5 @@
 import { readChatSummary, refreshChatSummary, summaryLine } from "@/lib/tensor-chat-summary";
+import { capabilitiesNote } from "@/lib/tensor-capabilities";
 import { comesBack } from "@/lib/tensor-allowance";
 import { CHAT_FILES_MAX, readChatFiles } from "@/lib/tensor-chat-files";
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
@@ -1064,12 +1065,17 @@ export async function POST(request: NextRequest, context: Context) {
         return [];
       }),
     ]);
-    if (greeting && history.length > 0) {
+    // Their one chat on a new day: Tensor checks in, once, when nothing has been said yet today.
+    const checkIn = greeting && home && oneChat !== null && history.length > 0 && oneChat.checkInDue(history.at(-1)?.created_at, new Date(), timeZone);
+    if (greeting && history.length > 0 && !checkIn) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
     // Their one chat's hello: meeting them, or welcoming them back to Tensor in one place.
-    if (greeting && home && oneChat) text = oneChat.homeGreetingNote(await oneChat.whoTheyAre(admin, user, chat.id, projects), new Date());
+    if (greeting && home && oneChat) {
+      const known = await oneChat.whoTheyAre(admin, user, chat.id, projects);
+      text = checkIn ? oneChat.dailyCheckInNote(known, new Date(), timeZone) : oneChat.homeGreetingNote(known, new Date());
+    }
     if (followIds.length) {
       // Their messages are kept already, where they sent them.
       await updatePlainChat(admin, chat.id, { touch: true });
@@ -1105,6 +1111,13 @@ export async function POST(request: NextRequest, context: Context) {
       : channelRun
         ? tools.filter((tool) => tool.function.name !== "ask_questions")
         : [...tools];
+  /** The tools this turn has; what Tensor knows it can do is read from the same list. */
+  const turnTools = () =>
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | (typeof NAME_TOOLS)[number]>([
+      ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
+      // Their one chat: its name and theirs, set here.
+      ...(home && !schedule ? NAME_TOOLS : []),
+    ]);
   /** One model call: the conversation so far, with the search tool while searches remain. */
   const callModel = (messages: ChatMessage[], withTools: boolean, force?: string) =>
     inference(
@@ -1118,11 +1131,7 @@ export async function POST(request: NextRequest, context: Context) {
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
           messages,
-          ...(withTools ? { tools: toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | (typeof NAME_TOOLS)[number]>([
-                ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
-                // Their one chat: its name and theirs, set here.
-                ...(home && !schedule ? NAME_TOOLS : []),
-              ]), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
+          ...(withTools ? { tools: turnTools(), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
         signal: upstreamAbort.signal,
       }),
@@ -1253,7 +1262,9 @@ export async function POST(request: NextRequest, context: Context) {
     (groupFraming ? `${groupFraming}\n\n` : "") +
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${withoutVoice(botInstructions(chatBot, true, "conversation"))}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
-    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName) +
+    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, home && chatWork) +
+    // Tensor's own chats: everything it can do, from the tools it has now.
+    (chatBot?.kind === "bot" || schedule ? "" : `\n\n${capabilitiesNote(turnTools().map((tool) => tool.function.name))}`) +
     // Tensor's conversation on the bots layout: its own computer, and texting short.
     (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
     // A bot's conversation shows only what it texts, never its tools working.

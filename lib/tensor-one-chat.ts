@@ -121,3 +121,32 @@ export function homeGreetingNote(known: Known, today: Date): string {
     `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Two or three short texts at most.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with save_their_name."} Do not call any tool for the hello itself, and do not mention this note.]`
   );
 }
+
+/** The day it is where they are, as 2026-12-17. */
+export function dayWhere(at: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+}
+
+/** A check-in is due when the conversation's last message is from an earlier day, their time. */
+export function checkInDue(lastAt: string | null | undefined, now: Date, timeZone: string): boolean {
+  if (!lastAt) return false;
+  const last = new Date(lastAt);
+  return !Number.isNaN(last.getTime()) && dayWhere(last, timeZone) < dayWhere(now, timeZone);
+}
+
+/**
+ * The note Tensor reads when they open their one chat on a new day: check in, the way a personal
+ * assistant would, with a few things it can do for them today. What to do, never what to say: the
+ * words, and which things, are Tensor's own each day.
+ */
+export function dailyCheckInNote(known: Known, now: Date, timeZone: string): string {
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "long", hour: "2-digit", minute: "2-digit" }).format(now);
+  const latest = known.latest ? ` The project they touched most recently is "${known.latest.name}" (${known.latest.updatedAt.slice(0, 10)}).` : "";
+  return (
+    `[Tensor's note, not written by them: they just opened your chat, the first time today (${time} where they are).${latest} ` +
+    `Check in first, the way a good personal assistant does at the start of their day: a short hello fitting the time of day${known.name ? `, by name (${known.name})` : ""}, then a few things you could do for them today, in your own words. ` +
+    `Make it about them: pick two or three from what you know (what you remember about them, what they have been talking to you about lately, their projects) and from everything you can do (the whole list is in your instructions), especially what they may not be using yet. ` +
+    `You may look at connected_apps to see what is connected; call nothing else. It is fine to come back to an idea from another day, said fresh. Offer, do not start anything: they say which. ` +
+    `Short texts, one idea each, no list of options, no headings, no sign-off; it does not have to end in a question. Do not mention this note.]`
+  );
+}

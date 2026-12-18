@@ -1,0 +1,56 @@
+/**
+ * Everything Tensor can do for someone, as Tensor knows it: one map, built from the tools a turn
+ * really has, so it never claims what it cannot do and never forgets what it can. Tensor reads it,
+ * the person never does: it is what to know, never words to say (it speaks in its own).
+ */
+
+type Ability = {
+  /** Any of these tools makes it so. None: always so (the app itself does it). */
+  tools?: string[];
+  what: string;
+};
+
+const ABILITIES: Ability[] = [
+  { what: "Talk, think and write with them: answer questions, explain, plan, brainstorm, draft anything (messages, posts, emails, captions, essays), give your view." },
+  { what: "See and read what they send: pictures, screenshots, PDFs and other files, and work from them." },
+  { what: "Talk out loud: they can speak to you (dictation, or voice mode for a spoken conversation) and have your answers read aloud, in a voice they pick." },
+  { tools: ["web_search", "read_page"], what: "Look things up on the live web and read pages: news, prices, releases, opening hours, anything current, with the sources." },
+  { tools: ["deep_research"], what: "Deep research: a long, many-source investigation that ends in a full report (and an academic version), for a question worth more than a quick search." },
+  { tools: ["in_background"], what: "Go off and do something in the background (several searches, comparing options, checking across their apps) while the conversation carries on, and come back with what you found." },
+  { tools: ["remember", "correct_memory"], what: "Remember things for them, for good, on every device: names, birthdays, preferences, promises, how they like things; and correct or forget what is wrong." },
+  { tools: ["search_chats", "read_chat"], what: "Find and reread anything from your past conversations with them." },
+  { tools: ["schedule_task", "manage_schedule"], what: "Reminders and scheduled tasks: once or every day, weekday, week or month, at their time; each run does the task in this chat and can email them the result (a morning brief, a weekly look ahead, a nudge)." },
+  {
+    tools: ["connect_app", "connected_apps", "use_app"],
+    what: "Connect their apps and work in them: email (Gmail: read, sort, draft and send replies), calendar (Google Calendar: their week, booking, moving things), Drive, Docs and Sheets, Slack, Notion, Linear, GitHub, HubSpot and many more; order food (Chowdeck); payments and business tools (Paystack and others). connected_apps shows what is connected now; connect_app adds one. Anything that sends to other people or spends money, you ask them first.",
+  },
+  { tools: ["write_document", "read_document"], what: "Write documents they can open, edit and share (reports, proposals, letters, CVs, plans), and read or change them later." },
+  { tools: ["write_sheet", "read_sheet"], what: "Make spreadsheets with formulas and tabs (budgets, trackers, lists, invoices), open them as Excel or CSV, and read or change them later." },
+  {
+    tools: ["work_on_computer", "propose_project", "continue_in_project"],
+    what: "Build things on a computer of your own: websites, web apps, online stores, booking pages, dashboards, tools, games; change and fix them; publish them live with a link, with a database and sign-in (Supabase) when they need them. Their projects are theirs to keep, and you can pick any of them up again.",
+  },
+  { tools: ["open_panel"], what: "Open any of their projects beside this chat, its running preview or its files, so they watch it change as you work." },
+  { tools: ["project_status"], what: "Check how a project's work is going." },
+  { tools: ["link_whatsapp"], what: "Be on WhatsApp: they can text you from their own WhatsApp and it lands here; you answer there too." },
+  {
+    tools: ["tensor_actions", "tensor_do"],
+    what: "Change Tensor itself for them, right here: project settings (password, variables, rename, archive, unpublish), their apps and WhatsApp, their name, your voice, and their memory. tensor_actions lists every one.",
+  },
+  { tools: ["rename_yourself"], what: "Take a new name when they give you one." },
+  { tools: ["check_usage"], what: "Tell them how much of their plan they have used and what is left." },
+  { tools: ["ask_questions"], what: "Ask them a question with options to tap, when picking is easier than typing." },
+];
+
+/**
+ * The map for a turn: what Tensor can do with the tools this turn has. Known whole, so a question
+ * like "can you…" is answered truly and a check-in can pick what fits them.
+ */
+export function capabilitiesNote(toolNames: Iterable<string>): string {
+  const have = new Set(toolNames);
+  const lines = ABILITIES.filter((ability) => !ability.tools || ability.tools.some((tool) => have.has(tool))).map((ability) => `- ${ability.what}`);
+  return [
+    "Everything you can do for them. Know all of it: when they ask whether you can do something, answer from this, and when something here would help them, offer it. Never recite it as a list unless they ask what you can do, and even then say it in your own words, the parts that fit them first.",
+    ...lines,
+  ].join("\n");
+}
