@@ -8,7 +8,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { TensorMark } from "@/components/tensor-mark";
+import { HugeiconsIcon } from "@hugeicons/react";
+import AirdropIcon from "@hugeicons/core-free-icons/AirdropIcon";
 import { CopilotContext } from "@/lib/contexts/CopilotContext";
 import { CreditCard } from "lucide-react";
 import { MobileTabBar } from "@/components/dashboard/MobileTabBar";
@@ -522,12 +523,12 @@ function LayoutContent({ user, avatar, name, children, initialAgentOpen, initial
                   type="button"
                   onClick={() => setAgentOpen(true)}
                   className="hidden h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border/60 bg-background text-foreground transition-[background-color,border-color,transform] hover:border-border hover:bg-secondary/70 active:scale-[0.98] lg:flex"
-                  aria-label="Open Tensor"
+                  aria-label="Open Copilot"
                 >
-                  <TensorMark className="w-4" />
+                  <HugeiconsIcon icon={AirdropIcon} className="h-3.5 w-3.5" />
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">Tensor</TooltipContent>
+              <TooltipContent side="bottom">Copilot</TooltipContent>
             </Tooltip>
           )}
 

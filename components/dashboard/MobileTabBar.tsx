@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { TensorMark } from "@/components/tensor-mark";
+import { HugeiconsIcon } from "@hugeicons/react";
+import AirdropIcon from "@hugeicons/core-free-icons/AirdropIcon";
 import { Menu, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -75,9 +76,9 @@ export function MobileTabBar({ onCopilot, onSearch, onMenu, menuOpen = false, po
                     type="button"
                     onClick={onCopilot}
                     className={circle}
-                    aria-label="Open Tensor"
+                    aria-label="Open Copilot"
                 >
-                    <TensorMark className="w-[18px]" />
+                    <HugeiconsIcon icon={AirdropIcon} className="h-4 w-4" />
                 </button>
             )}
             {position === "header" ? (

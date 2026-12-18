@@ -22,7 +22,7 @@ import BadgeDollarSignIcon from "@hugeicons/core-free-icons/BadgeDollarSignIcon"
 import ThreeDRotateIcon from "@hugeicons/core-free-icons/ThreeDRotateIcon";
 import PlusSignIcon from "@hugeicons/core-free-icons/PlusSignIcon";
 import BrainIcon from "@hugeicons/core-free-icons/BrainIcon";
-import { TensorMark } from "@/components/tensor-mark";
+import AirdropIcon from "@hugeicons/core-free-icons/AirdropIcon";
 import Settings02Icon from "@hugeicons/core-free-icons/Settings02Icon";
 import UserMultipleIcon from "@hugeicons/core-free-icons/UserMultipleIcon";
 import DollarCircleIcon from "@hugeicons/core-free-icons/DollarCircleIcon";
@@ -415,8 +415,8 @@ export function CommandPalette({
           },
           {
             id: "copilot",
-            label: "Tensor",
-            icon: <span className="flex h-3.5 w-3.5 items-center justify-center"><TensorMark className="w-3.5" /></span>,
+            label: "Copilot",
+            icon: navIcon(AirdropIcon),
             action: () => navigate(consoleMode ? "/tensor" : `/${orgSlug}/${projectSlug}/tensor`),
             keywords: ["copilot", "assistant", "ask", "chat", "ai"],
           },
