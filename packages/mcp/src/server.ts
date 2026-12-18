@@ -17,7 +17,7 @@ import {
 } from './tools.js';
 
 const SERVER_NAME = 'cencori';
-const SERVER_VERSION = '0.8.1';
+const SERVER_VERSION = '0.9.0';
 
 export function createServer(config: McpConfig): McpServer {
     const server = new McpServer(
@@ -49,7 +49,7 @@ export function createServer(config: McpConfig): McpServer {
     if (config.apiKey) {
         const client = new PlatformClient(config.baseUrl, config.apiKey);
 
-        if (features.gateway) registerGatewayTools(server, client);
+        if (features.gateway) registerGatewayTools(server, client, capabilities);
         if (features.agents) registerAgentsTools(server, client, capabilities);
         if (features.memory) registerMemoryTools(server, client, capabilities);
         if (features.sessions) registerSessionsTools(server, client, capabilities);

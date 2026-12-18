@@ -48,11 +48,12 @@ export function registerMultimodalTools(server: McpServer, client: PlatformClien
                 messages: messageSchema,
                 temperature: z.number().min(0).max(2).optional(),
                 max_tokens: z.number().int().positive().optional(),
+                max_cost_usd: z.number().nonnegative().optional().describe('Cost Control: the most this one call may cost, in USD. If the finished call cost more, it fails with 402 budget_exceeded (with the cost) instead of returning the answer: a stop signal for a loop of calls.'),
             },
             annotations: WRITE_ANNOTATIONS,
         },
-        async ({ model, messages, temperature, max_tokens }) =>
-            jsonResult(await client.post('/v1/chat/completions', { model, messages, temperature, max_tokens })),
+        async ({ model, messages, temperature, max_tokens, max_cost_usd }) =>
+            jsonResult(await client.post('/v1/chat/completions', { model, messages, temperature, max_tokens, max_cost_usd })),
     );
 
     server.registerTool(

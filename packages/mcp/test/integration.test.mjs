@@ -415,3 +415,48 @@ test('MCP server: get_agent returns config for first agent', async (t) => {
         },
     );
 });
+
+test('MCP server: Cost Control tools, and set_spending_cap only tightens', async () => {
+    const readOnly = await toolNames({ CENCORI_API_KEY: 'csk_dummy_for_listing' });
+    assert.ok(readOnly.includes('get_spending_cap'), 'get_spending_cap is a read');
+    assert.ok(!readOnly.includes('set_spending_cap'), 'set_spending_cap needs CENCORI_MCP_WRITE');
+
+    // A stand-in for the API: the cap is 50 USD.
+    const http = await import('node:http');
+    let cap = 50;
+    const puts = [];
+    const api = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => {
+            if (req.url === '/api/v1/billing/spending-cap' && req.method === 'PUT') {
+                puts.push(JSON.parse(body));
+                cap = JSON.parse(body).cap_usd;
+            }
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ object: 'spending_cap', cap_usd: cap, spend_usd: 12 }));
+        });
+    });
+    await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+    const { port } = api.address();
+    try {
+        await withMcpClient(
+            { CENCORI_API_KEY: 'csk_dummy_for_listing', CENCORI_MCP_WRITE: '1', CENCORI_MCP_FEATURES: 'gateway', CENCORI_BASE_URL: `http://127.0.0.1:${port}` },
+            async (client) => {
+                const raise = parseToolText(await client.callTool({ name: 'set_spending_cap', arguments: { cap_usd: 500 } }));
+                assert.equal(raise.changed, false);
+                assert.equal(puts.length, 0, 'raising never reaches the API');
+
+                const lower = parseToolText(await client.callTool({ name: 'set_spending_cap', arguments: { cap_usd: 20 } }));
+                assert.equal(lower.changed, true);
+                assert.equal(lower.previous_cap_usd, 50);
+                assert.deepEqual(puts, [{ cap_usd: 20 }]);
+
+                const read = parseToolText(await client.callTool({ name: 'get_spending_cap', arguments: {} }));
+                assert.equal(read.cap_usd, 20);
+            },
+        );
+    } finally {
+        api.close();
+    }
+});

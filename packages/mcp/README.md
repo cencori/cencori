@@ -86,6 +86,7 @@ Authenticated reads:
 
 - Web: search, fetch, extract, and browser-job polling
 - Models (`gateway`): models, metrics, health, and quota
+- Cost Control: `get_spending_cap`
 - Agents, memory, sessions, and governance list/get/search tools
 - Embedded Agents: tenants, versions, installations, runs, actions, knowledge, skills, providers, usage, webhooks, and remote MCP snapshots
 
@@ -94,6 +95,7 @@ Write:
 - Web browse, project crawl, and takedown request
 - Text/RAG/embedding/moderation/image/vision/document/audio inference
 - Memory, agent, session, and governance-draft creation/update tools
+- Cost Control: `set_spending_cap` (adds or lowers the monthly cap; never raises or removes it) and `max_cost_usd` on `generate_text`
 
 Destructive:
 

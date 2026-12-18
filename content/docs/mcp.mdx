@@ -96,7 +96,7 @@ The server is safe by default: reads require a key, while operations that incur 
 
 ### Manual-only actions
 
-Credential, billing, access, and governance-activation decisions are never executed by the MCP server. The corresponding `how_to_*` tools return instructions and a dashboard link:
+Credential, billing, access, and governance-activation decisions are never executed by the MCP server (the one exception, `set_spending_cap`, can only lower spending). The corresponding `how_to_*` tools return instructions and a dashboard link:
 
 - API keys: `how_to_create_api_key`, `how_to_edit_api_key`, `how_to_revoke_api_key`
 - Governance: `how_to_activate_policy`, `how_to_respond_to_change_request`
@@ -129,6 +129,7 @@ Restart the MCP server after changing environment variables.
 
 - Web: `web_search`, `web_fetch`, `web_extract`
 - Models (`gateway`): `list_models`, `get_metrics`, `get_health`, `check_quota`
+- Cost Control: `get_spending_cap` (the monthly cap, this month's spend, and whether it's reached; needs a secret key)
 - Agents: `list_agents`, `get_agent`, `poll_agent_actions`
 - Memory: list, semantic search, get, entities, graph, forget suggestions, and GDPR export
 - Sessions: list, get, and events
@@ -146,6 +147,7 @@ To expose only Embedded Agents inspection, set `CENCORI_MCP_FEATURES=embedded`. 
 - Agents: `create_agent`, `update_agent`
 - Sessions: `create_session`, `add_session_turn`
 - Governance drafts: `create_policy`, `install_template`
+- Cost Control: `set_spending_cap` adds a monthly cap or lowers the current one. It only tightens: raising or removing a cap stays a decision for a person in the dashboard. `generate_text` takes `max_cost_usd`, the most one call may cost; a call that cost more fails with 402 `budget_exceeded` instead of returning its answer.
 
 ### Destructive
 

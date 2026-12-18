@@ -78,7 +78,7 @@ export interface MetricsResponse {
     models: Record<string, { requests: number; cost_usd: number }>;
 }
 
-export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface RequestOptions {
     searchParams?: Record<string, string | undefined>;
@@ -137,6 +137,10 @@ export class PlatformClient {
 
     post<T = unknown>(path: string, body?: unknown, searchParams?: Record<string, string | undefined>): Promise<T> {
         return this.request<T>('POST', path, { body, searchParams });
+    }
+
+    put<T = unknown>(path: string, body?: unknown): Promise<T> {
+        return this.request<T>('PUT', path, { body });
     }
 
     patch<T = unknown>(path: string, body?: unknown): Promise<T> {
