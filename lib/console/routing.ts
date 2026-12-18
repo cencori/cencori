@@ -35,6 +35,8 @@ const PROJECT_ROOTS = new Set([
   "revenue",
   "agents",
   "copilot",
+  // Copilot was at /tensor from 2026-12-04 to 2026-12-18 (next.config.ts redirects it).
+  "tensor",
   "webhooks",
   "settings",
 ]);
