@@ -19,7 +19,6 @@ import KeySquareIcon from "@hugeicons/core-free-icons/KeySquareIcon";
 import MoneySavingJarIcon from "@hugeicons/core-free-icons/MoneySavingJarIcon";
 import WebhookIcon from "@hugeicons/core-free-icons/WebhookIcon";
 import UserAdd01Icon from "@hugeicons/core-free-icons/UserAdd01Icon";
-import Key01Icon from "@hugeicons/core-free-icons/Key01Icon";
 import ThreeDRotateIcon from "@hugeicons/core-free-icons/ThreeDRotateIcon";
 import { BusinessHomeLoading, useBusinessHome } from "./BusinessHomeRedirect";
 
@@ -224,25 +223,12 @@ export function ConsoleHomeOverview({
                 <h2 className="text-sm font-medium tracking-[-0.02em]">
                     Setup
                 </h2>
-                <div className="flex items-center gap-2">
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        className="h-7 gap-1.5 text-xs"
-                        disabled={!projectId}
-                        onClick={() => setShowGenerateKeyDialog(true)}
-                    >
-                        <HugeiconsIcon icon={Key01Icon} className="!h-3.5 !w-3.5" />
-                        Get API key
-                    </Button>
-                    <Button asChild size="sm" className="h-7 gap-1.5 text-xs">
-                        <Link href={projectHref("agents/new")}>
-                            <HugeiconsIcon icon={ThreeDRotateIcon} className="!h-3.5 !w-3.5" />
-                            Build an agent
-                        </Link>
-                    </Button>
-                </div>
+                <Button asChild size="sm" className="h-7 gap-1.5 text-xs">
+                    <Link href={projectHref("agents/new")}>
+                        <HugeiconsIcon icon={ThreeDRotateIcon} className="!h-3.5 !w-3.5" />
+                        Build an agent
+                    </Link>
+                </Button>
             </div>
 
             <article className="relative flex min-h-44 flex-col overflow-hidden rounded-md bg-muted/60 p-5">
