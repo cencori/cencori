@@ -4,7 +4,7 @@ import { use, useEffect, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { replaceQuery, tracesQuery } from '@/lib/observability/queries';
-import { Check, Copy, Download, Paperclip, RefreshCw, Search } from 'lucide-react';
+import { Check, ChevronDown, Copy, Download, Paperclip, RefreshCw, Search } from 'lucide-react';
 import BinocularsIcon from '@hugeicons/core-free-icons/BinocularsIcon';
 import LeftToRightListDashIcon from '@hugeicons/core-free-icons/LeftToRightListDashIcon';
 import { ObservabilityEmptyState } from '@/components/observability/EmptyState';
@@ -49,24 +49,33 @@ function CopyLine({ line }: { line: string }) {
     );
 }
 
-/** How to trace an app that isn't on Cencori: under the other data sources. */
+/** How to trace an app that isn't on Cencori: folded under "More", below the other data sources. */
 function ObserveSetup() {
+    const [open, setOpen] = useState(false);
     return (
-        <div className="mt-8 w-full text-left">
-            <div className="mb-3 flex items-center gap-3 text-xs text-muted-foreground">
-                <span className="h-px flex-1 bg-border/60" />
-                Trace your own app
-                <span className="h-px flex-1 bg-border/60" />
-            </div>
-            <p className="mb-3 text-center text-xs text-muted-foreground">OpenAI, Anthropic, LangChain or the Vercel AI SDK, with one line in its server.</p>
-            <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60 bg-muted/30">
-                <CopyLine line="npm install cencori" />
-                <CopyLine line="import 'cencori/observe';" />
-            </div>
-            <p className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>Set <span className="font-mono">CENCORI_API_KEY</span> to your project&apos;s secret key.</span>
-                <a href="/docs/observability/quickstart" target="_blank" rel="noreferrer" className="shrink-0 underline underline-offset-2 hover:text-foreground">Quickstart</a>
-            </p>
+        <div className="mt-6 w-full text-left">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
+                className="mx-auto flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+                More
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-180')} />
+            </button>
+            {open && (
+                <div className="mt-4">
+                    <p className="mb-3 text-center text-xs text-muted-foreground">Trace your own app (OpenAI, Anthropic, LangChain or the Vercel AI SDK) with one line in its server.</p>
+                    <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60 bg-muted/30">
+                        <CopyLine line="npm install cencori" />
+                        <CopyLine line="import 'cencori/observe';" />
+                    </div>
+                    <p className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-muted-foreground">
+                        <span>Set <span className="font-mono">CENCORI_API_KEY</span> to your project&apos;s secret key.</span>
+                        <a href="/docs/observability/quickstart" target="_blank" rel="noreferrer" className="shrink-0 underline underline-offset-2 hover:text-foreground">Quickstart</a>
+                    </p>
+                </div>
+            )}
         </div>
     );
 }
