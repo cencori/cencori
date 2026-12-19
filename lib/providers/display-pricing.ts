@@ -206,6 +206,9 @@ export function getModelDisplayPrice(
     // Helix Advisor
     if (id === 'helix-advisor') return price(0.5, 1.5);
 
+    // Soltura 4 (Ordina): free, matches its $0 model_pricing row
+    if (id === 'soltura-4') return price(0, 0);
+
     // GLM (Z.AI via B.AI)
     // GLM-5.3 Flash standard reference (effective 2026-09-10 UTC+8):
     // $0.15 in / $0.50 out / $0.03 cache-read per 1M. Must precede the
