@@ -8,7 +8,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Github } from "@/components/icons/provider-icons";
 import {
   Add01Icon,
-  AiFolder01Icon,
+  Archive02Icon,
   ArrowDown01Icon,
   ArrowRight02Icon,
   CheckmarkCircle02Icon,
@@ -311,7 +311,7 @@ function NoProjects({
       <div className="grid gap-8 px-6 py-10 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:px-8 md:py-12">
         <div>
           <div className="flex size-10 items-center justify-center rounded-[10px] border border-border/35 bg-background/35 text-muted-foreground">
-            <HugeiconsIcon icon={AiFolder01Icon} size={18} strokeWidth={1.5} aria-hidden="true" />
+            <HugeiconsIcon icon={Archive02Icon} size={18} strokeWidth={1.5} aria-hidden="true" />
           </div>
           <h2 className="mt-5 text-lg font-medium tracking-[-0.02em]">Create the first workload boundary</h2>
           <p className="mt-2 max-w-lg text-xs leading-5 text-muted-foreground">
