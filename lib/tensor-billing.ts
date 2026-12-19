@@ -308,6 +308,8 @@ export function readTensorSubscription(value: unknown): {
   renewsAt: string | null;
   cancelAtPeriodEnd: boolean;
   currency: TensorCurrency;
+  /** Who bills it: Bachs (cancelled in its portal) or the App Store (in the iPhone's settings). */
+  provider: "bachs" | "apple";
 } | null {
   if (typeof value !== "object" || value === null) return null;
   const row = value as Record<string, unknown>;
@@ -327,6 +329,7 @@ export function readTensorSubscription(value: unknown): {
     renewsAt: typeof row.current_period_end === "string" ? row.current_period_end : null,
     cancelAtPeriodEnd: row.cancel_at_period_end === true,
     currency: row.currency === "NGN" ? "NGN" : "USD",
+    provider: row.provider === "apple" ? "apple" : "bachs",
   };
 }
 
@@ -429,7 +432,7 @@ export async function getTensorBillingSnapshot(admin: Admin, userId: string) {
   // The card subscription, when there is one. A naira month has none, and says when it ends.
   const { data: subscriptionRow, error: subscriptionError } = await admin
     .from("basecode_subscriptions")
-    .select("status, current_period_end, cancel_at_period_end, currency")
+    .select("status, current_period_end, cancel_at_period_end, currency, provider")
     .eq("account_id", account.id)
     .maybeSingle();
   if (subscriptionError) {

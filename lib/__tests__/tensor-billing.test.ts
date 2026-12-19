@@ -118,7 +118,9 @@ describe("Tensor billing contracts", () => {
       renewsAt: "2026-12-10T00:00:00+00:00",
       cancelAtPeriodEnd: false,
       currency: "USD",
+      provider: "bachs",
     });
+    expect(readTensorSubscription({ status: "active", provider: "apple" })?.provider).toBe("apple");
     expect(readTensorSubscription({ status: "unpaid" })?.status).toBe("past_due");
     expect(readTensorSubscription({ status: "paused" })?.status).toBe("canceled");
     expect(readTensorSubscription({ status: "something-new" })).toBeNull();

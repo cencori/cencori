@@ -26,10 +26,17 @@ export async function POST(request: NextRequest) {
     const account = await getOrCreateTensorBillingAccount(session.admin, session.user.id);
     const { data: subscription, error } = await session.admin
       .from("basecode_subscriptions")
-      .select("status")
+      .select("status, provider")
       .eq("account_id", account.id)
       .maybeSingle();
     if (error) throw new Error("Could not load the Tensor subscription.");
+    // An App Store subscription is cancelled where Apple bills it; its notifications record it.
+    if (subscription?.provider === "apple") {
+      return NextResponse.json(
+        { manageUrl: "https://apps.apple.com/account/subscriptions", provider: "apple" },
+        { headers: noStoreHeaders() },
+      );
+    }
     if (!subscription || !account.provider_customer_id) {
       return NextResponse.json(
         { error: "No auto-renewing subscription was found." },

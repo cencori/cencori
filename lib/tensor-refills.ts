@@ -141,7 +141,7 @@ export async function applyRefillPayment(
  * meter starts again from here (usageMeters). Without it the meter falls back to what the top-up
  * bought, so a failure here is logged and nothing more.
  */
-async function notePool(admin: Admin, accountId: string, refillId: string): Promise<void> {
+export async function notePool(admin: Admin, accountId: string, refillId: string): Promise<void> {
   try {
     const { data: period, error: periodError } = await admin
       .rpc("basecode_allowance_period", { p_account_id: accountId })
