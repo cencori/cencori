@@ -110,7 +110,7 @@ export function buildPublicCatalog(baseUrl?: string): {
     // Ids with a checked-in SVG under /public/providers (or /partners for
     // maximo). Every other vendor's `icon` path 404s — point `icon_url` at
     // the logo endpoint instead so hotlinking it never breaks.
-    const STATIC_ICON_IDS = new Set(['openai', 'anthropic', 'google', 'helix', 'maximo', 'centaur', 'voice', 'cencori']);
+    const STATIC_ICON_IDS = new Set(['openai', 'anthropic', 'google', 'helix', 'maximo', 'centaur', 'ordina', 'voice', 'cencori']);
     const providers: PublicCatalogProvider[] = [...counts.entries()].map(([id, model_count]) => {
         const p = byId.get(id);
         const icon = id === 'cencori' ? '/logo%20black.svg' : (p?.icon ?? '');
