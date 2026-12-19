@@ -388,7 +388,8 @@ async function forward(req: NextRequest, path: string[]): Promise<Response> {
       {
         error: rejected
           ? {
-              message: "Tensor couldn't send this request to the model. Starting a new task usually clears it.",
+              // TEMPORARY (2026-12-19): the gateway's own status and words, to find why every answer was refused. Take out once found.
+              message: `Tensor couldn't send this request to the model. Starting a new task usually clears it. [gateway ${upstream.status}: ${raw.replace(/\s+/g, " ").slice(0, 300)}]`,
               code: "tensor_request_rejected",
             }
           : {

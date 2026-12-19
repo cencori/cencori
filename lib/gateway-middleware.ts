@@ -964,7 +964,10 @@ async function authenticateGatewayRequest(
         projectName: project.name,
         defaultModel: project.default_model,
         defaultProvider: project.default_provider,
-        endUserBillingEnabled: Boolean(project.end_user_billing_enabled),
+        // Tensor's own calls are paid from the Tensor user's allowance and credits (lib/tensor-entitlement.ts),
+        // never charged as a project's customer: under the customer plans (9400) every Tensor
+        // user fell under the product project's default plan and every answer was refused.
+        endUserBillingEnabled: Boolean(project.end_user_billing_enabled) && !tensorUserId,
         route,
         agentId: (keyData.agent_id as string | null | undefined) ?? null,
         rateLimit: {
