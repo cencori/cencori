@@ -5,10 +5,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { Archive02Icon } from "@/components/icons/archive-02";
 import { Github } from "@/components/icons/provider-icons";
 import {
   Add01Icon,
-  Archive02Icon,
   ArrowDown01Icon,
   ArrowRight02Icon,
   CheckmarkCircle02Icon,
