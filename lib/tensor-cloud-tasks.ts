@@ -80,6 +80,10 @@ export type TensorCloudTask = {
   api_key_id?: string | null;
   /** The Tensor API partner's own id for whoever the project is for. */
   api_external_id?: string | null;
+  /** Its computer being moved from Fly to Agent37, since then (9390, lib/tensor-computer-move.ts). */
+  moving_since?: string | null;
+  /** When its computer moved to Agent37. */
+  moved_at?: string | null;
   created_at: string;
   updated_at: string;
 };

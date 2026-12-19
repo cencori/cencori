@@ -53,6 +53,14 @@ export function startBackgroundSweep(): void {
     } catch (error) {
       console.error("[Tensor Schedules] Sweep failed", error);
     }
+    // Computers still on Fly moved to Agent37, one at a time (lib/tensor-computer-move.ts). Not
+    // waited for: a move takes minutes, and the rest of the sweep goes on each minute meanwhile.
+    void import("@/lib/tensor-computer-move")
+      .then(({ moveComputers }) => moveComputers(admin, cloud))
+      .then((moved) => {
+        if (moved && !("skipped" in moved && moved.skipped)) console.info("[Tensor Move] Swept", moved);
+      })
+      .catch((error: unknown) => console.error("[Tensor Move] Sweep failed", error));
     // Tensor texting first: in the morning, or after a quiet while (lib/tensor-check-ins.ts).
     try {
       const checked = await runDueCheckIns(admin);

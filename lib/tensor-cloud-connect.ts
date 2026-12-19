@@ -44,6 +44,12 @@ export async function connectSandbox(
     // A project living on a bot's computer (lib/tensor-bot-computer.ts) is reached on that computer.
     const host = (found as { host_task_id?: string | null }).host_task_id;
     if (host && host !== taskId) return connectSandbox(admin, config, userId, host);
+    // Its computer is being moved to a faster one (lib/tensor-computer-move.ts): what was opened
+    // now would be left behind on the old one.
+    const { isMoving } = await import("@/lib/tensor-computer-move");
+    if (isMoving(found)) {
+      return { ok: false, status: 409, error: "Tensor is moving this project to a faster computer. It is back in a few minutes." };
+    }
     if (found.archived_at) {
       return { ok: false, status: 409, code: "archived", error: "This project is archived. Unarchive it to continue." };
     }
