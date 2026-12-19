@@ -25,4 +25,9 @@ describe("Tensor's reactions", () => {
     expect(asReaction("🍆")).toBeNull();
     expect(asReaction("👍 nice")).toBeNull();
   });
+
+  it("say a message was said on WhatsApp, and nothing for the app", () => {
+    expect(plainMessageJson(row({ via: "whatsapp" }))).toMatchObject({ via: "whatsapp" });
+    expect(plainMessageJson(row({ via: null }))).not.toHaveProperty("via");
+  });
 });

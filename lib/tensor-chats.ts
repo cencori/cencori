@@ -37,7 +37,12 @@ export type PlainChatMessageRow = {
   files?: ChatFile[] | null;
   /** Emoji reactions on it (9370): Tensor's on theirs, one from each side. */
   reactions?: ChatReaction[];
+  /** Where it was said when not in the app (9380): whatsapp. */
+  via?: MessageVia | null;
 };
+
+/** The channels a message can be said on besides the app. */
+export type MessageVia = "whatsapp";
 
 export type ChatReaction = { by: "tensor" | "user"; emoji: string };
 
@@ -50,7 +55,7 @@ const CONTEXT_MESSAGES = 40;
 const CONTEXT_CHARACTERS = 120_000;
 
 const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at";
-const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id, images, files";
+const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id, images, files, via";
 
 export function plainChatJson(row: PlainChatRow) {
   return {
@@ -75,6 +80,7 @@ export function plainMessageJson(row: PlainChatMessageRow) {
     // Their pictures, where they are kept (lib/tensor-chat-images.ts), so they still show after a reload.
     ...(row.images?.length ? { images: row.images } : {}),
     ...(row.reactions?.length ? { reactions: row.reactions } : {}),
+    ...(row.via ? { via: row.via } : {}),
   };
 }
 
@@ -203,6 +209,8 @@ export async function addPlainMessage(
     files?: ChatFile[];
     /** When it showed (an answer: its first words), when not now: its place in the conversation. */
     createdAt?: string;
+    /** Said on WhatsApp (theirs from there, or Tensor's answer going there). */
+    via?: MessageVia | null;
   },
 ): Promise<PlainChatMessageRow> {
   const { data, error } = await admin
@@ -218,6 +226,7 @@ export async function addPlainMessage(
       ...(message.images?.length ? { images: message.images } : {}),
       ...(message.files?.length ? { files: message.files } : {}),
       ...(message.createdAt ? { created_at: message.createdAt } : {}),
+      ...(message.via ? { via: message.via } : {}),
     })
     .select(MESSAGE_COLUMNS)
     .single();
@@ -690,4 +699,10 @@ export function readQuestions(value: unknown): { question: string; options: stri
       return { question: clean(entry.question, 300), options, multiple: entry.multiple === true };
     })
     .filter((question) => question.question && question.options.length >= 2);
+}
+
+/** Marks a message as also said on a channel (a check-in Tensor sent to their WhatsApp too). */
+export async function markMessageVia(admin: SupabaseClient, messageId: string, via: MessageVia): Promise<void> {
+  const { error } = await admin.from("tensor_chat_messages").update({ via }).eq("id", messageId);
+  if (error) throw error;
 }

@@ -1042,7 +1042,7 @@ export async function POST(request: NextRequest, context: Context) {
     if ((count ?? 0) >= 20) return json({ error: "That is a lot at once. Give it a moment." }, 429);
     try {
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files });
+      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files, via: channelRun?.channel });
       await updatePlainChat(admin, chat.id, { touch: true });
       return json({ held: true, message: plainMessageJson(kept) });
     } catch (error) {
@@ -1190,14 +1190,14 @@ export async function POST(request: NextRequest, context: Context) {
     } else if (more.length && !schedule && !groupRun && !backgroundRun) {
       // What they sent meanwhile, each kept as theirs, in order, after the answer it came during.
       for (const one of more) {
-        saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: one });
+        saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: one, via: channelRun?.channel });
         keptNow.push(saved.id);
       }
       await updatePlainChat(admin, chat.id, { touch: true });
     } else if (!schedule && !greeting && !connectedApp && !arrival && !groupRun && !backgroundRun) {
       // Their pictures kept too, so one can go into a project (lib/tensor-chat-images.ts).
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files });
+      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files, via: channelRun?.channel });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
       // A scheduled run brings its chat to the top of their list, as a message from them would.
@@ -2443,6 +2443,8 @@ export async function POST(request: NextRequest, context: Context) {
             status,
             model,
             createdAt: shownAt,
+            // An answer to them on WhatsApp goes back there.
+            via: channelRun?.channel,
             // In a group, which bot this is (and its work done in the background, which may be in one).
             ...((groupRun || backgroundRun) && chatBot ? { botId: chatBot.id } : {}),
           });

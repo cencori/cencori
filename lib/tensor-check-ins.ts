@@ -504,11 +504,15 @@ async function lookIn(admin: SupabaseClient, row: Due, now: Date): Promise<boole
 async function textFirst(admin: SupabaseClient, userId: string, chatId: string, kind: CheckInKind, followUp?: string): Promise<void> {
   const said = await runCheckInTurn(userId, chatId, kind, followUp);
   console.info("[Tensor Check-in] Ran", { user: userId, kind, ok: said.ok, skipped: said.ok && !said.text.trim(), error: said.ok ? null : said.error });
-  if (said.ok && said.text.trim()) await toWhatsApp(admin, userId, chatId, said.text);
+  if (said.ok && said.text.trim() && (await toWhatsApp(admin, userId, chatId, said.text)) && said.messageId) {
+    // Shown in the app as sent on WhatsApp too.
+    const { markMessageVia } = await import("@/lib/tensor-chats");
+    await markMessageVia(admin, said.messageId, "whatsapp").catch((failure: unknown) => console.error("[Tensor Check-in] Marking WhatsApp failed", String(failure)));
+  }
 }
 
 /** Tensor's turn, through their one chat's own route, as them; read to its end. Empty text: it chose to say nothing. */
-async function runCheckInTurn(userId: string, chatId: string, kind: CheckInKind, followUp?: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+async function runCheckInTurn(userId: string, chatId: string, kind: CheckInKind, followUp?: string): Promise<{ ok: true; text: string; messageId?: string } | { ok: false; error: string }> {
   const [{ readTensorCloudConfig, signCheckInToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("next/server"),
@@ -532,7 +536,7 @@ async function runCheckInTurn(userId: string, chatId: string, kind: CheckInKind,
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffered = "";
-  let result: { ok: true; text: string } | { ok: false; error: string } = { ok: false, error: "It ended without an answer." };
+  let result: { ok: true; text: string; messageId?: string } | { ok: false; error: string } = { ok: false, error: "It ended without an answer." };
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -543,8 +547,8 @@ async function runCheckInTurn(userId: string, chatId: string, kind: CheckInKind,
       buffered = buffered.slice(newline + 1);
       if (!line) continue;
       try {
-        const event = JSON.parse(line) as { type?: string; message?: { content: string }; error?: string };
-        if (event.type === "done" && event.message) result = { ok: true, text: event.message.content };
+        const event = JSON.parse(line) as { type?: string; message?: { id?: string; content: string } | null; error?: string };
+        if (event.type === "done" && event.message) result = { ok: true, text: event.message.content, messageId: event.message.id };
         if (event.type === "skipped") result = { ok: true, text: "" };
         if (event.type === "error") result = { ok: false, error: event.error ?? "It failed." };
       } catch {
@@ -561,9 +565,10 @@ export function isSkip(answer: string): boolean {
 }
 
 /** On their WhatsApp too, when they texted Tensor there in the last day and that lands in this chat. */
-async function toWhatsApp(admin: SupabaseClient, userId: string, chatId: string, text: string): Promise<void> {
+/** Sends a check-in to their WhatsApp too, when it can go there; whether it went. */
+async function toWhatsApp(admin: SupabaseClient, userId: string, chatId: string, text: string): Promise<boolean> {
   const token = process.env.META_SYSTEM_USER_TOKEN;
-  if (!token) return;
+  if (!token) return false;
   const { data } = await admin
     .from("tensor_whatsapp_links")
     .select("phone, chat_id, task_id, last_message_at")
@@ -572,12 +577,12 @@ async function toWhatsApp(admin: SupabaseClient, userId: string, chatId: string,
     .limit(1)
     .maybeSingle();
   const link = data as { phone: string; chat_id: string | null; task_id: string | null; last_message_at: string | null } | null;
-  if (!link?.last_message_at || Date.now() - Date.parse(link.last_message_at) > WHATSAPP_WINDOW_MS) return;
+  if (!link?.last_message_at || Date.now() - Date.parse(link.last_message_at) > WHATSAPP_WINDOW_MS) return false;
   // A reply there has to land where this was said.
-  if (link.task_id || (link.chat_id && link.chat_id !== chatId)) return;
+  if (link.task_id || (link.chat_id && link.chat_id !== chatId)) return false;
   const [{ liveSharedNumber }, whatsapp] = await Promise.all([import("@/lib/tensor-shared-whatsapp"), import("@/lib/channels/whatsapp")]);
   const live = await liveSharedNumber(admin as never);
-  if (!live) return;
+  if (!live) return false;
   const channel = {
     id: "tensor-shared-whatsapp",
     projectId: "",
@@ -585,7 +590,13 @@ async function toWhatsApp(admin: SupabaseClient, userId: string, chatId: string,
     accessTokenEncrypted: null,
     metadata: { kind: "whatsapp_channel", phone_number_id: live.phoneNumberId, enabled: true },
   } as unknown as Parameters<typeof whatsapp.sendText>[0];
-  await whatsapp.sendText(channel, token, link.phone, text).catch((failure: unknown) => console.error("[Tensor Check-in] WhatsApp failed", String(failure)));
+  return whatsapp
+    .sendText(channel, token, link.phone, text)
+    .then(() => true)
+    .catch((failure: unknown) => {
+      console.error("[Tensor Check-in] WhatsApp failed", String(failure));
+      return false;
+    });
 }
 
 /* ---------------------------------------------------------------------------

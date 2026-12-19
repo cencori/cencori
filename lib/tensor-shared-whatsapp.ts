@@ -262,6 +262,16 @@ export async function linkedWhatsapp(admin: Admin, userId: string): Promise<stri
   return (data?.phone as string | undefined) ? `+${data!.phone as string}` : null;
 }
 
+/** Unlinks their WhatsApp: texts from it no longer reach Tensor as them, and nothing goes to it. */
+export async function unlinkWhatsapp(admin: Admin, userId: string): Promise<void> {
+  const [links, codes] = await Promise.all([
+    admin.from("tensor_whatsapp_links").delete().eq("user_id", userId),
+    admin.from("tensor_whatsapp_link_codes").delete().eq("user_id", userId),
+  ]);
+  if (links.error) throw links.error;
+  if (codes.error) throw codes.error;
+}
+
 /* ---------------------------------------------------------------------------
    Messages to the number
    --------------------------------------------------------------------------- */
