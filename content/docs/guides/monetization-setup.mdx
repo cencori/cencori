@@ -179,7 +179,7 @@ At the end of each period:
 
 Each invoice covers the customer's production usage that isn't on an invoice yet, so you can't bill the same usage twice, even if periods overlap. Test-key usage is never invoiced. A customer billed in dollars and naira gets one invoice for each.
 
-From an invoice's menu you can **Send** a draft, **Copy payment link**, **Check payment**, **Mark paid** (for money you received another way) or **Void** it. Voiding puts its usage back to be billed on the next invoice.
+From an invoice's menu you can **Send** a draft, **Copy payment link**, **Check payment**, **Mark paid** (for money you received another way) or **Void** it. Voiding a Stripe invoice puts its usage back to be billed on the next invoice. A Paystack or Flutterwave payment link can't be cancelled, so that usage stays on the voided invoice, and if the customer still pays, it shows as paid.
 
 Statuses update on their own: `sent` when sent, `paid` when payment arrives, `overdue` if a Stripe payment fails.
 

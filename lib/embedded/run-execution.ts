@@ -107,8 +107,12 @@ type RunRow = Record<string, unknown> & {
     project_id: string; tenant_id: string | null; agent_id: string;
     agent_version_id: string | null; installation_id: string | null;
     external_user_id: string | null; input_ref: Record<string, unknown>;
+    /** The environment of the key that started it; scheduled runs are production. */
+    environment?: string | null;
     created_at?: string;
 };
+
+const runEnvironment = (run: { environment?: unknown }): 'production' | 'test' => (run.environment === 'test' ? 'test' : 'production');
 
 /**
  * Claim a queued run (single executor wins) and load everything execution
@@ -227,7 +231,7 @@ async function prepareRunExecution(args: {
                 endpoint: 'runs.execute',
                 projectId: run.project_id,
                 endUserId: run.external_user_id,
-                environment: 'production',
+                environment: runEnvironment(run),
             });
         } catch {
             // Embedding/RPC unavailable — fall back to recent chunks so the run still carries citations.
@@ -485,7 +489,7 @@ async function runModelLoop(
                     { id: tc.id, name: tc.function.name, args: tc.function.arguments || '{}' },
                     {
                         organizationId, projectId: run.project_id, agentId: run.agent_id, agentName: ctx.runAgentTools.agentName, surface: 'run', conversationId: runId,
-                        endUserId: run.external_user_id, environment: 'production',
+                        endUserId: run.external_user_id, environment: runEnvironment(run),
                         transcript: loopMessages.map((m) => ({ role: m.role, content: m.content ?? '' })),
                         signal: abortController.signal,
                     },
@@ -540,7 +544,7 @@ async function runModelLoop(
                         version: connSnap.managed.version,
                         args,
                         reference: `conn:${runId}:${tc.id}`.slice(0, 120),
-                        endUser: { projectId: run.project_id, externalUserId: run.external_user_id, environment: 'production' },
+                        endUser: { projectId: run.project_id, externalUserId: run.external_user_id, environment: runEnvironment(run) },
                     });
                     const status = out.ok ? 'executed' : 'failed';
                     loopMessages = [...loopMessages, {
@@ -658,7 +662,7 @@ async function runModelLoop(
                 chargePlatformUsageLater({
                     ...mcpToolPlatformUsage(server as { name?: string; url?: string }, organizationId, run.project_id, `mcp:${runId}:${tc.id}`),
                     endUserId: run.external_user_id,
-                    environment: 'production',
+                    environment: runEnvironment(run),
                 });
                 hooks?.onToolCompleted?.({ tool: tc.function.name, status: 'executed', action_id: tc.id });
                 progressed = true;
@@ -690,7 +694,7 @@ async function runModelLoop(
 
 /** The platform charge for a completed run: a delegation when a parent run started it. */
 export function runPlatformUsage(
-    run: Pick<RunRow, 'project_id' | 'agent_id'> & { parent_run_id?: unknown; external_user_id?: string | null },
+    run: Pick<RunRow, 'project_id' | 'agent_id'> & { parent_run_id?: unknown; external_user_id?: string | null; environment?: string | null },
     runId: string,
     organizationId: string,
     tier: string,
@@ -704,8 +708,8 @@ export function runPlatformUsage(
         detail: run.agent_id,
         projectId: run.project_id,
         tier,
-        // The run's customer, billed on when the project charges its customers. Runs are production.
-        ...(run.external_user_id ? { endUserId: run.external_user_id, environment: 'production' } : {}),
+        // The run's customer, billed on when the project charges its customers, in the run's environment.
+        ...(run.external_user_id ? { endUserId: run.external_user_id, environment: runEnvironment(run) } : {}),
     };
 }
 
@@ -752,7 +756,7 @@ async function chargeRunSegment(args: FinalizeArgs): Promise<{ billingMs: number
     const { error: usageError } = await supabase.from('ai_requests').insert({
         project_id: run.project_id,
         api_key_id: null,
-        environment: 'production',
+        environment: runEnvironment(run),
         endpoint: 'runs.execute',
         model: loop.model,
         provider: loop.provider,
@@ -794,7 +798,7 @@ async function chargeRunSegment(args: FinalizeArgs): Promise<{ billingMs: number
                 projectId: run.project_id,
                 externalUserId: customer,
                 ref: `req:${usageRequestId}`,
-                environment: 'production',
+                environment: runEnvironment(run),
                 kind: 'model',
                 meter: 'runs.execute',
                 model: loop.model,
@@ -907,7 +911,7 @@ async function recordRunFailure(args: {
             const { error: reconciliationError } = await supabase.from('ai_requests').insert({
                 project_id: run.project_id,
                 api_key_id: null,
-                environment: 'production',
+                environment: runEnvironment(run),
                 endpoint: 'runs.execute',
                 model: attemptedModel,
                 provider: 'unknown',
@@ -1071,7 +1075,7 @@ async function driveRun(supabase: ReturnType<typeof createAdminClient>, runId: s
                             { id: call.tool_call_id, name: call.tool, args: call.arguments || '{}' },
                             {
                                 organizationId, projectId: run.project_id, agentId: run.agent_id, agentName: prep.runAgentTools.agentName, surface: 'run', conversationId: runId,
-                                endUserId: run.external_user_id, environment: 'production',
+                                endUserId: run.external_user_id, environment: runEnvironment(run),
                                 transcript: (resume.state.messages as UnifiedMessage[]).map((m) => ({ role: m.role, content: m.content ?? '' })),
                                 signal: abortController.signal,
                             },

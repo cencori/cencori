@@ -472,8 +472,10 @@ GRANT EXECUTE ON FUNCTION public.record_end_user_usage(uuid, text, text, text, t
 GRANT ALL ON public.end_user_usage_events, public.end_user_alerts, public.end_user_payment_accounts TO service_role;
 
 -- ── Invoicing from the ledger ───────────────────────────────────────────────
--- An invoice takes the customer's production events in [p_start, p_end) that
--- are on no invoice yet, in one currency, and marks them with its id. Usage
+-- An invoice takes the customer's production events before p_end that are on
+-- no invoice yet, in one currency, and marks them with its id. Mostly that is
+-- [p_start, p_end); anything earlier that was recorded late (a retried
+-- write) or released by a void rolls into it rather than being lost. Usage
 -- can't be billed twice however the periods are chosen; voiding an invoice
 -- releases its events (release_end_user_invoice). NULL when there is nothing
 -- to bill.
@@ -495,7 +497,7 @@ BEGIN
 
     PERFORM 1 FROM public.end_user_usage_events
      WHERE project_id = p_project_id AND end_user_id = p_end_user_id AND environment = 'production'
-       AND currency = p_currency AND invoice_id IS NULL AND occurred_at >= p_start AND occurred_at < p_end
+       AND currency = p_currency AND invoice_id IS NULL AND occurred_at < p_end
        FOR UPDATE;
 
     SELECT count(*) FILTER (WHERE kind <> 'platform'), COALESCE(sum(total_tokens), 0),
@@ -503,7 +505,7 @@ BEGIN
       INTO v_requests, v_tokens, v_total, v_total_usd, v_basis
       FROM public.end_user_usage_events
      WHERE project_id = p_project_id AND end_user_id = p_end_user_id AND environment = 'production'
-       AND currency = p_currency AND invoice_id IS NULL AND occurred_at >= p_start AND occurred_at < p_end;
+       AND currency = p_currency AND invoice_id IS NULL AND occurred_at < p_end;
 
     IF round(v_total, 2) <= 0 THEN RETURN NULL; END IF;
 
@@ -515,7 +517,7 @@ BEGIN
                count(*) AS quantity, COALESCE(sum(total_tokens), 0) AS tokens, sum(charge) AS amount
           FROM public.end_user_usage_events
          WHERE project_id = p_project_id AND end_user_id = p_end_user_id AND environment = 'production'
-           AND currency = p_currency AND invoice_id IS NULL AND occurred_at >= p_start AND occurred_at < p_end
+           AND currency = p_currency AND invoice_id IS NULL AND occurred_at < p_end
          GROUP BY 1
       ) l;
 
@@ -528,28 +530,57 @@ BEGIN
 
     UPDATE public.end_user_usage_events SET invoice_id = v_invoice_id
      WHERE project_id = p_project_id AND end_user_id = p_end_user_id AND environment = 'production'
-       AND currency = p_currency AND invoice_id IS NULL AND occurred_at >= p_start AND occurred_at < p_end;
+       AND currency = p_currency AND invoice_id IS NULL AND occurred_at < p_end;
 
     RETURN jsonb_build_object('invoice_id', v_invoice_id, 'total', round(v_total, 2), 'currency', p_currency,
         'requests', v_requests, 'tokens', v_tokens, 'line_items', v_lines);
 END;
 $$;
 
--- Void an invoice and put its usage back to be billed again.
-CREATE OR REPLACE FUNCTION public.release_end_user_invoice(p_invoice_id uuid)
+-- Void an invoice. p_release puts its usage back to be billed again; leave it
+-- false when the invoice's payment link can't be cancelled (Paystack,
+-- Flutterwave), so a customer who still pays it isn't billed twice.
+DROP FUNCTION IF EXISTS public.release_end_user_invoice(uuid);
+CREATE OR REPLACE FUNCTION public.release_end_user_invoice(p_invoice_id uuid, p_release boolean DEFAULT true)
 RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
     UPDATE public.end_user_invoices SET status = 'void', voided_at = now() WHERE id = p_invoice_id AND status <> 'paid';
-    IF FOUND THEN
+    IF FOUND AND p_release THEN
         UPDATE public.end_user_usage_events SET invoice_id = NULL WHERE invoice_id = p_invoice_id;
     END IF;
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.claim_end_user_invoice(uuid, uuid, text, timestamptz, timestamptz) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.release_end_user_invoice(uuid) FROM PUBLIC, anon, authenticated;
+-- Who has usage to invoice up to p_end, and in which currencies.
+CREATE OR REPLACE FUNCTION public.end_user_invoice_candidates(p_project_id uuid, p_end timestamptz, p_end_user_ids uuid[] DEFAULT NULL)
+RETURNS TABLE (end_user_id uuid, currency text)
+LANGUAGE sql STABLE AS $$
+    SELECT DISTINCT e.end_user_id, e.currency
+      FROM public.end_user_usage_events e
+     WHERE e.project_id = p_project_id AND e.environment = 'production' AND e.invoice_id IS NULL
+       AND e.occurred_at < p_end
+       AND (p_end_user_ids IS NULL OR e.end_user_id = ANY (p_end_user_ids));
+$$;
+REVOKE ALL ON FUNCTION public.end_user_invoice_candidates(uuid, timestamptz, uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.end_user_invoice_candidates(uuid, timestamptz, uuid[]) TO service_role;
+REVOKE ALL ON FUNCTION public.release_end_user_invoice(uuid, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_end_user_invoice(uuid, uuid, text, timestamptz, timestamptz) TO service_role;
-GRANT EXECUTE ON FUNCTION public.release_end_user_invoice(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.release_end_user_invoice(uuid, boolean) TO service_role;
 CREATE INDEX IF NOT EXISTS end_user_usage_events_uninvoiced
     ON public.end_user_usage_events (project_id, end_user_id, currency, occurred_at) WHERE invoice_id IS NULL;
+
+-- ── Runs remember their key's environment ───────────────────────────────────
+-- So a run started with a test key bills its customer as test usage (never
+-- invoiced), like every other call made with that key. Scheduled runs are
+-- production.
+DO $$ BEGIN
+    IF to_regclass('public.embedded_runs') IS NOT NULL THEN
+        ALTER TABLE public.embedded_runs ADD COLUMN IF NOT EXISTS environment text NOT NULL DEFAULT 'production';
+        BEGIN
+            ALTER TABLE public.embedded_runs ADD CONSTRAINT embedded_runs_environment_check CHECK (environment IN ('production', 'test'));
+        EXCEPTION WHEN duplicate_object THEN NULL;
+        END;
+    END IF;
+END $$;

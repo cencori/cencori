@@ -233,7 +233,7 @@ Posting an `external_id` that exists updates that customer. A customer needs an 
 
 ## Invoices
 
-An invoice takes a customer's production usage in a period that isn't on an invoice yet. Usage on an invoice can't be invoiced again, so periods that overlap never double-bill. A customer billed in two currencies gets one invoice per currency.
+An invoice takes a customer's production usage up to the end of the period that isn't on an invoice yet: the period's usage, plus anything older that wasn't invoiced (usage recorded late, or released by a void). Usage on an invoice can't be invoiced again, so periods that overlap never double-bill. A customer billed in two currencies gets one invoice per currency.
 
 ### Generate
 
@@ -277,7 +277,7 @@ POST /api/projects/{projectId}/end-user-billing/invoices/{invoiceId}
 | `action` | What it does |
 | :--- | :--- |
 | `send` | Sends a draft for payment and returns its `payment_url` |
-| `void` | Cancels an unpaid invoice (at Stripe too). Its usage goes back to be billed on the next invoice |
+| `void` | Cancels an unpaid invoice. A Stripe invoice is voided at Stripe and its usage goes back to be billed on the next invoice. A Paystack or Flutterwave link can't be cancelled, so its usage stays on it; if the customer still pays it, it shows as paid |
 | `mark_paid` | For payments you received another way |
 | `check` | Asks Paystack or Flutterwave whether it has been paid |
 
@@ -289,8 +289,8 @@ POST /api/projects/{projectId}/end-user-billing/invoices/{invoiceId}
 | `sent` | Sent for payment |
 | `paid` | Paid. Set automatically by Stripe's webhook, or when Paystack or Flutterwave confirm the payment |
 | `overdue` | A Stripe payment attempt failed |
-| `uncollectible` | Marked uncollectible in Stripe |
-| `void` | Cancelled; its usage is billable again |
+| `uncollectible` | Marked uncollectible in Stripe. Becomes `paid` if the customer pays later |
+| `void` | Cancelled |
 
 `GET /api/projects/{projectId}/end-user-billing/invoices` lists them (filter with `status` and `end_user_id`). A paid invoice fires the `end_user_invoice.paid` webhook.
 

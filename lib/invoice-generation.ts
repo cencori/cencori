@@ -173,17 +173,13 @@ export async function generateInvoices(params: GenerateInvoiceParams): Promise<{
     }
     if (period.end.getTime() > Date.now() + DAY_MS) throw new InvoiceError(400, "The period can't end in the future.");
 
-    // Who has unbilled usage in the period, in which currencies.
-    let query = db.from('end_user_usage_events')
-        .select('end_user_id, currency')
-        .eq('project_id', params.projectId)
-        .eq('environment', 'production')
-        .is('invoice_id', null)
-        .gte('occurred_at', period.start.toISOString())
-        .lt('occurred_at', period.end.toISOString())
-        .limit(50_000);
-    if (params.endUserIds?.length) query = query.in('end_user_id', params.endUserIds);
-    const { data: pending, error: pendingError } = await query;
+    // Who has unbilled usage up to the end of the period, in which currencies:
+    // distinct pairs from SQL, however many events there are.
+    const { data: pending, error: pendingError } = await db.rpc('end_user_invoice_candidates', {
+        p_project_id: params.projectId,
+        p_end: period.end.toISOString(),
+        p_end_user_ids: params.endUserIds?.length ? params.endUserIds : null,
+    });
     if (pendingError) throw new Error(`Couldn't read usage: ${pendingError.message}`);
     const pairs = new Map<string, { endUserId: string; currency: string }>();
     for (const row of (pending ?? []) as Array<{ end_user_id: string; currency: string }>) {
@@ -350,11 +346,14 @@ export async function sendInvoice(db: Admin, invoiceId: string, organizationId: 
 // ──────────────────────────────────────────────
 
 /** Mark an invoice paid (once), charge Cencori's fee and tell the project's webhooks. */
-export async function markInvoicePaid(db: Admin, invoiceId: string, paidAt: string | null = null): Promise<boolean> {
+export async function markInvoicePaid(db: Admin, invoiceId: string, paidAt: string | null = null, opts: { voidedLink?: boolean } = {}): Promise<boolean> {
     const { data } = await db.from('end_user_invoices')
         .update({ status: 'paid', paid_at: paidAt ?? new Date().toISOString() })
         .eq('id', invoiceId)
-        .in('status', ['draft', 'sent', 'overdue'])
+        // Uncollectible too: a customer can pay late after Stripe gave up. And
+        // a voided Paystack/Flutterwave link, whose usage was kept on it
+        // (voidInvoice), when its payment is confirmed. The money arrived.
+        .in('status', opts.voidedLink ? ['void'] : ['draft', 'sent', 'overdue', 'uncollectible'])
         .select(INVOICE_COLUMNS);
     const invoice = (data as InvoiceRow[] | null)?.[0];
     if (!invoice) return false;
@@ -396,27 +395,37 @@ async function chargeInvoiceFee(db: Admin, organizationId: string, invoice: Invo
     if (charged) await db.from('end_user_invoices').update({ fee_charged_usd: feeUsd }).eq('id', invoice.id);
 }
 
-/** Void an unpaid invoice (at Stripe too) and release its usage to be billed again. */
-export async function voidInvoice(db: Admin, invoiceId: string, organizationId: string): Promise<{ ok: true } | { ok: false; message: string }> {
+/**
+ * Void an unpaid invoice. A Stripe invoice is voided at Stripe too, and its
+ * usage is released to be billed again. A sent Paystack/Flutterwave link
+ * can't be cancelled, so its usage stays on it: if the customer still pays
+ * it, the payment is recorded and nothing was billed twice.
+ */
+export async function voidInvoice(db: Admin, invoiceId: string, organizationId: string): Promise<{ ok: true; released: boolean } | { ok: false; message: string }> {
     const { data } = await db.from('end_user_invoices').select(INVOICE_COLUMNS).eq('id', invoiceId).maybeSingle();
     const invoice = data as InvoiceRow | null;
     if (!invoice) return { ok: false, message: 'Invoice not found.' };
     if (invoice.status === 'paid') return { ok: false, message: 'A paid invoice can’t be voided. Refund it with your payment provider.' };
-    if (invoice.status === 'void') return { ok: true };
+    if (invoice.status === 'void') return { ok: true, released: false };
+
+    let release = true;
     if (invoice.stripe_invoice_id) {
         const { data: connect } = await db.from('stripe_connect_accounts').select('stripe_account_id').eq('organization_id', organizationId).maybeSingle();
         const account = (connect as { stripe_account_id?: string } | null)?.stripe_account_id;
-        if (account) {
-            try {
-                await voidEndUserStripeInvoice(account, invoice.stripe_invoice_id);
-            } catch (error) {
-                return { ok: false, message: `Stripe didn't void it: ${error instanceof Error ? error.message : 'unknown error'}` };
-            }
+        if (!account) return { ok: false, message: 'Stripe isn’t connected, so the invoice can’t be voided there. Reconnect Stripe, or void it in your Stripe dashboard.' };
+        try {
+            await voidEndUserStripeInvoice(account, invoice.stripe_invoice_id);
+        } catch (error) {
+            return { ok: false, message: `Stripe didn't void it: ${error instanceof Error ? error.message : 'unknown error'}` };
         }
+    } else if (invoice.payment_reference && (invoice.payment_provider === 'paystack' || invoice.payment_provider === 'flutterwave')) {
+        const state = await checkInvoicePayment(db, invoice.id);
+        if (state === 'paid') return { ok: false, message: 'This invoice has just been paid, so it can’t be voided.' };
+        release = false;
     }
-    const { error } = await db.rpc('release_end_user_invoice', { p_invoice_id: invoice.id });
+    const { error } = await db.rpc('release_end_user_invoice', { p_invoice_id: invoice.id, p_release: release });
     if (error) return { ok: false, message: error.message };
-    return { ok: true };
+    return { ok: true, released: release };
 }
 
 // ──────────────────────────────────────────────
@@ -429,7 +438,8 @@ export async function checkInvoicePayment(db: Admin, invoiceId: string): Promise
     const invoice = data as InvoiceRow | null;
     if (!invoice) return 'unknown';
     if (invoice.status === 'paid') return 'paid';
-    if (invoice.status !== 'sent' && invoice.status !== 'overdue') return 'unpaid';
+    // A voided link invoice keeps being watched: its link still works.
+    if (!['sent', 'overdue', 'void'].includes(invoice.status)) return 'unpaid';
     if (invoice.payment_provider !== 'paystack' && invoice.payment_provider !== 'flutterwave') return 'unknown';
     if (!invoice.payment_reference) return 'unknown';
     const account = await getInvoicePaymentAccount(db, invoice.project_id);
@@ -440,7 +450,7 @@ export async function checkInvoicePayment(db: Admin, invoiceId: string): Promise
         const key = decryptApiKey(account.encrypted_key, organizationId);
         const result = await PAYMENT_PROVIDERS[account.provider].check(key, { reference: invoice.payment_reference });
         if (!result.paid) return 'unpaid';
-        await markInvoicePaid(db, invoice.id, result.paidAt);
+        await markInvoicePaid(db, invoice.id, result.paidAt, { voidedLink: invoice.status === 'void' });
         return 'paid';
     } catch {
         return 'unknown';
@@ -452,7 +462,7 @@ export async function sweepInvoicePayments(db: Admin, limit = 100): Promise<{ ch
     const since = new Date(Date.now() - 60 * DAY_MS).toISOString();
     const { data } = await db.from('end_user_invoices')
         .select('id')
-        .in('status', ['sent', 'overdue'])
+        .in('status', ['sent', 'overdue', 'void'])
         .in('payment_provider', ['paystack', 'flutterwave'])
         .gte('sent_at', since)
         .order('sent_at', { ascending: true })

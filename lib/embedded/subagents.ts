@@ -80,7 +80,10 @@ export async function delegateSubagent(
         id: string; status: string; tenant_id: string | null; external_user_id: string | null;
         agent_id: string; agent_version_id: string | null; installation_id: string | null;
         session_id: string | null; delegation_depth: number | null; input_ref: unknown;
+        environment?: string | null;
     };
+    // A subagent runs in its parent's environment (the key that started it).
+    const runEnv: 'production' | 'test' = parent.environment === 'test' ? 'test' : 'production';
     if (['completed', 'failed', 'cancelled', 'expired'].includes(parent.status)) {
         throw Object.assign(new Error(`Parent run is ${parent.status}`), { status: 409 });
     }
@@ -216,6 +219,7 @@ export async function delegateSubagent(
     // edge may have been republished between the fast-fail check and now.
     const claimTimeoutMs = typeof claimedRun.timeout_ms === 'number' && claimedRun.timeout_ms > 0 ? claimedRun.timeout_ms : null;
 
+    if (runEnv === 'test') await supabase.from('embedded_runs').update({ environment: 'test' }).eq('id', childId);
     await appendRunEvent(supabase, parent.id, 'subagent.called', { parent_run_id: parent.id, child_run_id: childId, child_version_id: childVersionId });
     await appendRunEvent(supabase, childId, 'run.queued', { run_id: childId, parent_run_id: parent.id });
     await emitEmbeddedEvent(opts.projectId, 'subagent.called', { parent_run_id: parent.id, child_run_id: childId });
@@ -247,7 +251,7 @@ export async function delegateSubagent(
                 installationId: childInstallationId ?? null,
                 agentId: childVersion.agent_id as string,
                 queryText: JSON.stringify(opts.input ?? {}).slice(0, 2000),
-                billing: { reference: childId, endpoint: 'runs.delegate', tier: opts.tier, endUserId: billsCustomer ? customer : null, environment: 'production' },
+                billing: { reference: childId, endpoint: 'runs.delegate', tier: opts.tier, endUserId: billsCustomer ? customer : null, environment: runEnv },
             });
             contextBlock = kb.block;
         }
@@ -330,7 +334,7 @@ export async function delegateSubagent(
         }
         if (!charged) reconciliationReason = 'credit_deduction_failed';
         const { error: usageError } = await supabase.from('ai_requests').insert({
-            project_id: opts.projectId, api_key_id: null, environment: 'production', endpoint: 'runs.delegate',
+            project_id: opts.projectId, api_key_id: null, environment: runEnv, endpoint: 'runs.delegate',
             model: response.model, provider: response.provider, status: charged ? 'success' : 'error',
             prompt_tokens: response.usage.promptTokens, completion_tokens: response.usage.completionTokens, total_tokens: response.usage.totalTokens,
             latency_ms: gatewayChatMs,
@@ -353,7 +357,7 @@ export async function delegateSubagent(
                 projectId: opts.projectId,
                 externalUserId: customer,
                 ref: `req:sub_${childId}`,
-                environment: 'production',
+                environment: runEnv,
                 kind: 'model',
                 meter: 'runs.delegate',
                 model: response.model,
@@ -372,7 +376,7 @@ export async function delegateSubagent(
             chargePlatformUsageLater({
                 organizationId: opts.organizationId, meter: 'runtime.delegations', reference: `run:${childId}`,
                 endpoint: 'runs.delegate', detail: childAgentId ?? undefined, projectId: opts.projectId, tier: opts.tier,
-                ...(customer && billsCustomer ? { endUserId: customer, environment: 'production' } : {}),
+                ...(customer && billsCustomer ? { endUserId: customer, environment: runEnv } : {}),
             });
             await appendRunEvent(supabase, childId, 'run.completed', { run_id: childId });
             await appendRunEvent(supabase, parent.id, 'subagent.completed', { parent_run_id: parent.id, child_run_id: childId });
@@ -386,7 +390,7 @@ export async function delegateSubagent(
         if (timedOut && !usageRecorded) reconciliationReason = 'provider_timeout';
         if (reconciliationReason && attemptedModel && !usageRecorded) {
             const { error: reconciliationError } = await supabase.from('ai_requests').insert({
-                project_id: opts.projectId, api_key_id: null, environment: 'production', endpoint: 'runs.delegate',
+                project_id: opts.projectId, api_key_id: null, environment: runEnv, endpoint: 'runs.delegate',
                 model: attemptedModel, provider: 'unknown', status: 'error',
                 prompt_tokens: 0, completion_tokens: 0, total_tokens: 0,
                 latency_ms: timedOut ? appliedTimeoutMs : 0,

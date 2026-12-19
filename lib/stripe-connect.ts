@@ -184,7 +184,15 @@ export async function createEndUserInvoice(params: {
         { ...options, idempotencyKey: `cencori-invoice-${params.cencoriInvoiceId}` },
     );
 
-    for (const item of lineItems) {
+    // A retried send gets the same invoice back (its idempotency key). If an
+    // earlier try already finalized it, it is done; if it stopped part way,
+    // each line's own key keeps it from being added twice.
+    // The replayed response is the original draft: read where it is now.
+    const current = await stripe.invoices.retrieve(invoice.id!, {}, options);
+    if (current.status !== 'draft') {
+        return { invoiceId: current.id!, hostedInvoiceUrl: current.hosted_invoice_url ?? null };
+    }
+    for (const [index, item] of lineItems.entries()) {
         await stripe.invoiceItems.create(
             {
                 customer: customerId,
@@ -194,11 +202,11 @@ export async function createEndUserInvoice(params: {
                 amount: Math.round(item.amount * 100),
                 currency,
             },
-            options,
+            { ...options, idempotencyKey: `cencori-invoice-${params.cencoriInvoiceId}-line-${index}` },
         );
     }
 
-    const finalized = await stripe.invoices.finalizeInvoice(invoice.id, {}, options);
+    const finalized = await stripe.invoices.finalizeInvoice(invoice.id!, {}, options);
     await stripe.invoices.sendInvoice(finalized.id!, {}, options).catch(() => undefined);
     return { invoiceId: finalized.id!, hostedInvoiceUrl: finalized.hosted_invoice_url ?? null };
 }

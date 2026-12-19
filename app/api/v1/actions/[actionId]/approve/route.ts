@@ -45,9 +45,15 @@ async function dispatchExecution(
     supabase: ReturnType<typeof createAdminClient>,
     action: { id: string; tool_name: string; status?: string; run_id?: string | null; sanitized_arguments: Record<string, unknown>; approval_policy: Record<string, unknown>; execution_key: string; project_id: string; tenant_id?: string | null; session_id?: string | null; turn_number?: number | null },
     organizationId: string,
-    /** The approving key's environment, for the customer's usage. */
+    /** The approving key's environment, for the customer's usage (a run's own environment wins). */
     environment = 'production',
 ): Promise<{ result: Record<string, unknown> }> {
+    // A run's action bills in the run's environment (the key that started
+    // it), not the approving key's.
+    if (action.run_id) {
+        const { data: runRow } = await supabase.from('embedded_runs').select('environment').eq('id', action.run_id).maybeSingle();
+        environment = (runRow as { environment?: string } | null)?.environment === 'test' ? 'test' : 'production';
+    }
     const policy = action.approval_policy ?? {};
     const connectionId = (policy.connection_id as string | undefined) ?? (action.sanitized_arguments._connection_id as string | undefined);
     const tool = action.tool_name.toLowerCase();

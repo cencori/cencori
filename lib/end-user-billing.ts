@@ -214,7 +214,12 @@ export function resellerCostBasisUsd(cost: { providerUsd: number; cencoriChargeU
   return Number.isFinite(provider) && provider > 0 ? provider : 0;
 }
 
-/** Record one billable event. Never throws and never waits: it goes through the queue. */
+/**
+ * Record one billable event. Never throws and never makes the caller wait.
+ * Written straight to the ledger, so limits (per minute, spend) see it at
+ * once; the Redis queue is only the fallback when that write fails, and the
+ * maintenance cron retries it from there.
+ */
 export function meterEndUser(event: EndUserUsageEvent): void {
   if (!event.projectId || !event.externalUserId?.trim() || !event.ref) return;
   const task: EndUserUsageEvent = {
@@ -223,11 +228,14 @@ export function meterEndUser(event: EndUserUsageEvent): void {
     occurredAt: event.occurredAt ?? Date.now(),
     environment: event.environment === "test" ? "test" : "production",
   };
-  // A dynamic import, not require(): the production bundle once dropped a
-  // required queue export ("b is not a function") and lost every record.
-  import("./queue")
-    .then(({ enqueueUsageRecord }) => enqueueUsageRecord(task))
-    .catch((err: unknown) => console.error("[EndUserBilling] Failed to enqueue usage:", err));
+  void recordEndUserUsageAsync(task).catch((recordError: unknown) => {
+    console.error("[EndUserBilling] Recording failed, queueing for retry:", recordError);
+    // A dynamic import, not require(): the production bundle once dropped a
+    // required queue export ("b is not a function") and lost every record.
+    return import("./queue")
+      .then(({ enqueueUsageRecord }) => enqueueUsageRecord(task))
+      .catch((err: unknown) => console.error("[EndUserBilling] Failed to enqueue usage:", err));
+  });
 }
 
 /** A task queued before 2026-12-18, in the old shape. */
@@ -302,17 +310,26 @@ export async function projectBillsEndUsers(projectId: string | null | undefined)
   if (!projectId) return false;
   const cached = billingEnabledCache.get(projectId);
   if (cached && Date.now() - cached.at < BILLING_FLAG_TTL_MS) return cached.enabled;
+  // Fails closed: if the flag can't be read, treat the project as billing.
+  // The worst case is a customer asked to be named, or refused with 503
+  // until the database answers, never a minute of unbilled, unlimited usage.
+  // Only a real answer is cached.
   try {
-    const { data } = await createAdminClient()
+    const { data, error } = await createAdminClient()
       .from("projects")
       .select("end_user_billing_enabled")
       .eq("id", projectId)
       .maybeSingle();
+    if (error) {
+      console.error("[EndUserBilling] Couldn't read the billing flag:", error.message);
+      return cached?.enabled ?? true;
+    }
     const enabled = (data as { end_user_billing_enabled?: boolean | null } | null)?.end_user_billing_enabled === true;
     billingEnabledCache.set(projectId, { enabled, at: Date.now() });
     return enabled;
-  } catch {
-    return false;
+  } catch (error) {
+    console.error("[EndUserBilling] Couldn't read the billing flag:", error);
+    return cached?.enabled ?? true;
   }
 }
 

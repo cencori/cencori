@@ -231,6 +231,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ agentId: s
             project_id: validation.context.projectId,
             tenant_id: tenantId,
             external_user_id: body.external_user_id ?? validation.context.billedEndUserId ?? null,
+            environment: validation.context.environment === 'test' ? 'test' : 'production',
             agent_id: agentId,
             agent_version_id: runtime.versionId,
             installation_id: installationId,

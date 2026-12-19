@@ -32,7 +32,9 @@ export async function POST(req: NextRequest, { params }: Params) {
         }
         case 'void': {
             const voided = await voidInvoice(admin, invoiceId, project.organization_id);
-            outcome = voided.ok ? { ok: true, status: 'void' } : { ok: false, message: voided.message };
+            outcome = voided.ok
+                ? { ok: true, status: 'void', message: voided.released ? 'Voided. Its usage will be on the next invoice.' : "Voided. Its payment link can't be cancelled, so its usage stays on it; if the customer still pays, it will show as paid." }
+                : { ok: false, message: voided.message };
             break;
         }
         case 'mark_paid': {

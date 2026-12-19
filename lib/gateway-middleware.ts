@@ -1228,8 +1228,13 @@ function meterGatewayRowForEndUser(context: GatewayContext, params: LogRequestPa
     const cencoriChargeUsd = Number(params.cencoriChargeUsd ?? params.costUsd) || 0;
     const prompt = params.promptTokens ?? 0;
     const completion = params.completionTokens ?? Math.max(0, (params.totalTokens ?? 0) - prompt);
-    const first = !context.endUserRequestMetered;
-    context.endUserRequestMetered = true;
+    // The request's own call is the 'model' event (it carries the flat fee and
+    // counts as a request); memory and knowledge lookups made for it are
+    // side charges, whatever order they are logged in. Those log first: the
+    // embedding row lands before the completion's.
+    const sideCharge = /^(memory|knowledge)\//.test(params.endpoint ?? '');
+    const first = !sideCharge && !context.endUserRequestMetered;
+    if (!sideCharge) context.endUserRequestMetered = true;
     meterEndUser({
         projectId: context.projectId,
         externalUserId: customer,
