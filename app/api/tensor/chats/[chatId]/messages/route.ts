@@ -934,7 +934,8 @@ export async function POST(request: NextRequest, context: Context) {
       : (((await admin.from("tensor_bots").select("*").eq("user_id", user.id).eq("plain_chat_id", chat.id).is("archived_at", null).maybeSingle()).data as Bot | null) ?? null)
     : null;
   // Tensor 2.0: their one chat (lib/tensor-one-chat.ts), where classic Tensor says hello first too.
-  const oneChat = !chatBot && !groupRun && !backgroundRun && !scheduledRun ? await import("@/lib/tensor-one-chat") : null;
+  // A schedule set in their one chat runs there as it too: under the name they gave it, and told to their phone.
+  const oneChat = !chatBot && !groupRun && !backgroundRun ? await import("@/lib/tensor-one-chat") : null;
   const home = oneChat ? await oneChat.isHomeChat(admin, user.id, chat.id).catch(() => false) : false;
   const tensorName = !chatBot && oneChat ? await oneChat.tensorNameFor(admin, user.id).catch(() => null) : null;
   // Saying hello first: in a bot's own conversation, and in their one chat.
@@ -2388,8 +2389,8 @@ export async function POST(request: NextRequest, context: Context) {
               (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: chatBot.id, botName: chatBot.kind === "tensor" ? "Tensor" : chatBot.name, chatId: chat.id, text: noDashes(answer) }),
             );
           }
-          // Their one chat texting first: their phone is told, under the name they gave it.
-          if (!chatBot && checkInRun && status === "complete" && answer.trim()) {
+          // Their one chat texting first, or doing what they scheduled: their phone is told, under the name they gave it.
+          if (!chatBot && home && (checkInRun || scheduledRun) && status === "complete" && answer.trim()) {
             waitUntil(
               (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: tensorName ?? "Tensor", chatId: chat.id, text: noDashes(answer) }),
             );
