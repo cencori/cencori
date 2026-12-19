@@ -32,7 +32,7 @@ const partners = [
     // its cell gives up most of its side padding to let it grow.
     name: "CostGraph",
     wide: true,
-    src: "/logos/partners/costgraph.svg",
+    src: "/logos/partners/costgraph-black.svg",
     width: 1102,
     height: 187,
   },

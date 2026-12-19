@@ -83,7 +83,7 @@ function ArrowButton({ href, children }: { href: string; children: React.ReactNo
 /** Partner wordmarks, same files as the landing page rail, drawn pure white over the hero picture. */
 const PARTNER_LOGOS = [
     { name: "Quality", src: "/logos/partners/quality.svg" },
-    { name: "CostGraph", src: "/logos/partners/costgraph.svg", large: true },
+    { name: "CostGraph", src: "/logos/partners/costgraph-black.svg", large: true },
     { name: "Spitch", src: "/logos/partners/spitch.png" },
     { name: "Univad", src: "/logos/partners/univad-white.png" },
     { name: "Celo", src: "/logos/partners/celo.png", small: true },
