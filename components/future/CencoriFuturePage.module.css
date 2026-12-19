@@ -631,7 +631,10 @@
   padding-inline: clamp(0.35rem, 0.6vw, 0.6rem);
 }
 
-.partnerRail li:last-child {
+/* The copies after the last logo are hidden on desktop, so the closing line
+   goes on the last real logo, not on the last list item. */
+.partnerRail li:last-child,
+.partnerRail li:not([data-copy]):has(+ li[data-copy]) {
   border-right: 1px solid var(--paper-line);
 }
 
