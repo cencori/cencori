@@ -228,7 +228,12 @@ export async function receiveQualityEvent(
   // Tensor's own replies come back as events too; it never answers itself.
   const kind = event.comment?.author?.type;
   if (kind === "partner") return { kept: false, why: "Tensor's own" };
-  if (kind !== undefined && kind !== "member") return { kept: false, why: "not the project's people" };
+  if (kind !== undefined && kind !== "member") {
+    // Someone using their site (a visitor or guest) left a comment: never runs the agent, but the
+    // owner hears about it in their one chat (lib/tensor-check-ins.ts), told together while waiting.
+    if (kind === "visitor" || kind === "guest") await tellOwnerOfVisitor(admin, event).catch((error) => console.error("[Tensor Quality] Telling the owner failed", error));
+    return { kept: false, why: "not the project's people" };
+  }
   const taskId = event.project_id;
   const threadId = event.thread?.id;
   const content = plainText(event.comment?.content ?? "");
@@ -289,6 +294,26 @@ export async function receiveQualityEvent(
   );
   if (kept) throw kept;
   return { kept: true, now: mentioned || inThread, taskId };
+}
+
+/** A visitor's comment on a published site, for its owner to hear about from Tensor. */
+async function tellOwnerOfVisitor(admin: Admin, event: QualityEvent): Promise<void> {
+  if (event.type !== "thread.created" && event.type !== "comment.created") return;
+  const taskId = event.project_id;
+  const content = plainText(event.comment?.content ?? "");
+  if (!taskId || !UUID.test(taskId) || !content) return;
+  const { data } = await admin.from("tensor_cloud_quality").select("user_id").eq("task_id", taskId).maybeSingle();
+  const owner = (data as { user_id: string } | null)?.user_id;
+  if (!owner || owner !== event.team_id) return;
+  const { data: task } = await admin.from("tensor_cloud_tasks").select("project_name").eq("id", taskId).maybeSingle();
+  const site = (task as { project_name: string | null } | null)?.project_name ?? "their site";
+  const where = event.thread?.page_title || event.thread?.page_url || "a page";
+  const { queueEvent } = await import("@/lib/tensor-check-ins");
+  await queueEvent(admin, {
+    userId: owner,
+    key: `quality:${taskId}`,
+    about: `Someone using ${site} (a ${event.comment?.author?.type ?? "visitor"}${event.comment?.author?.name ? `, ${event.comment.author.name.slice(0, 80)}` : ""}) left a comment on ${where.slice(0, 200)}: "${content.slice(0, 600)}". You can fix it in the project, or answer them in the comment thread, if they want.`,
+  });
 }
 
 // ---------------------------------------------------------------------------------------------

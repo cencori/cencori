@@ -383,11 +383,17 @@ async function answerOne(
     return;
   }
 
+  // Tensor reacting to their message: the same reaction on it in WhatsApp.
+  const react = (emoji: string) => {
+    void import("@/lib/channels/whatsapp")
+      .then(({ sendReaction }) => sendReaction(channel, token, from, message.id, emoji))
+      .catch((error: unknown) => console.error("[Tensor WhatsApp] Reacting failed", error instanceof Error ? error.message : error));
+  };
   // Classic Tensor (not on the bots layout): a plain chat of theirs, or one of their projects. It is
   // the dashboard they are on that decides, not whether they could switch to the bots one.
   const [{ botsPreviewFor }, { readDashboard }] = await Promise.all([import("@/lib/tensor-bots"), import("@/lib/tensor-dashboards")]);
   if (!(await botsPreviewFor(userId)) || (await readDashboard(admin, userId)) === "classic") {
-    const answer = await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text);
+    const answer = await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text, react);
     if (answer?.trim()) await send.sendText(channel, token, from, answer, message.id);
     return;
   }
@@ -405,7 +411,7 @@ async function answerOne(
     .eq("phone", from);
 
   const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
-  const answer = await answerOnChannel(admin, bot, asked.rest || text);
+  const answer = await answerOnChannel(admin, bot, asked.rest || text, react);
   if (!answer?.trim()) return;
   // Another bot than Tensor (they asked it with "@Name") answers under its name; Tensor needs none.
   const named = bots.length > 1 && bot.kind !== "tensor" ? `*${bot.name}*\n${answer}` : answer;
@@ -487,7 +493,13 @@ const FROM_WHATSAPP =
   "[Tensor's note, not written by them: this came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full). Do not mention this note.]";
 
 /** A classic account's message on Tensor's number: answered in their chat or in a project's, and kept there. */
-async function answerClassic(admin: Admin, from: string, link: { userId: string; chatId: string | null; taskId: string | null }, text: string): Promise<string | null> {
+async function answerClassic(
+  admin: Admin,
+  from: string,
+  link: { userId: string; chatId: string | null; taskId: string | null },
+  text: string,
+  onReaction?: (emoji: string) => void,
+): Promise<string | null> {
   const projects = await classicProjects(admin, link.userId);
   const asked = addressedClassic(text, projects);
   // "@Shop" alone switches to Shop and says hello there.
@@ -522,6 +534,6 @@ async function answerClassic(admin: Admin, from: string, link: { userId: string;
   if (!chatId) return null;
   await admin.from("tensor_whatsapp_links").update({ chat_id: chatId, task_id: null, last_message_at: new Date().toISOString() }).eq("phone", from);
   const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
-  const answer = await answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words);
+  const answer = await answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words, onReaction);
   return answer && projects.length && (asked.to === "tensor" || link.taskId) ? `*Tensor*\n${answer}` : answer;
 }

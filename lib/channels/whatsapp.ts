@@ -646,6 +646,17 @@ export async function sendText(channel: WhatsAppChannel, accessToken: string, to
     return parts.length;
 }
 
+/** An emoji reaction on one of their messages, as a person reacts in WhatsApp. */
+export async function sendReaction(channel: WhatsAppChannel, accessToken: string, to: string, messageId: string, emoji: string): Promise<void> {
+    await graph('POST', `/${encodeURIComponent(channel.metadata.phone_number_id)}/messages`, accessToken, {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to,
+        type: 'reaction',
+        reaction: { message_id: messageId, emoji },
+    }, viaOf(channel));
+}
+
 /**
  * A message template, for writing first or after WhatsApp's 24-hour window
  * (an appointment reminder): Meta has to approve it on the number's WhatsApp

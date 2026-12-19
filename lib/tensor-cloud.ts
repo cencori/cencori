@@ -822,6 +822,33 @@ export function verifyChannelToken(authorization: string | null, secret: string,
   return { userId: sub, chatId: chat, channel };
 }
 
+export const CHECK_IN_TOKEN_PREFIX = "tci_";
+const CHECK_IN_TOKEN_AUDIENCE = "tensor-check-in";
+const CHECK_IN_TOKEN_TTL_SECONDS = 10 * 60;
+
+export type CheckInTokenClaims = { userId: string; chatId: string; kind: "morning" | "later" | "follow_up"; followUp?: string };
+
+/**
+ * What Tensor texting first runs as (lib/tensor-check-ins.ts): the person, in their one chat, Tensor
+ * speaking first (in the morning, or after a quiet while), for a few minutes. Made and used inside this server only.
+ */
+export function signCheckInToken(input: CheckInTokenClaims, secret: string, now: number = Math.floor(Date.now() / 1000)): string {
+  return CHECK_IN_TOKEN_PREFIX + signJwt({ aud: CHECK_IN_TOKEN_AUDIENCE, sub: input.userId, chat: input.chatId, kind: input.kind, follow_up: input.followUp ?? null, iat: now, exp: now + CHECK_IN_TOKEN_TTL_SECONDS }, secret);
+}
+
+/** A bearer's claims when it is a check-in token this app signed and it has not expired; otherwise null. */
+export function verifyCheckInToken(authorization: string | null, secret: string, now: number = Math.floor(Date.now() / 1000)): CheckInTokenClaims | null {
+  const token = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!token.startsWith(CHECK_IN_TOKEN_PREFIX) || token.split(".").length !== 3 || token.length > 2048) return null;
+  const claims = verifyJwt(token.slice(CHECK_IN_TOKEN_PREFIX.length), secret);
+  if (!claims || claims.aud !== CHECK_IN_TOKEN_AUDIENCE) return null;
+  const { sub, chat, kind, follow_up: followUp, exp } = claims;
+  if (typeof sub !== "string" || !sub || typeof chat !== "string" || !chat) return null;
+  if (kind !== "morning" && kind !== "later" && !(kind === "follow_up" && typeof followUp === "string" && followUp)) return null;
+  if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
+  return kind === "follow_up" ? { userId: sub, chatId: chat, kind, followUp: followUp as string } : { userId: sub, chatId: chat, kind };
+}
+
 /** A bearer's claims when it is a schedule token this app signed and it has not expired; otherwise null. */
 export function verifyScheduleToken(
   authorization: string | null,

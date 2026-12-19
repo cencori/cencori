@@ -16,6 +16,8 @@ import { noStoreHeaders } from "@/lib/tensor-auth";
 import {
   PLAIN_CHAT_MESSAGE_MAX,
   withActionNotes,
+  withReactionNotes,
+  reactToMessage,
   stripActionNote,
   addPlainMessage,
   afterWords,
@@ -44,8 +46,9 @@ import { readPage, searchTheWeb } from "@/lib/tensor-chat-web";
 import { finishedResearch } from "@/lib/tensor-research";
 import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 import { createAdminClient } from "@/lib/supabaseAdmin";
-import { readTensorCloudConfig, verifyBackgroundToken, verifyChannelToken, verifyGroupToken, verifyScheduleToken } from "@/lib/tensor-cloud";
+import { readTensorCloudConfig, verifyBackgroundToken, verifyChannelToken, verifyCheckInToken, verifyGroupToken, verifyScheduleToken } from "@/lib/tensor-cloud";
 import { safeTimeZone } from "@/lib/studio/time";
+import { asReaction, REACTIONS } from "@/lib/tensor-quality-reactions";
 import {
   changeSchedule,
   createSchedule,
@@ -55,6 +58,7 @@ import {
   localTime,
   readSchedule,
   readScheduleInput,
+  readUserTimeZone,
   SCHEDULE_TOOLS,
   scheduledPrompt,
   scheduleInstructions,
@@ -756,7 +760,51 @@ const THEIR_NAME_TOOL = {
     },
   },
 } as const;
-const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, HOME_PANEL_TOOL];
+/**
+ * Its open loops in their one chat (lib/tensor-check-ins.ts): a moment it sets itself to come back
+ * to them about something, and then texts first. Listed in its instructions so it can cancel them.
+ */
+const FOLLOW_UP_TOOL = {
+  type: "function",
+  function: {
+    name: "follow_up_later",
+    description:
+      "Come back to them about something at a set time, texting first: something left open (\"I will send it after payday\", a decision they will make tomorrow), before a meeting or trip (prep, when to leave) or after it (how it went), checking that something you did for them worked out. Use it whenever a later moment would be the right time to bring something up, the way a person who looks after them remembers; you do not need to ask or announce it. Not for reminders they asked for (schedule_task does those). cancel with the id when it no longer matters.",
+    parameters: {
+      type: "object",
+      properties: {
+        when: { type: "string", description: 'On their clock, like "2026-12-19 13:30".' },
+        about: { type: "string", description: "What to come back about and why, written to yourself for later: what was said, what to check or offer." },
+        cancel: { type: "string", description: "Instead: the id of a follow-up to drop." },
+      },
+    },
+  },
+} as const;
+const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, HOME_PANEL_TOOL, FOLLOW_UP_TOOL];
+/**
+ * A reaction on their message, the way a person reacts in a chat (9370, lib/tensor-chats.ts). It
+ * shows on their message; it can be the whole answer when nothing needs saying.
+ */
+const REACT_TOOL = {
+  type: "function",
+  function: {
+    name: "react",
+    description:
+      "React to their latest message with an emoji, the way a friend does in a chat: it shows on their message. Use it when a reaction says it better than words or adds warmth: a thanks, a joke that landed, good news, a done deal, a photo. It can be your whole answer when nothing needs saying (\"ok\", \"thanks!\", \"haha\"): then write nothing else. Or react and answer too. Not on every message: as often as a person would, and not the same emoji every time.",
+    parameters: {
+      type: "object",
+      properties: { emoji: { type: "string", enum: [...REACTIONS], description: "One emoji." } },
+      required: ["emoji"],
+    },
+  },
+} as const;
+/**
+ * Texting first, nobody asked (lib/tensor-check-ins.ts): it looks things up to make it specific and
+ * may set itself a follow-up, nothing more; an app only to read (checked where use_app runs).
+ */
+const TEXTING_FIRST_TOOLS = new Set(["connected_apps", "use_app", "search_chats", "read_chat", "web_search", "read_page", "follow_up_later"]);
+/** Telling them of an event, whose words come from someone else: only what is theirs, read. */
+const EVENT_TOOLS = new Set(["connected_apps", "search_chats", "read_chat", "follow_up_later"]);
 /** Classic chats with the long work: it builds in place of the proposal cards that sent them to a project. */
 const CLASSIC_WORK_TOOLS = [...CLASSIC_APP_TOOLS.filter((tool) => tool.function.name !== "propose_project" && tool.function.name !== "continue_in_project"), PROJECT_WORK_TOOL];
 const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
@@ -801,7 +849,7 @@ export async function POST(request: NextRequest, context: Context) {
   const timing: { reads?: number; context?: number; ready?: number; firstText?: number; rounds: number[] } = { rounds: [] };
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
-  const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") || authorization?.startsWith("Bearer tgp_") || authorization?.startsWith("Bearer tbg_") ? readTensorCloudConfig() : null;
+  const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") || authorization?.startsWith("Bearer tgp_") || authorization?.startsWith("Bearer tbg_") || authorization?.startsWith("Bearer tci_") ? readTensorCloudConfig() : null;
   const scheduledRun = cloudConfig ? verifyScheduleToken(authorization, cloudConfig.taskTokenSecret) : null;
   // A message from one of a bot's channels (its owner on WhatsApp, lib/tensor-bot-channels.ts), run inside this server.
   const channelRun = cloudConfig && !scheduledRun ? verifyChannelToken(authorization, cloudConfig.taskTokenSecret) : null;
@@ -809,7 +857,9 @@ export async function POST(request: NextRequest, context: Context) {
   const groupRun = cloudConfig && !scheduledRun && !channelRun ? verifyGroupToken(authorization, cloudConfig.taskTokenSecret) : null;
   // A bot's work in the background (lib/tensor-bot-jobs.ts startBackground): a turn of its own.
   const backgroundRun = cloudConfig && !scheduledRun && !channelRun && !groupRun ? verifyBackgroundToken(authorization, cloudConfig.taskTokenSecret) : null;
-  const serverRun = scheduledRun ?? channelRun ?? groupRun ?? backgroundRun;
+  // Tensor texting first (lib/tensor-check-ins.ts): in their one chat, as them, in the morning or after a quiet while.
+  const checkInRun = cloudConfig && !scheduledRun && !channelRun && !groupRun && !backgroundRun ? verifyCheckInToken(authorization, cloudConfig.taskTokenSecret) : null;
+  const serverRun = scheduledRun ?? channelRun ?? groupRun ?? backgroundRun ?? checkInRun;
   const session = serverRun
     ? { admin: createAdminClient(), user: { id: serverRun.userId } }
     : await authenticateTensorDataRequest(authorization);
@@ -859,7 +909,7 @@ export async function POST(request: NextRequest, context: Context) {
         .slice(0, 10);
     }
     text = typeof body.content === "string" ? body.content.trim() : "";
-    greeting = body.greeting === true && !serverRun;
+    greeting = (body.greeting === true && !serverRun) || Boolean(checkInRun);
     if (typeof body.connected === "string" && !serverRun) connectedApp = body.connected.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60);
     const arrived = body.arrived as { projectId?: unknown; how?: unknown } | null | undefined;
     if (arrived && !serverRun && typeof arrived.projectId === "string" && isUuid(arrived.projectId)) {
@@ -929,6 +979,7 @@ export async function POST(request: NextRequest, context: Context) {
   if (channelRun && channelRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
   if (groupRun && groupRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
   if (backgroundRun && backgroundRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
+  if (checkInRun && checkInRun.chatId !== chat.id) return json({ error: "That chat does not exist." }, 404);
   // Whether the account is on the bots layout: a turn run inside this server knows only its id.
   const onBots = serverRun ? await botsPreviewFor(user.id) : botsPreview(user);
   // The bot whose conversation this is (the bots layout): Tensor, or one of their own bots, which
@@ -956,6 +1007,11 @@ export async function POST(request: NextRequest, context: Context) {
   if (greeting && !chatBot && !home) return json({ error: "A bot says hello first only in its own conversation." }, 403);
   // Kept for times set where no browser says it: a project's chats.
   if (toldTimeZone && !scheduledRun) waitUntil(keepUserTimeZone(admin, user.id, timeZone));
+  // A message of theirs in their one chat: Tensor looks in again once it has been quiet a while (lib/tensor-check-ins.ts).
+  if (home && (!serverRun || channelRun) && !greeting) waitUntil(import("@/lib/tensor-check-ins").then(({ lookAgainLater }) => lookAgainLater(admin, user.id)));
+  if (checkInRun && !home) return json({ error: "That chat does not exist." }, 404);
+  // Run here with nobody's browser to say it (texting first, WhatsApp): their clock as it last said.
+  if ((checkInRun || channelRun) && !toldTimeZone) timeZone = await readUserTimeZone(admin, user.id);
   let schedule: ScheduleRow | null = null;
   if (scheduledRun) {
     schedule = scheduledRun.chatId === chat.id ? await readSchedule(admin, scheduledRun.scheduleId).catch(() => null) : null;
@@ -1054,6 +1110,14 @@ export async function POST(request: NextRequest, context: Context) {
   let projects: ProjectSummary[];
   let traces: Map<string, TracePart[]>;
   let schedules: Awaited<ReturnType<typeof listSchedules>> = [];
+  /** Tensor speaking first on a later day or after a quiet while, kept once said (lib/tensor-check-ins.ts). */
+  let checkingIn = false;
+  /** Telling them something that happened: words from someone else are in its note, so it only reads. */
+  let eventTurn = false;
+  /** Holding the right to speak first (one check-in at a time), since when, and what it meant to bring up. */
+  let holdingCheckIn = false;
+  let checkInSince = "";
+  let checkInAbout = "";
   try {
     [history, projects, traces, schedules] = await Promise.all([
       readPlainMessages(admin, chat.id),
@@ -1066,15 +1130,59 @@ export async function POST(request: NextRequest, context: Context) {
       }),
     ]);
     // Their one chat on a new day: Tensor checks in, once, when nothing has been said yet today.
-    const checkIn = greeting && home && oneChat !== null && history.length > 0 && oneChat.checkInDue(history.at(-1)?.created_at, new Date(), timeZone);
-    if (greeting && history.length > 0 && !checkIn) {
+    // Or, texting first after a quiet while: only while it is still quiet (they may have just written).
+    const checkIn =
+      greeting &&
+      home &&
+      oneChat !== null &&
+      history.length > 0 &&
+      (checkInRun?.kind === "later"
+        ? Date.now() - Date.parse(history.at(-1)!.created_at) > 2 * 60 * 60_000
+        : checkInRun?.kind === "follow_up"
+          ? Date.now() - Date.parse(history.at(-1)!.created_at) > 3 * 60_000
+          : oneChat.checkInDue(history.at(-1)?.created_at, new Date(), timeZone));
+    checkingIn = checkIn;
+    if ((greeting && history.length > 0 && !checkIn) || (checkInRun && !checkIn)) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
     // Their one chat's hello: meeting them, or welcoming them back to Tensor in one place.
     if (greeting && home && oneChat) {
       const known = await oneChat.whoTheyAre(admin, user, chat.id, projects);
-      text = checkIn ? oneChat.dailyCheckInNote(known, new Date(), timeZone) : oneChat.homeGreetingNote(known, new Date());
+      if (checkIn) {
+        // What they have used it for and what it said lately, so it builds on them and never repeats.
+        // Which of its texts they answered, its open loops, and when they are usually about, too.
+        const lookIn = await import("@/lib/tensor-check-ins");
+        const [explored, recent, loops, rhythm, followUp] = await Promise.all([
+          lookIn.explored(admin, user.id).catch(() => []),
+          lookIn.recentCheckIns(admin, user.id, chat.id).catch(() => []),
+          lookIn.pendingFollowUps(admin, user.id).catch(() => []),
+          lookIn.rhythm(admin, chat.id, timeZone).catch(() => null),
+          checkInRun?.kind === "follow_up" ? lookIn.readFollowUp(admin, checkInRun.followUp!).catch(() => null) : Promise.resolve(null),
+        ]);
+        if (checkInRun?.kind === "follow_up" && (!followUp || followUp.user_id !== user.id || followUp.chat_id !== chat.id)) {
+          await finish();
+          return json({ error: "That follow-up is not here." }, 404);
+        }
+        eventTurn = followUp?.kind === "event";
+        // One at a time: whichever check-in comes second stands down (opening the chat while the
+        // morning text is being written gets that text, live, not a second one).
+        if (!(await lookIn.claimCheckIn(admin, user.id))) {
+          await finish();
+          return json({ error: "This conversation has already started.", code: "started" }, 409);
+        }
+        holdingCheckIn = true;
+        checkInSince = new Date().toISOString();
+        checkInAbout = followUp?.about ?? "";
+        text = oneChat.dailyCheckInNote(known, new Date(), timeZone, {
+          mode: checkInRun?.kind ?? "opened",
+          explored,
+          recent,
+          openLoops: lookIn.followUpLines(loops, timeZone),
+          rhythm: rhythm ? lookIn.rhythmLine(rhythm) : "",
+          ...(followUp ? { about: { kind: followUp.kind, text: followUp.about, setAt: followUp.created_at } } : {}),
+        });
+      } else text = oneChat.homeGreetingNote(known, new Date());
     }
     if (followIds.length) {
       // Their messages are kept already, where they sent them.
@@ -1098,6 +1206,7 @@ export async function POST(request: NextRequest, context: Context) {
   } catch (error) {
     console.error("[Tensor Chats] Saving a message failed", error);
     await finish();
+    if (holdingCheckIn) waitUntil(import("@/lib/tensor-check-ins").then(({ releaseCheckIn }) => releaseCheckIn(admin, user.id)));
     return json({ error: "Tensor could not save your message." }, 503);
   }
 
@@ -1112,12 +1221,23 @@ export async function POST(request: NextRequest, context: Context) {
         ? tools.filter((tool) => tool.function.name !== "ask_questions")
         : [...tools];
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
-  const turnTools = () =>
-    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | (typeof NAME_TOOLS)[number]>([
+  /** Every tool this conversation has: what Tensor knows it can do, even in a turn that may use fewer. */
+  const allTurnTools = () =>
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL>([
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
       ...(home && !schedule ? NAME_TOOLS : []),
+      // A message of theirs to react to, in a conversation that texts (their one chat, a bot's).
+      ...((home || chatBot) && reactTarget() ? [REACT_TOOL] : []),
     ]);
+  /** The message of theirs this answer answers: what a reaction goes on. */
+  function reactTarget(): string | null {
+    if (schedule || checkInRun || groupRun || backgroundRun || greeting || connectedApp || arrival) return null;
+    return saved?.id ?? keptNow.at(-1) ?? followIds.at(-1) ?? null;
+  }
+  /** Whether this turn may use a tool: all of them, but texting first only reads (and sets follow-ups). */
+  const mayUse = (name: string) => !checkInRun || (eventTurn ? EVENT_TOOLS : TEXTING_FIRST_TOOLS).has(name);
+  const turnTools = () => allTurnTools().filter((tool) => mayUse(tool.function.name));
   /** One model call: the conversation so far, with the search tool while searches remain. */
   const callModel = (messages: ChatMessage[], withTools: boolean, force?: string) =>
     inference(
@@ -1257,6 +1377,25 @@ export async function POST(request: NextRequest, context: Context) {
     greeting && chatBot && !personality
       ? `\n\nThey have not said how they like you to talk with them. After your hello (one short line), ask with ask_questions, one question in your own words about how they would like you to talk with them, with these options: ${VIBES.map((vibe) => `"${vibe.name}"`).join(", ")}. When they pick one, save it with bot.update as your personality, in these words: ${VIBES.map((vibe) => `${vibe.name}: "${vibe.personality}"`).join(" ")} If they write their own, save theirs.`
       : "";
+  // They wrote while Tensor was texting them first: it knows it was beaten to it, and what it was going to say.
+  const beatenLine =
+    home && (!serverRun || channelRun) && !greeting
+      ? await import("@/lib/tensor-check-ins")
+          .then(async (lookIn) => {
+            const beaten = await lookIn.beatenTo(admin, user.id);
+            if (!beaten) return "";
+            const reacted = history.some((one) => one.role === "assistant" && one.created_at > beaten.at);
+            return `\n\n${lookIn.beatenNote(beaten, reacted)}`;
+          })
+          .catch(() => "")
+      : "";
+  // Their one chat: what Tensor plans to come back to them about (its open loops).
+  const openLoops =
+    home && !schedule
+      ? await import("@/lib/tensor-check-ins")
+          .then(async (lookIn) => lookIn.followUpLines(await lookIn.pendingFollowUps(admin, user.id), timeZone))
+          .catch(() => "")
+      : "";
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
@@ -1264,7 +1403,7 @@ export async function POST(request: NextRequest, context: Context) {
     (chatBot?.kind === "bot" ? `${withoutVoice(botInstructions(chatBot, true, "conversation"))}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
     plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, home && chatWork) +
     // Tensor's own chats: everything it can do, from the tools it has now.
-    (chatBot?.kind === "bot" || schedule ? "" : `\n\n${capabilitiesNote(turnTools().map((tool) => tool.function.name))}`) +
+    (chatBot?.kind === "bot" || schedule ? "" : `\n\n${capabilitiesNote(allTurnTools().map((tool) => tool.function.name))}`) +
     // Tensor's conversation on the bots layout: its own computer, and texting short.
     (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
     // A bot's conversation shows only what it texts, never its tools working.
@@ -1290,6 +1429,10 @@ export async function POST(request: NextRequest, context: Context) {
         "Anything that has to happen in the app (signing in to an app, confirming a payment), tell them plainly to open Tensor for that step."
       : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
+    (home && !schedule
+      ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
+      : "") +
+    beatenLine +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
     (bots || chatBot || home ? `\n\n${TEXTING_STYLE}` : "") +
     (personality ? `\n\nWho they want you to be, in their words. This wins over everything above where they differ, in how you talk and how you work: ${personality}` : "");
@@ -1304,7 +1447,7 @@ export async function POST(request: NextRequest, context: Context) {
           // Work in the background, in a group: what it set out to do, as the last thing said.
           ...(backgroundRun ? [{ role: "user" as const, content: text, status: "complete" as const }] : []),
         ])
-      : contextMessages(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id)))),
+      : contextMessages(withReactionNotes(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id))))),
   ];
   /**
    * Once a run has started in this answer, the instructions say so: written for the state before
@@ -1346,6 +1489,8 @@ export async function POST(request: NextRequest, context: Context) {
 
       let answer = "";
       let shownAt: string | undefined;
+      /** The emoji it reacted to their message with, if it did. */
+      let reacted: string | null = null;
       /** How the answer unfolds: its text, and each search between, in order. */
       const parts: TracePart[] = [];
       // A scheduled run's answer says which schedule it is, above what it found.
@@ -1357,7 +1502,21 @@ export async function POST(request: NextRequest, context: Context) {
           input: { scheduleId: schedule.id, title: schedule.title, when: describeWhen(schedule) },
         });
       }
+      // Texting first: they may write meanwhile. Looked for as it writes; then it stands down.
+      const lookIn = checkInRun ? await import("@/lib/tensor-check-ins") : null;
+      let beatenToIt = false;
+      let lookedAt = 0;
+      const watchForThem = () => {
+        if (!lookIn || beatenToIt || Date.now() - lookedAt < 1000) return;
+        lookedAt = Date.now();
+        void lookIn.wroteSince(admin, chat.id, checkInSince).then((wrote) => {
+          if (!wrote || beatenToIt) return;
+          beatenToIt = true;
+          upstreamAbort.abort();
+        }, () => undefined);
+      };
       const emit = (raw: string) => {
+        watchForThem();
         // No em dashes, ever (lib/tensor-no-dashes.ts): mended as it streams, and again when kept.
         const text = noDashesStreaming(raw, answer);
         if (text && timing.firstText === undefined) {
@@ -1488,6 +1647,8 @@ export async function POST(request: NextRequest, context: Context) {
             });
           }
           const calledAt = Date.now();
+          watchForThem();
+          if (beatenToIt) break;
           const upstream = await callModel(conversation, !lastRound);
           timing.rounds.push(Date.now() - calledAt);
           if (!upstream || !upstream.ok || !upstream.body) {
@@ -1604,6 +1765,11 @@ export async function POST(request: NextRequest, context: Context) {
 
           conversation.push({ role: "assistant", content: said || null, tool_calls: calls });
           for (const call of calls) {
+            // Texting first: a tool it was not given is not run, however it was asked for.
+            if (!mayUse(call.function.name)) {
+              conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: "Texting first, you only look things up. Offer it; it is done once they say yes." }) });
+              continue;
+            }
             const action = readAction(call);
             if (!action) {
               // A call that could not be read is said back exactly, so the model can fix it and
@@ -1640,6 +1806,25 @@ export async function POST(request: NextRequest, context: Context) {
               continue;
             }
             // Shown while it runs: what it is about, never a document's text or what goes to an app.
+            // A reaction is not a step: it shows on their message, at once.
+            if (action.name === "react") {
+              const target = reactTarget();
+              let reactResult: unknown;
+              if (!target) reactResult = { error: "There is no message of theirs to react to here." };
+              else {
+                try {
+                  await reactToMessage(admin, { messageId: target, chatId: chat.id, by: "tensor", emoji: action.input.emoji! });
+                  reacted = action.input.emoji!;
+                  send({ type: "reaction", messageId: target, by: "tensor", emoji: reacted });
+                  reactResult = { reacted: reacted, note: "It shows on their message. If nothing else needs saying, write nothing more." };
+                } catch (error) {
+                  console.error("[Tensor Chats] Reacting failed", error);
+                  reactResult = { error: "The reaction could not be kept just now." };
+                }
+              }
+              conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(reactResult) });
+              continue;
+            }
             const startedWith =
               action.name === "write_document"
                 ? { title: action.input.title ?? "" }
@@ -1829,6 +2014,10 @@ export async function POST(request: NextRequest, context: Context) {
                     exp: Date.now() + 30 * 60_000,
                   });
                   if (!sealed) refused = "That can't be done just now.";
+                }
+                // Texting first, nobody asked: it may read their apps, never act in them (lib/tensor-check-ins.ts).
+                if (checkInRun && tool && (approved || tool.operation.method !== "GET")) {
+                  refused = "Texting first, you only read from their apps. Offer it instead; it is done once they say yes.";
                 }
                 const ran = refused
                   ? { ok: false as const, error: refused }
@@ -2120,6 +2309,24 @@ export async function POST(request: NextRequest, context: Context) {
               result = started.ok
                 ? { started: "You are on it, on your computer, in the background; they see it as a card under your answer, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }
                 : { error: started.error };
+            } else if (action.name === "follow_up_later") {
+              const lookIn = await import("@/lib/tensor-check-ins");
+              if (action.input.cancel) {
+                const dropped = await lookIn.cancelFollowUp(admin, user.id, action.input.cancel).catch(() => false);
+                step = { type: "action", name: action.name, input: { cancel: action.input.cancel }, status: dropped ? "done" : "failed", ...(dropped ? {} : { error: "Not found" }) };
+                result = dropped ? { cancelled: true } : { error: "No follow-up of theirs with that id is waiting." };
+              } else {
+                const set = await lookIn
+                  .setFollowUp(admin, { userId: user.id, chatId: chat.id, when: action.input.when ?? "", about: action.input.about ?? "", timeZone })
+                  .catch((error: unknown) => {
+                    console.error("[Tensor Chats] Setting a follow-up failed", error);
+                    return { ok: false as const, error: "It could not be kept just now." };
+                  });
+                step = set.ok
+                  ? { type: "action", name: action.name, input: { when: action.input.when ?? "", id: set.id }, status: "done" }
+                  : { type: "action", name: action.name, input: { when: action.input.when ?? "" }, status: "failed", error: set.error };
+                result = set.ok ? { set: true, id: set.id, note: "Kept. No need to mention it unless it helps them to know." } : { error: set.error };
+              }
             } else if (action.name === "rename_yourself" || action.name === "save_their_name") {
               // Straight onto their profile; the page reads it again when it sees the step (input.action).
               const { cleanName, cleanTensorName, writeProfile } = await import("@/lib/tensor-profile");
@@ -2200,14 +2407,34 @@ export async function POST(request: NextRequest, context: Context) {
       untrack();
       // Never silent: an answer with no words and nothing shown (only quiet steps: searches, reading
       // apps or documents) says that it could not finish, rather than nothing at all.
-      if (status === "complete" && !answer.trim() && parts.every((part) => part.type !== "action" || QUIET_STEPS.has(part.name as string))) {
+      // A reaction alone is an answer.
+      if (status === "complete" && !answer.trim() && !reacted && parts.every((part) => part.type !== "action" || QUIET_STEPS.has(part.name as string))) {
         console.warn("[Tensor Chats] An answer ended with no words", { chat: chat.id });
         status = "failed";
         failure = { code: "no_answer", error: `${chatBot?.kind === "bot" ? chatBot.name : "Tensor"} could not finish that. Ask again, or in smaller steps.` };
       }
 
       try {
-        if (answer || status !== "failed") {
+        // Texting first, they wrote meanwhile: theirs stands, this is not sent. What it was going to
+        // say is kept, so their answer can say it was beaten to it (lib/tensor-check-ins.ts).
+        if (lookIn && !beatenToIt) beatenToIt = await lookIn.wroteSince(admin, chat.id, checkInSince).catch(() => false);
+        if (lookIn && beatenToIt) {
+          const said = lookIn.isSkip(answer) ? "" : noDashes(answer).trim();
+          await lookIn.releaseCheckIn(admin, user.id, { draft: said || (checkInAbout ? `(about to bring up: ${checkInAbout})` : "") });
+          holdingCheckIn = false;
+          console.info("[Tensor Check-in] Beaten to it", { kind: checkInRun?.kind });
+          await finish();
+          send({ type: "skipped" });
+        } else if (reacted && status === "complete" && !answer.trim() && !parts.some((part) => part.type === "action" && !QUIET_STEPS.has(part.name as string))) {
+          // Only a reaction: nothing more to keep or show.
+          await finish();
+          send({ type: "done", message: null, reacted });
+        } else if (lookIn && status === "complete" && lookIn.isSkip(answer)) {
+          // Texting first, Tensor chose to say nothing: nothing is kept or sent.
+          console.info("[Tensor Check-in] Skipped by Tensor", { kind: checkInRun?.kind });
+          await finish();
+          send({ type: "skipped" });
+        } else if (answer || status !== "failed") {
           const message = await addPlainMessage(admin, {
             chatId: chat.id,
             userId: user.id,
@@ -2219,6 +2446,13 @@ export async function POST(request: NextRequest, context: Context) {
             // In a group, which bot this is (and its work done in the background, which may be in one).
             ...((groupRun || backgroundRun) && chatBot ? { botId: chatBot.id } : {}),
           });
+          if (checkingIn && status === "complete" && answer.trim()) {
+            waitUntil(
+              import("@/lib/tensor-check-ins").then(({ keepCheckIn }) =>
+                keepCheckIn(admin, { userId: user.id, chatId: chat.id, messageId: message.id, kind: checkInRun?.kind ?? "opened" }),
+              ),
+            );
+          }
           // The trace is extra: an answer is kept and shown even when how it unfolded is not.
           await saveTrace(admin, { messageId: message.id, chatId: chat.id, parts }).catch((error: unknown) =>
             console.error("[Tensor Chats] Saving a trace failed", error),
@@ -2236,10 +2470,16 @@ export async function POST(request: NextRequest, context: Context) {
           }
           // Done while they were away (they left, or nobody was waiting: a schedule, work in the
           // background): their phone is told. Not a group's turn (its page reads it), nor WhatsApp's.
-          const away = !open || request.signal.aborted || Boolean(scheduledRun || backgroundRun);
+          const away = !open || request.signal.aborted || Boolean(scheduledRun || backgroundRun || checkInRun);
           if (chatBot && status === "complete" && answer.trim() && away && !groupRun && !channelRun) {
             waitUntil(
               (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: chatBot.id, botName: chatBot.kind === "tensor" ? "Tensor" : chatBot.name, chatId: chat.id, text: noDashes(answer) }),
+            );
+          }
+          // Their one chat texting first: their phone is told, under the name they gave it.
+          if (!chatBot && checkInRun && status === "complete" && answer.trim()) {
+            waitUntil(
+              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: tensorName ?? "Tensor", chatId: chat.id, text: noDashes(answer) }),
             );
           }
           const shown = { ...plainMessageJson(message), parts: parts.some((part) => part.type === "action") ? parts : null };
@@ -2256,6 +2496,11 @@ export async function POST(request: NextRequest, context: Context) {
         send({ type: "error", code: "save_failed", error: "Tensor could not save its answer." });
       }
       await finish();
+      // The right to speak first is let go once this check-in is sent or skipped.
+      if (holdingCheckIn) {
+        holdingCheckIn = false;
+        waitUntil(import("@/lib/tensor-check-ins").then(({ releaseCheckIn }) => releaseCheckIn(admin, user.id)));
+      }
       console.log("[Tensor Chats] timing", JSON.stringify({ home, model, ...timing, total: Date.now() - began }));
       if (open) {
         try {
@@ -2379,6 +2624,17 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return job ? { name: "work_on_computer", input: { job, project: text("project", 120), new_project: text("new_project", 60) } } : null;
   }
   if (call.function.name === "rename_yourself") return { name: "rename_yourself", input: { name: text("name", 40) } };
+  if (call.function.name === "react") {
+    const emoji = asReaction(text("emoji", 16));
+    return emoji ? { name: "react", input: { emoji } } : null;
+  }
+  if (call.function.name === "follow_up_later") {
+    const cancel = text("cancel", 60);
+    if (cancel) return { name: "follow_up_later", input: { cancel } };
+    const when = text("when", 40);
+    const about = text("about", 1200);
+    return when && about ? { name: "follow_up_later", input: { when, about } } : null;
+  }
   if (call.function.name === "save_their_name") {
     const first = text("first_name", 80);
     return first ? { name: "save_their_name", input: { first_name: first, last_name: text("last_name", 80) } } : null;

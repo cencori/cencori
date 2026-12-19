@@ -7,12 +7,13 @@ import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { adoptOrphanedResearch } from "@/lib/tensor-research";
 import { runAdoptedDayroomTurn, sweepDayroomInbox } from "@/lib/tensor-dayroom-inbox";
 import { runAdoptedTurn, sweepQualityInbox } from "@/lib/tensor-quality-inbox";
+import { runDueCheckIns } from "@/lib/tensor-check-ins";
 import { runDueSchedules } from "@/lib/tensor-schedules";
 
 /**
  * Once a minute, on every server (started from instrumentation.ts): turns and comments that the
  * server holding them dropped (a deploy, a restart) are taken up again, and scheduled tasks that
- * are due are started. Turns are claimed one by
+ * are due are started, and Tensor texts first where it is time to. Turns are claimed one by
  * one, so servers running side by side during a deploy never take the same one.
  */
 
@@ -51,6 +52,13 @@ export function startBackgroundSweep(): void {
       if (ran) console.info(`[Tensor Schedules] Started ${ran} scheduled task(s)`);
     } catch (error) {
       console.error("[Tensor Schedules] Sweep failed", error);
+    }
+    // Tensor texting first: in the morning, or after a quiet while (lib/tensor-check-ins.ts).
+    try {
+      const checked = await runDueCheckIns(admin);
+      if (checked) console.info(`[Tensor Check-in] Texting ${checked} first`);
+    } catch (error) {
+      console.error("[Tensor Check-in] Sweep failed", error);
     }
   };
   setTimeout(() => {

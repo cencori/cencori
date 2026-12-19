@@ -25,7 +25,13 @@ export async function botOfBusiness(admin: Admin, userId: string, taskId: string
  * The owner's message in the bot's conversation, and the bot's answer to it; null when there is none.
  * Any plain chat of theirs works the same way (a classic account's WhatsApp chat, lib/tensor-shared-whatsapp.ts).
  */
-export async function answerOnChannel(admin: Admin, bot: Pick<Bot, "user_id" | "plain_chat_id">, text: string): Promise<string | null> {
+export async function answerOnChannel(
+  admin: Admin,
+  bot: Pick<Bot, "user_id" | "plain_chat_id">,
+  text: string,
+  /** Tensor reacted to their message: the same reaction there (WhatsApp's own). */
+  onReaction?: (emoji: string) => void,
+): Promise<string | null> {
   const [{ readTensorCloudConfig, signChannelToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("next/server"),
@@ -58,8 +64,9 @@ export async function answerOnChannel(admin: Admin, bot: Pick<Bot, "user_id" | "
       buffered = buffered.slice(newline + 1);
       if (!line) continue;
       try {
-        const event = JSON.parse(line) as { type?: string; message?: { content?: string } };
+        const event = JSON.parse(line) as { type?: string; message?: { content?: string } | null; emoji?: string; by?: string };
         if (event.type === "done" && typeof event.message?.content === "string") answer = event.message.content;
+        if (event.type === "reaction" && event.by === "tensor" && typeof event.emoji === "string") onReaction?.(event.emoji);
       } catch {
         // Not a line of the stream's.
       }

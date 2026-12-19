@@ -622,6 +622,20 @@ const ACTIONS: Action[] = [
     },
   },
   {
+    name: "profile.check_ins",
+    area: "profile",
+    description:
+      "Turn your texting first on or off: in the morning, and after a few quiet hours (at most twice a day, only while they are awake), you text them first in this chat (and on their phone) with a follow-up or something you could do for them. On for everyone who uses Tensor; turn it off when they ask you to stop texting first, on again when they want it back.",
+    params: { on: { type: "boolean", description: "On (true) or off (false)." } },
+    required: ["on"],
+    run: async (context, input) => {
+      const on = input.on === true;
+      const { error } = await context.admin.from("user_profiles").update({ check_ins_off: !on, updated_at: new Date().toISOString() }).eq("id", context.userId);
+      if (error) throw new ActionError("That could not be saved just now.");
+      return { texting_first: on ? "on" : "off" };
+    },
+  },
+  {
     name: "profile.name",
     area: "profile",
     description: "Save the name they go by (their first name, and last name if they gave it), when they tell you or change it.",

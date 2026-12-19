@@ -35,7 +35,11 @@ export type PlainChatMessageRow = {
   images?: string[] | null;
   /** Files they sent with it, kept, with their words (8100, lib/tensor-chat-files.ts). */
   files?: ChatFile[] | null;
+  /** Emoji reactions on it (9370): Tensor's on theirs, one from each side. */
+  reactions?: ChatReaction[];
 };
+
+export type ChatReaction = { by: "tensor" | "user"; emoji: string };
 
 /** How many chats a list returns; the sidebar shows the most recent. */
 export const PLAIN_CHAT_LIST_LIMIT = 200;
@@ -70,6 +74,7 @@ export function plainMessageJson(row: PlainChatMessageRow) {
     ...(row.files?.length ? { files: filesJson(row.files) } : {}),
     // Their pictures, where they are kept (lib/tensor-chat-images.ts), so they still show after a reload.
     ...(row.images?.length ? { images: row.images } : {}),
+    ...(row.reactions?.length ? { reactions: row.reactions } : {}),
   };
 }
 
@@ -145,7 +150,38 @@ export async function readPlainMessages(
     .order("created_at", { ascending: false })
     .limit(1000);
   if (error) throw error;
-  return ((data ?? []) as PlainChatMessageRow[]).reverse();
+  const rows = ((data ?? []) as PlainChatMessageRow[]).reverse();
+  // Their reactions, on the messages they are on. Best effort: a chat reads without them.
+  const { data: reactions } = await admin.from("tensor_chat_reactions").select("message_id, by, emoji").eq("chat_id", chatId).limit(2000);
+  if (reactions?.length) {
+    const on = new Map<string, ChatReaction[]>();
+    for (const one of reactions as Array<{ message_id: string; by: "tensor" | "user"; emoji: string }>) {
+      on.set(one.message_id, [...(on.get(one.message_id) ?? []), { by: one.by, emoji: one.emoji }]);
+    }
+    for (const row of rows) if (on.has(row.id)) row.reactions = on.get(row.id);
+  }
+  return rows;
+}
+
+/** A reaction on a message, replacing that side's earlier one; none takes it off. */
+export async function reactToMessage(admin: SupabaseClient, input: { messageId: string; chatId: string; by: "tensor" | "user"; emoji: string | null }): Promise<void> {
+  if (!input.emoji) {
+    const { error } = await admin.from("tensor_chat_reactions").delete().eq("message_id", input.messageId).eq("by", input.by);
+    if (error) throw error;
+    return;
+  }
+  const { error } = await admin
+    .from("tensor_chat_reactions")
+    .upsert({ message_id: input.messageId, chat_id: input.chatId, by: input.by, emoji: input.emoji, created_at: new Date().toISOString() }, { onConflict: "message_id,by" });
+  if (error) throw error;
+}
+
+/** For the model: what Tensor reacted to, on the message it reacted to. */
+export function withReactionNotes<T extends { role: string; content: string | null; reactions?: ChatReaction[] }>(messages: T[]): T[] {
+  return messages.map((message) => {
+    const mine = message.role === "user" ? message.reactions?.find((one) => one.by === "tensor") : undefined;
+    return mine ? { ...message, content: `${message.content ?? ""}\n\n[Tensor's note: you reacted to this with ${mine.emoji}.]` } : message;
+  });
 }
 
 export async function addPlainMessage(
@@ -441,6 +477,8 @@ export type ChatAction =
   | "work_on_computer"
   | "rename_yourself"
   | "save_their_name"
+  | "follow_up_later"
+  | "react"
   | "open_panel"
   | "ask_bot"
   | "pass_project"

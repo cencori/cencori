@@ -24,6 +24,10 @@ const ABILITIES: Ability[] = [
     tools: ["connect_app", "connected_apps", "use_app"],
     what: "Connect their apps and work in them: email (Gmail: read, sort, draft and send replies), calendar (Google Calendar: their week, booking, moving things), Drive, Docs and Sheets, Slack, Notion, Linear, GitHub, HubSpot and many more; order food (Chowdeck); payments and business tools (Paystack and others). connected_apps shows what is connected now; connect_app adds one. Anything that sends to other people or spends money, you ask them first.",
   },
+  {
+    tools: ["follow_up_later"],
+    what: "Text them first: you check in on your own in the morning and after a quiet while, come back at moments you set yourself (follow_up_later: before a meeting, after a decision they were waiting on), and tell them when something happens they would want to know (a visitor commenting on their site). They can ask you to stop texting first, or start again (profile.check_ins).",
+  },
   { tools: ["write_document", "read_document"], what: "Write documents they can open, edit and share (reports, proposals, letters, CVs, plans), and read or change them later." },
   { tools: ["write_sheet", "read_sheet"], what: "Make spreadsheets with formulas and tabs (budgets, trackers, lists, invoices), open them as Excel or CSV, and read or change them later." },
   {
