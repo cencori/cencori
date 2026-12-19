@@ -459,7 +459,31 @@ function OrganizationLayoutShell({
         }
     }, [orgErrorMessage, reportSessionExpired]);
 
+    // On the console the org never comes from the address: the proxy fills it
+    // in from the saved-workspace cookie, which can be another account's (the
+    // browser's last user). So a missing org there is a stale cookie, not a
+    // link the user followed: re-resolve their own workspace (the context GET
+    // rewrites the cookies) and load the same page again. Once per tab and
+    // slug, so a real failure still reaches WorkspaceUnavailable.
+    const staleConsoleOrg = consoleMode && orgErrorMessage === ORG_NOT_FOUND;
+    const [recoveringConsoleOrg, setRecoveringConsoleOrg] = useState(false);
+    useEffect(() => {
+        if (!staleConsoleOrg) return;
+        const key = `cencori:console-org-recovered:${orgSlug}`;
+        try {
+            if (window.sessionStorage.getItem(key)) return;
+            window.sessionStorage.setItem(key, "1");
+        } catch {
+            return;
+        }
+        setRecoveringConsoleOrg(true);
+        void fetch("/api/console/context", { credentials: "include", cache: "no-store" })
+            .catch(() => null)
+            .finally(() => window.location.replace(window.location.pathname + window.location.search));
+    }, [staleConsoleOrg, orgSlug]);
+
     if (orgErrorMessage === ORG_NOT_FOUND) {
+        if (recoveringConsoleOrg) return null;
         // Deliberately not notFound(): the sidebar around it links into an org
         // this account can't open, and "404" answers the wrong question. See
         // WorkspaceUnavailable.

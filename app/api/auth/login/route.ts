@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { isBetterAuthEnabled } from "@/lib/auth/flags";
+import { ACTIVE_ORG_COOKIE, ACTIVE_PROJECT_COOKIE } from "@/lib/console/routing";
 import { resolvePublicOrigin } from "@/lib/public-origin";
 import {
     getConsoleAwareNavigationTarget,
@@ -27,6 +28,19 @@ import {
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY!;
+
+/**
+ * The console remembers the open workspace in cookies that outlive a sign-out.
+ * A new sign-in must not inherit the previous account's (they name an org this
+ * account may not be in, and the proxy routes flat URLs by them); the console
+ * picks the account's own workspace again on its first page.
+ */
+function forgetPreviousWorkspace(response: NextResponse): NextResponse {
+    for (const name of [ACTIVE_ORG_COOKIE, ACTIVE_PROJECT_COOKIE, "cencori:last-org"]) {
+        response.cookies.set(name, "", { path: "/", maxAge: 0 });
+    }
+    return response;
+}
 
 export async function POST(request: NextRequest) {
     // Not request.nextUrl: behind Brimble's proxy that is the container's own
@@ -96,7 +110,7 @@ export async function POST(request: NextRequest) {
         );
     }
 
-    return response;
+    return forgetPreviousWorkspace(response);
 }
 
 // Better Auth path (RFC-0001 cutover). Same contract as above: the session
@@ -132,5 +146,5 @@ async function signInWithBetterAuth(
     for (const cookie of result.headers.getSetCookie()) {
         response.headers.append("set-cookie", cookie);
     }
-    return response;
+    return forgetPreviousWorkspace(response);
 }

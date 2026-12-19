@@ -29,10 +29,24 @@ export async function GET() {
     // serve this user, so it doesn't bounce org-havers without a project
     // back to org creation. Mirrors console-app/home's redirect logic.
     const organization = await getActiveConsoleOrganization();
-    return NextResponse.json(
+    const response = NextResponse.json(
       { workspace: null, hasOrganization: organization !== null },
       { status: 200 },
     );
+    // Replace whatever the cookies held: they can name another account's
+    // workspace (the browser was last used by someone else), and the proxy
+    // routes flat console URLs by them without checking membership.
+    const host = (await headers()).get("host") ?? "";
+    const options = cookieOptions(host.split(":")[0].endsWith("cencori.com"));
+    if (organization) {
+      response.cookies.set(ACTIVE_ORG_COOKIE, organization.slug, options);
+      response.cookies.set(LAST_ORG_COOKIE, organization.slug, options);
+    } else {
+      response.cookies.set(ACTIVE_ORG_COOKIE, "", { ...options, maxAge: 0 });
+      response.cookies.set(LAST_ORG_COOKIE, "", { ...options, maxAge: 0 });
+    }
+    response.cookies.set(ACTIVE_PROJECT_COOKIE, "", { ...options, maxAge: 0 });
+    return response;
   }
 
   const host = (await headers()).get("host") ?? "";
