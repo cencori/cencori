@@ -628,7 +628,14 @@
 }
 
 .partnerRail li[data-wide] {
-  padding-inline: clamp(0.35rem, 0.6vw, 0.6rem);
+  padding-inline: clamp(0.25rem, 0.4vw, 0.4rem);
+}
+
+/* A wide logo may run past its cell's edge padding, so it reads as large as
+   the square logos beside it. */
+.partnerRail li[data-wide] .partnerLogo {
+  max-width: 112%;
+  margin-inline: -6%;
 }
 
 .partnerRail li:last-child {
