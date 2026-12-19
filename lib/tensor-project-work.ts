@@ -140,6 +140,13 @@ function workPrompt(job: string, project: string): string {
 
 async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<void> {
   await (await import("@/lib/tensor-cloud-tasks")).touchProject(admin, place.taskId).catch(() => undefined);
+  // Still in a folder of a bot's computer: onto its own computer first (lib/tensor-move-out.ts).
+  const { data: hosted } = await admin.from("tensor_cloud_tasks").select("host_task_id").eq("id", place.taskId).maybeSingle();
+  if ((hosted as { host_task_id: string | null } | null)?.host_task_id) {
+    const [{ readTensorCloudConfig }, { moveOutNow }] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-move-out")]);
+    const config = readTensorCloudConfig();
+    if (config) await moveOutNow(admin, config, place.taskId).catch(() => undefined);
+  }
   const { runInProjectChat } = await import("@/lib/tensor-schedules");
   const result = await runInProjectChat(admin, {
     userId: job.user_id,
@@ -157,8 +164,9 @@ async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<
   const said = await tellThem(job, place.name, outcome);
   const content = said ?? (result.ok ? result.message.content : null);
   const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
+  const botId = await chatBotOf(admin, job.plain_chat_id);
   const message = content
-    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content, status: "complete", notify: true })
+    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content, status: "complete", notify: true, ...(botId ? { botId } : {}) })
     : null;
   if (message) await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
   const finished = new Date().toISOString();
@@ -171,6 +179,12 @@ async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<
     )
     .eq("id", job.id)
     .eq("status", "running");
+}
+
+/** The bot whose conversation the work came from, when it is one: what it says there is its own. */
+async function chatBotOf(admin: Admin, plainChatId: string): Promise<string | null> {
+  const { data } = await admin.from("tensor_bots").select("id").eq("plain_chat_id", plainChatId).is("archived_at", null).maybeSingle();
+  return (data as { id: string } | null)?.id ?? null;
 }
 
 /** The model Tensor texts with in a chat. */
@@ -219,7 +233,8 @@ export async function settleStalledProjectWork(admin: Admin, job: BotJob, why: s
   const said = await tellThem(job, project, { failed: `${why} Offer to try it again; do not say it is still going.` });
   if (!said) return;
   const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
-  const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content: said, status: "complete", notify: true });
+  const botId = await chatBotOf(admin, job.plain_chat_id);
+  const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content: said, status: "complete", notify: true, ...(botId ? { botId } : {}) });
   await admin.from(TABLE).update({ result_message_id: message.id }).eq("id", job.id);
   await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
 }

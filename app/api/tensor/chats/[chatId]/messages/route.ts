@@ -382,40 +382,6 @@ const LINK_WHATSAPP_TOOL = {
 } as const;
 /** For accounts not on the bots layout yet: everything but making bots, and linking their WhatsApp. */
 const CLASSIC_TOOLS = [...CHAT_TOOLS.filter((tool) => tool.function.name !== "make_bot"), LINK_WHATSAPP_TOOL];
-/** Handing real work to the bot's own computer (lib/tensor-bot-jobs.ts). */
-const WORK_TOOL = {
-  type: "function",
-  function: {
-    name: "work_on_computer",
-    description:
-      "Do real work on your own computer, in the background while the conversation goes on: writing or changing code, files, building, previewing or publishing a site or app, anything long. It is your computer and you are the one doing the work: speak of it as yourself working, never as handing it over or waiting on it. Something quick (a look at files, a short command) is use_computer instead, answered at once. Your computer holds their projects, each in a folder of its own. Name the project the work is on in project: one already on your computer, or one of theirs (a Tensor project or a GitHub repository) that is moved onto it first. For something new, give new_project instead, named for what it is (never your own name). Every job is on one or the other. It runs in the background, and its result comes into this conversation. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use, and where it goes. Say in a few words of your own that you are on it.",
-    parameters: {
-      type: "object",
-      properties: {
-        job: { type: "string", description: "The job, complete enough that nothing has to be explained again." },
-        project: { type: "string", description: "The project it is on: its name, or a GitHub repository (owner/name)." },
-        new_project: { type: "string", description: "A new project to start for this, by name (one to four words)." },
-      },
-      required: ["job"],
-    },
-  },
-} as const;
-/** A bot showing them something on a computer, in the panel beside its conversation. */
-const PANEL_TOOL = {
-  type: "function",
-  function: {
-    name: "open_panel",
-    description:
-      "Open the panel beside your conversation, for them to look at a project on your computer: its live preview, or its files. Name the project (one on your computer); without one it shows the one you worked on last. A project not on your computer yet has to be worked on first (work_on_computer brings it over). Use it when they want to see or preview something, instead of only sending a link.",
-    parameters: {
-      type: "object",
-      properties: {
-        project: { type: "string", description: "A project on your computer, by name. Leave out for the one you worked on last." },
-        view: { type: "string", enum: ["preview", "code"], description: "The preview (default) or the files." },
-      },
-    },
-  },
-} as const;
 /** The one chat (Tensor 2.0) showing them one of their projects in the panel beside it. Same name as the bots' tool, so the page opens it the same way. */
 const HOME_PANEL_TOOL = {
   type: "function",
@@ -461,39 +427,6 @@ const BACKGROUND_TOOL = {
       type: "object",
       properties: { task: { type: "string", description: "What to do, with everything it needs." } },
       required: ["task"],
-    },
-  },
-} as const;
-/** A project on another bot's computer too, or off one (lib/tensor-bot-computer.ts shareProject, leaveProject). */
-const SHARE_TOOL = {
-  type: "function",
-  function: {
-    name: "share_project",
-    description:
-      "Put one of their projects on another bot's computer as well, so that bot can work on it too (\"Dev, help Amanda with Nigeria\"), or on yours (leave to out). Like a team sharing a repository: each bot has its own copy on its own computer, and the work comes together in the project's shared copy. Nobody loses theirs. Say in a line who has it now.",
-    parameters: {
-      type: "object",
-      properties: {
-        project: { type: "string", description: "The project, by name." },
-        to: { type: "string", description: "The bot it goes to as well, by name. Leave out for you." },
-      },
-      required: ["project"],
-    },
-  },
-} as const;
-const LEAVE_TOOL = {
-  type: "function",
-  function: {
-    name: "leave_project",
-    description:
-      "Take a project off a bot's computer (yours, or another bot's by name) when that bot is done with it. Its work goes into the project's shared copy first; the project stays, with any other bot on it.",
-    parameters: {
-      type: "object",
-      properties: {
-        project: { type: "string", description: "The project, by name." },
-        bot: { type: "string", description: "The bot whose computer it comes off, by name. Leave out for you." },
-      },
-      required: ["project"],
     },
   },
 } as const;
@@ -603,12 +536,12 @@ const COMPUTER_TOOL = {
   function: {
     name: "use_computer",
     description:
-      "Use your own computer directly for something quick, and have the answer now, in this reply: look at what is in a folder, read a file, check what is running or how much space is left, run a short command (under a minute). Name a project to work in its folder; without one you are at the top of your computer, where each project has a folder under projects/. Each project has its own command there: node /data/home/tools/tensor.mjs status, publish or env, run with project named; it publishes the project's own site. git works with their GitHub as they connected it (push, pull, clone their private repositories): commit and git push as anyone would, never through a connected app instead. Never for real work (building, changing a site, installing, anything long): that is work_on_computer. Tell them what you found in plain words, not the raw output, unless they asked for it exactly.",
+      "Use your own computer directly for something quick, and have the answer now, in this reply: look at what is in a folder, read a file, check what is running or how much space is left, run a short command (under a minute). Name one of their projects to run it on that project's own computer, at the top of its files; without one it runs on your own computer. Each project has its own command on its computer: node /data/home/tools/tensor.mjs status, publish or env; it publishes the project's own site. git works with their GitHub as they connected it (push, pull, clone their private repositories): commit and git push as anyone would, never through a connected app instead. Never for real work (building, changing a site, installing, anything long): that is work_on_computer. Tell them what you found in plain words, not the raw output, unless they asked for it exactly.",
     parameters: {
       type: "object",
       properties: {
         command: { type: "string", description: "A shell command (bash), short and quick." },
-        project: { type: "string", description: "The project whose folder to run it in, by name." },
+        project: { type: "string", description: "The project whose computer to run it on, by name." },
       },
       required: ["command"],
     },
@@ -807,9 +740,10 @@ const TEXTING_FIRST_TOOLS = new Set(["connected_apps", "use_app", "search_chats"
 const EVENT_TOOLS = new Set(["connected_apps", "search_chats", "read_chat", "follow_up_later"]);
 /** Classic chats with the long work: it builds in place of the proposal cards that sent them to a project. */
 const CLASSIC_WORK_TOOLS = [...CLASSIC_APP_TOOLS.filter((tool) => tool.function.name !== "propose_project" && tool.function.name !== "continue_in_project"), PROJECT_WORK_TOOL];
-const TENSOR_TOOLS = [...CHAT_TOOLS, WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
+// Work and the panel are on a project's own computer (2026-12-19, lib/tensor-move-out.ts), as in classic Tensor.
+const TENSOR_TOOLS = [...CHAT_TOOLS, PROJECT_WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, HOME_PANEL_TOOL, ASK_BOT_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, PANEL_TOOL, ASK_BOT_TOOL, SHARE_TOOL, LEAVE_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), PROJECT_WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, HOME_PANEL_TOOL, ASK_BOT_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 // Their apps too: a reminder can go out from their own Gmail.
@@ -1320,9 +1254,6 @@ export async function POST(request: NextRequest, context: Context) {
       ? (((await admin.from("tensor_bots").select("personality").eq("user_id", user.id).eq("kind", "tensor").maybeSingle()).data as { personality: string | null } | null)?.personality ?? null)
       : null;
   /** The chat's instructions, and how scheduling works with what they have set up (not in a scheduled run). */
-  // What is on the bot's computer: its projects, each a folder (lib/tensor-bot-computer.ts).
-  const botComputer = chatBot ? await import("@/lib/tensor-bot-computer") : null;
-  const onComputer = chatBot && botComputer ? await botComputer.projectsOn(admin, chatBot).catch(() => []) : [];
   // Their other bots, to ask for work that is more theirs (ask_bot).
   const colleagues = chatBot
     ? (((await admin.from("tensor_bots").select("id, name, role").eq("user_id", user.id).is("archived_at", null).neq("id", chatBot.id)).data ?? []) as Array<{
@@ -1338,7 +1269,7 @@ export async function POST(request: NextRequest, context: Context) {
   const talks = chatBot ? await (await import("@/lib/tensor-bot-jobs")).talksLine(admin, chatBot).catch(() => "") : "";
   // What it is doing and has done lately, as it truly stands (stalled work settled on the way).
   const work = chatBot ? await (await import("@/lib/tensor-bot-jobs")).workLine(admin, chatBot).catch(() => "") : "";
-  const workingLine = () => (chatBot && botComputer ? `\n\n${botComputer.computerLines(onComputer, chatBot.current_task_id)}${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}` : "");
+  const workingLine = () => (chatBot ? `${colleagueLine}${talks ? `\n\n${talks}` : ""}${work ? `\n\n${work}` : ""}${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}` : "");
   // A group of bots: how it works there, and its conversation as this bot sees it (lib/tensor-bot-groups.ts).
   const groups = group ? await import("@/lib/tensor-bot-groups") : null;
   // Told first in a group turn: where it is, with whom, and who has answered already (lib/tensor-bot-groups.ts).
@@ -1411,7 +1342,7 @@ export async function POST(request: NextRequest, context: Context) {
     (chatBot || home ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
     // A chat without a bot's computer: its documents and spreadsheets all the same.
-    (chatBot && botComputer ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
+    (chatBot ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
     whatsappLine +
     panelLine +
     // What this conversation said before the part sent below (a long chat's summary).
@@ -2139,7 +2070,7 @@ export async function POST(request: NextRequest, context: Context) {
                 : "answer" in asked
                   ? { answered: `${other!.name} answered you (between the two of you): ${asked.answer}`, next: "Tell them what matters from it, in your own words." }
                   : { asked: `${other!.name} is doing it on their computer. When it is done, they tell you, here, and you pass it on. Say in one line that ${other!.name} is on it.` };
-            } else if (action.name === "open_panel" && !chatBot) {
+            } else if (action.name === "open_panel") {
               // The one chat: one of their projects, by name, or the latest; the page opens it beside the chat as this arrives.
               const live = projects.filter((item) => item.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
               const target = action.input.project ? (live.find((item) => sameName(item.name, action.input.project!)) ?? null) : (live[0] ?? null);
@@ -2150,27 +2081,6 @@ export async function POST(request: NextRequest, context: Context) {
               result = target
                 ? { opened: `${target.name} is open in the panel beside the chat, on its ${view === "code" ? "files" : "preview"}; its computer wakes if it was asleep, which can take a few seconds. Say so in a few words of your own; no link.` }
                 : { error: `No project called "${action.input.project}". Theirs: ${live.slice(0, 12).map((item) => item.name).join(", ") || "none yet"}.` };
-            } else if (action.name === "open_panel") {
-              // A project on the bot's computer, by name, or the one it worked on last; the page opens it as this arrives.
-              const named = action.input.project ? onComputer.find((item) => sameName(item.name, action.input.project)) : null;
-              const last = onComputer.find((item) => item.id === chatBot?.current_task_id) ?? onComputer[0] ?? null;
-              const target = action.input.project ? named : last;
-              step = target && chatBot?.task_id
-                ? {
-                    type: "action",
-                    ...action,
-                    input: { projectId: target.id, name: target.name, computer: chatBot.task_id, folder: target.folder, view: action.input.view ?? "preview" },
-                    status: "done",
-                  }
-                : { type: "action", ...action, status: "failed", error: "Not on your computer." };
-              if (target && chatBot) await admin.from("tensor_bots").update({ current_task_id: target.id }).eq("id", chatBot.id);
-              result = target
-                ? { opened: `The panel is open beside the conversation on ${target.name}'s ${action.input.view === "code" ? "files" : "preview"}. Say so in a few words of your own.` }
-                : {
-                    error: action.input.project
-                      ? `${action.input.project} is not on your computer yet. Work on it (work_on_computer with that project) and it is brought over; then it can be shown.`
-                      : "No project is on your computer yet.",
-                  };
             } else if (action.name === "project_status") {
               const project = projects.find((item) => sameName(item.name, action.input.project));
               step = project

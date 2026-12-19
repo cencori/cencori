@@ -35,9 +35,9 @@ export const MOVING_HOLDS_MS = 30 * 60_000;
 const KEEP_OLD_MS = 7 * 24 * 60 * 60_000;
 /** A cold Fly machine takes minutes before its runtime answers (measured 2026-12-19: 5 min). */
 const REACH_WITHIN_MS = 12 * 60_000;
-const PIECE_BYTES = 8 * 1024 * 1024;
-const MOST_BYTES = 1024 * 1024 * 1024;
-const STAGE = "/tmp/tensor-move";
+export const PIECE_BYTES = 8 * 1024 * 1024;
+export const MOST_BYTES = 1024 * 1024 * 1024;
+export const STAGE = "/tmp/tensor-move";
 
 const ORIGIN = (process.env.TENSOR_WEB_ORIGIN?.trim() || "https://tensorade.app").replace(/\/+$/, "");
 
@@ -108,7 +108,7 @@ export function readPacked(stdout: string): { bytes: number; sha256: string; pie
   return names.length ? { bytes, sha256: sha!, pieces: names } : null;
 }
 
-async function reach(config: TensorCloudConfig, task: TensorCloudTask, machineId: string): Promise<Client> {
+export async function reach(config: TensorCloudConfig, task: TensorCloudTask, machineId: string): Promise<Client> {
   const { RuntimeClient } = await import("@/lib/tensor-runtime-client");
   const deadline = Date.now() + REACH_WITHIN_MS;
   let last = "";
@@ -127,7 +127,7 @@ async function reach(config: TensorCloudConfig, task: TensorCloudTask, machineId
   }
 }
 
-function run(client: Client, command: string, options: { full?: boolean; timeoutMs?: number } = {}): Promise<Exec> {
+export function run(client: Client, command: string, options: { full?: boolean; timeoutMs?: number } = {}): Promise<Exec> {
   const timeoutMs = options.timeoutMs ?? 300_000;
   return client.request<Exec>(
     "command/exec",

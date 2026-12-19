@@ -45,27 +45,10 @@ export async function readJob(admin: Admin, userId: string, id: string): Promise
   return (data as BotJob | null) ?? null;
 }
 
-/** What a job is told on the computer: the work, from its conversation, and how to answer. */
-function jobPrompt(bot: Bot, job: string, where: { name: string; folder: string; moved: boolean; branch?: string | null; shared?: "github" | "tensor" } | null, askedBy: string | null = null): string {
-  const place = where
-    ? `your computer, in their project ${where.name} at /data/repo/${where.folder}${where.moved ? " (just put on your computer)" : ""}: work inside that folder, and run the tensor command (publish, status, env) from it, so it acts for this project and updates its own live site${
-        where.shared === "tensor"
-          ? `. It is shared through Tensor with any other bot on it: git pull --rebase origin main first, and when the work is done commit it and git push origin main (pull --rebase again if the push is refused, and settle any conflict)`
-          : `, and give project "${where.name}" to the github tool`
-      }${
-        where.shared !== "tensor" && where.branch
-          ? `. This is your own copy: the project lives on another bot's computer, so work on your branch ${where.branch}, commit, push that branch (the github tool's push_access, with project "${where.name}"), and open a pull request (open_pull_request, the same project) into the default branch when the work is ready; give its link`
-          : ""
-      }`
-    : "your computer";
-  const from = askedBy ? ` ${askedBy}, another of their bots, asked you for this on their behalf.` : "";
-  return `[Tensor: work from your conversation with them, handed to ${place}.${from} Do it here, then answer with what you did and anything they need to know or decide, in a few short lines, as ${bot.name} telling them (your answer is posted in your conversation with them). Your computer keeps each project in a folder of its own under /data/repo/projects: work, preview, publish and push only inside the project's folder (the tensor command, run there, acts for that project; tensor status says which project and site it is acting for). git works with the GitHub they connected: push, pull and clone their repositories as anyone would. If what you find does not match (a project's files outside its folder, its folder missing, tensor status naming another project), do not work around it: say plainly what you found. They never see a terminal: they look at your work in the panel beside the conversation, its live preview and its files. So leave a site or app ready to preview there, and do not tell them to run commands, install anything, or open localhost, ports or paths.] ${job}`;
-}
-
 /**
- * Starts a job: kept, then run on the bot's computer behind the answer. Its result (the computer's
- * answer, in the bot's own words) is posted into the conversation; a failure is kept on the job,
- * which the card shows.
+ * Starts a job on one of their projects: on the project's own computer, behind the answer
+ * (lib/tensor-project-work.ts). What came of it is posted into the conversation; a failure is kept
+ * on the job, which the card shows.
  */
 export async function startJob(
   admin: Admin,
@@ -73,9 +56,9 @@ export async function startJob(
   input: {
     plainChatId: string;
     job: string;
-    /** The project to work in, on the bot's computer: moved onto it first when it is not there (lib/tensor-bot-computer.ts). */
+    /** The project to work in, by name. */
     project?: string | null;
-    /** A new project, started on the bot's computer. */
+    /** A new project, made for the work. */
     newProject?: string | null;
     /** Another of the owner's bots asking for this (ask_bot): its conversation hears what came of it. */
     askedBy?: { botId: string; chatId: string } | null;
@@ -83,95 +66,15 @@ export async function startJob(
 ): Promise<{ ok: true; job: BotJob } | { ok: false; error: string }> {
   const job = input.job.trim().slice(0, 6000);
   if (!job) return { ok: false, error: "Say what the job is." };
-  // Work always goes in a project's folder, never loose on the computer, where the panel cannot show it.
+  // Work is always on a project: the panel shows it there.
   if (!input.newProject?.trim() && !input.project?.trim())
     return { ok: false, error: "Name the project this is on (project), or give new_project, named for what it is, for something new." };
   if (input.newProject?.trim().toLowerCase() === bot.name.trim().toLowerCase())
     return { ok: false, error: `${bot.name} is your own name, not a project's: name the new project for what it is.` };
-  const { ensureBotComputer } = await import("@/lib/tensor-bots");
-  const computer = await ensureBotComputer(admin, bot);
-  if (!computer.task_id || !computer.chat_id) return { ok: false, error: "This bot has no computer on this plan." };
-  // Always on the bot's own computer; the project, when there is one, is a folder on it.
-  const target = {
-    taskId: computer.task_id,
-    chatId: computer.chat_id,
-    project: input.newProject?.trim() ? { create: input.newProject.trim() } : input.project?.trim() ? { project: input.project.trim() } : null,
-  };
-  const { data, error } = await admin.from(TABLE).insert({
-      bot_id: bot.id,
-      user_id: bot.user_id,
-      plain_chat_id: input.plainChatId,
-      job,
-      ...(input.askedBy ? { asked_by_bot_id: input.askedBy.botId, asked_in_chat_id: input.askedBy.chatId } : {}),
-    }).select("*").single();
-  if (error) throw error;
-  const row = data as BotJob;
-  const { waitUntil } = await import("@vercel/functions");
-  waitUntil(runJob(admin, computer, row, target).catch((failure) => console.error(`[Tensor Bots] Job ${row.id} broke off`, failure)));
-  return { ok: true, job: row };
-}
-
-async function runJob(
-  admin: Admin,
-  bot: Bot,
-  job: BotJob,
-  target: { taskId: string; chatId: string; project: { create: string } | { project: string } | null },
-): Promise<void> {
-  // The project onto the computer first, when it is not there yet (cloned, or its files carried over).
-  let where: { name: string; folder: string; moved: boolean; branch?: string | null; shared?: "github" | "tensor" } | null = null;
-  if (target.project) {
-    const { moveIn } = await import("@/lib/tensor-bot-computer");
-    const placed = await moveIn(admin, bot, target.project).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "It could not be moved." }));
-    if (!placed.ok) {
-      // Asked by another bot: the answer is between the two of them, told to the one that asked.
-      const said = job.asked_by_bot_id ? null : await reportBack(bot, job.job, { failed: `The project could not be brought onto your computer: ${placed.error}` });
-      const { addPlainMessage } = await import("@/lib/tensor-chats");
-      const message = said ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content: said, status: "complete", botId: bot.id, notify: true }) : null;
-      await admin.from(TABLE).update({ status: "failed", error: placed.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: new Date().toISOString() }).eq("id", job.id);
-      await relay(admin, bot, job, { failed: placed.error });
-      return;
-    }
-    // Worked on: in use again.
-    await (await import("@/lib/tensor-cloud-tasks")).touchProject(admin, placed.project.id);
-    where = { name: placed.project.name, folder: placed.project.folder, moved: placed.moved, branch: placed.project.branch ?? null, shared: placed.project.shared };
-    // What the panel opens on: the project it worked on last.
-    await admin.from("tensor_bots").update({ current_task_id: placed.project.id }).eq("id", bot.id);
-  }
-  // Its tools current before it works: the project command, the guide, the skills.
-  await (await import("@/lib/tensor-bot-computer")).refreshComputerTools(admin, bot.user_id, target.taskId);
-  const { runInProjectChat } = await import("@/lib/tensor-schedules");
-  const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", target.chatId).maybeSingle();
-  const result = await runInProjectChat(admin, {
-    userId: bot.user_id,
-    taskId: target.taskId,
-    cloudChatId: target.chatId,
-    prompt: jobPrompt(bot, job.job, where, await askerName(admin, job)),
-    startThread: !(chat as { thread_id: string | null } | null)?.thread_id,
-  }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The job broke off." }));
-  const finished = new Date().toISOString();
-  // Either way the bot comes back and tells them, in its own words, as a person would. Asked by
-  // another bot, it tells that bot instead (relay, below), not its own conversation with them.
-  const asked = Boolean(job.asked_by_bot_id);
-  const said = asked ? null : await reportBack(bot, job.job, result.ok ? { done: result.message.content } : { failed: result.error });
-  const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
-  const content = asked ? null : (said ?? (result.ok ? result.message.content : null));
-  const message = content
-    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: bot.user_id, role: "assistant", content, status: "complete", botId: bot.id, notify: true })
-    : null;
-  if (message) await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
-  if (!result.ok) {
-    await admin.from(TABLE).update({ status: "failed", error: result.error.slice(0, 500), result_message_id: message?.id ?? null, finished_at: finished }).eq("id", job.id);
-    await relay(admin, bot, job, { failed: result.error });
-    return;
-  }
-  await admin.from(TABLE).update({ status: "done", result: result.message.content.slice(0, 20_000), result_message_id: message?.id ?? null, finished_at: finished }).eq("id", job.id);
-  await relay(admin, bot, job, { done: content ?? result.message.content });
-}
-
-async function askerName(admin: Admin, job: BotJob): Promise<string | null> {
-  if (!job.asked_by_bot_id) return null;
-  const { data } = await admin.from("tensor_bots").select("name").eq("id", job.asked_by_bot_id).maybeSingle();
-  return (data as { name: string } | null)?.name ?? null;
+  // A project is its own computer (2026-12-19, lib/tensor-move-out.ts): the work runs there, in the
+  // project's own conversation, and comes back into this one, as classic Tensor's does.
+  const { startProjectWork } = await import("@/lib/tensor-project-work");
+  return startProjectWork(admin, { userId: bot.user_id, plainChatId: input.plainChatId, job, project: input.project ?? null, newProject: input.newProject ?? null });
 }
 
 /**
@@ -480,7 +383,8 @@ export async function workLine(admin: Admin, bot: Bot): Promise<string> {
   const { data } = await admin
     .from(TABLE)
     .select("*")
-    .eq("bot_id", bot.id)
+    // Its own, and work on projects started from its conversation (no bot on the row: lib/tensor-project-work.ts).
+    .or(bot.plain_chat_id ? `bot_id.eq.${bot.id},and(bot_id.is.null,plain_chat_id.eq.${bot.plain_chat_id})` : `bot_id.eq.${bot.id}`)
     .is("asked_by_bot_id", null)
     .gte("started_at", since)
     .order("started_at", { ascending: false })

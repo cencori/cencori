@@ -22,7 +22,7 @@ export const STILL_WORKING = "Tensor is still working in another chat. Let it fi
 
 export type SandboxConnection =
   | { ok: true; url: string }
-  | { ok: false; status: number; error: string; code?: "archived" | "plan_required" | "running_limit" };
+  | { ok: false; status: number; error: string; code?: "archived" | "plan_required" | "running_limit" | "moving" };
 
 /**
  * Where a project's runtime can be reached, through the gateway, with a ticket for it: what a
@@ -41,9 +41,14 @@ export async function connectSandbox(
   try {
     const found = await readTask(admin, userId, taskId);
     if (!found) return { ok: false, status: 404, error: "That chat does not exist." };
-    // A project living on a bot's computer (lib/tensor-bot-computer.ts) is reached on that computer.
+    // A project still in a folder of a bot's computer is moved onto a computer of its own first
+    // (lib/tensor-move-out.ts); opening it waits for that.
     const host = (found as { host_task_id?: string | null }).host_task_id;
-    if (host && host !== taskId) return connectSandbox(admin, config, userId, host);
+    if (host && host !== taskId) {
+      const { moveOutNow } = await import("@/lib/tensor-move-out");
+      void moveOutNow(admin, config, taskId).catch((failure: unknown) => console.error("[Tensor Move Out] Moving on open failed", failure));
+      return { ok: false, status: 409, code: "moving", error: "Tensor is moving this project onto its own computer. It is ready in a minute or two." };
+    }
     // Its computer is being moved to a faster one (lib/tensor-computer-move.ts): what was opened
     // now would be left behind on the old one.
     const { isMoving } = await import("@/lib/tensor-computer-move");

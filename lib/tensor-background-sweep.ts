@@ -61,6 +61,14 @@ export function startBackgroundSweep(): void {
         if (moved && !("skipped" in moved && moved.skipped)) console.info("[Tensor Move] Swept", moved);
       })
       .catch((error: unknown) => console.error("[Tensor Move] Sweep failed", error));
+    // Projects still in a folder of a bot's computer, moved onto computers of their own, one at a
+    // time (lib/tensor-move-out.ts). Not waited for, as above.
+    void import("@/lib/tensor-move-out")
+      .then(({ moveOutNext }) => moveOutNext(admin, cloud))
+      .then((moved) => {
+        if (moved && !("skipped" in moved && moved.skipped)) console.info("[Tensor Move Out] Swept", moved);
+      })
+      .catch((error: unknown) => console.error("[Tensor Move Out] Sweep failed", error));
     // Tensor texting first: in the morning, or after a quiet while (lib/tensor-check-ins.ts).
     try {
       const checked = await runDueCheckIns(admin);

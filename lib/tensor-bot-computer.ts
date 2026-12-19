@@ -597,16 +597,16 @@ export async function useComputer(
   const { ensureBotComputer } = await import("@/lib/tensor-bots");
   const bot = await ensureBotComputer(admin, given);
   if (!bot.task_id) return { ok: false, error: "You have no computer on this plan." };
-  let cwd = WORKSPACE;
+  const cwd = WORKSPACE;
+  // A project is its own computer (lib/tensor-move-out.ts): named, the command runs there.
+  let computerId = bot.task_id;
   if (input.project?.trim()) {
-    const wanted = input.project.trim().toLowerCase();
-    const found = (await projectsOn(admin, bot)).find((one) => one.name.toLowerCase() === wanted || one.folder === wanted || one.folder.endsWith(`/${wanted}`));
-    if (!found) return { ok: false, error: `${input.project} is not on your computer. Work on it (work_on_computer) and it is brought over.` };
-    cwd = `${WORKSPACE}/${found.folder}`;
+    const found = await findProject(admin, bot.user_id, input.project);
+    if (!found) return { ok: false, error: `There is no project of theirs named "${input.project.trim()}".` };
+    computerId = found.id;
   }
   for (let tries = 0; ; tries += 1) {
     try {
-      const computerId = bot.task_id;
       const done = await onComputer(admin, bot.user_id, computerId, async (client) => {
         await refreshTools(client, computerId);
         return client.request<Exec>("command/exec", { command: ["bash", "-lc", input.command], cwd, timeoutMs: QUICK_MS }, QUICK_MS + 15_000);
@@ -621,7 +621,7 @@ export async function useComputer(
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "It could not be reached.";
       // Still waking: asked again shortly, a few times.
-      if (/could not be opened|getting ready|ECONNREFUSED/i.test(message) && tries < 8) {
+      if (/could not be opened|getting ready|moving this project|ECONNREFUSED/i.test(message) && tries < 8) {
         await new Promise((done) => setTimeout(done, 3_000));
         continue;
       }
