@@ -456,6 +456,19 @@ export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
             { id: 'qwen3.8-flash', name: 'Qwen3.8 Flash', type: ['chat', 'reasoning', 'code'], contextWindow: 1000000, description: 'Fast Qwen flash tier, hybrid reasoning, 1M context, $0.15/$0.47 per 1M', capabilities: { tools: true, structuredOutput: true }, addedAt: '2026-08-26' },
         ],
     },
+    {
+        id: 'ordina',
+        name: 'Ordina',
+        icon: '/providers/ordina.svg',
+        website: 'https://www.useordina.com/soltura',
+        docsUrl: 'https://www.useordina.com/soltura',
+        keyPrefix: 'ordm_live_',
+        // Partner model. Needs an active `ordina:soltura-4` model_pricing row
+        // or the gateway answers 503 pricing_unavailable.
+        models: [
+            { id: 'soltura-4', name: 'Soltura 4', type: ['chat', 'vision'], contextWindow: 200000, description: 'Ordina\'s conversation model: reads the feeling under a message and replies warmly and briefly. Text and images, 200K context. Top 10 on EQ-Bench 3.', addedAt: '2026-12-19' },
+        ],
+    },
     // ── Judgment provider (TypeSafe Jev) ─────────────────────────────
     // Jev is evaluation-only: it answers typed questions (yes/no, choice,
     // score) about a state and returns probabilities — no chat completions,

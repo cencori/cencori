@@ -112,6 +112,10 @@ export const OPENAI_COMPATIBLE_ENDPOINTS: Record<string, { baseURL: string; name
         baseURL: 'https://api.b.ai/v1',
         name: 'B.AI',
     },
+    ordina: {
+        baseURL: 'https://www.useordina.com/api/soltura/v1',
+        name: 'Ordina',
+    },
 };
 
 /**

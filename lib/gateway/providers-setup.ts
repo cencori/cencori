@@ -66,6 +66,8 @@ const OPENAI_COMPATIBLE_ENV_VARS: Record<string, string[]> = {
     // hidden; see MODEL_PROVIDER_OVERRIDES in router.ts and the catalog
     // entries in config.ts.
     bai: ['BAI_API_KEY'],
+    // Ordina's Soltura conversation model (partner-provisioned ordm_live_ key).
+    ordina: ['SOLTURA_API_KEY'],
 };
 
 function firstConfiguredEnv(names: string[]): string | undefined {

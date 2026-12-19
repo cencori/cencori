@@ -96,6 +96,8 @@ const MODEL_PROVIDER_OVERRIDES: Record<string, string> = {
     'helix-advisor': 'helix',
     // Centaur stealth preview (bare id, no provider prefix to infer from)
     'centaur': 'centaur',
+    // Ordina's Soltura conversation model
+    'soltura-4': 'ordina',
     // B.AI — public catalog provider since 2026-10-15 (Z.AI rows hidden).
     // These ids would prefix-match the wrong vendor (glm- → zai, deepseek- →
     // deepseek, qwen → qwen), so each needs an explicit override to the `bai`

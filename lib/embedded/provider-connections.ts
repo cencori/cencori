@@ -30,6 +30,7 @@ const OFFICIAL_BASE_URLS: Record<string, string[]> = {
     centaur: ['https://api.okeymeta.com.ng/v1'],
     bai: ['https://api.b.ai/v1'],
     typesafe: ['https://api.typesafe.ai/v1'],
+    ordina: ['https://www.useordina.com/api/soltura/v1'],
 };
 
 function normalizeBaseUrl(value: string): string {
@@ -45,7 +46,7 @@ export function isCanonicalOfficialBaseUrl(provider: string, baseUrl: string): b
 const OFFICIAL_PROVIDERS = new Set([
     'openai', 'anthropic', 'google', 'cohere', 'xai', 'deepseek', 'groq', 'mistral',
     'together', 'perplexity', 'huggingface', 'zai', 'cerebras', 'qwen',
-    'meta', 'maximo', 'helix', 'centaur', 'bai', 'typesafe',
+    'meta', 'maximo', 'helix', 'centaur', 'bai', 'typesafe', 'ordina',
 ]);
 
 export function isOfficialProvider(provider: string): boolean {
