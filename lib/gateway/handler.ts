@@ -492,8 +492,14 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
         const authHeader = req.headers.get("Authorization");
         const providedApiKey = extractCencoriApiKeyFromHeaders(req.headers);
 
-        // Determine auth mode: API key (production agents) vs user token (dashboard testing)
-        const isApiKeyAuth = !!providedApiKey;
+        // Determine auth mode: API key (production agents), or the console
+        // playground's signed-in session (cookie plus X-Playground-Project-Id,
+        // no Authorization header), both validated by validateGatewayRequest;
+        // otherwise a bearer user token (dashboard testing). The session case
+        // fell through to missing_authorization from 2026-12-05 (cf9ecfd1),
+        // breaking the console playground for every model.
+        const isPlaygroundSession = !providedApiKey && !authHeader && !!req.headers.get("x-playground-project-id");
+        const isApiKeyAuth = !!providedApiKey || isPlaygroundSession;
 
         let authenticatedProjectId: string | null = null;
         let authenticatedUserId: string | null = null;
