@@ -635,6 +635,13 @@
   border-right: 1px solid var(--paper-line);
 }
 
+/* The cells are narrow, so most logos run out of width before height. Cap
+   the square-ish ones below the full cell so CostGraph, a long wordmark that
+   fills its cell, reads the same size as them. */
+.partnerRail li:not([data-wide]) .partnerLogo {
+  max-width: 72%;
+}
+
 .partnerLogo[data-invert] {
   filter: invert(1);
 }
