@@ -213,6 +213,8 @@ export function projectJson(task: TensorCloudTask) {
     archivedAt: task.archived_at ?? null,
     createdAt: task.created_at,
     updatedAt: task.updated_at,
+    // A bot's computer (lib/tensor-bots.ts) is a project underneath, not one of theirs to list.
+    ...(task.kind === "computer" ? { kind: "computer" as const } : {}),
   };
 }
 
