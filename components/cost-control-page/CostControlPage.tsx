@@ -376,7 +376,7 @@ const LEVELS: Level[] = [
         tint: "#F1EFF3",
         facts: [
             { label: "When reached", value: <><Mono>429 end_user_quota_exceeded</Mono>, or let it through. Per plan.</> },
-            { label: "Alerts", value: "Overages flagged in your dashboard." },
+            { label: "Alerts", value: <>Email and <Mono>end_user.limit_exceeded</Mono>, once per limit.</> },
             { label: "Set it", value: <>Revenue → Plans, or <Mono>/v1/rate-plans</Mono>.</> },
         ],
         panel: <CustomerPanel />,

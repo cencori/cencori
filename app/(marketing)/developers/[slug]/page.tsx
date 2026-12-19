@@ -27,10 +27,6 @@ const PAGES: Record<string, { title: string; blurb: string }> = {
     title: "Voice",
     blurb: "Real-time voice interfaces for AI products.",
   },
-  billing: {
-    title: "Billing",
-    blurb: "Usage-based billing infrastructure for AI workloads.",
-  },
   observability: {
     title: "Observability",
     blurb: "Traces, logs, and metrics across every AI call.",

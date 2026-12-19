@@ -64,7 +64,6 @@ import {
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import { formatCurrency as globalFormatCurrency } from "@/lib/currency";
 import { useProjectIdBySlug } from "@/lib/hooks/useQueries";
 import { useReducedMotion } from "framer-motion";
 import { MetricCard, type MetricCardConfig } from "@/components/dashboard/project-overview/ProjectOverviewDashboard";
@@ -106,8 +105,32 @@ interface BillingStats {
   customer_revenue_usd: number;
   margin_usd: number;
   margin_percentage: number;
+  environment?: StatsEnvironment;
+  revenue_by_currency?: Partial<Record<PlanCurrency, number>>;
   top_users: TopUser[];
   daily_breakdown: DailyBreakdown[];
+}
+
+type StatsEnvironment = "production" | "test";
+type PlanCurrency = "USD" | "NGN";
+type PricingModel = "flat" | "tiered" | "volume";
+
+interface PricingTier {
+  up_to: number | null;
+  unit_amount: number;
+}
+
+interface TierFormRow {
+  up_to: string;
+  price_per_million: string;
+}
+
+interface PaymentAccount {
+  connected: boolean;
+  provider?: "paystack" | "flutterwave";
+  mode?: "live" | "test";
+  currency?: string;
+  connected_at?: string;
 }
 
 interface EndUser {
@@ -161,9 +184,10 @@ interface RatePlan {
   daily_cost_limit_usd: number | null;
   monthly_cost_limit_usd: number | null;
   markup_percentage: number | null;
-  platform_commission_percentage: number | null;
   flat_rate_per_request: number | null;
-  currency: string;
+  currency: PlanCurrency;
+  pricing_model: PricingModel;
+  pricing_tiers: PricingTier[] | null;
   allowed_models: string[] | null;
   overage_action: "block" | "alert_only";
   end_user_count: number;
@@ -182,9 +206,10 @@ interface RatePlanForm {
   daily_cost_limit_usd: string;
   monthly_cost_limit_usd: string;
   markup_percentage: string;
-  platform_commission_percentage: string;
   flat_rate_per_request: string;
-  currency: string;
+  currency: PlanCurrency;
+  pricing_model: PricingModel;
+  pricing_tiers: TierFormRow[];
   allowed_models: string;
   overage_action: "block" | "alert_only";
 }
@@ -203,10 +228,28 @@ interface Invoice {
   subtotal_usd: number;
   markup_usd: number;
   total_usd: number;
-  status: "draft" | "sent" | "paid" | "void" | "overdue";
+  currency: PlanCurrency;
+  total: number;
+  payment_provider: "stripe" | "paystack" | "flutterwave" | null;
+  payment_url: string | null;
+  fee_charged_usd: number | null;
+  voided_at: string | null;
+  status: InvoiceStatus;
   sent_at: string | null;
   paid_at: string | null;
   created_at: string;
+}
+
+type InvoiceStatus = "draft" | "sent" | "paid" | "void" | "overdue" | "uncollectible";
+type InvoiceAction = "send" | "void" | "mark_paid" | "check";
+
+interface GenerateInvoicesResult {
+  period: { start: string; end: string };
+  generated: number;
+  skipped: number;
+  errors: number;
+  invoices: Invoice[];
+  error_details?: unknown;
 }
 
 interface PageProps {
@@ -230,8 +273,8 @@ const DEMO_RATE_PLANS: RatePlan[] = [
     daily_token_limit: 250_000, monthly_token_limit: 5_000_000,
     daily_request_limit: 500, monthly_request_limit: 10_000, requests_per_minute: 30,
     daily_cost_limit_usd: 15, monthly_cost_limit_usd: 250,
-    markup_percentage: 55, platform_commission_percentage: 20,
-    flat_rate_per_request: 0.004, currency: "USD",
+    markup_percentage: 55,
+    flat_rate_per_request: 0.004, currency: "USD", pricing_model: "flat", pricing_tiers: null,
     allowed_models: ["gpt-5-mini", "claude-haiku-4-5"], overage_action: "block",
     end_user_count: 128, created_at: "2026-05-12T10:00:00.000Z",
   },
@@ -240,8 +283,8 @@ const DEMO_RATE_PLANS: RatePlan[] = [
     daily_token_limit: 2_000_000, monthly_token_limit: 45_000_000,
     daily_request_limit: 3_000, monthly_request_limit: 75_000, requests_per_minute: 120,
     daily_cost_limit_usd: 90, monthly_cost_limit_usd: 1_800,
-    markup_percentage: 68, platform_commission_percentage: 15,
-    flat_rate_per_request: 0.002, currency: "USD",
+    markup_percentage: null,
+    flat_rate_per_request: 0.002, currency: "USD", pricing_model: "flat", pricing_tiers: null,
     allowed_models: ["gpt-5", "claude-sonnet-4-5", "gemini-2.5-pro"], overage_action: "alert_only",
     end_user_count: 64, created_at: "2026-05-18T10:00:00.000Z",
   },
@@ -249,9 +292,14 @@ const DEMO_RATE_PLANS: RatePlan[] = [
     id: "demo-scale", name: "Scale", slug: "scale", is_default: false,
     daily_token_limit: null, monthly_token_limit: 300_000_000,
     daily_request_limit: null, monthly_request_limit: 500_000, requests_per_minute: 600,
-    daily_cost_limit_usd: null, monthly_cost_limit_usd: 12_000,
-    markup_percentage: 42, platform_commission_percentage: 10,
-    flat_rate_per_request: null, currency: "USD",
+    daily_cost_limit_usd: null, monthly_cost_limit_usd: 18_000_000,
+    markup_percentage: null,
+    flat_rate_per_request: null, currency: "NGN", pricing_model: "tiered",
+    pricing_tiers: [
+      { up_to: 10_000_000, unit_amount: 0.012 },
+      { up_to: 100_000_000, unit_amount: 0.009 },
+      { up_to: null, unit_amount: 0.006 },
+    ],
     allowed_models: null, overage_action: "alert_only",
     end_user_count: 18, created_at: "2026-06-02T10:00:00.000Z",
   },
@@ -290,9 +338,16 @@ function createDemoBreakdown(days: number): DailyBreakdown[] {
   });
 }
 
-function createDemoBillingStats(period: "7d" | "30d" | "90d"): BillingStats {
+function createDemoBillingStats(period: "7d" | "30d" | "90d", environment: StatsEnvironment = "production"): BillingStats {
   const days = Number(period.slice(0, -1));
-  const daily_breakdown = createDemoBreakdown(days);
+  const scale = environment === "test" ? 0.04 : 1;
+  const daily_breakdown = createDemoBreakdown(days).map((day) => ({
+    ...day,
+    requests: Math.round(day.requests * scale),
+    tokens: Math.round(day.tokens * scale),
+    cost: Number((day.cost * scale).toFixed(2)),
+    revenue: Number((day.revenue * scale).toFixed(2)),
+  }));
   const total_requests = daily_breakdown.reduce((sum, day) => sum + day.requests, 0);
   const total_tokens = daily_breakdown.reduce((sum, day) => sum + day.tokens, 0);
   const provider_cost_usd = Number(daily_breakdown.reduce((sum, day) => sum + day.cost, 0).toFixed(2));
@@ -302,12 +357,17 @@ function createDemoBillingStats(period: "7d" | "30d" | "90d"): BillingStats {
     period, total_end_users: 210, active_end_users: 167, total_requests, total_tokens,
     provider_cost_usd, customer_revenue_usd, margin_usd,
     margin_percentage: Number(((margin_usd / customer_revenue_usd) * 100).toFixed(1)),
+    environment,
+    revenue_by_currency: {
+      USD: Number((customer_revenue_usd * 0.8).toFixed(2)),
+      NGN: Number((customer_revenue_usd * 0.2 * 1_500).toFixed(2)),
+    },
     top_users: DEMO_USERS.slice(0, 6).map((user) => ({
       end_user_id: user.external_id,
-      requests: Math.round(user.requests_30d * days / 30),
-      tokens: Math.round(user.tokens_30d * days / 30),
-      provider_cost_usd: Number((user.cost_30d * days / 30).toFixed(2)),
-      customer_revenue_usd: Number((user.cost_30d * 1.68 * days / 30).toFixed(2)),
+      requests: Math.round(user.requests_30d * days / 30 * scale),
+      tokens: Math.round(user.tokens_30d * days / 30 * scale),
+      provider_cost_usd: Number((user.cost_30d * days / 30 * scale).toFixed(2)),
+      customer_revenue_usd: Number((user.cost_30d * 1.68 * days / 30 * scale).toFixed(2)),
     })),
     daily_breakdown,
   };
@@ -355,9 +415,9 @@ function downloadRevenueExport(format: "csv" | "json", stats: BillingStats, peri
 }
 
 const DEMO_INVOICES: Invoice[] = [
-  { id: "demo-invoice-1", end_user_id: "demo-user-1", end_user_external_id: "usr_northstar", end_user_name: "Northstar Labs", end_user_email: "billing@northstarlabs.example", stripe_invoice_id: "in_demo_01", period_start: "2026-07-01", period_end: "2026-07-31", total_requests: 5_842, total_tokens: 118_420_500, subtotal_usd: 858.55, markup_usd: 583.81, total_usd: 1_442.36, status: "paid", sent_at: "2026-08-01T08:00:00.000Z", paid_at: "2026-08-01T09:12:00.000Z", created_at: "2026-08-01T08:00:00.000Z" },
-  { id: "demo-invoice-2", end_user_id: "demo-user-2", end_user_external_id: "usr_kinetic", end_user_name: "Kinetic AI", end_user_email: "finance@kinetic.example", stripe_invoice_id: "in_demo_02", period_start: "2026-07-01", period_end: "2026-07-31", total_requests: 4_291, total_tokens: 82_930_100, subtotal_usd: 601.24, markup_usd: 408.84, total_usd: 1_010.08, status: "sent", sent_at: "2026-08-01T08:00:00.000Z", paid_at: null, created_at: "2026-08-01T08:00:00.000Z" },
-  { id: "demo-invoice-3", end_user_id: "demo-user-3", end_user_external_id: "usr_helio", end_user_name: "Helio Health", end_user_email: "accounts@helio.example", stripe_invoice_id: null, period_start: "2026-07-01", period_end: "2026-07-31", total_requests: 3_766, total_tokens: 71_118_200, subtotal_usd: 515.61, markup_usd: 350.61, total_usd: 866.22, status: "draft", sent_at: null, paid_at: null, created_at: "2026-08-01T08:00:00.000Z" },
+  { id: "demo-invoice-1", end_user_id: "demo-user-1", end_user_external_id: "usr_northstar", end_user_name: "Northstar Labs", end_user_email: "billing@northstarlabs.example", stripe_invoice_id: null, period_start: "2026-11-01", period_end: "2026-12-01", total_requests: 5_842, total_tokens: 118_420_500, subtotal_usd: 858.55, markup_usd: 583.81, total_usd: 1_442.36, currency: "NGN", total: 2_163_540, payment_provider: "paystack", payment_url: "https://checkout.paystack.com/demo-northstar", fee_charged_usd: null, voided_at: null, status: "paid", sent_at: "2026-12-01T08:00:00.000Z", paid_at: "2026-12-01T09:12:00.000Z", created_at: "2026-12-01T08:00:00.000Z" },
+  { id: "demo-invoice-2", end_user_id: "demo-user-2", end_user_external_id: "usr_kinetic", end_user_name: "Kinetic AI", end_user_email: "finance@kinetic.example", stripe_invoice_id: "in_demo_02", period_start: "2026-11-01", period_end: "2026-12-01", total_requests: 4_291, total_tokens: 82_930_100, subtotal_usd: 601.24, markup_usd: 408.84, total_usd: 1_010.08, currency: "USD", total: 1_010.08, payment_provider: "stripe", payment_url: "https://invoice.stripe.com/i/demo_kinetic", fee_charged_usd: null, voided_at: null, status: "sent", sent_at: "2026-12-01T08:00:00.000Z", paid_at: null, created_at: "2026-12-01T08:00:00.000Z" },
+  { id: "demo-invoice-3", end_user_id: "demo-user-3", end_user_external_id: "usr_helio", end_user_name: "Helio Health", end_user_email: "accounts@helio.example", stripe_invoice_id: null, period_start: "2026-11-01", period_end: "2026-12-01", total_requests: 3_766, total_tokens: 71_118_200, subtotal_usd: 515.61, markup_usd: 350.61, total_usd: 866.22, currency: "USD", total: 866.22, payment_provider: null, payment_url: null, fee_charged_usd: null, voided_at: null, status: "draft", sent_at: null, paid_at: null, created_at: "2026-12-01T08:00:00.000Z" },
 ];
 
 // ─── Helpers ─────────────────────────────────────────────────────────
@@ -416,9 +476,25 @@ function formatRatePlanNum(n: number | null | undefined): string {
   return n.toLocaleString();
 }
 
-function formatUSD(n: number | null | undefined, currency: string = 'USD'): string {
+/** Money in USD ($, en-US) or NGN (₦, en-NG). */
+function fmtMoney(n: number | string | null | undefined, currency: string = "USD"): string {
+  const value = typeof n === "string" ? parseFloat(n) : (n ?? 0);
+  const isNgn = currency === "NGN";
+  return new Intl.NumberFormat(isNgn ? "en-NG" : "en-US", {
+    style: "currency",
+    currency: isNgn ? "NGN" : "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(value) ? value : 0);
+}
+
+function formatUSD(n: number | null | undefined, currency: string = "USD"): string {
   if (n == null) return "—";
-  return globalFormatCurrency(n, currency);
+  return fmtMoney(n, currency);
+}
+
+function currencySymbol(currency: string): string {
+  return currency === "NGN" ? "₦" : "$";
 }
 
 function slugify(name: string): string {
@@ -431,11 +507,47 @@ const emptyForm: RatePlanForm = {
   daily_request_limit: "", monthly_request_limit: "", requests_per_minute: "",
   daily_cost_limit_usd: "", monthly_cost_limit_usd: "",
   markup_percentage: "",
-  platform_commission_percentage: "20",
   flat_rate_per_request: "",
   currency: "USD",
+  pricing_model: "flat",
+  pricing_tiers: [],
   allowed_models: "", overage_action: "block",
 };
+
+const DEFAULT_TIER_ROWS: TierFormRow[] = [
+  { up_to: "1000000", price_per_million: "" },
+  { up_to: "", price_per_million: "" },
+];
+
+function tiersToForm(tiers: PricingTier[] | null): TierFormRow[] {
+  if (!tiers?.length) return [];
+  return tiers.map((tier) => ({
+    up_to: tier.up_to == null ? "" : String(tier.up_to),
+    price_per_million: String(Number((tier.unit_amount * 1_000_000).toPrecision(12))),
+  }));
+}
+
+/** Browser-side check of a tier list; returns an error message or null. */
+function validateTierRows(rows: TierFormRow[]): string | null {
+  if (rows.length === 0) return "Add at least one tier.";
+  let previous = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const isLast = i === rows.length - 1;
+    const price = row.price_per_million.trim();
+    if (price === "" || !Number.isFinite(Number(price)) || Number(price) < 0) {
+      return `Tier ${i + 1}: enter a price of 0 or more.`;
+    }
+    if (isLast) break;
+    const upTo = Number(row.up_to);
+    if (row.up_to.trim() === "" || !Number.isFinite(upTo) || upTo <= 0) {
+      return `Tier ${i + 1}: enter an "Up to" token count.`;
+    }
+    if (upTo <= previous) return "Each tier's \"Up to\" must be higher than the one before.";
+    previous = upTo;
+  }
+  return null;
+}
 
 function planToForm(plan: RatePlan): RatePlanForm {
   return {
@@ -448,9 +560,10 @@ function planToForm(plan: RatePlan): RatePlanForm {
     daily_cost_limit_usd: plan.daily_cost_limit_usd?.toString() ?? "",
     monthly_cost_limit_usd: plan.monthly_cost_limit_usd?.toString() ?? "",
     markup_percentage: plan.markup_percentage?.toString() ?? "",
-    platform_commission_percentage: plan.platform_commission_percentage?.toString() ?? "20",
     flat_rate_per_request: plan.flat_rate_per_request?.toString() ?? "",
-    currency: plan.currency || "USD",
+    currency: plan.currency === "NGN" ? "NGN" : "USD",
+    pricing_model: plan.pricing_model ?? "flat",
+    pricing_tiers: tiersToForm(plan.pricing_tiers),
     allowed_models: plan.allowed_models?.join(", ") ?? "",
     overage_action: plan.overage_action,
   };
@@ -468,9 +581,15 @@ function formToPayload(form: RatePlanForm) {
     daily_cost_limit_usd: parseNum(form.daily_cost_limit_usd),
     monthly_cost_limit_usd: parseNum(form.monthly_cost_limit_usd),
     markup_percentage: parseNum(form.markup_percentage),
-    platform_commission_percentage: parseNum(form.platform_commission_percentage),
     flat_rate_per_request: parseNum(form.flat_rate_per_request),
     currency: form.currency,
+    pricing_model: form.pricing_model,
+    pricing_tiers: form.pricing_model === "flat"
+      ? null
+      : form.pricing_tiers.map((row, index) => ({
+          up_to: index === form.pricing_tiers.length - 1 ? null : Number(row.up_to),
+          unit_amount: Number(row.price_per_million) / 1_000_000,
+        })),
     allowed_models: form.allowed_models.trim()
       ? form.allowed_models.split(",").map(s => s.trim()).filter(Boolean)
       : null,
@@ -567,6 +686,7 @@ export default function UsageBillingPage({ params }: PageProps) {
 
   // ── Revenue state ──
   const [period, setPeriod] = useState<"7d" | "30d" | "90d">("30d");
+  const [statsEnv, setStatsEnv] = useState<StatsEnvironment>("production");
   const reduceMotion = useReducedMotion();
 
   // ── Customers state ──
@@ -586,7 +706,19 @@ export default function UsageBillingPage({ params }: PageProps) {
 
   // ── Invoices state ──
   const [invoiceDialogOpen, setInvoiceDialogOpen] = useState(false);
-  const [invoiceSendStripe, setInvoiceSendStripe] = useState(false);
+  const [invoiceSend, setInvoiceSend] = useState(false);
+  const [invoiceRange, setInvoiceRange] = useState<"last" | "custom">("last");
+  const [invoiceStart, setInvoiceStart] = useState("");
+  const [invoiceEnd, setInvoiceEnd] = useState("");
+  const [voidTarget, setVoidTarget] = useState<Invoice | null>(null);
+
+  // ── Payment account (Paystack / Flutterwave) state ──
+  const [connectProvider, setConnectProvider] = useState<"paystack" | "flutterwave" | null>(null);
+  const [connectSecret, setConnectSecret] = useState("");
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [demoPaymentAccount, setDemoPaymentAccount] = useState<PaymentAccount>({
+    connected: true, provider: "paystack", mode: "test", currency: "NGN", connected_at: "2026-12-01T08:00:00.000Z",
+  });
 
   // ─── Queries ───
 
@@ -626,6 +758,19 @@ export default function UsageBillingPage({ params }: PageProps) {
     : persistedStripeConnect;
   const stripeLoading = !isDemo && persistedStripeLoading;
 
+  const { data: persistedPaymentAccount, isLoading: persistedPaymentAccountLoading } = useQuery<PaymentAccount>({
+    queryKey: ["paymentAccount", projectId],
+    queryFn: async () => {
+      const res = await fetch(`/api/projects/${projectId}/end-user-billing/payment-account`);
+      if (!res.ok) throw new Error("Failed to fetch payment account");
+      return res.json();
+    },
+    enabled: !!projectId && tab === "configuration" && !isDemo,
+    staleTime: 60 * 1000,
+  });
+  const paymentAccount = isDemo ? demoPaymentAccount : persistedPaymentAccount;
+  const paymentAccountLoading = !isDemo && persistedPaymentAccountLoading;
+
   const { data: persistedRatePlansData } = useQuery({
     queryKey: ["rate-plans", projectId],
     queryFn: async () => {
@@ -642,16 +787,17 @@ export default function UsageBillingPage({ params }: PageProps) {
   const ratePlansList: { id: string; name: string }[] = ratePlans;
 
   const { data: persistedStats, isLoading: persistedStatsLoading } = useQuery<BillingStats>({
-    queryKey: ["endUserBillingStats", projectId, period],
+    queryKey: ["endUserBillingStats", projectId, period, statsEnv],
     queryFn: async () => {
-      const res = await fetch(`/api/projects/${projectId}/end-user-billing/stats?period=${period}`);
+      const envParam = statsEnv === "test" ? "&environment=test" : "";
+      const res = await fetch(`/api/projects/${projectId}/end-user-billing/stats?period=${period}${envParam}`);
       if (!res.ok) throw new Error("Failed to fetch billing stats");
       return res.json();
     },
     enabled: !!projectId && enabled && tab === "revenue" && !isDemo,
     staleTime: 30 * 1000,
   });
-  const stats = isDemo ? createDemoBillingStats(period) : persistedStats;
+  const stats = isDemo ? createDemoBillingStats(period, statsEnv) : persistedStats;
   const statsLoading = !isDemo && persistedStatsLoading;
 
   const { data: persistedEuStats, isLoading: persistedEuStatsLoading } = useQuery<EndUserStats>({
@@ -743,14 +889,14 @@ export default function UsageBillingPage({ params }: PageProps) {
   });
 
   const saveMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (markup: number) => {
       if (isDemo) return DEMO_BILLING_CONFIG;
       const res = await fetch(`/api/projects/${projectId}/end-user-billing`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           end_user_billing_enabled: enabled,
-          customer_markup_percentage: parseFloat(markupPct) || 20,
+          customer_markup_percentage: markup,
           billing_cycle: billingCycle,
           default_rate_plan_id: ratePlan || null,
         }),
@@ -762,6 +908,60 @@ export default function UsageBillingPage({ params }: PageProps) {
       toast.success("Billing configuration saved");
       setConfigDirty(false);
       if (!isDemo) queryClient.invalidateQueries({ queryKey: ["endUserBillingConfig", projectId] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  function handleSaveConfig() {
+    const trimmed = markupPct.trim();
+    const markup = Number(trimmed);
+    if (trimmed === "" || !Number.isFinite(markup) || markup < 0) {
+      toast.error("Enter a default markup of 0% or more.");
+      return;
+    }
+    saveMutation.mutate(markup);
+  }
+
+  const connectPaymentMutation = useMutation({
+    mutationFn: async ({ provider, secret }: { provider: "paystack" | "flutterwave"; secret: string }): Promise<PaymentAccount> => {
+      if (isDemo) {
+        return {
+          connected: true, provider, currency: "NGN", connected_at: new Date().toISOString(),
+          mode: /test/i.test(secret) ? "test" : "live",
+        };
+      }
+      const res = await fetch(`/api/projects/${projectId}/end-user-billing/payment-account`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider, secret_key: secret }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.error) throw new Error(body.error || "Failed to connect");
+      return body;
+    },
+    onSuccess: (account) => {
+      if (isDemo) setDemoPaymentAccount(account);
+      else queryClient.invalidateQueries({ queryKey: ["paymentAccount", projectId] });
+      setConnectProvider(null);
+      setConnectSecret("");
+      toast.success(`${account.provider === "flutterwave" ? "Flutterwave" : "Paystack"} connected`);
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const disconnectPaymentMutation = useMutation({
+    mutationFn: async () => {
+      if (isDemo) return { connected: false };
+      const res = await fetch(`/api/projects/${projectId}/end-user-billing/payment-account`, { method: "DELETE" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.error) throw new Error(body.error || "Failed to disconnect");
+      return body as PaymentAccount;
+    },
+    onSuccess: () => {
+      if (isDemo) setDemoPaymentAccount({ connected: false });
+      else queryClient.invalidateQueries({ queryKey: ["paymentAccount", projectId] });
+      setDisconnectOpen(false);
+      toast.success("Disconnected");
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -914,6 +1114,10 @@ export default function UsageBillingPage({ params }: PageProps) {
   }
 
   function handleRpSubmit() {
+    if (rpForm.pricing_model !== "flat") {
+      const tierError = validateTierRows(rpForm.pricing_tiers);
+      if (tierError) { toast.error(tierError); return; }
+    }
     const payload = formToPayload(rpForm);
     if (rpEditingPlan) rpUpdateMutation.mutate({ id: rpEditingPlan.id, data: payload });
     else rpCreateMutation.mutate(payload);
@@ -941,73 +1145,130 @@ export default function UsageBillingPage({ params }: PageProps) {
   const invoicesLoading = !isDemo && persistedInvoicesLoading;
 
   const generateInvoicesMutation = useMutation({
-    mutationFn: async (params: { period_start: string; period_end: string; send_via_stripe: boolean }) => {
-      if (isDemo) return { generated: 1, skipped: 0, errors: 0, params };
-      const res = await fetch(`/api/projects/${projectId}/end-user-billing/invoices`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(params),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Failed to generate invoices" }));
-        throw new Error(err.error);
-      }
-      const result = await res.json();
-      return { ...result, params };
-    },
-    onSuccess: (data) => {
+    mutationFn: async (params: { period_start?: string; period_end?: string; send: boolean }): Promise<GenerateInvoicesResult> => {
       if (isDemo) {
+        const end = params.period_end ?? demoDate(0).slice(0, 8) + "01";
+        const startDate = new Date(`${end}T00:00:00Z`);
+        startDate.setUTCMonth(startDate.getUTCMonth() - 1);
+        const start = params.period_start ?? startDate.toISOString().slice(0, 10);
         const now = new Date().toISOString();
-        setDemoInvoices((current) => [{
+        const invoice: Invoice = {
           id: `demo-invoice-${Date.now()}`,
           end_user_id: "demo-user-4",
           end_user_external_id: "usr_papertrail",
           end_user_name: "Papertrail",
           end_user_email: "billing@papertrail.example",
-          stripe_invoice_id: invoiceSendStripe ? `in_demo_${Date.now()}` : null,
-          period_start: data.params.period_start,
-          period_end: data.params.period_end,
+          stripe_invoice_id: null,
+          period_start: start,
+          period_end: end,
           total_requests: 2_884,
           total_tokens: 48_664_000,
           subtotal_usd: 352.81,
           markup_usd: 239.91,
           total_usd: 592.72,
-          status: invoiceSendStripe ? "sent" : "draft",
-          sent_at: invoiceSendStripe ? now : null,
+          currency: "USD",
+          total: 592.72,
+          payment_provider: params.send ? "stripe" : null,
+          payment_url: params.send ? "https://invoice.stripe.com/i/demo_papertrail" : null,
+          fee_charged_usd: null,
+          voided_at: null,
+          status: params.send ? "sent" : "draft",
+          sent_at: params.send ? now : null,
           paid_at: null,
           created_at: now,
-        }, ...current]);
+        };
+        return { period: { start, end }, generated: 1, skipped: 0, errors: 0, invoices: [invoice] };
+      }
+      const res = await fetch(`/api/projects/${projectId}/end-user-billing/invoices`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(params),
+      });
+      const body = await res.json().catch(() => ({ error: "Failed to generate invoices" }));
+      if (!res.ok || body.error) throw new Error(body.error || "Failed to generate invoices");
+      return body;
+    },
+    onSuccess: (data) => {
+      if (isDemo) {
+        setDemoInvoices((current) => [...data.invoices, ...current]);
       } else {
         queryClient.invalidateQueries({ queryKey: ["invoices", projectId] });
       }
-      toast.success(`Generated ${data.generated} invoice(s)${data.skipped > 0 ? `, ${data.skipped} skipped` : ""}${data.errors > 0 ? `, ${data.errors} failed` : ""}`);
+      const extras = [
+        data.skipped > 0 ? `${data.skipped} skipped` : "",
+        data.errors > 0 ? `${data.errors} failed` : "",
+      ].filter(Boolean).join(", ");
+      const message = `${data.generated} ${data.generated === 1 ? "invoice" : "invoices"} for ${data.period.start} to ${data.period.end}${extras ? ` (${extras})` : ""}`;
+      if (data.errors > 0) toast.error(message);
+      else toast.success(message);
       setInvoiceDialogOpen(false);
     },
     onError: (err: Error) => toast.error(err.message),
   });
 
   function handleGenerateInvoices() {
-    // Calculate period based on current billing cycle
-    const now = new Date();
-    const periodEnd = now.toISOString().split("T")[0];
-    let periodStart: string;
-    if (billingCycle === "daily") {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 1);
-      periodStart = d.toISOString().split("T")[0];
-    } else if (billingCycle === "weekly") {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 7);
-      periodStart = d.toISOString().split("T")[0];
-    } else {
-      const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      periodStart = d.toISOString().split("T")[0];
+    if (invoiceRange === "custom") {
+      if (!invoiceStart || !invoiceEnd) {
+        toast.error("Pick a start date and an end date.");
+        return;
+      }
+      if (invoiceEnd <= invoiceStart) {
+        toast.error("The end date must be after the start date.");
+        return;
+      }
+      generateInvoicesMutation.mutate({ period_start: invoiceStart, period_end: invoiceEnd, send: invoiceSend });
+      return;
     }
-    generateInvoicesMutation.mutate({
-      period_start: periodStart,
-      period_end: periodEnd,
-      send_via_stripe: invoiceSendStripe,
-    });
+    generateInvoicesMutation.mutate({ send: invoiceSend });
+  }
+
+  const invoiceActionMutation = useMutation({
+    mutationFn: async ({ invoice, action }: { invoice: Invoice; action: InvoiceAction }): Promise<{ ok?: boolean; status?: InvoiceStatus; payment_url?: string; message?: string }> => {
+      if (isDemo) {
+        const now = new Date().toISOString();
+        const status: InvoiceStatus = action === "send" ? "sent" : action === "void" ? "void" : action === "mark_paid" ? "paid" : invoice.status;
+        setDemoInvoices((current) => current.map((row) => row.id === invoice.id ? {
+          ...row,
+          status,
+          sent_at: action === "send" ? now : row.sent_at,
+          paid_at: action === "mark_paid" ? now : row.paid_at,
+          voided_at: action === "void" ? now : row.voided_at,
+          payment_provider: action === "send" ? (row.currency === "NGN" ? "paystack" : "stripe") : row.payment_provider,
+          payment_url: action === "send" ? `https://pay.example/demo/${row.id}` : row.payment_url,
+        } : row));
+        return { ok: true, status, message: action === "check" ? "Not paid yet" : undefined };
+      }
+      const res = await fetch(`/api/projects/${projectId}/end-user-billing/invoices/${invoice.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || body.error) throw new Error(body.error || "Invoice action failed");
+      return body;
+    },
+    onSuccess: (result, { action }) => {
+      if (!isDemo) queryClient.invalidateQueries({ queryKey: ["invoices", projectId] });
+      const fallback = action === "send" ? "Invoice sent"
+        : action === "void" ? "Invoice voided"
+        : action === "mark_paid" ? "Invoice marked paid"
+        : result.status === "paid" ? "Paid" : "Not paid yet";
+      toast.success(result.message || fallback);
+      setVoidTarget(null);
+    },
+    onError: (err: Error) => {
+      if (!isDemo) queryClient.invalidateQueries({ queryKey: ["invoices", projectId] });
+      toast.error(err.message);
+    },
+  });
+
+  async function copyPaymentLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Payment link copied");
+    } catch {
+      toast.error("Couldn't copy the link");
+    }
   }
 
   // ─── Customer helpers ───
@@ -1024,6 +1285,7 @@ export default function UsageBillingPage({ params }: PageProps) {
       margin_rate: entry.revenue > 0 ? (margin / entry.revenue) * 100 : 0,
     };
   });
+  const ngnRevenue = stats?.revenue_by_currency?.NGN ?? null;
   const hasRevenueChartData = revenueChartData.some((entry) => entry.revenue > 0 || entry.cost > 0);
   // Chart cards share the overview's card component; it labels the x-axis
   // from a pre-formatted `date`.
@@ -1271,7 +1533,7 @@ export default function UsageBillingPage({ params }: PageProps) {
                 size="sm"
                 className="h-8 px-3 text-xs"
                 disabled={!configDirty || saveMutation.isPending}
-                onClick={() => saveMutation.mutate()}
+                onClick={handleSaveConfig}
               >
                 {saveMutation.isPending ? "Saving…" : "Save changes"}
               </Button>
@@ -1285,6 +1547,9 @@ export default function UsageBillingPage({ params }: PageProps) {
                 <p className="mt-1 max-w-[60ch] text-[11px] leading-4 text-muted-foreground">
                   Connect the payment rails your business uses to collect revenue and receive payouts.
                 </p>
+                <p className="mt-1 max-w-[60ch] text-[10px] leading-4 text-muted-foreground">
+                  Naira invoices go through Paystack or Flutterwave when connected; others through Stripe.
+                </p>
               </div>
               <p className="font-mono text-[9px] text-muted-foreground">{PAYMENT_PROVIDERS.length} providers</p>
             </header>
@@ -1294,6 +1559,10 @@ export default function UsageBillingPage({ params }: PageProps) {
                 const isStripe = provider.id === "stripe";
                 const stripeIsActive = isStripe && stripeConnect?.connected && stripeConnect.status === "active" && stripeConnect.charges_enabled;
                 const stripeNeedsAttention = isStripe && stripeConnect?.connected && !stripeIsActive;
+                const localProvider = provider.id === "stripe" ? null : provider.id;
+                const localConnected = !!localProvider && !!paymentAccount?.connected && paymentAccount.provider === localProvider;
+                const otherLocalConnected = !!localProvider && !!paymentAccount?.connected && paymentAccount.provider !== localProvider;
+                const providerLoading = isStripe ? stripeLoading : paymentAccountLoading;
 
                 return (
                   <article
@@ -1310,9 +1579,9 @@ export default function UsageBillingPage({ params }: PageProps) {
                         </div>
                       </div>
 
-                      {isStripe && stripeLoading ? (
+                      {providerLoading ? (
                         <Skeleton className="h-5 w-14 rounded-md" />
-                      ) : stripeIsActive ? (
+                      ) : stripeIsActive || localConnected ? (
                         <span className="rounded-md bg-emerald-500/[0.08] px-1.5 py-1 font-mono text-[8px] uppercase tracking-[0.08em] text-emerald-500 ring-1 ring-inset ring-emerald-500/15">Connected</span>
                       ) : stripeNeedsAttention ? (
                         <span className="rounded-md bg-amber-500/[0.08] px-1.5 py-1 font-mono text-[8px] uppercase tracking-[0.08em] text-amber-500 ring-1 ring-inset ring-amber-500/15">Action required</span>
@@ -1322,8 +1591,25 @@ export default function UsageBillingPage({ params }: PageProps) {
                     <p className="mt-4 text-[10px] leading-4 text-muted-foreground">{provider.description}</p>
 
                     <div className="mt-auto pt-4">
-                      {isStripe && stripeLoading ? (
+                      {providerLoading ? (
                         <Skeleton className="h-8 w-full rounded-md" />
+                      ) : localConnected ? (
+                        <div className="flex items-center gap-2">
+                          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-emerald-500/[0.06] px-2.5 text-[10px] text-emerald-500 ring-1 ring-inset ring-emerald-500/15">
+                            <CheckCircle2 className="size-3.5 shrink-0" />
+                            <span className="truncate">
+                              Connected · {paymentAccount?.mode === "test" ? "Test" : "Live"} · {paymentAccount?.currency || "NGN"}
+                            </span>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 shrink-0 px-2.5 text-xs"
+                            onClick={() => setDisconnectOpen(true)}
+                          >
+                            Disconnect
+                          </Button>
+                        </div>
                       ) : stripeIsActive ? (
                         <div className="flex h-8 items-center gap-2 rounded-md bg-emerald-500/[0.06] px-2.5 text-[10px] text-emerald-500 ring-1 ring-inset ring-emerald-500/15">
                           <CheckCircle2 className="size-3.5 shrink-0" />
@@ -1341,20 +1627,93 @@ export default function UsageBillingPage({ params }: PageProps) {
                             ? "Opening Stripe…"
                             : stripeNeedsAttention ? "Complete setup" : "Connect"}
                         </Button>
-                      ) : (
+                      ) : localProvider ? (
                         <Button
                           size="sm"
                           className="h-8 w-full text-xs"
-                          disabled
+                          disabled={otherLocalConnected}
+                          title={otherLocalConnected ? "Disconnect the other provider first" : undefined}
+                          onClick={() => { setConnectSecret(""); setConnectProvider(localProvider); }}
                         >
-                          Coming soon
+                          {otherLocalConnected ? "Only one at a time" : "Connect"}
                         </Button>
-                      )}
+                      ) : null}
                     </div>
                   </article>
                 );
               })}
             </div>
+
+            <Dialog open={!!connectProvider} onOpenChange={(open) => { if (!open) { setConnectProvider(null); setConnectSecret(""); } }}>
+              <DialogContent className="sm:max-w-[420px]">
+                <DialogHeader>
+                  <DialogTitle className="text-base font-medium">
+                    Connect {connectProvider === "flutterwave" ? "Flutterwave" : "Paystack"}
+                  </DialogTitle>
+                  <DialogDescription className="text-[11px]">
+                    Invoices for this project are paid into your {connectProvider === "flutterwave" ? "Flutterwave" : "Paystack"} account.
+                  </DialogDescription>
+                </DialogHeader>
+                <form
+                  className="space-y-1.5 py-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (connectProvider && connectSecret.trim()) {
+                      connectPaymentMutation.mutate({ provider: connectProvider, secret: connectSecret.trim() });
+                    }
+                  }}
+                >
+                  <Label htmlFor="payment-secret-key" className="text-[10px]">Secret key</Label>
+                  <Input
+                    id="payment-secret-key"
+                    type="password"
+                    autoComplete="off"
+                    className="h-9 font-mono text-xs"
+                    value={connectSecret}
+                    onChange={(event) => setConnectSecret(event.target.value)}
+                  />
+                  <p className="text-[10px] leading-4 text-muted-foreground">
+                    {connectProvider === "flutterwave"
+                      ? "Settings → API Keys. The secret key (FLWSECK-…, or FLWSECK_TEST-… to try it)."
+                      : "Settings → API Keys & Webhooks. The secret key (sk_live_…, or sk_test_… to try it)."}
+                  </p>
+                </form>
+                <DialogFooter>
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => { setConnectProvider(null); setConnectSecret(""); }}>Cancel</Button>
+                  <Button
+                    size="sm"
+                    className="h-8 text-xs"
+                    disabled={!connectSecret.trim() || connectPaymentMutation.isPending}
+                    onClick={() => connectProvider && connectPaymentMutation.mutate({ provider: connectProvider, secret: connectSecret.trim() })}
+                  >
+                    {connectPaymentMutation.isPending ? <><Spinner className="h-3 w-3 mr-1.5 animate-spin" />Connecting...</> : "Connect"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <AlertDialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle className="text-base">
+                    Disconnect {paymentAccount?.provider === "flutterwave" ? "Flutterwave" : "Paystack"}?
+                  </AlertDialogTitle>
+                  <AlertDialogDescription className="text-xs">
+                    New naira invoices won&apos;t get a payment link until you connect a provider again.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel className="h-7 text-xs">Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="h-7 text-xs bg-red-500 hover:bg-red-600"
+                    disabled={disconnectPaymentMutation.isPending}
+                    onClick={(event) => { event.preventDefault(); disconnectPaymentMutation.mutate(); }}
+                  >
+                    {disconnectPaymentMutation.isPending ? <><Spinner className="h-3 w-3 mr-1.5 animate-spin" />Disconnecting...</> : "Disconnect"}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </section>
         </div>
       )}
@@ -1662,7 +2021,7 @@ export default function UsageBillingPage({ params }: PageProps) {
                   <TableHeader>
                     <TableRow className="hover:bg-transparent border-b border-border/40">
                       <TableHead className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider h-8 px-3">Name</TableHead>
-                      <TableHead className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider h-8">Markup</TableHead>
+                      <TableHead className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider h-8">Pricing</TableHead>
                       <TableHead className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider h-8">Tokens</TableHead>
                       <TableHead className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider h-8">Requests</TableHead>
                       <TableHead className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider h-8">Spend</TableHead>
@@ -1683,7 +2042,12 @@ export default function UsageBillingPage({ params }: PageProps) {
                           {plan.name}
                           {plan.is_default && <span className="ml-2 text-muted-foreground">default</span>}
                         </TableCell>
-                        <TableCell className="py-2 font-mono text-xs text-muted-foreground">{plan.markup_percentage ?? 0}%</TableCell>
+                        <TableCell className="py-2 font-mono text-xs text-muted-foreground">
+                          {plan.pricing_model === "tiered" ? "Tiered"
+                            : plan.pricing_model === "volume" ? "Volume"
+                            : plan.markup_percentage == null ? `Default (${config?.customer_markup_percentage ?? 0}%)`
+                            : `${plan.markup_percentage}%`}
+                        </TableCell>
                         <TableCell className="py-2 font-mono text-xs text-muted-foreground">{plan.daily_token_limit ? `${formatRatePlanNum(plan.daily_token_limit)}/day` : plan.monthly_token_limit ? `${formatRatePlanNum(plan.monthly_token_limit)}/mo` : "—"}</TableCell>
                         <TableCell className="py-2 font-mono text-xs text-muted-foreground">{plan.daily_request_limit ? `${formatRatePlanNum(plan.daily_request_limit)}/day` : plan.monthly_request_limit ? `${formatRatePlanNum(plan.monthly_request_limit)}/mo` : "—"}</TableCell>
                         <TableCell className="py-2 font-mono text-xs text-muted-foreground">{plan.daily_cost_limit_usd ? `${formatUSD(plan.daily_cost_limit_usd, plan.currency)}/day` : plan.monthly_cost_limit_usd ? `${formatUSD(plan.monthly_cost_limit_usd, plan.currency)}/mo` : "—"}</TableCell>
@@ -1741,19 +2105,11 @@ export default function UsageBillingPage({ params }: PageProps) {
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-[10px]">Currency</Label>
-                        <Select value={rpForm.currency} onValueChange={(v) => setRpForm(prev => ({ ...prev, currency: v }))}>
+                        <Select value={rpForm.currency} onValueChange={(v) => setRpForm(prev => ({ ...prev, currency: v as PlanCurrency }))}>
                           <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Select currency" /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="USD" className="text-xs">USD ($)</SelectItem>
-                            <SelectItem value="EUR" className="text-xs">EUR (€)</SelectItem>
-                            <SelectItem value="GBP" className="text-xs">GBP (£)</SelectItem>
                             <SelectItem value="NGN" className="text-xs">NGN (₦)</SelectItem>
-                            <SelectItem value="KES" className="text-xs">KES (KSh)</SelectItem>
-                            <SelectItem value="ZAR" className="text-xs">ZAR (R)</SelectItem>
-                            <SelectItem value="GHS" className="text-xs">GHS (₵)</SelectItem>
-                            <SelectItem value="BRL" className="text-xs">BRL (R$)</SelectItem>
-                            <SelectItem value="INR" className="text-xs">INR (₹)</SelectItem>
-                            <SelectItem value="SGD" className="text-xs">SGD (S$)</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -1790,7 +2146,8 @@ export default function UsageBillingPage({ params }: PageProps) {
                       </div>
                     </fieldset>
                     <fieldset className="border-t border-border/30 pt-4">
-                      <legend className="mb-2 text-[10px] font-medium">Customer spend · {rpForm.currency}</legend>
+                      <legend className="mb-2 text-[10px] font-medium">Spend limit · {currencySymbol(rpForm.currency)}</legend>
+                      <p className="-mt-1 mb-2 text-[9px] text-muted-foreground">What the customer is charged, in the plan&apos;s currency.</p>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <div className="space-y-1.5"><Label htmlFor="daily-cost" className="text-[9px] text-muted-foreground">Per day</Label><Input id="daily-cost" type="number" step="0.01" placeholder="5.00" className="h-9 text-xs" value={rpForm.daily_cost_limit_usd} onChange={(e) => setRpForm(prev => ({ ...prev, daily_cost_limit_usd: e.target.value }))} /></div>
                         <div className="space-y-1.5"><Label htmlFor="monthly-cost" className="text-[9px] text-muted-foreground">Per month</Label><Input id="monthly-cost" type="number" step="0.01" placeholder="50.00" className="h-9 text-xs" value={rpForm.monthly_cost_limit_usd} onChange={(e) => setRpForm(prev => ({ ...prev, monthly_cost_limit_usd: e.target.value }))} /></div>
@@ -1804,10 +2161,94 @@ export default function UsageBillingPage({ params }: PageProps) {
                     <h3 className="text-xs font-medium">Customer pricing</h3>
                     <p className="mt-1 text-[10px] leading-4 text-muted-foreground">Set how usage turns into customer revenue.</p>
                   </header>
-                  <div className="grid gap-3 rounded-lg bg-muted/30 p-4 ring-1 ring-inset ring-border/30 sm:grid-cols-3">
-                    <div className="space-y-1.5"><Label htmlFor="rp-markup-pct" className="text-[9px] text-muted-foreground">Provider cost markup</Label><Input id="rp-markup-pct" type="number" step="0.1" placeholder="20" className="h-9 text-xs" value={rpForm.markup_percentage} onChange={(e) => setRpForm(prev => ({ ...prev, markup_percentage: e.target.value }))} /></div>
-                    <div className="space-y-1.5"><Label htmlFor="rp-commission-pct" className="text-[9px] text-muted-foreground">Platform commission</Label><Input id="rp-commission-pct" type="number" step="0.1" placeholder="20" className="h-9 text-xs" value={rpForm.platform_commission_percentage} onChange={(e) => setRpForm(prev => ({ ...prev, platform_commission_percentage: e.target.value }))} /></div>
-                    <div className="space-y-1.5"><Label htmlFor="flat-rate" className="text-[9px] text-muted-foreground">Flat rate per request · {rpForm.currency}</Label><Input id="flat-rate" type="number" step="0.001" placeholder="0.002" className="h-9 text-xs" value={rpForm.flat_rate_per_request} onChange={(e) => setRpForm(prev => ({ ...prev, flat_rate_per_request: e.target.value }))} /></div>
+                  <div className="space-y-4 rounded-lg bg-muted/30 p-4 ring-1 ring-inset ring-border/30">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="space-y-1.5">
+                        <Label className="text-[9px] text-muted-foreground">Pricing</Label>
+                        <Select
+                          value={rpForm.pricing_model}
+                          onValueChange={(v) => setRpForm(prev => ({
+                            ...prev,
+                            pricing_model: v as PricingModel,
+                            pricing_tiers: v !== "flat" && prev.pricing_tiers.length === 0 ? DEFAULT_TIER_ROWS : prev.pricing_tiers,
+                          }))}
+                        >
+                          <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="flat" className="text-xs">Flat (markup on cost)</SelectItem>
+                            <SelectItem value="tiered" className="text-xs">Tiered</SelectItem>
+                            <SelectItem value="volume" className="text-xs">Volume</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      {rpForm.pricing_model === "flat" && (
+                        <div className="space-y-1.5"><Label htmlFor="rp-markup-pct" className="text-[9px] text-muted-foreground">Markup on cost (%)</Label><Input id="rp-markup-pct" type="number" min={0} step="0.1" placeholder={`Project default (${config?.customer_markup_percentage ?? 0}%)`} className="h-9 text-xs" value={rpForm.markup_percentage} onChange={(e) => setRpForm(prev => ({ ...prev, markup_percentage: e.target.value }))} /></div>
+                      )}
+                      <div className="space-y-1.5"><Label htmlFor="flat-rate" className="text-[9px] text-muted-foreground">Flat fee per request · {currencySymbol(rpForm.currency)}</Label><Input id="flat-rate" type="number" step="0.001" placeholder="0.002" className="h-9 text-xs" value={rpForm.flat_rate_per_request} onChange={(e) => setRpForm(prev => ({ ...prev, flat_rate_per_request: e.target.value }))} /></div>
+                    </div>
+
+                    {rpForm.pricing_model !== "flat" && (
+                      <div className="border-t border-border/30 pt-4">
+                        <p className="mb-2 text-[9px] leading-4 text-muted-foreground">
+                          {rpForm.pricing_model === "tiered"
+                            ? "Each tier's tokens are charged at that tier's price. Counts are month-to-date tokens."
+                            : "All of the month's tokens are charged at the price of the tier the total falls in."}
+                          {" "}Replaces markup for model tokens; the flat fee per request still applies.
+                        </p>
+                        <div className="space-y-2">
+                          {rpForm.pricing_tiers.map((row, index) => {
+                            const isLast = index === rpForm.pricing_tiers.length - 1;
+                            const updateRow = (patch: Partial<TierFormRow>) => setRpForm(prev => ({
+                              ...prev,
+                              pricing_tiers: prev.pricing_tiers.map((r, i) => i === index ? { ...r, ...patch } : r),
+                            }));
+                            return (
+                              <div key={index} className="grid grid-cols-[1fr_1fr_28px] items-end gap-2">
+                                <div className="space-y-1">
+                                  {index === 0 && <Label className="text-[9px] text-muted-foreground">Up to (tokens)</Label>}
+                                  {isLast ? (
+                                    <div className="flex h-9 items-center px-1 text-xs text-muted-foreground">and above</div>
+                                  ) : (
+                                    <Input type="number" min={1} step={1} placeholder="1000000" aria-label={`Tier ${index + 1} up to`} className="h-9 text-xs" value={row.up_to} onChange={(e) => updateRow({ up_to: e.target.value })} />
+                                  )}
+                                </div>
+                                <div className="space-y-1">
+                                  {index === 0 && <Label className="text-[9px] text-muted-foreground">Price per 1M tokens · {currencySymbol(rpForm.currency)}</Label>}
+                                  <Input type="number" min={0} step="0.01" placeholder="2.00" aria-label={`Tier ${index + 1} price per 1M tokens`} className="h-9 text-xs" value={row.price_per_million} onChange={(e) => updateRow({ price_per_million: e.target.value })} />
+                                </div>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove tier ${index + 1}`}
+                                  disabled={rpForm.pricing_tiers.length <= 1}
+                                  onClick={() => setRpForm(prev => ({ ...prev, pricing_tiers: prev.pricing_tiers.filter((_, i) => i !== index) }))}
+                                  className="flex size-7 items-center justify-center rounded text-muted-foreground hover:text-red-500 disabled:opacity-30 disabled:hover:text-muted-foreground"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="mt-3 h-7 text-xs"
+                          onClick={() => setRpForm(prev => {
+                            const rows = [...prev.pricing_tiers];
+                            // The new row goes before the open-ended last row.
+                            rows.splice(Math.max(rows.length - 1, 0), 0, { up_to: "", price_per_million: "" });
+                            return { ...prev, pricing_tiers: rows };
+                          })}
+                        >
+                          Add tier
+                        </Button>
+                      </div>
+                    )}
+
+                    <p className="border-t border-border/30 pt-3 text-[9px] text-muted-foreground">
+                      Cencori&apos;s fee: 1% of each paid invoice, from January 1, 2027.
+                    </p>
                   </div>
                 </section>
 
@@ -1882,11 +2323,20 @@ export default function UsageBillingPage({ params }: PageProps) {
             <div>
               <h2 id="revenue-overview-heading" className="text-sm font-medium tracking-[-0.015em]">Revenue overview</h2>
               <p className="mt-1 max-w-[54ch] text-[10px] leading-4 text-muted-foreground">
-                Customer revenue, provider cost, margin, and billing activity.
+                What customers were charged, what the usage cost you, margin, and invoices.
               </p>
             </div>
             {enabled && (
               <div className="flex items-center gap-2">
+                <Select value={statsEnv} onValueChange={(v: StatsEnvironment) => setStatsEnv(v)}>
+                  <SelectTrigger className="h-8 w-[112px] bg-background text-[11px]" aria-label="Environment">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="production" className="text-xs">Production</SelectItem>
+                    <SelectItem value="test" className="text-xs">Test</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Select value={period} onValueChange={(v: "7d" | "30d" | "90d") => setPeriod(v)}>
                   <SelectTrigger className="h-8 w-[108px] bg-background text-[11px]">
                     <SelectValue />
@@ -1944,8 +2394,8 @@ export default function UsageBillingPage({ params }: PageProps) {
             <>
               <div className="grid gap-4 lg:grid-cols-2">
                 {([
-                  { title: "Customer revenue", detail: "Gross usage revenue", key: "revenue", color: "#10b981", value: fmt(stats?.customer_revenue_usd ?? 0), format: fmt, axis: fmt },
-                  { title: "Provider cost", detail: "Underlying AI spend", key: "cost", color: "#f97316", value: fmt(stats?.provider_cost_usd ?? 0), format: fmt, axis: fmt },
+                  { title: "Charged to customers", detail: ngnRevenue != null ? `incl. ${fmtMoney(ngnRevenue, "NGN")} in naira` : "In USD", key: "revenue", color: "#10b981", value: fmt(stats?.customer_revenue_usd ?? 0), format: fmt, axis: fmt },
+                  { title: "Your cost", detail: "What the usage cost you on Cencori", key: "cost", color: "#f97316", value: fmt(stats?.provider_cost_usd ?? 0), format: fmt, axis: fmt },
                   { title: "Margin", detail: "Revenue after provider cost", key: "margin", color: "#8b5cf6", value: fmt(stats?.margin_usd ?? 0), format: fmt, axis: fmt },
                   { title: "Margin rate", detail: "Share of revenue", key: "margin_rate", color: "#06b6d4", value: fmtPct(stats?.margin_percentage ?? 0), format: fmtPct, axis: fmtPct },
                 ] as const).map((card) => (
@@ -1961,11 +2411,11 @@ export default function UsageBillingPage({ params }: PageProps) {
                 <MetricCard
                   className="lg:col-span-2"
                   config={{
-                    title: "Revenue and cost",
+                    title: "Charged and cost",
                     detail: fmt(stats?.margin_usd ?? 0),
                     series: [
-                      { key: "revenue", label: "Revenue", color: "#10b981", value: fmt(stats?.customer_revenue_usd ?? 0) },
-                      { key: "cost", label: "Cost", color: "#f97316", value: fmt(stats?.provider_cost_usd ?? 0) },
+                      { key: "revenue", label: "Charged to customers", color: "#10b981", value: fmt(stats?.customer_revenue_usd ?? 0) },
+                      { key: "cost", label: "Your cost", color: "#f97316", value: fmt(stats?.provider_cost_usd ?? 0) },
                     ],
                     formatValue: fmt,
                     formatAxis: fmt,
@@ -1998,8 +2448,8 @@ export default function UsageBillingPage({ params }: PageProps) {
                           <th className="px-5 h-8 py-0 text-left text-[10px] font-medium uppercase tracking-wider text-muted-foreground sm:px-6">Customer ID</th>
                           <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Requests</th>
                           <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Tokens</th>
-                          <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Cost</th>
-                          <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Revenue</th>
+                          <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Your cost</th>
+                          <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Charged</th>
                           <th className="h-8 py-0 pr-5 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground sm:pr-6">Margin</th>
                         </tr>
                       </thead>
@@ -2040,7 +2490,7 @@ export default function UsageBillingPage({ params }: PageProps) {
                   </div>
                 ) : (
                   <div className="overflow-auto">
-                    <table className="w-full min-w-[760px] text-[11px]">
+                    <table className="w-full min-w-[800px] text-[11px]">
                       <thead>
                         <tr className="border-b border-border/40">
                           <th className="px-5 h-8 py-0 text-left text-[10px] font-medium uppercase tracking-wider text-muted-foreground sm:px-6">Customer</th>
@@ -2048,7 +2498,8 @@ export default function UsageBillingPage({ params }: PageProps) {
                           <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Requests</th>
                           <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Total</th>
                           <th className="h-8 py-0 text-center text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Status</th>
-                          <th className="h-8 py-0 pr-5 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground sm:pr-6">Created</th>
+                          <th className="h-8 py-0 text-right text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Created</th>
+                          <th className="h-8 w-[44px] py-0 pr-5 sm:pr-6"><span className="sr-only">Actions</span></th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2060,7 +2511,12 @@ export default function UsageBillingPage({ params }: PageProps) {
                             </td>
                             <td className="py-3 text-muted-foreground">{inv.period_start} — {inv.period_end}</td>
                             <td className="py-3 text-right tabular-nums">{fmtNum(inv.total_requests)}</td>
-                            <td className="py-3 text-right font-mono font-medium tabular-nums">{fmt(parseFloat(String(inv.total_usd)))}</td>
+                            <td className="py-3 text-right">
+                              <p className="font-mono font-medium tabular-nums">{fmtMoney(inv.total ?? inv.total_usd, inv.currency)}</p>
+                              {inv.payment_provider && (
+                                <p className="mt-0.5 text-[9px] capitalize text-muted-foreground">{inv.payment_provider}</p>
+                              )}
+                            </td>
                             <td className="py-3 text-center">
                               <Badge variant="outline" className={cn("text-[10px]",
                                 inv.status === "paid" && "bg-green-500/10 text-green-500 border-green-500/20",
@@ -2068,12 +2524,50 @@ export default function UsageBillingPage({ params }: PageProps) {
                                 inv.status === "draft" && "bg-zinc-500/10 text-zinc-500 border-zinc-500/20",
                                 inv.status === "overdue" && "bg-red-500/10 text-red-500 border-red-500/20",
                                 inv.status === "void" && "bg-zinc-500/10 text-zinc-400 border-zinc-500/20",
+                                inv.status === "uncollectible" && "bg-amber-500/10 text-amber-500 border-amber-500/20",
                               )}>
                                 {inv.status}
                               </Badge>
                             </td>
-                            <td className="py-3 pr-5 text-right text-muted-foreground sm:pr-6">
+                            <td className="py-3 text-right text-muted-foreground">
                               {new Date(inv.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                            </td>
+                            <td className="py-3 pr-5 text-right sm:pr-6">
+                              {(() => {
+                                const canSend = inv.status === "draft";
+                                const canCheck = (inv.status === "sent" || inv.status === "overdue")
+                                  && (inv.payment_provider === "paystack" || inv.payment_provider === "flutterwave");
+                                const canMarkPaid = inv.status === "draft" || inv.status === "sent" || inv.status === "overdue";
+                                const canVoid = inv.status !== "paid" && inv.status !== "void";
+                                if (!canSend && !inv.payment_url && !canCheck && !canMarkPaid && !canVoid) return null;
+                                const busy = invoiceActionMutation.isPending && invoiceActionMutation.variables?.invoice.id === inv.id;
+                                return (
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button variant="ghost" size="icon" className="h-7 w-7" disabled={busy} aria-label="Invoice actions">
+                                        {busy ? <Spinner className="h-3.5 w-3.5 animate-spin" /> : <MoreHorizontal className="h-3.5 w-3.5" />}
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" className="w-40">
+                                      {canSend && (
+                                        <DropdownMenuItem className="text-xs" onSelect={() => invoiceActionMutation.mutate({ invoice: inv, action: "send" })}>Send</DropdownMenuItem>
+                                      )}
+                                      {inv.payment_url && (
+                                        <DropdownMenuItem className="text-xs" onSelect={() => inv.payment_url && copyPaymentLink(inv.payment_url)}>Copy payment link</DropdownMenuItem>
+                                      )}
+                                      {canCheck && (
+                                        <DropdownMenuItem className="text-xs" onSelect={() => invoiceActionMutation.mutate({ invoice: inv, action: "check" })}>Check payment</DropdownMenuItem>
+                                      )}
+                                      {canMarkPaid && (
+                                        <DropdownMenuItem className="text-xs" onSelect={() => invoiceActionMutation.mutate({ invoice: inv, action: "mark_paid" })}>Mark paid</DropdownMenuItem>
+                                      )}
+                                      {canVoid && (
+                                        <DropdownMenuItem className="text-xs text-red-500" onSelect={() => setVoidTarget(inv)}>Void</DropdownMenuItem>
+                                      )}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                );
+                              })()}
                             </td>
                           </tr>
                         ))}
@@ -2086,26 +2580,46 @@ export default function UsageBillingPage({ params }: PageProps) {
               <Dialog open={invoiceDialogOpen} onOpenChange={setInvoiceDialogOpen}>
                 <DialogContent>
                   <DialogHeader>
-                    <DialogTitle>Generate Invoices</DialogTitle>
+                    <DialogTitle>Generate invoices</DialogTitle>
                     <DialogDescription>
-                      Generate invoices for all customers with usage in the current billing period.
-                      Users with no usage or existing invoices for this period will be skipped.
+                      One invoice per customer with usage in the period. Usage that is already invoiced is never billed again.
                     </DialogDescription>
                   </DialogHeader>
                   <div className="space-y-4 py-2">
-                    <div className="rounded-lg border border-border/40 p-3">
-                      <p className="text-xs text-muted-foreground mb-1">Billing cycle</p>
-                      <p className="text-sm font-medium capitalize">{billingCycle}</p>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Period</Label>
+                      <Select value={invoiceRange} onValueChange={(v: "last" | "custom") => setInvoiceRange(v)}>
+                        <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="last" className="text-xs">Last complete period</SelectItem>
+                          <SelectItem value="custom" className="text-xs">Custom range</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {invoiceRange === "last" && (
+                        <p className="text-[10px] text-muted-foreground">
+                          {billingCycle === "daily" ? "Yesterday" : billingCycle === "weekly" ? "Last week (Monday to Monday)" : "Last month"}, from your {billingCycle} billing cycle.
+                        </p>
+                      )}
                     </div>
-                    {stripeConnect?.connected && stripeConnect.status === "active" && (
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <Label className="text-sm">Send via Stripe</Label>
-                          <p className="text-xs text-muted-foreground">Create and finalize Stripe invoices for customers with email addresses</p>
+                    {invoiceRange === "custom" && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="invoice-start" className="text-[10px]">Start date</Label>
+                          <Input id="invoice-start" type="date" className="h-9 text-xs" value={invoiceStart} onChange={(e) => setInvoiceStart(e.target.value)} />
                         </div>
-                        <Switch checked={invoiceSendStripe} onCheckedChange={setInvoiceSendStripe} />
+                        <div className="space-y-1.5">
+                          <Label htmlFor="invoice-end" className="text-[10px]">Up to (not including)</Label>
+                          <Input id="invoice-end" type="date" className="h-9 text-xs" value={invoiceEnd} onChange={(e) => setInvoiceEnd(e.target.value)} />
+                        </div>
                       </div>
                     )}
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <Label htmlFor="invoice-send" className="text-sm">Send for payment</Label>
+                        <p className="text-xs text-muted-foreground">Emails each customer a payment link through your connected Stripe, Paystack or Flutterwave.</p>
+                      </div>
+                      <Switch id="invoice-send" checked={invoiceSend} onCheckedChange={setInvoiceSend} />
+                    </div>
                   </div>
                   <DialogFooter>
                     <Button variant="outline" size="sm" onClick={() => setInvoiceDialogOpen(false)}>Cancel</Button>
@@ -2119,6 +2633,27 @@ export default function UsageBillingPage({ params }: PageProps) {
                   </DialogFooter>
                 </DialogContent>
               </Dialog>
+
+              <AlertDialog open={!!voidTarget} onOpenChange={(open) => { if (!open) setVoidTarget(null); }}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle className="text-base">Void invoice</AlertDialogTitle>
+                    <AlertDialogDescription className="text-xs">
+                      Void this invoice? Its usage goes back to be billed on the next invoice.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel className="h-7 text-xs">Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="h-7 text-xs bg-red-500 hover:bg-red-600"
+                      disabled={invoiceActionMutation.isPending}
+                      onClick={(event) => { event.preventDefault(); if (voidTarget) invoiceActionMutation.mutate({ invoice: voidTarget, action: "void" }); }}
+                    >
+                      {invoiceActionMutation.isPending ? <><Spinner className="h-3 w-3 mr-1.5 animate-spin" />Voiding...</> : "Void invoice"}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </>
           )}
         </section>
