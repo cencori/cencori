@@ -33,24 +33,39 @@ interface SessionsPage {
 }
 
 /** The whole setup for tracing an app: shown where a project has no traces yet. */
-function ObserveSetup() {
+function CopyLine({ line }: { line: string }) {
     const [copied, setCopied] = useState(false);
-    const line = "import 'cencori/observe';";
     return (
-        <div className="mt-5 w-full space-y-2 text-left">
-            <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/30 px-3 py-2 font-mono text-xs">
-                <span className="min-w-0 flex-1 truncate">{line}</span>
-                <button
-                    type="button" aria-label="Copy"
-                    onClick={() => { void navigator.clipboard.writeText(line); setCopied(true); setTimeout(() => setCopied(false), 1200); }}
-                    className="shrink-0 text-muted-foreground hover:text-foreground"
-                >
-                    {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                </button>
+        <div className="flex items-center gap-2 px-3 py-2 font-mono text-xs">
+            <span className="min-w-0 flex-1 truncate">{line}</span>
+            <button
+                type="button" aria-label={`Copy ${line}`}
+                onClick={() => { void navigator.clipboard.writeText(line); setCopied(true); setTimeout(() => setCopied(false), 1200); }}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+            >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            </button>
+        </div>
+    );
+}
+
+/** How to trace an app that isn't on Cencori: under the other data sources. */
+function ObserveSetup() {
+    return (
+        <div className="mt-8 w-full text-left">
+            <div className="mb-3 flex items-center gap-3 text-xs text-muted-foreground">
+                <span className="h-px flex-1 bg-border/60" />
+                Trace your own app
+                <span className="h-px flex-1 bg-border/60" />
             </div>
-            <p className="text-[11px] text-muted-foreground">
-                After <span className="font-mono">npm install cencori</span>, with your project&apos;s secret key in <span className="font-mono">CENCORI_API_KEY</span>. Next.js or ESM app?{' '}
-                <a href="/docs/observability/quickstart" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">See the quickstart</a>.
+            <p className="mb-3 text-center text-xs text-muted-foreground">OpenAI, Anthropic, LangChain or the Vercel AI SDK, with one line in its server.</p>
+            <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60 bg-muted/30">
+                <CopyLine line="npm install cencori" />
+                <CopyLine line="import 'cencori/observe';" />
+            </div>
+            <p className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-muted-foreground">
+                <span>Set <span className="font-mono">CENCORI_API_KEY</span> to your project&apos;s secret key.</span>
+                <a href="/docs/observability/quickstart" target="_blank" rel="noreferrer" className="shrink-0 underline underline-offset-2 hover:text-foreground">Quickstart</a>
             </p>
         </div>
     );
@@ -181,11 +196,10 @@ export default function TracesPage({ params }: PageProps) {
                     <ObservabilityEmptyState
                         icon={BinocularsIcon}
                         title={`No traces${filtered ? ' match these filters' : ' yet'}`}
-                        description={filtered ? 'Change the filters in the sidebar.' : 'Trace any AI app (OpenAI, Anthropic, LangChain, the Vercel AI SDK) with one line in its server. Agents built on Cencori show up here on their own.'}
+                        description={filtered ? 'Change the filters in the sidebar.' : 'Agents built on Cencori show up here on their own, turn by turn.'}
                         otherSources={[{ href: pathname.replace(/\/traces\/?$/, '/request-logs'), icon: LeftToRightListDashIcon, label: 'Request logs', description: 'Every model call through Cencori' }]}
-                    >
-                        {!filtered && <ObserveSetup />}
-                    </ObservabilityEmptyState>
+                        footer={!filtered ? <ObserveSetup /> : undefined}
+                    />
                 ) : (
                     <>
                         {sessions.map((s) => (
