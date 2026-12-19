@@ -127,6 +127,10 @@ export const WEBHOOK_EVENTS = {
     CREDITS_LOW: 'credits.low',
     /** The organization's monthly spending reached 50, 80 or 100% of its cap (lib/billing/spending-cap.ts). */
     SPENDING_CAP_THRESHOLD: 'spending_cap.threshold',
+    /** A customer on an alert-only rate plan went over one of its limits (lib/end-user-alerts.ts). */
+    END_USER_LIMIT_EXCEEDED: 'end_user.limit_exceeded',
+    /** A customer's invoice was paid (lib/end-user-invoices.ts). */
+    END_USER_INVOICE_PAID: 'end_user_invoice.paid',
     // M1 Embedded Agents slice.
     RUN_QUEUED: 'run.queued',
     RUN_STARTED: 'run.started',

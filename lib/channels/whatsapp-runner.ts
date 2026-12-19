@@ -167,7 +167,7 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
     for (const message of batch) {
         if (message.text) texts.push(message.text);
         else if (message.audio) {
-            const heard = await transcribeVoiceNote(db, channel, token, message.audio, billing).catch((error) => {
+            const heard = await transcribeVoiceNote(db, channel, token, message.audio, billing, customer).catch((error) => {
                 console.error('[whatsapp] voice note failed', error instanceof Error ? error.message : error);
                 return null;
             });
@@ -192,7 +192,7 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
     }
     // Each message a customer sent is charged once (keyed to Meta's message id).
     billing.push(chargeWhatsAppMessages({
-        organizationId, projectId: channel.projectId, count: batch.length, direction: 'received',
+        organizationId, projectId: channel.projectId, count: batch.length, direction: 'received', endUserId: `wa:${customer}`,
         reference: `whatsapp:in:${channel.id}:${batch.map((m) => m.id).join(',')}`.slice(0, 500),
     }));
     // A customer of the business: kept with when they last wrote (WhatsApp's 24 hours run from it).
@@ -237,7 +237,7 @@ async function answer(db: Admin, channel: WhatsAppChannel, customer: string, nam
     try {
         const sent = await sendText(channel, token, customer, reply, quoteOf());
         billing.push(chargeWhatsAppMessages({
-            organizationId, projectId: channel.projectId, count: sent, direction: 'sent',
+            organizationId, projectId: channel.projectId, count: sent, direction: 'sent', endUserId: `wa:${customer}`,
             reference: `whatsapp:out:${channel.id}:${last.id}`,
         }));
     } catch (error) {
@@ -279,15 +279,15 @@ function safeDecrypt(value: string, organizationId: string): string | null {
  * A voice note as text, billed to the business like a transcription call
  * (per minute, from model_pricing). Null when it had no words.
  */
-async function transcribeVoiceNote(db: Admin, channel: WhatsAppChannel, accessToken: string, mediaId: string, billing: Array<Promise<unknown>>): Promise<string | null> {
-    return transcribeMedia(db, channel, await downloadMedia(channel, accessToken, mediaId), billing);
+async function transcribeVoiceNote(db: Admin, channel: WhatsAppChannel, accessToken: string, mediaId: string, billing: Array<Promise<unknown>>, customer?: string | null): Promise<string | null> {
+    return transcribeMedia(db, channel, await downloadMedia(channel, accessToken, mediaId), billing, customer);
 }
 
 /**
  * Billing goes on `billing` instead of being awaited, so the agent starts
  * answering as soon as the words are known; the caller waits for it after.
  */
-export async function transcribeMedia(db: Admin, channel: WhatsAppChannel, media: { bytes: ArrayBuffer; mimeType: string }, billing: Array<Promise<unknown>>): Promise<string | null> {
+export async function transcribeMedia(db: Admin, channel: WhatsAppChannel, media: { bytes: ArrayBuffer; mimeType: string }, billing: Array<Promise<unknown>>, customer?: string | null): Promise<string | null> {
     const organizationId = await organizationOf(db, channel.projectId);
     const { transcribeAudio } = await import('@/lib/audio/transcribe');
     const extension = media.mimeType.includes('mpeg') ? 'mp3' : media.mimeType.includes('mp4') || media.mimeType.includes('aac') ? 'm4a' : 'ogg';
@@ -301,7 +301,7 @@ export async function transcribeMedia(db: Admin, channel: WhatsAppChannel, media
                 transcribeAudio(ctx, { file: new File([media.bytes], `voice.${extension}`, { type: media.mimeType }), model }),
                 new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${model} took too long`)), VOICE_ATTEMPT_TIMEOUT_MS)),
             ]);
-            billing.push(meterTranscription(db, channel, organizationId, { ...result, latencyMs: Date.now() - started }).catch((error) => {
+            billing.push(meterTranscription(db, channel, organizationId, { ...result, latencyMs: Date.now() - started }, customer).catch((error) => {
                 console.error('[whatsapp] transcription billing failed', error instanceof Error ? error.message : error);
             }));
             return result.text.trim() || null;
@@ -312,7 +312,7 @@ export async function transcribeMedia(db: Admin, channel: WhatsAppChannel, media
     throw lastError;
 }
 
-async function meterTranscription(db: Admin, channel: WhatsAppChannel, organizationId: string, result: { model: string; provider: string; durationSeconds: number; usesByok?: boolean; latencyMs: number }): Promise<void> {
+async function meterTranscription(db: Admin, channel: WhatsAppChannel, organizationId: string, result: { model: string; provider: string; durationSeconds: number; usesByok?: boolean; latencyMs: number }, customer?: string | null): Promise<void> {
     const { getUsageUnitPricingFromDB } = await import('@/lib/providers/pricing');
     const pricing = await getUsageUnitPricingFromDB(result.provider, result.model, 'minutes');
     // Per minute, like the transcription endpoint; nothing to charge on the business's own key.
@@ -329,7 +329,7 @@ async function meterTranscription(db: Admin, channel: WhatsAppChannel, organizat
         charged = await chargeProjectUsageCredits(organizationId, (org?.subscription_tier as string | undefined) ?? 'free', use.providerCostUsd, 'audio/transcriptions', requestId).catch(() => false);
     }
     const charge = charged && !planCovered ? withUsageMarkup(use.providerCostUsd) : 0;
-    await db.from('ai_requests').insert({
+    const { error: insertError } = await db.from('ai_requests').insert({
         project_id: channel.projectId,
         environment: 'production',
         endpoint: 'audio/transcriptions',
@@ -349,6 +349,23 @@ async function meterTranscription(db: Admin, channel: WhatsAppChannel, organizat
         request_payload: {},
         metadata: { source: 'whatsapp', channel_id: channel.id, duration_seconds: use.durationSeconds, ...(charged ? {} : { billing_reconciliation_required: true, reason: 'credit_deduction_failed' }) },
     });
+    // The voice note's sender is the project's customer for this conversation (`wa:<number>`, as on its session).
+    if (!insertError && charged && customer) {
+        const { projectBillsEndUsers, meterEndUser, resellerCostBasisUsd } = await import('@/lib/end-user-billing');
+        if (await projectBillsEndUsers(channel.projectId)) {
+            meterEndUser({
+                projectId: channel.projectId,
+                externalUserId: `wa:${customer}`,
+                ref: `req:${requestId}`,
+                environment: 'production',
+                kind: 'model',
+                meter: 'audio/transcriptions',
+                model: use.model,
+                providerCostUsd: use.providerCostUsd,
+                costBasisUsd: resellerCostBasisUsd({ providerUsd: use.providerCostUsd, cencoriChargeUsd: charge }),
+            });
+        }
+    }
 }
 
 /** The customer's open conversation, or a new one. */

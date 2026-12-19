@@ -6,6 +6,7 @@
 
 import { chargeDocumentPages } from '@/lib/documents/billing';
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import OpenAI from 'openai';
 import { requireProviderKey } from '@/lib/vision/analyze';
 import { providerKeyRefusal } from '@/lib/vision/guarded';
@@ -49,8 +50,18 @@ export async function POST(req: NextRequest) {
         // Fail before document extraction if the generation model cannot be
         // billed exactly.
         const pricing = await getPricingFromDB('openai', SUMMARY_MODEL);
-        const { input, opts } = await parseDocumentRequest(req);
+        const { input, opts, user } = await parseDocumentRequest(req);
         documentForLog = describeDocumentInput(input, opts.prompt);
+        // No model check: the endpoint picks its own model, the customer doesn't.
+        const refusal = await gateEndUser(ctx, { bodyUser: user, model: null });
+        if (refusal) {
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+                { requestId: ctx.requestId }
+            );
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
         if (opts.prompt) {
             const promptGuard = await runGatewayInputPipeline({
                 supabase: ctx.supabase,

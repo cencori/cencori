@@ -139,6 +139,8 @@ export interface VisionAnalyzeRequest {
      * effort a description can run out of room partway through.
      */
     reasoningEffort?: string;
+    /** The project's customer the request is for (`user`), when the project charges its customers. */
+    user?: string;
 }
 
 export interface VisionAnalyzeResult {
@@ -1042,6 +1044,7 @@ export async function parseVisionRequest(req: NextRequest): Promise<VisionAnalyz
             maxTokens: form.get('max_tokens') ? Number(form.get('max_tokens')) : undefined,
             temperature: form.get('temperature') ? Number(form.get('temperature')) : undefined,
             responseFormat: (form.get('response_format') as 'text' | 'json') || undefined,
+            user: (form.get('user') as string) || undefined,
         };
     }
 
@@ -1063,6 +1066,7 @@ export async function parseVisionRequest(req: NextRequest): Promise<VisionAnalyz
             temperature: body.temperature,
             responseFormat: body.response_format,
             stream: body.stream === true,
+            user: typeof body.user === 'string' ? body.user : undefined,
         };
     }
 
@@ -1079,5 +1083,6 @@ export async function parseVisionRequest(req: NextRequest): Promise<VisionAnalyz
         temperature: body.temperature,
         responseFormat: body.response_format,
         stream: body.stream === true,
+        user: typeof body.user === 'string' ? body.user : undefined,
     };
 }

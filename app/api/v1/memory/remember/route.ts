@@ -8,6 +8,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -107,6 +108,14 @@ export async function POST(req: NextRequest) {
         const directive = normalizeDirectiveScope(parsed.directive, ctx.organizationId);
         const tier = ctx.tier as SubscriptionTier;
 
+        // Here `user` is the exchange's text, so the customer is the memory's userId or the header.
+        const refusal = await gateEndUser(ctx, { bodyUser: body.userId });
+        if (refusal) {
+            const res = respond({ error: refusal.code, message: refusal.message }, refusal.status);
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
+
         // Gate user-scope writes on quota up front (session scope is ungated).
         if (directive.scope !== 'session') {
             const quota = await checkMemoryQuota(ctx.supabase, ctx.projectId, tier);
@@ -131,7 +140,7 @@ export async function POST(req: NextRequest) {
             userText,
             assistantText,
             requestId: ctx.requestId,
-            billing: { reference: ctx.requestId, endpoint: '/v1/memory/remember', apiKeyId: ctx.apiKeyId },
+            billing: { reference: ctx.requestId, endpoint: '/v1/memory/remember', apiKeyId: ctx.apiKeyId, endUserId: ctx.billedEndUserId, environment: ctx.environment },
         });
 
         await logGatewayRequest(ctx, {

@@ -1,4 +1,5 @@
 import { loadSessionAgentTools } from '@/lib/embedded/session-toolset';
+import { gateEndUser } from '@/lib/end-user-billing';
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { extractGatewayCallerIdentity, logApiGatewayRequest } from "@/lib/api-gateway-logs";
@@ -271,6 +272,20 @@ export async function POST(
             allowedModels: gatewayCtx.allowedModels,
             sponsoredModels: gatewayCtx.sponsoredModels,
         });
+
+        // The resumed turn is billed to the session's customer, when the project charges its customers:
+        // the client token's user, else the session's, else the X-Cencori-User-Id header.
+        {
+            const endUserRefusal = await gateEndUser(gatewayCtx, {
+                bodyUser: embeddedScope?.externalUserId?.trim() || (session as { external_user_id?: string | null }).external_user_id?.trim() || undefined,
+                model: resumeModel,
+            });
+            if (endUserRefusal) {
+                const res = respondError(endUserRefusal.status, endUserRefusal.message, endUserRefusal.code);
+                if (endUserRefusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(endUserRefusal.retryAfterSeconds));
+                return res;
+            }
+        }
 
         const { data: resolutionRows, error: resolutionError } = await adminClient.rpc(
             'resolve_session_pause',

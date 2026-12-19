@@ -77,6 +77,12 @@ vi.mock('@/lib/gateway/providers-setup', () => ({
 vi.mock('@/lib/end-user-billing', () => ({
     checkEndUserQuota: (...args: any[]) => routeMocks.checkEndUserQuota(...args),
     recordEndUserUsage: (...args: any[]) => routeMocks.recordEndUserUsage(...args),
+    endUserRefusal: (quota: { reason?: string; retryAfterSeconds?: number | null }) => ({
+        status: 429,
+        code: 'end_user_quota_exceeded',
+        message: `The customer has reached a limit of their plan (${quota.reason ?? 'limit reached'}).`,
+        retryAfterSeconds: quota.retryAfterSeconds ?? null,
+    }),
 }));
 
 vi.mock('@/lib/api-gateway-logs', () => ({

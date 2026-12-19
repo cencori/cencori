@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { validateGatewayRequest, addGatewayHeaders, handleCorsPreFlight } from '@/lib/gateway-middleware';
 import { embeddedError, dePrefixId } from '@/lib/embedded/http';
@@ -104,6 +105,10 @@ export async function POST(req: NextRequest) {
         connections,
         all: params.get('tools') === 'all',
         run: async (tool: Parameters<Parameters<typeof handleMcpMessage>[1]['run']>[0], args: Record<string, unknown>, callId: string) => {
+            // A project that charges its customers bills each call to the owner it is made for
+            // (X-Cencori-User-Id / ?user=), within their plan.
+            const refusal = await gateEndUser(validation.context, { bodyUser: userId ?? undefined });
+            if (refusal) return { ok: false as const, error: refusal.message };
             const { runManagedTool } = await import('@/lib/embedded/managed-connectors');
             return runManagedTool({
                 organizationId,
@@ -113,6 +118,7 @@ export async function POST(req: NextRequest) {
                 version: tool.connection.version,
                 args,
                 reference: `mcp:${requestId}:${callId}`.slice(0, 120),
+                endUser: { projectId, externalUserId: validation.context.billedEndUserId, environment: validation.context.environment },
             });
         },
     };

@@ -25,10 +25,28 @@ export async function OPTIONS() {
     return handleCorsPreFlight();
 }
 
+/** The project's customer an action was for: its run's or its session's external user. */
+async function actionCustomer(
+    supabase: ReturnType<typeof createAdminClient>,
+    action: { run_id?: string | null; session_id?: string | null },
+): Promise<string | null> {
+    if (action.run_id) {
+        const { data } = await supabase.from('embedded_runs').select('external_user_id').eq('id', action.run_id).maybeSingle();
+        return (data as { external_user_id?: string | null } | null)?.external_user_id ?? null;
+    }
+    if (action.session_id) {
+        const { data } = await supabase.from('sessions').select('external_user_id').eq('id', action.session_id).maybeSingle();
+        return (data as { external_user_id?: string | null } | null)?.external_user_id ?? null;
+    }
+    return null;
+}
+
 async function dispatchExecution(
     supabase: ReturnType<typeof createAdminClient>,
     action: { id: string; tool_name: string; status?: string; run_id?: string | null; sanitized_arguments: Record<string, unknown>; approval_policy: Record<string, unknown>; execution_key: string; project_id: string; tenant_id?: string | null; session_id?: string | null; turn_number?: number | null },
     organizationId: string,
+    /** The approving key's environment, for the customer's usage. */
+    environment = 'production',
 ): Promise<{ result: Record<string, unknown> }> {
     const policy = action.approval_policy ?? {};
     const connectionId = (policy.connection_id as string | undefined) ?? (action.sanitized_arguments._connection_id as string | undefined);
@@ -71,6 +89,7 @@ async function dispatchExecution(
             tool: managedTool,
             args: action.sanitized_arguments,
             reference: `action:${action.id}`,
+            endUser: { projectId: action.project_id, externalUserId: await actionCustomer(supabase, action), environment },
         });
         if (!out.ok) throw new Error(out.error);
         return { result: { tool: action.tool_name, operation: (policy.operation as string | undefined) ?? managedTool, output: out.data } };
@@ -190,7 +209,12 @@ async function dispatchExecution(
         // A call to a connected MCP server is priced per call (lib/billing/platform-pricing.ts).
         const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
         const { mcpToolPlatformUsage } = await import('@/lib/embedded/agent-mcp');
-        chargePlatformUsageLater(mcpToolPlatformUsage(s as { name?: string; url: string }, organizationId, action.project_id, `mcp:action:${action.id}`));
+        const customer = externalUserId ?? await actionCustomer(supabase, action);
+        chargePlatformUsageLater({
+            ...mcpToolPlatformUsage(s as { name?: string; url: string }, organizationId, action.project_id, `mcp:action:${action.id}`),
+            endUserId: customer,
+            environment,
+        });
         return { result: { tool: action.tool_name, output: output ?? null, egress: { host: egress.host, allowed: true } } };
     }
 
@@ -293,7 +317,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ actionId: 
     }
 
     try {
-        const dispatched = await dispatchExecution(supabase, { ...action, status: 'approved' }, validation.context.organizationId);
+        const dispatched = await dispatchExecution(supabase, { ...action, status: 'approved' }, validation.context.organizationId, validation.context.environment);
         const executed = (dispatched.result as { executed?: boolean }).executed !== false && (dispatched.result as { approved?: boolean }).approved !== true;
         // What came back from outside carries the same injection verdict as the caller's own tools.
         const result = executed && 'output' in dispatched.result

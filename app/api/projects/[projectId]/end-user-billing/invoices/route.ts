@@ -2,7 +2,7 @@ import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { createServerClient } from '@/lib/supabaseServer';
-import { generateInvoices } from '@/lib/invoice-generation';
+import { generateInvoices, InvoiceError } from '@/lib/invoice-generation';
 
 async function getProjectWithAdminAccess(projectId: string) {
     const supabase = await createServerClient();
@@ -94,9 +94,15 @@ export async function GET(
                     period_end: inv.period_end,
                     total_requests: inv.total_requests,
                     total_tokens: inv.total_tokens,
+                    currency: inv.currency ?? 'USD',
+                    total: inv.total ?? inv.total_usd,
                     subtotal_usd: inv.subtotal_usd,
                     markup_usd: inv.markup_usd,
                     total_usd: inv.total_usd,
+                    payment_provider: inv.payment_provider ?? (inv.stripe_invoice_id ? 'stripe' : null),
+                    payment_url: inv.payment_url ?? null,
+                    fee_charged_usd: inv.fee_charged_usd ?? null,
+                    voided_at: inv.voided_at ?? null,
                     status: inv.status,
                     sent_at: inv.sent_at,
                     paid_at: inv.paid_at,
@@ -130,44 +136,32 @@ export async function POST(
         }
 
         const { project, user } = result;
-        const body = await req.json();
-        const { period_start, period_end, end_user_ids, send_via_stripe } = body;
+        const body = await req.json().catch(() => ({}));
+        const { period_start, period_end, end_user_ids } = body as Record<string, unknown>;
+        const send = Boolean((body as Record<string, unknown>).send ?? (body as Record<string, unknown>).send_via_stripe);
 
-        if (!period_start || !period_end) {
-            return NextResponse.json(
-                { error: 'period_start and period_end are required (YYYY-MM-DD)' },
-                { status: 400 }
-            );
+        // No dates: the last complete period of the project's billing cycle.
+        // Usage already on an invoice is never billed again, so overlapping
+        // dates can't double-bill.
+        let invoiceResult;
+        try {
+            invoiceResult = await generateInvoices({
+                projectId,
+                organizationId: project.organization_id,
+                periodStart: typeof period_start === 'string' ? period_start : undefined,
+                periodEnd: typeof period_end === 'string' ? period_end : undefined,
+                endUserIds: Array.isArray(end_user_ids) ? end_user_ids.filter((id): id is string => typeof id === 'string') : undefined,
+                send,
+                actorId: user.id,
+                actorEmail: user.email,
+            });
+        } catch (error) {
+            if (error instanceof InvoiceError) return NextResponse.json({ error: error.message }, { status: error.status });
+            throw error;
         }
-
-        // Validate date format
-        const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
-        if (!dateRegex.test(period_start) || !dateRegex.test(period_end)) {
-            return NextResponse.json(
-                { error: 'Dates must be in YYYY-MM-DD format' },
-                { status: 400 }
-            );
-        }
-
-        if (new Date(period_start) >= new Date(period_end)) {
-            return NextResponse.json(
-                { error: 'period_start must be before period_end' },
-                { status: 400 }
-            );
-        }
-
-        const invoiceResult = await generateInvoices({
-            projectId,
-            organizationId: project.organization_id,
-            periodStart: period_start,
-            periodEnd: period_end,
-            endUserIds: end_user_ids || undefined,
-            sendViaStripe: send_via_stripe ?? false,
-            actorId: user.id,
-            actorEmail: user.email,
-        });
 
         return NextResponse.json({
+            period: invoiceResult.period,
             generated: invoiceResult.generated.length,
             skipped: invoiceResult.skipped.length,
             errors: invoiceResult.errors.length,

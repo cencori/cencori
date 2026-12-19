@@ -1,151 +1,112 @@
-import { describe, expect, it } from 'vitest';
-import { calculateCustomerCharge, resellerCostBasisUsd, type PricingTier } from '../end-user-billing';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// $0.01/unit for the first 1,000 units, $0.005 beyond that.
-const twoTiers: PricingTier[] = [
-    { up_to: 1000, unit_amount: 0.01 },
-    { up_to: null, unit_amount: 0.005 },
-];
+vi.mock('server-only', () => ({}));
+const mockRpc = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/supabaseAdmin', () => ({
+    createAdminClient: () => ({ rpc: mockRpc }),
+}));
 
-const threeTiers: PricingTier[] = [
-    { up_to: 100, unit_amount: 0.10 },
-    { up_to: 200, unit_amount: 0.05 },
-    { up_to: null, unit_amount: 0.01 },
-];
+import { END_USER_FX, endUserRefusal, gateEndUser, parseQuotaResult, recordEndUserUsageAsync } from '../end-user-billing';
+import { CREDIT_NGN_PER_USD } from '../billing/credit-pricing';
+import { cleanRatePlanInput, cleanTiers } from '../rate-plan-input';
 
-describe('calculateCustomerCharge', () => {
-    describe('flat pricing', () => {
-        it('applies the markup percentage to the Cencori charge', () => {
-            expect(calculateCustomerCharge(1, 50, null)).toBeCloseTo(1.5, 10);
-        });
+// Pricing itself (markup, flat fee, tiers, naira, spend limits, dedupe) lives
+// in SQL: record_end_user_usage and check_end_user_quota in
+// database/brimble/9400_end_user_billing_v2.sql. These test the code around it.
 
-        it('adds the per-request flat rate on top of the marked-up charge', () => {
-            expect(calculateCustomerCharge(1, 50, 0.25)).toBeCloseTo(1.75, 10);
-        });
-
-        it('passes the cost through unchanged at zero markup', () => {
-            expect(calculateCustomerCharge(2, 0, null)).toBeCloseTo(2, 10);
-        });
-
-        it('ignores tiers when the plan is flat', () => {
-            expect(calculateCustomerCharge(1, 50, null, 'flat', twoTiers, 5000, 0))
-                .toBeCloseTo(1.5, 10);
-        });
-
-        it('falls back to markup when a tiered plan has no tiers configured', () => {
-            expect(calculateCustomerCharge(1, 50, null, 'tiered', [], 500, 0))
-                .toBeCloseTo(1.5, 10);
-        });
+describe('parseQuotaResult', () => {
+    it('reads spend in the plan currency and defaults unknown currencies to USD', () => {
+        const ngn = parseQuotaResult({ allowed: true, currency: 'ngn', daily_spend: '32', daily_spend_limit: 30 });
+        expect(ngn.currency).toBe('NGN');
+        expect(ngn.dailySpend).toBe(32);
+        expect(ngn.dailySpendLimit).toBe(30);
+        expect(parseQuotaResult({ allowed: true, currency: 'EUR' }).currency).toBe('USD');
     });
 
-    describe('graduated (tiered) pricing', () => {
-        it('charges every unit at the first tier while usage stays inside it', () => {
-            // 500 units, all within the first 1,000.
-            expect(calculateCustomerCharge(0, 0, null, 'tiered', twoTiers, 500, 0))
-                .toBeCloseTo(5, 10);
-        });
-
-        it('splits a request that crosses a tier boundary across both rates', () => {
-            // Used 900. This request of 200 takes 100 at $0.01 and 100 at $0.005.
-            expect(calculateCustomerCharge(0, 0, null, 'tiered', twoTiers, 200, 900))
-                .toBeCloseTo(100 * 0.01 + 100 * 0.005, 10);
-        });
-
-        it('charges entirely at the upper tier once the boundary is behind us', () => {
-            expect(calculateCustomerCharge(0, 0, null, 'tiered', twoTiers, 200, 5000))
-                .toBeCloseTo(1, 10);
-        });
-
-        it('spans three tiers in a single request', () => {
-            // 0 -> 250: 100 at $0.10, 100 at $0.05, 50 at $0.01.
-            expect(calculateCustomerCharge(0, 0, null, 'tiered', threeTiers, 250, 0))
-                .toBeCloseTo(100 * 0.10 + 100 * 0.05 + 50 * 0.01, 10);
-        });
-
-        it('reads tiers in ascending order regardless of configured order', () => {
-            const shuffled = [twoTiers[1], twoTiers[0]];
-            expect(calculateCustomerCharge(0, 0, null, 'tiered', shuffled, 200, 900))
-                .toBeCloseTo(calculateCustomerCharge(0, 0, null, 'tiered', twoTiers, 200, 900), 10);
-        });
-
-        it('bills usage above the highest finite tier at that tier rate', () => {
-            // No open-ended tier: usage past 1,000 must not become free.
-            const capped: PricingTier[] = [{ up_to: 1000, unit_amount: 0.01 }];
-            expect(calculateCustomerCharge(0, 0, null, 'tiered', capped, 500, 900))
-                .toBeCloseTo(100 * 0.01 + 400 * 0.01, 10);
-        });
-
-        it('charges nothing for a zero-unit request', () => {
-            expect(calculateCustomerCharge(0, 0, null, 'tiered', twoTiers, 0, 0)).toBe(0);
-        });
-
-        it('is additive across requests — splitting a request does not change the total', () => {
-            const whole = calculateCustomerCharge(0, 0, null, 'tiered', threeTiers, 250, 0);
-            const first = calculateCustomerCharge(0, 0, null, 'tiered', threeTiers, 120, 0);
-            const second = calculateCustomerCharge(0, 0, null, 'tiered', threeTiers, 130, 120);
-            expect(first + second).toBeCloseTo(whole, 10);
-        });
+    it('refuses a model outside the plan', () => {
+        const result = parseQuotaResult({ allowed: true, allowed_models: ['gpt-4o-mini'] }, 'claude-opus-5');
+        expect(result.allowed).toBe(false);
+        expect(endUserRefusal(result)).toMatchObject({ status: 403, code: 'end_user_model_not_allowed' });
     });
 
-    describe('volume pricing', () => {
-        it('charges all units at the tier the period total reaches', () => {
-            // Total lands at 1,500 -> the $0.005 tier applies to all 1,500 units.
-            expect(calculateCustomerCharge(0, 0, null, 'volume', twoTiers, 1500, 0))
-                .toBeCloseTo(1500 * 0.005, 10);
-        });
-
-        it('uses the cheaper tier for a first request large enough to reach it', () => {
-            // Regression: pricing off usage-before would bill this at $0.01.
-            const charge = calculateCustomerCharge(0, 0, null, 'volume', twoTiers, 2000, 0);
-            expect(charge).toBeCloseTo(2000 * 0.005, 10);
-            expect(charge).toBeLessThan(2000 * 0.01);
-        });
-
-        it('stays in the first tier while the total remains inside it', () => {
-            expect(calculateCustomerCharge(0, 0, null, 'volume', twoTiers, 100, 0))
-                .toBeCloseTo(1, 10);
-        });
-
-        it('prices later requests at the tier reached by cumulative usage', () => {
-            expect(calculateCustomerCharge(0, 0, null, 'volume', twoTiers, 100, 5000))
-                .toBeCloseTo(100 * 0.005, 10);
-        });
-
-        it('reads tiers in ascending order regardless of configured order', () => {
-            const shuffled = [threeTiers[2], threeTiers[0], threeTiers[1]];
-            expect(calculateCustomerCharge(0, 0, null, 'volume', shuffled, 150, 0))
-                .toBeCloseTo(calculateCustomerCharge(0, 0, null, 'volume', threeTiers, 150, 0), 10);
-        });
-    });
-
-    describe('graduated and volume are distinct models', () => {
-        it('prices the same usage differently', () => {
-            // The whole point: these must not collapse to the same number.
-            const graduated = calculateCustomerCharge(0, 0, null, 'tiered', twoTiers, 2000, 0);
-            const volume = calculateCustomerCharge(0, 0, null, 'volume', twoTiers, 2000, 0);
-
-            expect(graduated).toBeCloseTo(1000 * 0.01 + 1000 * 0.005, 10);
-            expect(volume).toBeCloseTo(2000 * 0.005, 10);
-            expect(graduated).toBeGreaterThan(volume);
-        });
+    it('treats a missing answer as not allowed (fails closed)', () => {
+        expect(parseQuotaResult({}).allowed).toBe(false);
     });
 });
 
-describe('resellerCostBasisUsd', () => {
-    it("uses Cencori's charge on managed calls, so the reseller's markup sits on what they pay", () => {
-        // $1.00 provider cost, charged $1.05 with Cencori's 5% usage markup.
-        const basis = resellerCostBasisUsd({ providerUsd: 1, cencoriChargeUsd: 1.05 });
-        expect(basis).toBeCloseTo(1.05, 10);
-        // A 5% reseller markup now earns them 5% instead of breaking even.
-        expect(calculateCustomerCharge(basis, 5, null)).toBeCloseTo(1.1025, 10);
+describe('endUserRefusal', () => {
+    const base = parseQuotaResult({ allowed: false });
+    it('maps each reason to one status and code', () => {
+        expect(endUserRefusal({ ...base, reason: 'quota_check_unavailable' })).toMatchObject({ status: 503, code: 'end_user_quota_unavailable' });
+        expect(endUserRefusal({ ...base, reason: 'user_blocked' })).toMatchObject({ status: 403, code: 'end_user_blocked' });
+        expect(endUserRefusal({ ...base, reason: 'monthly_spend_limit_exceeded', retryAfterSeconds: 60 })).toMatchObject({ status: 429, code: 'end_user_quota_exceeded', retryAfterSeconds: 60 });
+    });
+});
+
+describe('gateEndUser', () => {
+    beforeEach(() => mockRpc.mockReset());
+
+    it('does nothing when the project does not charge its customers', async () => {
+        expect(await gateEndUser({ projectId: 'p', environment: 'production', endUserBillingEnabled: false })).toBeNull();
+        expect(mockRpc).not.toHaveBeenCalled();
     });
 
-    it('uses provider cost when Cencori charges nothing (own key or external usage)', () => {
-        expect(resellerCostBasisUsd({ providerUsd: 0.4, cencoriChargeUsd: 0 })).toBeCloseTo(0.4, 10);
+    it('requires a customer when it does', async () => {
+        expect(await gateEndUser({ projectId: 'p', environment: 'production', endUserBillingEnabled: true })).toMatchObject({ status: 400, code: 'end_user_required' });
     });
 
-    it('is zero for free calls and bad input', () => {
-        expect(resellerCostBasisUsd({ providerUsd: 0, cencoriChargeUsd: 0 })).toBe(0);
-        expect(resellerCostBasisUsd({ providerUsd: Number.NaN, cencoriChargeUsd: Number.NaN })).toBe(0);
+    it('checks the customer and puts them on the context', async () => {
+        mockRpc.mockResolvedValue({ data: { allowed: true }, error: null });
+        const ctx: Parameters<typeof gateEndUser>[0] = { projectId: 'p', environment: 'test', endUserBillingEnabled: true, tags: { endUserId: 'from-header' } };
+        expect(await gateEndUser(ctx, { bodyUser: ' alice ' })).toBeNull();
+        expect(ctx.billedEndUserId).toBe('alice');
+        expect(mockRpc).toHaveBeenCalledWith('check_end_user_quota', { p_project_id: 'p', p_external_user_id: 'alice', p_environment: 'test' });
+    });
+
+    it('refuses when the check fails', async () => {
+        mockRpc.mockResolvedValue({ data: null, error: { message: 'down' } });
+        expect(await gateEndUser({ projectId: 'p', environment: 'production', endUserBillingEnabled: true, tags: { endUserId: 'bob' } })).toMatchObject({ status: 503 });
+    });
+});
+
+describe('recordEndUserUsageAsync', () => {
+    beforeEach(() => {
+        mockRpc.mockReset();
+        mockRpc.mockResolvedValue({ data: { recorded: false, reason: 'duplicate' }, error: null });
+    });
+
+    it('sends the naira rate so naira plans are priced at the credit rate', async () => {
+        expect(END_USER_FX.NGN).toBe(CREDIT_NGN_PER_USD);
+        const outcome = await recordEndUserUsageAsync({ projectId: 'p', externalUserId: 'u', ref: 'req:1', kind: 'platform', meter: 'runtime.runs', costBasisUsd: 0.004 });
+        expect(outcome.recorded).toBe(false);
+        expect(mockRpc).toHaveBeenCalledWith('record_end_user_usage', expect.objectContaining({ p_ref: 'req:1', p_kind: 'platform', p_fx: { NGN: CREDIT_NGN_PER_USD }, p_environment: 'production' }));
+    });
+
+    it('throws when the database refuses, so the queue keeps the event', async () => {
+        mockRpc.mockResolvedValue({ data: null, error: { message: 'no fx rate' } });
+        await expect(recordEndUserUsageAsync({ projectId: 'p', externalUserId: 'u', ref: 'req:2', costBasisUsd: 1 })).rejects.toBeTruthy();
+    });
+});
+
+describe('cleanRatePlanInput', () => {
+    it('accepts USD and NGN only', () => {
+        expect(cleanRatePlanInput({ currency: 'ngn' })).toEqual({ ok: true, fields: { currency: 'NGN' } });
+        expect(cleanRatePlanInput({ currency: 'EUR' }).ok).toBe(false);
+    });
+
+    it('keeps a 0% markup as 0', () => {
+        expect(cleanRatePlanInput({ markup_percentage: 0 })).toEqual({ ok: true, fields: { markup_percentage: 0 } });
+    });
+
+    it('needs tiers for a tiered plan, in order, the last open-ended', () => {
+        expect(cleanRatePlanInput({ pricing_model: 'tiered' }).ok).toBe(false);
+        expect(cleanTiers([{ up_to: 1000, unit_amount: 0.01 }, { up_to: null, unit_amount: 0.005 }])).toHaveLength(2);
+        expect(typeof cleanTiers([{ up_to: 1000, unit_amount: 0.01 }, { up_to: 500, unit_amount: 0.005 }, { up_to: null, unit_amount: 0 }])).toBe('string');
+        expect(typeof cleanTiers([{ up_to: 1000, unit_amount: 0.01 }])).toBe('string');
+    });
+
+    it('rejects negative limits and allows null for none', () => {
+        expect(cleanRatePlanInput({ daily_cost_limit_usd: -1 }).ok).toBe(false);
+        expect(cleanRatePlanInput({ daily_cost_limit_usd: null })).toEqual({ ok: true, fields: { daily_cost_limit_usd: null } });
     });
 });

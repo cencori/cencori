@@ -69,6 +69,10 @@ export interface WriteMemoriesParams {
 }
 
 export interface MemoryWriteBilling {
+    /** The project's customer this was for, billed on when the project charges its customers. */
+    endUserId?: string | null;
+    /** 'production' or 'test', for the customer's usage. */
+    environment?: string | null;
     /** Unique per request, so a retry never charges twice (a request id). */
     reference: string;
     endpoint?: string;
@@ -86,6 +90,8 @@ function chargeMemoryWrites(params: WriteMemoriesParams, count: number): void {
         endpoint: params.billing.endpoint ?? '/v1/memory/write',
         projectId: params.projectId,
         apiKeyId: params.billing.apiKeyId ?? null,
+        endUserId: params.billing.endUserId ?? null,
+        environment: params.billing.environment ?? null,
         tier: params.tier,
     });
 }
@@ -635,6 +641,8 @@ export async function runChatMemoryWriteback(params: {
                     reference: gatewayCtx.requestId,
                     endpoint: gatewayCtx.route || '/v1/chat/completions',
                     apiKeyId: gatewayCtx.apiKeyId,
+                    endUserId: gatewayCtx.billedEndUserId,
+                    environment: gatewayCtx.environment,
                 },
                 metadata: {
                     extractedFrom: 'chat',

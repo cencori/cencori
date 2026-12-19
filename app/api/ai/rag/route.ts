@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
 import OpenAI from 'openai';
 import { decryptApiKey } from '@/lib/encryption';
@@ -151,6 +152,8 @@ async function searchMemories(
         projectId: ctx.projectId,
         apiKeyId: ctx.apiKeyId,
         tier: ctx.tier,
+        endUserId: ctx.billedEndUserId,
+        environment: ctx.environment,
     });
 
     const memories = (data || []).map((memory: {
@@ -226,6 +229,16 @@ export async function POST(req: NextRequest) {
         }
         if (body.include_sources !== undefined && typeof body.include_sources !== 'boolean') {
             return errorResponse(ctx, 400, 'invalid_include_sources', 'include_sources must be a boolean.');
+        }
+
+        const refusal = await gateEndUser(ctx, {
+            bodyUser: body.user,
+            model: typeof body.model === 'string' && body.model.trim() ? body.model.trim() : ctx.defaultModel || 'gemini-2.5-flash',
+        });
+        if (refusal) {
+            const res = errorResponse(ctx, refusal.status, refusal.code, refusal.message);
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
         }
 
         const tier = (ctx.tier || 'free') as SubscriptionTier;

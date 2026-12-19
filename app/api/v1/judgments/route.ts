@@ -14,6 +14,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -147,6 +148,19 @@ export async function POST(req: NextRequest) {
                 );
             }
             throw error;
+        }
+
+        const refusal = await gateEndUser(ctx, {
+            bodyUser: body && typeof body === 'object' ? (body as { user?: unknown }).user : undefined,
+            model,
+        });
+        if (refusal) {
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+                { requestId: ctx.requestId },
+            );
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
         }
 
         // Resolve the vendor key (project BYOK first, managed fallback) and

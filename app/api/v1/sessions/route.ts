@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { projectBillsEndUsers } from '@/lib/end-user-billing';
 import crypto from "crypto";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { extractGatewayCallerIdentity, logApiGatewayRequest } from "@/lib/api-gateway-logs";
@@ -97,7 +98,9 @@ async function authOrError(req: NextRequest): Promise<AuthResult> {
                 projectName: '',
                 defaultModel: null,
                 defaultProvider: null,
-                endUserBillingEnabled: false,
+                // A client token acts for one of the project's customers: they pay when the project charges them.
+                endUserBillingEnabled: await projectBillsEndUsers(verified.claims.project_id),
+                billedEndUserId: verified.claims.external_user_id || null,
             };
             return {
                 gatewayCtx,

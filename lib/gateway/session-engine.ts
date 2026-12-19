@@ -105,7 +105,7 @@ export type TurnExecuteParams = {
 
 /** The platform charge for a completed Sessions API turn. */
 export function sessionTurnPlatformUsage(
-    ctx: Pick<GatewayContext, 'organizationId' | 'projectId' | 'apiKeyId'>,
+    ctx: Pick<GatewayContext, 'organizationId' | 'projectId' | 'apiKeyId'> & Partial<Pick<GatewayContext, 'billedEndUserId' | 'environment'>>,
     tier: string,
     sessionId: string,
     turnNumber: number,
@@ -118,6 +118,9 @@ export function sessionTurnPlatformUsage(
         projectId: ctx.projectId,
         apiKeyId: ctx.apiKeyId,
         tier,
+        // The customer the turn was checked for, when the project charges its customers.
+        endUserId: ctx.billedEndUserId ?? null,
+        environment: ctx.environment ?? null,
     };
 }
 
@@ -525,6 +528,8 @@ function makeStream(params: {
                                         surface: 'conversation',
                                         conversationId: sessionId,
                                         transcript: conversation.map((m) => ({ role: m.role, content: m.content ?? '' })),
+                                        endUserId: gatewayCtx.billedEndUserId ?? null,
+                                        environment: gatewayCtx.environment,
                                     });
                                     if (outcome.endsConversation) conversationEnded = true;
                                     await el('tool_call.completed', { tool: call.name, output: { ok: outcome.ok, status: outcome.status ?? null, result: outcome.output }, action_id: call.id });
@@ -659,6 +664,8 @@ function makeStream(params: {
                                             surface: 'conversation',
                                             conversationId: sessionId,
                                             transcript: conversation.map((m) => ({ role: m.role, content: m.content ?? '' })),
+                                            endUserId: gatewayCtx.billedEndUserId ?? null,
+                                            environment: gatewayCtx.environment,
                                         });
                                         if (outcome.endsConversation) conversationEnded = true;
                                         output = outcome.output;
@@ -1155,7 +1162,8 @@ export async function resumeSessionTurn(params: ResumeTurnParams): Promise<TurnE
             inputText: [inputText, resumedInputText].filter(Boolean).join('\n') || undefined,
             inputSecurity: resumedInputSecurity ?? storedInputSecurity,
             tokenMap: storedTokenMap.size > 0 ? storedTokenMap : undefined,
-            endUserId: null,
+            // The customer the approve/reject route checked the resumed turn for, if any.
+            endUserId: gatewayCtx.billedEndUserId ?? null,
             tier, logSuccess, incrementUsage, recordEndUserUsage,
             resumed: { fromTurn: turnNumber, toolResultIds: toolResults.map(r => r.action_id), originalInputText: inputText },
             widgets,

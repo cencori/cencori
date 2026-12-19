@@ -187,6 +187,8 @@ export async function extractDocument(
 export interface ParsedDocumentRequest {
     input: DocumentInput;
     opts: DocumentExtractOptions;
+    /** The project's customer the request is for (`user`), when the project charges its customers. */
+    user?: string;
 }
 
 export async function parseDocumentRequest(req: NextRequest): Promise<ParsedDocumentRequest> {
@@ -205,6 +207,7 @@ export async function parseDocumentRequest(req: NextRequest): Promise<ParsedDocu
                 maxTokens: form.get('max_tokens') ? Number(form.get('max_tokens')) : undefined,
                 temperature: form.get('temperature') ? Number(form.get('temperature')) : undefined,
             },
+            user: (form.get('user') as string) || undefined,
         };
     }
 
@@ -230,6 +233,7 @@ export async function parseDocumentRequest(req: NextRequest): Promise<ParsedDocu
                     maxTokens: body.max_tokens,
                     temperature: body.temperature,
                 },
+                user: typeof body.user === 'string' ? body.user : undefined,
             };
         } catch (error) {
             if (error instanceof DocumentValidationError) throw error;
@@ -248,6 +252,7 @@ export async function parseDocumentRequest(req: NextRequest): Promise<ParsedDocu
                 maxTokens: body.max_tokens,
                 temperature: body.temperature,
             },
+            user: typeof body.user === 'string' ? body.user : undefined,
         };
     }
 

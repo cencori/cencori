@@ -14,21 +14,18 @@ const redis = createRedisClient({
 
 const USAGE_QUEUE_KEY = 'queue:usage';
 
-export interface UsageTask {
+/**
+ * One customer usage event (lib/end-user-billing.ts). Tasks queued before
+ * 2026-12-18 have the old shape; recordEndUserUsageAsync reads both.
+ */
+export type UsageTask = import('./end-user-billing').EndUserUsageEvent | {
     projectId: string;
     externalUserId: string;
-    environment: string;
+    environment?: string;
     tokens: { prompt: number; completion: number; total: number };
     cost: { providerUsd: number; cencoriChargeUsd: number };
-    customerMarkupPercentage: number;
-    flatRatePerRequest: number | null;
-    currency: string;
-    pricingModel: 'flat' | 'tiered' | 'volume';
-    pricingTiers: any[];
-    monthlyTokensUsed: number;
-    platformCommissionPercentage: number;
-    timestamp: number;
-}
+    timestamp?: number;
+};
 
 /**
  * Enqueue a usage record for background processing.

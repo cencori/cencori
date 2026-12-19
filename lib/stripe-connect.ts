@@ -23,7 +23,7 @@ function getStripe(): Stripe {
 export interface ConnectAccountStatus {
     id: string;
     stripeAccountId: string;
-    status: 'pending' | 'active' | 'restricted' | 'disabled';
+    status: 'pending' | 'active' | 'restricted' | 'disabled' | 'disconnected';
     chargesEnabled: boolean;
     payoutsEnabled: boolean;
     onboardingCompleted: boolean;
@@ -144,79 +144,75 @@ export async function syncConnectAccountStatus(
 }
 
 /**
- * Create an invoice on behalf of a connected account for an end-user's usage.
- * Uses Stripe Connect with application_fee_amount.
+ * Create and finalize an invoice on the connected account for a customer's
+ * usage, in the invoice's currency. Stripe emails it and collects payment
+ * straight into the connected account. Cencori takes no application fee here:
+ * its fee on paid invoices goes on the organization's Cencori bill
+ * (lib/invoice-generation.ts), the same for every payment rail.
  */
 export async function createEndUserInvoice(params: {
     stripeAccountId: string;
     endUserEmail: string;
     endUserName?: string;
+    /** ISO code, e.g. USD or NGN. */
+    currency: string;
+    /** Cencori's invoice id, kept on the Stripe invoice so its webhooks find it. */
+    cencoriInvoiceId: string;
     lineItems: Array<{
         description: string;
-        amount: number; // in cents
-        quantity?: number;
+        /** In the currency's main unit (dollars, naira). */
+        amount: number;
     }>;
-    applicationFeePercent?: number;
 }): Promise<{ invoiceId: string; hostedInvoiceUrl: string | null }> {
     const stripe = getStripe();
-    const { stripeAccountId, endUserEmail, endUserName, lineItems, applicationFeePercent = 3 } = params;
+    const { stripeAccountId, endUserEmail, endUserName, lineItems } = params;
+    const currency = params.currency.toLowerCase();
+    const options = { stripeAccount: stripeAccountId };
 
-    // Create or retrieve customer on the connected account
-    const customers = await stripe.customers.list(
-        { email: endUserEmail, limit: 1 },
-        { stripeAccount: stripeAccountId }
-    );
+    const customers = await stripe.customers.list({ email: endUserEmail, limit: 1 }, options);
+    const customerId = customers.data[0]?.id
+        ?? (await stripe.customers.create({ email: endUserEmail, name: endUserName }, options)).id;
 
-    let customerId: string;
-    if (customers.data.length > 0) {
-        customerId = customers.data[0].id;
-    } else {
-        const customer = await stripe.customers.create(
-            { email: endUserEmail, name: endUserName },
-            { stripeAccount: stripeAccountId }
-        );
-        customerId = customer.id;
-    }
-
-    // Create invoice
     const invoice = await stripe.invoices.create(
         {
             customer: customerId,
             collection_method: 'send_invoice',
             days_until_due: 30,
-            application_fee_amount: Math.round(
-                lineItems.reduce((sum, li) => sum + li.amount * (li.quantity || 1), 0) * (applicationFeePercent / 100)
-            ),
+            currency,
+            metadata: { cencori_invoice: params.cencoriInvoiceId },
         },
-        { stripeAccount: stripeAccountId }
+        { ...options, idempotencyKey: `cencori-invoice-${params.cencoriInvoiceId}` },
     );
 
-    // Add line items
     for (const item of lineItems) {
         await stripe.invoiceItems.create(
             {
                 customer: customerId,
                 invoice: invoice.id,
                 description: item.description,
-                amount: item.amount,
-                quantity: item.quantity || 1,
-                currency: 'usd',
+                // Both supported currencies have two decimal places (cents, kobo).
+                amount: Math.round(item.amount * 100),
+                currency,
             },
-            { stripeAccount: stripeAccountId }
+            options,
         );
     }
 
-    // Finalize the invoice
-    const finalizedInvoice = await stripe.invoices.finalizeInvoice(
-        invoice.id,
-        {},
-        { stripeAccount: stripeAccountId }
-    );
+    const finalized = await stripe.invoices.finalizeInvoice(invoice.id, {}, options);
+    await stripe.invoices.sendInvoice(finalized.id!, {}, options).catch(() => undefined);
+    return { invoiceId: finalized.id!, hostedInvoiceUrl: finalized.hosted_invoice_url ?? null };
+}
 
-    return {
-        invoiceId: finalizedInvoice.id,
-        hostedInvoiceUrl: finalizedInvoice.hosted_invoice_url ?? null,
-    };
+/** Void an open invoice on the connected account. A draft is deleted instead. */
+export async function voidEndUserStripeInvoice(stripeAccountId: string, stripeInvoiceId: string): Promise<void> {
+    const stripe = getStripe();
+    const options = { stripeAccount: stripeAccountId };
+    const invoice = await stripe.invoices.retrieve(stripeInvoiceId, {}, options);
+    if (invoice.status === 'draft') {
+        await stripe.invoices.del(stripeInvoiceId, options);
+    } else if (invoice.status === 'open' || invoice.status === 'uncollectible') {
+        await stripe.invoices.voidInvoice(stripeInvoiceId, {}, options);
+    }
 }
 
 /** Get a Stripe instance for webhook signature verification etc. */

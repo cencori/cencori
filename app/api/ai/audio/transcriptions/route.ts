@@ -12,6 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -151,6 +152,15 @@ export async function POST(req: NextRequest) {
         const resolved = resolveProviderModel({ provider: (formData.get('provider') as STTProvider | null) ?? undefined, model });
         model = resolved.model;
         provider = resolved.provider;
+        const refusal = await gateEndUser(ctx, { bodyUser: formData.get('user'), model });
+        if (refusal) {
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+                { requestId: ctx.requestId }
+            );
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
         const pricing = await getUsageUnitPricingFromDB(resolved.provider, resolved.model, 'minutes');
 
         // ── Transcribe (validates model, resolves BYOK key, dispatches) ──

@@ -152,6 +152,10 @@ export interface KnowledgeQueryBilling {
     endpoint?: string;
     apiKeyId?: string | null;
     tier?: string | null;
+    /** The project's customer this was for, billed on when the project charges its customers. */
+    endUserId?: string | null;
+    /** 'production' or 'test', for the customer's usage. */
+    environment?: string | null;
 }
 
 export async function retrieveKnowledge(
@@ -209,6 +213,8 @@ async function searchKnowledgeBases(
                 projectId: opts.projectId,
                 apiKeyId: opts.billing.apiKeyId ?? null,
                 ...(opts.billing.tier !== undefined ? { tier: opts.billing.tier } : {}),
+                endUserId: opts.billing.endUserId ?? null,
+                environment: opts.billing.environment ?? null,
             });
         }
         const hits = results.flat()

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import OpenAI from 'openai';
 import { GoogleGenAI } from '@google/genai';
 import { decryptApiKey } from '@/lib/encryption';
@@ -321,6 +322,15 @@ export async function POST(req: NextRequest) {
                 }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
+        }
+        const refusal = await gateEndUser(ctx, { bodyUser: (body as { user?: unknown }).user, model });
+        if (refusal) {
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+                { requestId: ctx.requestId }
+            );
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
         }
         body.size = size;
         body.quality = quality;

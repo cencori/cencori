@@ -8,6 +8,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser, meterEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -66,7 +67,15 @@ export async function POST(req: NextRequest) {
             return respond({ error: 'bad_request', message: 'Provide `user` and/or `assistant` text (or `text`).' }, 400);
         }
 
-        const { extraction, costUsd } = await extractEntities({
+        // Here `user` is the exchange's text, so the customer is the memory's userId or the header.
+        const refusal = await gateEndUser(ctx, { bodyUser: body.userId });
+        if (refusal) {
+            const res = respond({ error: refusal.code, message: refusal.message }, refusal.status);
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
+
+        const { extraction, costUsd, model: extractionModel } = await extractEntities({
             supabase: ctx.supabase,
             projectId: ctx.projectId,
             organizationId: ctx.organizationId,
@@ -76,6 +85,20 @@ export async function POST(req: NextRequest) {
             assistantText,
             requestId: ctx.requestId,
         });
+
+        // This route logs no gateway row, so the customer is metered here.
+        if (ctx.billedEndUserId) {
+            meterEndUser({
+                projectId: ctx.projectId,
+                externalUserId: ctx.billedEndUserId,
+                ref: `req:${ctx.requestId}:memory/graph`,
+                environment: ctx.environment,
+                kind: 'model',
+                meter: 'memory/graph',
+                model: extractionModel,
+                costBasisUsd: costUsd,
+            });
+        }
 
         const persisted = await persistEntityGraph({
             supabase: ctx.supabase,

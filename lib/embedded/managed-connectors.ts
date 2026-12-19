@@ -127,6 +127,8 @@ export async function runManagedTool(opts: {
     version?: string | null;
     args: Record<string, unknown>;
     reference?: string;
+    /** The project's customer the call was for: billed on when the project charges its customers. */
+    endUser?: { projectId: string; externalUserId: string | null | undefined; environment?: string | null } | null;
 }): Promise<ManagedToolResult> {
     const { createAdminClient } = await import('@/lib/supabaseAdmin');
     const db = createAdminClient();
@@ -150,13 +152,30 @@ export async function runManagedTool(opts: {
         });
         if (!result.ok) return { ok: false, error: (result.error ?? 'unknown error').slice(0, 500) };
         const { withUsageMarkup } = await import('@/lib/billing/usage-markup');
+        const reference = opts.reference ?? `connector:${randomUUID()}`;
         await chargeProjectUsageCredits(
             opts.organizationId,
             tier as never,
             withUsageMarkup(MANAGED_TOOL_CALL_COST_USD),
             `connectors/${opts.state.toolkit}`,
-            opts.reference ?? `connector:${randomUUID()}`,
+            reference,
         ).catch((error) => console.error('[connectors] charging a tool call failed', error instanceof Error ? error.message : error));
+        const customer = opts.endUser?.externalUserId?.trim();
+        if (opts.endUser && customer) {
+            const { projectBillsEndUsers, meterEndUser } = await import('@/lib/end-user-billing');
+            if (await projectBillsEndUsers(opts.endUser.projectId)) {
+                meterEndUser({
+                    projectId: opts.endUser.projectId,
+                    externalUserId: customer,
+                    ref: `connectors:${reference}`,
+                    environment: opts.endUser.environment ?? undefined,
+                    kind: 'platform',
+                    meter: `connectors/${opts.state.toolkit}`,
+                    providerCostUsd: MANAGED_TOOL_CALL_COST_USD,
+                    costBasisUsd: withUsageMarkup(MANAGED_TOOL_CALL_COST_USD),
+                });
+            }
+        }
         return { ok: true, data: result.data };
     } catch (error) {
         const status = (error as { status?: number }).status;

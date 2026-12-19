@@ -53,6 +53,14 @@ export interface PlatformUsage {
     /** The organization's plan when the caller has it; read otherwise. */
     tier?: string | null;
     now?: Date;
+    /**
+     * The project's customer this was for. When the project charges its
+     * customers (lib/end-user-billing.ts), the same usage is billed to them at
+     * this charge plus their plan's markup.
+     */
+    endUserId?: string | null;
+    /** 'production' or 'test', for the customer's usage. */
+    environment?: string | null;
 }
 
 type AdminClient = ReturnType<typeof import('@/lib/supabaseAdmin').createAdminClient>;
@@ -87,6 +95,7 @@ export async function chargePlatformUsage(usage: PlatformUsage): Promise<number>
 
         const tier = usage.tier !== undefined ? usage.tier : await organizationTier(supabase, usage.organizationId);
         const amount = tier === 'enterprise' ? 0 : platformCharge(usage.meter, quantity, usage.now);
+        await meterPlatformUsageForEndUser(usage, amount);
         const { recordFreeUsage, deductCredits } = await import('@/lib/credits');
         if (!(amount > 0)) {
             await recordFreeUsage(usage.organizationId, record);
@@ -114,6 +123,26 @@ export async function chargePlatformUsage(usage: PlatformUsage): Promise<number>
         console.warn(`[Billing] Could not charge ${usage.meter} for ${usage.organizationId}:`, error instanceof Error ? error.message : error);
         return 0;
     }
+}
+
+/** Bill a platform charge on to the project's customer, when there is one and the project charges them. */
+async function meterPlatformUsageForEndUser(usage: PlatformUsage, amountUsd: number): Promise<void> {
+    const customer = usage.endUserId?.trim();
+    if (!customer || !usage.projectId) return;
+    const { projectBillsEndUsers, meterEndUser } = await import('@/lib/end-user-billing');
+    if (!(await projectBillsEndUsers(usage.projectId))) return;
+    meterEndUser({
+        projectId: usage.projectId,
+        externalUserId: customer,
+        ref: `platform:${usage.meter}:${usage.reference}`,
+        environment: usage.environment ?? 'production',
+        occurredAt: usage.now?.getTime(),
+        kind: 'platform',
+        meter: usage.meter,
+        model: usage.detail ?? null,
+        costBasisUsd: amountUsd,
+        providerCostUsd: 0,
+    });
 }
 
 /** Fire and forget: for hot paths that must not wait on billing. */

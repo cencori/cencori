@@ -44,6 +44,10 @@ const RANK_POOL_MIN = 30;
 const GRAPH_RECALL_LIMIT = 3;
 
 export interface MemorySearchBilling {
+    /** The project's customer this was for, billed on when the project charges its customers. */
+    endUserId?: string | null;
+    /** 'production' or 'test', for the customer's usage. */
+    environment?: string | null;
     /** Unique per search, so a retry never charges twice (a request id). */
     reference: string;
     endpoint?: string;
@@ -65,6 +69,8 @@ function chargeMemorySearch(params: {
         endpoint: params.billing.endpoint ?? '/v1/memory/search',
         projectId: params.projectId,
         apiKeyId: params.billing.apiKeyId ?? null,
+        endUserId: params.billing.endUserId ?? null,
+        environment: params.billing.environment ?? null,
         ...(params.tier ? { tier: params.tier } : {}),
     });
 }

@@ -13,6 +13,8 @@ export async function chargeWhatsAppMessages(args: {
     /** Unique to these messages, so a retried webhook never charges twice. */
     reference: string;
     direction: 'received' | 'sent';
+    /** The project's customer (`wa:<number>`), billed on when the project charges its customers. */
+    endUserId?: string | null;
 }): Promise<number> {
     if (!args.organizationId || !(args.count > 0)) return 0;
     return chargePlatformUsage({
@@ -23,5 +25,7 @@ export async function chargeWhatsAppMessages(args: {
         endpoint: 'channels/whatsapp',
         detail: args.direction,
         projectId: args.projectId,
+        endUserId: args.endUserId ?? null,
+        environment: 'production',
     });
 }

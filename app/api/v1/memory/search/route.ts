@@ -6,6 +6,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -101,6 +102,17 @@ export async function POST(req: NextRequest) {
         // Org scope with no explicit key addresses the authenticated org.
         normalizeDirectiveScope(parsed.directive, ctx.organizationId);
 
+        // Session-scope search is free; anything else is charged.
+        if (parsed.directive.scope !== 'session') {
+            // The project's customer: `user`, else the memory's userId, else the X-Cencori-User-Id header.
+            const refusal = await gateEndUser(ctx, { bodyUser: (body as { user?: unknown }).user || body.userId });
+            if (refusal) {
+                const res = respond({ error: refusal.code, message: refusal.message }, refusal.status);
+                if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+                return res;
+            }
+        }
+
         const embeddingUsageRef: { current: {
             totalTokens: number;
             providerCostUsd: number;
@@ -118,7 +130,7 @@ export async function POST(req: NextRequest) {
             tier: ctx.tier as SubscriptionTier,
             ops: 'throw',
             settings,
-            billing: { reference: ctx.requestId, endpoint: '/v1/memory/search', apiKeyId: ctx.apiKeyId },
+            billing: { reference: ctx.requestId, endpoint: '/v1/memory/search', apiKeyId: ctx.apiKeyId, endUserId: ctx.billedEndUserId, environment: ctx.environment },
             onEmbeddingUsage: usage => {
                 embeddingUsageRef.current = usage;
             },

@@ -144,6 +144,8 @@ const WEBHOOK_EVENTS = [
   { value: 'cost.threshold', label: 'Cost Threshold Reached' },
   { value: 'credits.low', label: 'Credits Running Low' },
   { value: 'spending_cap.threshold', label: 'Spending Cap Alert' },
+  { value: 'end_user.limit_exceeded', label: 'Customer Over a Limit' },
+  { value: 'end_user_invoice.paid', label: 'Customer Invoice Paid' },
   { value: 'model.fallback', label: 'Model Fallback Triggered' },
 ];
 

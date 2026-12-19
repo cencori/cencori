@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { validateGatewayRequest, addGatewayHeaders, handleCorsPreFlight } from '@/lib/gateway-middleware';
 import { embeddedError, dePrefixId, withPrefix } from '@/lib/embedded/http';
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
     const { knowledgeBaseId } = await ctx.params;
     const supabase = createAdminClient();
 
-    let body: { query?: string; top_k?: number; installation_id?: string };
+    let body: { query?: string; top_k?: number; installation_id?: string; user?: string };
     try {
         body = await req.json();
     } catch {
@@ -52,6 +53,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
         }
     }
 
+    const refusal = await gateEndUser(validation.context, { bodyUser: body.user });
+    if (refusal) {
+        const res = addGatewayHeaders(embeddedError(refusal.status, refusal.code, refusal.message, { requestId }), { requestId });
+        if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+        return res;
+    }
+
     const topK = Math.min(20, Math.max(1, body.top_k ?? 5));
     let queryEmbedding: number[];
     try {
@@ -76,6 +84,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ knowledgeB
         projectId: validation.context.projectId,
         apiKeyId: validation.context.apiKeyId,
         tier: validation.context.tier,
+        endUserId: validation.context.billedEndUserId,
+        environment: validation.context.environment,
     });
     if (error) {
         // Fallback when the RPC is not yet deployed (migration pending): keyword overlap.

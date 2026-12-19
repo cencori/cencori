@@ -7,6 +7,7 @@ import { deTokenize } from '@/lib/safety/custom-data-rules';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import { analyzeVision, ProviderKeyError, type VisionAnalyzeRequest, type VisionAnalyzeResult } from './analyze';
 import { redactBinaryRef, textResponsePayload, toLoggedText } from '@/lib/gateway/log-payload';
+import { gateEndUser } from '@/lib/end-user-billing';
 
 /**
  * Describe the images without embedding them: base64 frames are megabytes that
@@ -48,7 +49,18 @@ export async function executeGuardedVision(params: {
     endpoint: string;
     endUserId?: string | null;
 }): Promise<GuardedVisionResult> {
-    const { ctx, request, endpoint, endUserId } = params;
+    const { ctx, request, endpoint } = params;
+    // The project's customer must be named and within their plan before any paid work.
+    const refusal = await gateEndUser(ctx, { bodyUser: request.user || params.endUserId, model: request.model ?? null });
+    if (refusal) {
+        const response = addGatewayHeaders(
+            NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+            { requestId: ctx.requestId }
+        );
+        if (refusal.retryAfterSeconds != null) response.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+        return { ok: false, response };
+    }
+    const endUserId = params.endUserId || ctx.billedEndUserId || null;
     const inputPipeline = await runGatewayInputPipeline({
         supabase: ctx.supabase,
         projectId: ctx.projectId,

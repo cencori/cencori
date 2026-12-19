@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { gateEndUser } from '@/lib/end-user-billing';
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { recordSessionApprovalResolved } from "@/lib/governance/record-session";
 import { extractGatewayCallerIdentity, logApiGatewayRequest } from "@/lib/api-gateway-logs";
@@ -136,6 +137,17 @@ export async function POST(
             const model = (startedEvent?.payload as Record<string, unknown> | undefined)?.model;
             if (typeof model !== 'string' || !model.trim()) {
                 return respondError(409, 'Turn has no durable model to answer with', 'no_model');
+            }
+            // The reply is billed to the session's customer, when the project charges its customers:
+            // the client token's user, else the session's, else the X-Cencori-User-Id header.
+            const endUserRefusal = await gateEndUser(gatewayCtx, {
+                bodyUser: embeddedScope?.externalUserId?.trim() || (session as { external_user_id?: string | null }).external_user_id?.trim() || undefined,
+                model,
+            });
+            if (endUserRefusal) {
+                const res = respondError(endUserRefusal.status, endUserRefusal.message, endUserRefusal.code);
+                if (endUserRefusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(endUserRefusal.retryAfterSeconds));
+                return res;
             }
             if (reason) {
                 // The person's words go back to the model: guard them like any input.

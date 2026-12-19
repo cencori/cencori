@@ -27,4 +27,8 @@ Each successful call to a [managed connector](/docs/embedded-agents/managed-conn
 
 ## Billing your own users
 
-Use rate plans (`/v1/rate-plans`) and end-user administration (`/v1/end-users`) plus the usage export to build your own billing UI. Cencori is not the merchant of record for your marketplace. Tiered/volume plans graduate on real month-to-date usage, including in-batch accumulation.
+Turn on [Revenue](/docs/platform/monetization) and everything an agent does for a user is billed to them: turns, runs, model calls inside runs, subagent runs, tool and app calls, knowledge and memory searches, and WhatsApp messages. The user is the `external_user_id` of the client token or session (for WhatsApp, the sender's number as `wa:<number>`). Turns resumed after an approval are billed to the same user, and runs and scheduled runs are refused (or skipped) when the user is over their plan's limits.
+
+Each charge is recorded once, keyed by the request, so retried run segments aren't billed twice. Failed steps are free. Runs from the dashboard's test console are never billed.
+
+Plans (`/v1/rate-plans`) set each user's price, limits and currency (dollars or naira); `/v1/end-users` manages users. Invoices are cut from the same records and paid into your own Stripe, Paystack or Flutterwave account. Cencori is not the merchant of record.

@@ -10,6 +10,7 @@ import { WebRuntimeError } from './errors';
 import { extractBearerToken, isCencoriApiKey } from '@/lib/api-keys';
 import { CLIENT_TOKEN_PREFIX } from '@/lib/embedded/types';
 import { webCharge } from './pricing';
+import { gateEndUser } from '@/lib/end-user-billing';
 
 export interface WebRouteResult {
     body: unknown;
@@ -69,6 +70,15 @@ export async function runWebRoute(
         }
 
         bodyForLog = body as Record<string, unknown>;
+        // Priced calls only: a project that charges its customers must name one within their plan.
+        if (webCharge(endpoint, 1) > 0) {
+            const refusal = await gateEndUser(ctx, { bodyUser: (body as Record<string, unknown>).user });
+            if (refusal) {
+                const res = respond({ error: refusal.code, message: refusal.message }, refusal.status);
+                if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+                return res;
+            }
+        }
         const result = await operation(body as Record<string, unknown>, ctx);
         // Priced per call (lib/web/pricing.ts); only a successful call is charged.
         const charge = webCharge(endpoint, result.billableUnits ?? 1);

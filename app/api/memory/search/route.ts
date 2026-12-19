@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import OpenAI from 'openai';
 import { decryptApiKey } from '@/lib/encryption';
 import type { SubscriptionTier } from '@/lib/entitlements';
@@ -67,6 +68,13 @@ export async function POST(req: NextRequest) {
         const filter = body.filter && typeof body.filter === 'object' && !Array.isArray(body.filter)
             ? body.filter
             : null;
+
+        const refusal = await gateEndUser(ctx, { bodyUser: (body as { user?: unknown }).user });
+        if (refusal) {
+            const res = respond({ error: refusal.code, message: refusal.message }, refusal.status);
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
 
         const inputPipeline = await runGatewayInputPipeline({
             supabase: ctx.supabase,
@@ -156,6 +164,8 @@ export async function POST(req: NextRequest) {
             projectId: ctx.projectId,
             apiKeyId: ctx.apiKeyId,
             tier: ctx.tier,
+            endUserId: ctx.billedEndUserId,
+            environment: ctx.environment,
         });
 
         const rows = (Array.isArray(data) ? data : []) as Array<{

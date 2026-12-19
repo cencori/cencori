@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { validateGatewayRequest, addGatewayHeaders, handleCorsPreFlight } from '@/lib/gateway-middleware';
 import { embeddedError, dePrefixId, withPrefix, getIdempotencyKey } from '@/lib/embedded/http';
@@ -215,12 +216,21 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ agentId: s
         }
     }
 
+    // A project that charges its customers runs agents only for a named customer within their plan
+    // (`external_user_id`, else the X-Cencori-User-Id header). No model check: the agent picks its model.
+    const endUserRefusal = await gateEndUser(validation.context, { bodyUser: body.external_user_id });
+    if (endUserRefusal) {
+        const res = embeddedError(endUserRefusal.status, endUserRefusal.code, endUserRefusal.message, { requestId });
+        if (endUserRefusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(endUserRefusal.retryAfterSeconds));
+        return addGatewayHeaders(res, { requestId });
+    }
+
     const { data: run, error } = await supabase
         .from('embedded_runs')
         .insert({
             project_id: validation.context.projectId,
             tenant_id: tenantId,
-            external_user_id: body.external_user_id ?? null,
+            external_user_id: body.external_user_id ?? validation.context.billedEndUserId ?? null,
             agent_id: agentId,
             agent_version_id: runtime.versionId,
             installation_id: installationId,

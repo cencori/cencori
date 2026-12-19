@@ -12,6 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -160,6 +161,15 @@ export async function POST(req: NextRequest) {
         const resolved = resolveProviderModel(body);
         model = resolved.model;
         provider = resolved.provider;
+        const refusal = await gateEndUser(ctx, { bodyUser: (body as { user?: unknown }).user, model });
+        if (refusal) {
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+                { requestId: ctx.requestId }
+            );
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
         const pricing = await getUsageUnitPricingFromDB(resolved.provider, resolved.model, 'characters');
         // Providers that bill per second of generated audio are priced per
         // minute of the audio we get back; the per-character rate stays as the

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import crypto from 'crypto';
 import OpenAI from 'openai';
 import { decryptApiKey } from '@/lib/encryption';
@@ -100,6 +101,16 @@ export async function POST(req: NextRequest) {
             previous_messages: body.previous_messages as ModerationOptions['previous_messages'],
             category_actions: body.category_actions as ModerationOptions['category_actions'],
         };
+        // No model check: the moderation model is not one a customer's plan lists.
+        const refusal = await gateEndUser(ctx, { bodyUser: body.user, model: null });
+        if (refusal) {
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+                { requestId: ctx.requestId },
+            );
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
         const tier = (ctx.tier || 'free') as SubscriptionTier;
         let llmProvider: string | null = null;
 

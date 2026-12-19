@@ -18,5 +18,7 @@ export function chargeDocumentPages(ctx: GatewayContext, pageCount: number | nul
         projectId: ctx.projectId,
         apiKeyId: ctx.apiKeyId,
         tier: ctx.tier,
+        endUserId: ctx.billedEndUserId,
+        environment: ctx.environment,
     });
 }

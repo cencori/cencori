@@ -1,5 +1,6 @@
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from 'next/server';
+import { cleanRatePlanInput } from '@/lib/rate-plan-input';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { createServerClient } from '@/lib/supabaseServer';
 import { writeAuditLog } from '@/lib/audit-log';
@@ -117,21 +118,12 @@ export async function PATCH(
         const body = await req.json();
         const updates: Record<string, unknown> = {};
 
-        const allowedFields = [
-            'name', 'slug', 'is_default', 'priority',
-            'daily_token_limit', 'monthly_token_limit',
-            'daily_request_limit', 'monthly_request_limit', 'requests_per_minute',
-            'daily_cost_limit_usd', 'monthly_cost_limit_usd',
-            'markup_percentage', 'flat_rate_per_request',
-            'currency',
-            'allowed_models', 'overage_action',
-        ];
-
-        for (const field of allowedFields) {
-            if (field in body) {
-                updates[field] = body[field];
-            }
+        for (const field of ['name', 'slug', 'is_default', 'priority']) {
+            if (field in body) updates[field] = body[field];
         }
+        const cleaned = cleanRatePlanInput(body);
+        if (!cleaned.ok) return NextResponse.json({ error: cleaned.error }, { status: 400 });
+        Object.assign(updates, cleaned.fields);
 
         if (Object.keys(updates).length === 0) {
             return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 });

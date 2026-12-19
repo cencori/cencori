@@ -16,6 +16,7 @@ import { resolveGatewayProvider } from '@/lib/gateway/providers-setup';
 import { getCache, saveCache, computeCacheKey } from '@/lib/cache';
 import { deTokenize } from '@/lib/safety/custom-data-rules';
 import type { SubscriptionTier } from '@/lib/entitlements';
+import { gateEndUser } from '@/lib/end-user-billing';
 
 const MAX_PROMPT_BYTES = 1024 * 1024;
 
@@ -90,6 +91,12 @@ export async function POST(req: NextRequest) {
         const requestedModel = typeof body.model === 'string' && body.model.trim()
             ? body.model.trim()
             : ctx.defaultModel || 'gpt-3.5-turbo';
+        const refusal = await gateEndUser(ctx, { bodyUser: body.user, model: requestedModel });
+        if (refusal) {
+            const res = respondError(refusal.status, refusal.code, refusal.message);
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
         const tier = (ctx.tier || 'free') as SubscriptionTier;
         const inputPipeline = await runGatewayInputPipeline({
             supabase: ctx.supabase,

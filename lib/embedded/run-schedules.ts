@@ -172,6 +172,15 @@ async function admit(db: Admin, schedule: ScheduleRow): Promise<string | null> {
     const { enforceSpendGate } = await import('@/lib/embedded/budgets');
     const budget = await enforceSpendGate(db as never, { projectId: schedule.project_id, tenantId: schedule.tenant_id, installationId: schedule.installation_id, agentId: schedule.agent_id });
     if (!budget.ok) return budget.message;
+    // A schedule for one of the project's customers runs only within their plan, when the project charges them.
+    const customer = schedule.external_user_id?.trim();
+    if (customer) {
+        const { projectBillsEndUsers, checkEndUserQuota, endUserRefusal } = await import('@/lib/end-user-billing');
+        if (await projectBillsEndUsers(schedule.project_id)) {
+            const quota = await checkEndUserQuota(schedule.project_id, customer);
+            if (!quota.allowed) return endUserRefusal(quota).message;
+        }
+    }
     return null;
 }
 

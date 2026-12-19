@@ -7,6 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -194,6 +195,13 @@ export async function POST(req: NextRequest) {
         }
 
         // ── User scope: quota → redact → embed → insert ──
+        // The project's customer: `user`, else the memory's userId, else the X-Cencori-User-Id header.
+        const refusal = await gateEndUser(ctx, { bodyUser: (body as { user?: unknown }).user || body.userId });
+        if (refusal) {
+            const res = respond({ error: refusal.code, message: refusal.message }, refusal.status);
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
+        }
         const quota = await checkMemoryQuota(ctx.supabase, ctx.projectId, tier);
         if (!quota.allowed) {
             if (quota.error) return respond(buildQuotaCheckFailedBody(), 503);
@@ -218,7 +226,7 @@ export async function POST(req: NextRequest) {
             metadata: { ...body.metadata, extractedFrom: 'manual' },
             expiresAt,
             settings,
-            billing: { reference: ctx.requestId, endpoint: '/v1/memory/write', apiKeyId: ctx.apiKeyId },
+            billing: { reference: ctx.requestId, endpoint: '/v1/memory/write', apiKeyId: ctx.apiKeyId, endUserId: ctx.billedEndUserId, environment: ctx.environment },
         });
 
         if (result.opsExceeded) {

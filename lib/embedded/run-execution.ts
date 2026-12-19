@@ -226,6 +226,8 @@ async function prepareRunExecution(args: {
                 reference: `${runId}:memory.rag`,
                 endpoint: 'runs.execute',
                 projectId: run.project_id,
+                endUserId: run.external_user_id,
+                environment: 'production',
             });
         } catch {
             // Embedding/RPC unavailable — fall back to recent chunks so the run still carries citations.
@@ -483,6 +485,7 @@ async function runModelLoop(
                     { id: tc.id, name: tc.function.name, args: tc.function.arguments || '{}' },
                     {
                         organizationId, projectId: run.project_id, agentId: run.agent_id, agentName: ctx.runAgentTools.agentName, surface: 'run', conversationId: runId,
+                        endUserId: run.external_user_id, environment: 'production',
                         transcript: loopMessages.map((m) => ({ role: m.role, content: m.content ?? '' })),
                         signal: abortController.signal,
                     },
@@ -537,6 +540,7 @@ async function runModelLoop(
                         version: connSnap.managed.version,
                         args,
                         reference: `conn:${runId}:${tc.id}`.slice(0, 120),
+                        endUser: { projectId: run.project_id, externalUserId: run.external_user_id, environment: 'production' },
                     });
                     const status = out.ok ? 'executed' : 'failed';
                     loopMessages = [...loopMessages, {
@@ -651,7 +655,11 @@ async function runModelLoop(
                 // A call to a connected MCP server is priced per call (lib/billing/platform-pricing.ts).
                 const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
                 const { mcpToolPlatformUsage } = await import('@/lib/embedded/agent-mcp');
-                chargePlatformUsageLater(mcpToolPlatformUsage(server as { name?: string; url?: string }, organizationId, run.project_id, `mcp:${runId}:${tc.id}`));
+                chargePlatformUsageLater({
+                    ...mcpToolPlatformUsage(server as { name?: string; url?: string }, organizationId, run.project_id, `mcp:${runId}:${tc.id}`),
+                    endUserId: run.external_user_id,
+                    environment: 'production',
+                });
                 hooks?.onToolCompleted?.({ tool: tc.function.name, status: 'executed', action_id: tc.id });
                 progressed = true;
             } catch (e) {
@@ -682,7 +690,7 @@ async function runModelLoop(
 
 /** The platform charge for a completed run: a delegation when a parent run started it. */
 export function runPlatformUsage(
-    run: Pick<RunRow, 'project_id' | 'agent_id'> & { parent_run_id?: unknown },
+    run: Pick<RunRow, 'project_id' | 'agent_id'> & { parent_run_id?: unknown; external_user_id?: string | null },
     runId: string,
     organizationId: string,
     tier: string,
@@ -696,6 +704,8 @@ export function runPlatformUsage(
         detail: run.agent_id,
         projectId: run.project_id,
         tier,
+        // The run's customer, billed on when the project charges its customers. Runs are production.
+        ...(run.external_user_id ? { endUserId: run.external_user_id, environment: 'production' } : {}),
     };
 }
 
@@ -738,6 +748,7 @@ async function chargeRunSegment(args: FinalizeArgs): Promise<{ billingMs: number
     // Spend budgets read this row, so it must be committed before the run
     // becomes complete. This contains no prompts or KB snippets.
     const meteringStartedAt = Date.now();
+    const usageRequestId = segment > 1 ? `run_${runId}_s${segment}` : `run_${runId}`;
     const { error: usageError } = await supabase.from('ai_requests').insert({
         project_id: run.project_id,
         api_key_id: null,
@@ -758,7 +769,7 @@ async function chargeRunSegment(args: FinalizeArgs): Promise<{ billingMs: number
         agent_id: run.agent_id,
         installation_id: run.installation_id,
         run_id: runId,
-        request_id: segment > 1 ? `run_${runId}_s${segment}` : `run_${runId}`,
+        request_id: usageRequestId,
         request_payload: {},
         metadata: {
             run_timing_ms: { pre_gateway: prep.preGatewayMs, gateway_chat: loop.totalGatewayMs, billing: billingMs },
@@ -773,6 +784,27 @@ async function chargeRunSegment(args: FinalizeArgs): Promise<{ billingMs: number
     }
 
     if (!charged) throw new Error('billing_reconciliation_required:credit_deduction_failed');
+    // Bill the stretch to the run's customer when the project charges its customers.
+    // Keyed to the row's request id, so a retried segment is billed once.
+    const customer = run.external_user_id?.trim();
+    if (customer) {
+        const { projectBillsEndUsers, meterEndUser, resellerCostBasisUsd } = await import('@/lib/end-user-billing');
+        if (await projectBillsEndUsers(run.project_id)) {
+            meterEndUser({
+                projectId: run.project_id,
+                externalUserId: customer,
+                ref: `req:${usageRequestId}`,
+                environment: 'production',
+                kind: 'model',
+                meter: 'runs.execute',
+                model: loop.model,
+                promptTokens: loop.totalPrompt,
+                completionTokens: loop.totalCompletion,
+                providerCostUsd: loop.totalProviderCost,
+                costBasisUsd: resellerCostBasisUsd({ providerUsd: loop.totalProviderCost, cencoriChargeUsd: loop.totalCharge }),
+            });
+        }
+    }
     // The project spend cap reads this counter (lib/budgets.ts). Gateway calls
     // add to it in incrementUsage; a run is billed here instead, so add it here.
     const { incrementSpendCounter } = await import('@/lib/budgets');
@@ -895,6 +927,8 @@ async function recordRunFailure(args: {
                 request_payload: {},
                 metadata: { billing_reconciliation_required: true, reason: 'provider_timeout' },
             });
+            // Not billed to the run's customer: this row is a failure at $0 (failed work is free,
+            // and the gateway bills customers only for successful rows).
             if (reconciliationError) console.warn('[EmbeddedRun] Reconciliation log insert failed', { runId, code: reconciliationError.code });
         } catch {
             console.warn('[EmbeddedRun] Reconciliation log unavailable', { runId });
@@ -1037,6 +1071,7 @@ async function driveRun(supabase: ReturnType<typeof createAdminClient>, runId: s
                             { id: call.tool_call_id, name: call.tool, args: call.arguments || '{}' },
                             {
                                 organizationId, projectId: run.project_id, agentId: run.agent_id, agentName: prep.runAgentTools.agentName, surface: 'run', conversationId: runId,
+                                endUserId: run.external_user_id, environment: 'production',
                                 transcript: (resume.state.messages as UnifiedMessage[]).map((m) => ({ role: m.role, content: m.content ?? '' })),
                                 signal: abortController.signal,
                             },

@@ -16,7 +16,7 @@ import { dePrefixId } from "@/lib/embedded/http";
 import { denyOnScopeMismatch, hasClientPermission } from "@/lib/embedded/session-auth";
 import { RENDER_UI_TOOL_NAME } from "@/lib/gateway/render-ui-tool";
 import { asNestedFunctionTool, unnamedFunctionToolIndex } from "@/lib/gateway/function-tools";
-import { checkEndUserQuota, recordEndUserUsage, type QuotaCheckResult } from "@/lib/end-user-billing";
+import { checkEndUserQuota, endUserRefusal, projectBillsEndUsers, type QuotaCheckResult } from "@/lib/end-user-billing";
 import type { UnifiedMessage } from "@/lib/providers/base";
 import {
     translateResponsesInputItems,
@@ -186,7 +186,7 @@ export async function POST(
                     projectName: '',
                     defaultModel: null,
                     defaultProvider: null,
-                    endUserBillingEnabled: false,
+                    endUserBillingEnabled: await projectBillsEndUsers(verified.claims.project_id),
                     businessPlanCovered: plan.accountType === 'business',
                     businessModelLocked: plan.accountType === 'business' && !plan.plan?.allModels,
                 } as unknown as GatewayContext;
@@ -461,73 +461,36 @@ export async function POST(
         }
 
         step('installation');
-        // ── End-User Billing ──
-        const endUserId = body.user?.trim() || null;
+        // ── Charging the project's customers (lib/end-user-billing.ts) ──
+        // A client token's own user, else `user`, else the session's user, else
+        // the X-Cencori-User-Id header. logGatewayRequest bills every cost row
+        // of the turn to them.
+        const endUserId = embeddedScope?.externalUserId?.trim()
+            || body.user?.trim()
+            || (session as { external_user_id?: string | null }).external_user_id?.trim()
+            || gatewayCtx?.tags?.endUserId?.trim()
+            || null;
         let endUserQuota: QuotaCheckResult | null = null;
 
-        if (gatewayCtx?.endUserBillingEnabled && endUserId) {
-            endUserQuota = await checkEndUserQuota(
-                gatewayCtx.projectId,
-                endUserId,
-                model,
-                gatewayCtx.environment,
-            );
-
-            const modelNotAllowed =
-                endUserQuota.reason?.startsWith('model_not_allowed:')
-                || Boolean(
-                    endUserQuota.allowedModels
-                    && endUserQuota.allowedModels.length > 0
-                    && !endUserQuota.allowedModels.includes(model)
-                );
-
-            if (modelNotAllowed) {
-                return respondError(
-                    403,
-                    `Model "${model}" is not allowed for this end-user's rate plan`,
-                    'end_user_model_not_allowed',
-                );
+        if (gatewayCtx?.endUserBillingEnabled) {
+            if (!endUserId) {
+                return respondError(400, "This project charges its customers, so every turn must say which customer it is for: send their ID in `user`, or start the session with one.", 'end_user_required');
             }
-
+            endUserQuota = await checkEndUserQuota(gatewayCtx.projectId, endUserId, model, gatewayCtx.environment);
             if (!endUserQuota.allowed) {
-                const retryAfter = endUserQuota.retryAfterSeconds;
+                const refusal = endUserRefusal(endUserQuota);
                 const headers: Record<string, string> = {};
-                if (retryAfter != null) {
-                    headers['Retry-After'] = String(retryAfter);
-                }
-                const body = {
-                    error: {
-                        message: `End-user quota exceeded: ${endUserQuota.reason || 'limit reached'}`,
-                        type: 'invalid_request_error' as const,
-                        code: 'end_user_quota_exceeded',
-                    },
+                if (refusal.retryAfterSeconds != null) headers['Retry-After'] = String(refusal.retryAfterSeconds);
+                return respond(NextResponse.json({
+                    error: { message: refusal.message, type: 'invalid_request_error' as const, code: refusal.code },
                     status: 'failed' as const,
-                };
-                return respond(NextResponse.json(body, { status: 429, headers }));
+                }, { status: refusal.status, headers }));
             }
+            gatewayCtx.billedEndUserId = endUserId;
         }
 
-        const maybeRecordEndUserUsage = (usageAndCost: {
-            promptTokens: number; completionTokens: number; totalTokens: number;
-            providerCostUsd: number; cencoriChargeUsd: number; markupPercentage: number;
-        }) => {
-            if (gatewayCtx?.endUserBillingEnabled && endUserId && endUserQuota) {
-                recordEndUserUsage({
-                    projectId: gatewayCtx.projectId,
-                    externalUserId: endUserId,
-                    environment: gatewayCtx.environment,
-                    tokens: { prompt: usageAndCost.promptTokens, completion: usageAndCost.completionTokens, total: usageAndCost.totalTokens },
-                    cost: { providerUsd: usageAndCost.providerCostUsd, cencoriChargeUsd: usageAndCost.cencoriChargeUsd },
-                    customerMarkupPercentage: endUserQuota.markupPercentage,
-                    flatRatePerRequest: endUserQuota.flatRatePerRequest,
-                    currency: endUserQuota.currency,
-                    pricingModel: endUserQuota.pricingModel,
-                    pricingTiers: endUserQuota.pricingTiers,
-                    monthlyTokensUsed: endUserQuota.monthlyTokensUsed,
-                    platformCommissionPercentage: endUserQuota.platformCommissionPercentage,
-                });
-            }
-        };
+        // Metering happens in logGatewayRequest; the engine still takes a callback.
+        const maybeRecordEndUserUsage = () => undefined;
 
         if (!gatewayCtx) return respondError(500, "Request context missing", "gateway_context_missing");
 
@@ -599,7 +562,7 @@ export async function POST(
                     queryText: lastUserMessageText,
                     tier: (activeGatewayCtx.tier || "free") as SubscriptionTier,
                     settings: memorySettings ?? undefined,
-                    billing: { reference: activeGatewayCtx.requestId, endpoint: "/v1/sessions/:id/turns", apiKeyId: activeGatewayCtx.apiKeyId },
+                    billing: { reference: activeGatewayCtx.requestId, endpoint: "/v1/sessions/:id/turns", apiKeyId: activeGatewayCtx.apiKeyId, endUserId: activeGatewayCtx.billedEndUserId, environment: activeGatewayCtx.environment },
                     onEmbeddingUsage: usage => {
                         waitUntil(Promise.all([
                             logGatewayRequest(activeGatewayCtx, {
@@ -662,6 +625,8 @@ export async function POST(
                     endpoint: '/v1/sessions/:id/turns',
                     apiKeyId: (gatewayCtx as GatewayContext).apiKeyId,
                     tier: (gatewayCtx as GatewayContext).tier,
+                    endUserId: (gatewayCtx as GatewayContext).billedEndUserId,
+                    environment: (gatewayCtx as GatewayContext).environment,
                 },
             })).catch(() => null)
             : Promise.resolve(null);

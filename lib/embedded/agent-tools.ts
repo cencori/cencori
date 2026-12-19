@@ -85,6 +85,10 @@ export interface AgentToolContext {
     /** The conversation so far, for a hand-off. */
     transcript?: Array<{ role: string; content: string }>;
     signal?: AbortSignal;
+    /** The project's customer the call is for: paid tool calls are billed on to them when the project charges its customers. */
+    endUserId?: string | null;
+    /** 'production' or 'test', for the customer's usage. */
+    environment?: string | null;
 }
 
 export interface AgentToolOutcome {
@@ -296,7 +300,7 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
             if (webhook) return guardOutside(await executeWebhookTool(webhook, call.args, { organizationId: context.organizationId, signal: context.signal }), call, context);
             const binding = mcpByName.get(call.name);
             if (binding) {
-                const outcome = guardOutside(await runAgentMcpTool(binding, call.args, context.organizationId, context.projectId, context.agentId), call, context);
+                const outcome = guardOutside(await runAgentMcpTool(binding, call.args, context.organizationId, context.projectId, context.agentId, { externalUserId: context.endUserId, environment: context.environment }), call, context);
                 // The owner hears about each booking the agent makes (owner alerts), without holding up the reply.
                 if (outcome.ok && isBookingTool(binding.tool)) {
                     waitUntil(import('./owner-alerts').then(async ({ notifyBooking }) => {

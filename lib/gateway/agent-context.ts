@@ -245,6 +245,8 @@ export async function resolveAgentContext(params: {
                 projectName: '',
                 defaultModel: null,
                 defaultProvider: null,
+                // The project's own console user, not one of its customers: nothing to bill on,
+                // even when the project charges its customers.
                 endUserBillingEnabled: false,
             };
         }

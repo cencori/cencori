@@ -66,6 +66,9 @@ export const AGENT_APPS_MAX = 10;
 /** What Composio charges per tool call (the published overage rate); customers pay it plus the usual markup. */
 export const APP_TOOL_CALL_COST_USD = 0.005;
 
+/** The project's customer a tool call is for (lib/end-user-billing.ts). */
+export type ToolEndUser = { externalUserId?: string | null; environment?: string | null };
+
 /**
  * The platform charge for one successful call to an MCP server the customer
  * connected (lib/billing/platform-pricing.ts). Composio apps and managed
@@ -384,6 +387,8 @@ export async function runAgentMcpTool(
     organizationId: string,
     projectId?: string,
     agentId?: string,
+    /** The project's customer the call is for, billed on when the project charges its customers. */
+    endUser?: ToolEndUser | null,
 ): Promise<{ ok: boolean; output: string }> {
     let args: Record<string, unknown>;
     try {
@@ -393,7 +398,7 @@ export async function runAgentMcpTool(
         return { ok: false, output: `The arguments for ${binding.tool} weren't valid JSON.` };
     }
     const unavailable = { ok: false, output: `${binding.server.name} isn't connected right now (its sign-in or key needs renewing). Tell the user it's unavailable.` };
-    if (binding.server.composio) return runAppTool(binding, args, organizationId, projectId, agentId);
+    if (binding.server.composio) return runAppTool(binding, args, organizationId, projectId, agentId, endUser);
     const call = async (force: boolean) => {
         const headers = await serverHeaders(binding.server, organizationId, { force, projectId });
         return callMcpTool({ url: binding.server.url, headers, tool: binding.tool, args });
@@ -409,7 +414,11 @@ export async function runAgentMcpTool(
             result = await call(true);
         }
         const { chargePlatformUsageLater } = await import('@/lib/billing/platform-pricing');
-        chargePlatformUsageLater(mcpToolPlatformUsage(binding.server, organizationId, projectId, `mcp:${crypto.randomUUID()}`));
+        chargePlatformUsageLater({
+            ...mcpToolPlatformUsage(binding.server, organizationId, projectId, `mcp:${crypto.randomUUID()}`),
+            endUserId: endUser?.externalUserId ?? null,
+            environment: endUser?.environment ?? null,
+        });
         return { ok: true, output: mcpResultText(result) };
     } catch (error) {
         const status = (error as { httpStatus?: number }).httpStatus;
@@ -424,7 +433,7 @@ export async function runAgentMcpTool(
  * it succeeds (Composio's per-call cost plus the usual markup); refused with
  * an empty balance, like any other paid call.
  */
-async function runAppTool(binding: AgentMcpBinding, args: Record<string, unknown>, organizationId: string, projectId?: string, agentId?: string): Promise<{ ok: boolean; output: string }> {
+async function runAppTool(binding: AgentMcpBinding, args: Record<string, unknown>, organizationId: string, projectId?: string, agentId?: string, endUser?: ToolEndUser | null): Promise<{ ok: boolean; output: string }> {
     const app = binding.server.composio!;
     const unavailable = { ok: false, output: `${binding.server.name} isn't connected right now (its sign-in or key needs renewing). Tell the user it's unavailable.` };
     if (!projectId || !agentId) return unavailable;
@@ -443,8 +452,25 @@ async function runAppTool(binding: AgentMcpBinding, args: Record<string, unknown
         const result = await executeAgentAppTool({ agentId, toolkit: app.toolkit, connectionId: app.connection_id, tool: binding.tool, version: app.version, args });
         if (!result.ok) return { ok: false, output: `${binding.tool} failed: ${(result.error ?? 'unknown error').slice(0, 500)}` };
         const { withUsageMarkup } = await import('@/lib/billing/usage-markup');
-        await chargeProjectUsageCredits(organizationId, tier, withUsageMarkup(APP_TOOL_CALL_COST_USD), `apps/${app.toolkit}`, `app:${agentId}:${crypto.randomUUID()}`)
+        const reference = `app:${agentId}:${crypto.randomUUID()}`;
+        await chargeProjectUsageCredits(organizationId, tier, withUsageMarkup(APP_TOOL_CALL_COST_USD), `apps/${app.toolkit}`, reference)
             .catch((error) => console.error('[apps] charging a tool call failed', error instanceof Error ? error.message : error));
+        const customer = endUser?.externalUserId?.trim();
+        if (customer) {
+            const { projectBillsEndUsers, meterEndUser } = await import('@/lib/end-user-billing');
+            if (await projectBillsEndUsers(projectId)) {
+                meterEndUser({
+                    projectId,
+                    externalUserId: customer,
+                    ref: `apps:${reference}`,
+                    environment: endUser?.environment ?? undefined,
+                    kind: 'platform',
+                    meter: `apps/${app.toolkit}`,
+                    providerCostUsd: APP_TOOL_CALL_COST_USD,
+                    costBasisUsd: withUsageMarkup(APP_TOOL_CALL_COST_USD),
+                });
+            }
+        }
         return { ok: true, output: capResult(typeof result.data === 'string' ? compactJson(result.data) : JSON.stringify(result.data ?? null)) };
     } catch (error) {
         const status = (error as { status?: number }).status;

@@ -1,5 +1,6 @@
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from 'next/server';
+import { cleanRatePlanInput } from '@/lib/rate-plan-input';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { createServerClient } from '@/lib/supabaseServer';
 import { writeAuditLog } from '@/lib/audit-log';
@@ -130,27 +131,9 @@ export async function POST(
             priority: body.priority ?? 0,
         };
 
-        // Map optional fields to actual DB columns
-        const optionalFields: [string, string][] = [
-            ['daily_token_limit', 'daily_token_limit'],
-            ['monthly_token_limit', 'monthly_token_limit'],
-            ['daily_request_limit', 'daily_request_limit'],
-            ['monthly_request_limit', 'monthly_request_limit'],
-            ['requests_per_minute', 'requests_per_minute'],
-            ['daily_cost_limit_usd', 'daily_cost_limit_usd'],
-            ['monthly_cost_limit_usd', 'monthly_cost_limit_usd'],
-            ['markup_percentage', 'markup_percentage'],
-            ['flat_rate_per_request', 'flat_rate_per_request'],
-            ['currency', 'currency'],
-            ['allowed_models', 'allowed_models'],
-            ['overage_action', 'overage_action'],
-        ];
-
-        for (const [bodyKey, dbKey] of optionalFields) {
-            if (bodyKey in body) {
-                insert[dbKey] = body[bodyKey];
-            }
-        }
+        const cleaned = cleanRatePlanInput(body);
+        if (!cleaned.ok) return NextResponse.json({ error: cleaned.error }, { status: 400 });
+        Object.assign(insert, cleaned.fields);
 
         const { data: ratePlan, error: createError } = await supabaseAdmin
             .from('rate_plans')

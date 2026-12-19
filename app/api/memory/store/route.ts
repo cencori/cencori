@@ -5,6 +5,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import OpenAI from 'openai';
 import { decryptApiKey } from '@/lib/encryption';
 import { getPricingFromDB } from '@/lib/providers/pricing';
@@ -111,6 +112,16 @@ export async function POST(req: NextRequest) {
                 );
             }
             normalizedExpiresAt = new Date(expiry).toISOString();
+        }
+
+        const refusal = await gateEndUser(ctx, { bodyUser: (body as { user?: unknown }).user });
+        if (refusal) {
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: refusal.code, message: refusal.message }, { status: refusal.status }),
+                { requestId: ctx.requestId }
+            );
+            if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+            return res;
         }
 
         const inputPipeline = await runGatewayInputPipeline({
@@ -274,6 +285,8 @@ export async function POST(req: NextRequest) {
             projectId: ctx.projectId,
             apiKeyId: ctx.apiKeyId,
             tier: ctx.tier,
+            endUserId: ctx.billedEndUserId,
+            environment: ctx.environment,
         });
 
         await logGatewayRequest(ctx, {

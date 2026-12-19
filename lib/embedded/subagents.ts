@@ -6,6 +6,7 @@ import { appendRunEvent, emitEmbeddedEvent } from './runs';
 import { dePrefixId } from './http';
 import { chargeProjectUsageCredits } from '@/lib/project-credit-billing';
 import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
+import { checkEndUserQuota, endUserRefusal, meterEndUser, projectBillsEndUsers, resellerCostBasisUsd } from '@/lib/end-user-billing';
 import { incrementSpendCounter } from '@/lib/budgets';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -176,6 +177,17 @@ export async function delegateSubagent(
     });
     if (!budget.ok) throw Object.assign(new Error(`${budget.scope} spend budget exceeded`), { status: 402 });
 
+    // The parent's customer pays for the child: it starts only within their plan, when the project charges its customers.
+    const customer = parent.external_user_id?.trim() || null;
+    const billsCustomer = customer ? await projectBillsEndUsers(opts.projectId) : false;
+    if (customer && billsCustomer) {
+        const quota = await checkEndUserQuota(opts.projectId, customer);
+        if (!quota.allowed) {
+            const refusal = endUserRefusal(quota);
+            throw Object.assign(new Error(refusal.message), { status: refusal.status, code: refusal.code });
+        }
+    }
+
     // The database locks the parent and atomically enforces max_calls,
     // installation/tenant ownership, and retry identity before inserting.
     const { data: claim, error: claimError } = await supabase.rpc('claim_embedded_subagent_run', {
@@ -235,7 +247,7 @@ export async function delegateSubagent(
                 installationId: childInstallationId ?? null,
                 agentId: childVersion.agent_id as string,
                 queryText: JSON.stringify(opts.input ?? {}).slice(0, 2000),
-                billing: { reference: childId, endpoint: 'runs.delegate', tier: opts.tier },
+                billing: { reference: childId, endpoint: 'runs.delegate', tier: opts.tier, endUserId: billsCustomer ? customer : null, environment: 'production' },
             });
             contextBlock = kb.block;
         }
@@ -335,6 +347,22 @@ export async function delegateSubagent(
         }
         usageRecorded = true;
         if (!charged) throw new Error('Subagent usage could not be charged');
+        if (customer && billsCustomer) {
+            // Keyed to the child run, so a retried delegation is billed once.
+            meterEndUser({
+                projectId: opts.projectId,
+                externalUserId: customer,
+                ref: `req:sub_${childId}`,
+                environment: 'production',
+                kind: 'model',
+                meter: 'runs.delegate',
+                model: response.model,
+                promptTokens: response.usage.promptTokens,
+                completionTokens: response.usage.completionTokens,
+                providerCostUsd: response.cost.providerCostUsd,
+                costBasisUsd: resellerCostBasisUsd({ providerUsd: response.cost.providerCostUsd, cencoriChargeUsd: response.cost.cencoriChargeUsd }),
+            });
+        }
         // Counts toward the project spend cap, like every gateway call (lib/budgets.ts).
         incrementSpendCounter(opts.projectId, response.cost.cencoriChargeUsd);
         if (timedOut) throw new Error('Subagent model completed after its deadline');
@@ -344,6 +372,7 @@ export async function delegateSubagent(
             chargePlatformUsageLater({
                 organizationId: opts.organizationId, meter: 'runtime.delegations', reference: `run:${childId}`,
                 endpoint: 'runs.delegate', detail: childAgentId ?? undefined, projectId: opts.projectId, tier: opts.tier,
+                ...(customer && billsCustomer ? { endUserId: customer, environment: 'production' } : {}),
             });
             await appendRunEvent(supabase, childId, 'run.completed', { run_id: childId });
             await appendRunEvent(supabase, parent.id, 'subagent.completed', { parent_run_id: parent.id, child_run_id: childId });

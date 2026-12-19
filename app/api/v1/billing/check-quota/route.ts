@@ -23,9 +23,13 @@ function buildQuotaResponse(endUserId: string, quota: Awaited<ReturnType<typeof 
                 limit: quota.requestsPerMinuteLimit,
             },
         },
+        spend: {
+            currency: quota.currency,
+            daily: { used: quota.dailySpend, limit: quota.dailySpendLimit },
+            monthly: { used: quota.monthlySpend, limit: quota.monthlySpendLimit },
+        },
         billing: {
-            markup_percentage: quota.markupPercentage,
-            flat_rate_per_request: quota.flatRatePerRequest,
+            currency: quota.currency,
             allowed_models: quota.allowedModels,
         },
     };

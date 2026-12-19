@@ -7,20 +7,23 @@ import { fetchAllRows } from "@/lib/supabase-paginate";
 
 const EXPORT_MAX_ROWS = 50_000;
 
+/** One billed event from the ledger (end_user_usage_events), the numbers invoices are cut from. */
 type ExportRow = {
-    id: string;
-    end_user_id: string | null;
+    ref: string;
+    end_user_id: string;
+    environment: string;
+    kind: string;
+    meter: string | null;
     model: string | null;
-    provider: string | null;
-    prompt_tokens: number | null;
-    completion_tokens: number | null;
-    total_tokens: number | null;
-    provider_cost_usd: string | number | null;
-    cencori_charge_usd: string | number | null;
-    markup_percentage: string | number | null;
-    status: string | null;
-    latency_ms: number | null;
-    created_at: string;
+    prompt_tokens: number | string | null;
+    completion_tokens: number | string | null;
+    total_tokens: number | string | null;
+    cost_basis_usd: string | number | null;
+    currency: string;
+    charge: string | number | null;
+    charge_usd: string | number | null;
+    invoice_id: string | null;
+    occurred_at: string;
 };
 
 function parsePeriodToDate(period: string): Date | null {
@@ -111,22 +114,30 @@ export async function GET(
         // created_at ties so pages can't skip or repeat a row.
         let rows: ExportRow[];
         try {
+            let customerUuid: string | null = null;
+            if (endUserId) {
+                const { data } = await admin.from("end_users").select("id").eq("project_id", projectId).eq("external_id", endUserId).maybeSingle();
+                customerUuid = (data as { id?: string } | null)?.id ?? "00000000-0000-0000-0000-000000000000";
+            }
             rows = await fetchAllRows<ExportRow>((from, to) => {
                 let query = admin
-                    .from("ai_requests")
-                    .select(
-                        "id, end_user_id, model, provider, prompt_tokens, completion_tokens, total_tokens, provider_cost_usd, cencori_charge_usd, markup_percentage, status, latency_ms, created_at"
-                    )
-                    .eq("project_id", projectId)
-                    .not("end_user_id", "is", null)
-                    .neq("end_user_id", "");
-                if (startDate) query = query.gte("created_at", startDate.toISOString());
-                if (endUserId) query = query.eq("end_user_id", endUserId);
+                    .from("end_user_usage_events")
+                    .select("ref, end_user_id, environment, kind, meter, model, prompt_tokens, completion_tokens, total_tokens, cost_basis_usd, currency, charge, charge_usd, invoice_id, occurred_at")
+                    .eq("project_id", projectId);
+                if (startDate) query = query.gte("occurred_at", startDate.toISOString());
+                if (customerUuid) query = query.eq("end_user_id", customerUuid);
                 return query
-                    .order("created_at", { ascending: false })
+                    .order("occurred_at", { ascending: false })
                     .order("id", { ascending: false })
                     .range(from, to);
             }, { maxRows: EXPORT_MAX_ROWS });
+            const ids = [...new Set(rows.map((r) => r.end_user_id))];
+            const externalOf = new Map<string, string>();
+            for (let i = 0; i < ids.length; i += 500) {
+                const { data } = await admin.from("end_users").select("id, external_id").in("id", ids.slice(i, i + 500));
+                for (const row of (data ?? []) as Array<{ id: string; external_id: string }>) externalOf.set(row.id, row.external_id);
+            }
+            rows = rows.map((r) => ({ ...r, end_user_id: externalOf.get(r.end_user_id) ?? r.end_user_id }));
         } catch (error) {
             console.error("[EndUserBilling] Export query error:", error);
             return NextResponse.json(
@@ -159,19 +170,21 @@ export async function GET(
 
         if (format === "csv") {
             const csvHeaders = [
-                "Request ID",
-                "End User ID",
+                "Event",
+                "Customer",
+                "Environment",
+                "Kind",
+                "Meter",
                 "Model",
-                "Provider",
                 "Prompt Tokens",
                 "Completion Tokens",
                 "Total Tokens",
-                "Provider Cost (USD)",
-                "Customer Charge (USD)",
-                "Markup %",
-                "Status",
-                "Latency (ms)",
-                "Created At",
+                "Your Cost (USD)",
+                "Currency",
+                "Charge",
+                "Charge (USD)",
+                "Invoice",
+                "Time",
             ];
 
             const csvRows: string[] = [csvHeaders.join(",")];
@@ -179,23 +192,21 @@ export async function GET(
             for (const row of entries) {
                 csvRows.push(
                     [
-                        escapeCSV(row.id || ""),
-                        escapeCSV(row.end_user_id || ""),
+                        escapeCSV(row.ref),
+                        escapeCSV(row.end_user_id),
+                        escapeCSV(row.environment),
+                        escapeCSV(row.kind),
+                        escapeCSV(row.meter || ""),
                         escapeCSV(row.model || ""),
-                        escapeCSV(row.provider || ""),
-                        String(row.prompt_tokens || 0),
-                        String(row.completion_tokens || 0),
-                        String(row.total_tokens || 0),
-                        String(row.provider_cost_usd || 0),
-                        String(row.cencori_charge_usd || 0),
-                        String(row.markup_percentage || 0),
-                        escapeCSV(row.status || ""),
-                        String(row.latency_ms || 0),
-                        escapeCSV(
-                            row.created_at
-                                ? new Date(row.created_at).toISOString()
-                                : ""
-                        ),
+                        String(Number(row.prompt_tokens) || 0),
+                        String(Number(row.completion_tokens) || 0),
+                        String(Number(row.total_tokens) || 0),
+                        String(Number(row.cost_basis_usd) || 0),
+                        escapeCSV(row.currency),
+                        String(Number(row.charge) || 0),
+                        String(Number(row.charge_usd) || 0),
+                        escapeCSV(row.invoice_id || ""),
+                        escapeCSV(new Date(row.occurred_at).toISOString()),
                     ].join(",")
                 );
             }
@@ -219,19 +230,21 @@ export async function GET(
             total_rows: entries.length,
             truncated: isTruncated,
             usage: entries.map((row) => ({
-                request_id: row.id,
+                event: row.ref,
                 end_user_id: row.end_user_id,
+                environment: row.environment,
+                kind: row.kind,
+                meter: row.meter,
                 model: row.model,
-                provider: row.provider,
-                prompt_tokens: row.prompt_tokens || 0,
-                completion_tokens: row.completion_tokens || 0,
-                total_tokens: row.total_tokens || 0,
-                provider_cost_usd: Number(row.provider_cost_usd) || 0,
-                customer_charge_usd: Number(row.cencori_charge_usd) || 0,
-                markup_percentage: Number(row.markup_percentage) || 0,
-                status: row.status,
-                latency_ms: row.latency_ms,
-                created_at: row.created_at,
+                prompt_tokens: Number(row.prompt_tokens) || 0,
+                completion_tokens: Number(row.completion_tokens) || 0,
+                total_tokens: Number(row.total_tokens) || 0,
+                cost_usd: Number(row.cost_basis_usd) || 0,
+                currency: row.currency,
+                charge: Number(row.charge) || 0,
+                charge_usd: Number(row.charge_usd) || 0,
+                invoice_id: row.invoice_id,
+                occurred_at: row.occurred_at,
             })),
         };
 

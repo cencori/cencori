@@ -1,3 +1,4 @@
+import { meterEndUser, resellerCostBasisUsd } from '@/lib/end-user-billing';
 import { planPausedBody, planState, type OrgPlanColumns } from '@/lib/billing/plan-state';
 import { orgRequiresPro } from '@/lib/billing/plan-gate';
 import { getAuthUser } from "@/lib/auth/get-auth-user";
@@ -62,6 +63,13 @@ export interface GatewayContext {
     defaultModel: string | null;
     defaultProvider: string | null;
     endUserBillingEnabled: boolean;
+    /**
+     * The project's customer this request is billed to, once their limits were
+     * checked. logGatewayRequest bills every cost row of the request to them.
+     */
+    billedEndUserId?: string | null;
+    /** Set once this request's first row was billed to the customer: their plan's flat fee is per request, not per row. */
+    endUserRequestMetered?: boolean;
     /** The request path, so usage charges go on the right meter (lib/billing/meters.ts). */
     route?: string;
     /**
@@ -469,7 +477,8 @@ async function authenticateGatewayRequest(
                             projectName: project.name,
                             defaultModel: project.default_model,
                             defaultProvider: project.default_provider,
-                            endUserBillingEnabled: Boolean(project.end_user_billing_enabled),
+                            // The project's own people trying things in the console aren't its customers.
+                            endUserBillingEnabled: false,
                             route,
                             rateLimit: {
                                 status: sessionRateLimit.status,
@@ -1193,14 +1202,47 @@ export async function logGatewayRequest(context: GatewayContext, params: LogRequ
             console.error(
                 `[Gateway] Log insert rejected for ${context.requestId}: ${error.message}`
             );
-            return null;
         }
-
-        return data?.id ?? null;
+        meterGatewayRowForEndUser(context, params, error ? null : data?.id ?? null);
+        return error ? null : data?.id ?? null;
     } catch (error) {
         console.error(`[Gateway] Failed to log request ${context.requestId}:`, error);
         return null;
     }
+}
+
+const END_USER_BILLABLE_STATUSES = new Set<LogRequestParams['status']>(['success', 'success_fallback']);
+
+/**
+ * Bill a logged call to the project's customer, when the project charges its
+ * customers (lib/end-user-billing.ts). The customer is the one the request was
+ * checked for, else the row's own end user, else the X-Cencori-User-Id header.
+ * The request's first row carries the plan's per-request flat fee; any further
+ * rows (a memory search inside a chat turn) are billed at cost plus markup.
+ */
+function meterGatewayRowForEndUser(context: GatewayContext, params: LogRequestParams, rowId: string | null): void {
+    if (!context.endUserBillingEnabled || !END_USER_BILLABLE_STATUSES.has(params.status)) return;
+    const customer = (context.billedEndUserId || params.endUserId || context.tags?.endUserId || '').trim();
+    if (!customer) return;
+    const providerUsd = Number(params.providerCostUsd) || 0;
+    const cencoriChargeUsd = Number(params.cencoriChargeUsd ?? params.costUsd) || 0;
+    const prompt = params.promptTokens ?? 0;
+    const completion = params.completionTokens ?? Math.max(0, (params.totalTokens ?? 0) - prompt);
+    const first = !context.endUserRequestMetered;
+    context.endUserRequestMetered = true;
+    meterEndUser({
+        projectId: context.projectId,
+        externalUserId: customer,
+        ref: rowId ? `req:${rowId}` : `req:${context.requestId}:${params.endpoint}:${params.model}:${prompt}:${completion}`,
+        environment: context.environment,
+        kind: first ? 'model' : 'platform',
+        meter: params.endpoint,
+        model: params.model,
+        promptTokens: prompt,
+        completionTokens: completion,
+        providerCostUsd: providerUsd,
+        costBasisUsd: resellerCostBasisUsd({ providerUsd, cencoriChargeUsd }),
+    });
 }
 
 /**

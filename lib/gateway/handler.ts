@@ -26,7 +26,7 @@ import {
     type GatewayContext,
 } from "@/lib/gateway-middleware";
 import { extractCencoriApiKeyFromHeaders } from "@/lib/api-keys";
-import { checkEndUserQuota, recordEndUserUsage, type QuotaCheckResult } from "@/lib/end-user-billing";
+import { checkEndUserQuota, endUserRefusal, type QuotaCheckResult } from "@/lib/end-user-billing";
 import type { Tool, UnifiedChatRequest, UnifiedMessage } from "@/lib/providers/base";
 import {
     computeExactCacheKey,
@@ -715,82 +715,42 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             hedgeDelayMs = speed.hedgeDelayMs;
         }
 
-        // ── End-User Billing: Quota Check ──
-        const endUserId = (chatBody?.user ?? responsesBody?.user)?.trim() || null;
+        // ── Charging the project's customers (lib/end-user-billing.ts) ──
+        // The customer is `user` in the body or the X-Cencori-User-Id header.
+        // Every cost row this request writes is billed to them
+        // (logGatewayRequest reads billedEndUserId).
+        const endUserId = (chatBody?.user ?? responsesBody?.user)?.trim() || gatewayCtx?.tags?.endUserId?.trim() || null;
         performance.step("prompt");
         let endUserQuota: QuotaCheckResult | null = null;
 
-        if (gatewayCtx?.endUserBillingEnabled && endUserId) {
+        if (gatewayCtx?.endUserBillingEnabled) {
+            if (!endUserId) {
+                return respondError(
+                    400,
+                    "This project charges its customers, so every request must say which customer it is for: send their ID in `user` or the X-Cencori-User-Id header.",
+                    "end_user_required"
+                );
+            }
             endUserQuota = await checkEndUserQuota(
                 gatewayCtx.projectId,
                 endUserId,
-                model,
+                isAutoRouterModel(model) ? undefined : model,
                 gatewayCtx.environment
             );
-
-            const modelNotAllowed =
-                endUserQuota.reason?.startsWith("model_not_allowed:")
-                || Boolean(
-                    endUserQuota.allowedModels
-                    && endUserQuota.allowedModels.length > 0
-                    && !isAutoRouterModel(model)
-                    && !endUserQuota.allowedModels.includes(model)
-                );
-
-            if (modelNotAllowed) {
-                return respondError(
-                    403,
-                    `Model "${model}" is not allowed for this end-user's rate plan`,
-                    "end_user_model_not_allowed"
-                );
-            }
-
             if (!endUserQuota.allowed) {
-                const retryHeaders = endUserQuota.retryAfterSeconds != null
-                    ? { "Retry-After": String(endUserQuota.retryAfterSeconds) }
-                    : undefined;
+                const refusal = endUserRefusal(endUserQuota);
                 return respondError(
-                    429,
-                    `End-user quota exceeded: ${endUserQuota.reason || "limit reached"}`,
-                    "end_user_quota_exceeded",
-                    retryHeaders
+                    refusal.status,
+                    refusal.message,
+                    refusal.code,
+                    refusal.retryAfterSeconds != null ? { "Retry-After": String(refusal.retryAfterSeconds) } : undefined
                 );
             }
+            gatewayCtx.billedEndUserId = endUserId;
         }
 
-        // Record end-user usage after a successful request (fire-and-forget)
-        const maybeRecordEndUserUsage = (usageAndCost: {
-            promptTokens: number;
-            completionTokens: number;
-            totalTokens: number;
-            providerCostUsd: number;
-            cencoriChargeUsd: number;
-            markupPercentage: number;
-        }) => {
-            if (gatewayCtx?.endUserBillingEnabled && endUserId && endUserQuota) {
-                recordEndUserUsage({
-                    projectId: gatewayCtx.projectId,
-                    externalUserId: endUserId,
-                    environment: gatewayCtx.environment,
-                    tokens: {
-                        prompt: usageAndCost.promptTokens,
-                        completion: usageAndCost.completionTokens,
-                        total: usageAndCost.totalTokens,
-                    },
-                    cost: {
-                        providerUsd: usageAndCost.providerCostUsd,
-                        cencoriChargeUsd: usageAndCost.cencoriChargeUsd,
-                    },
-                    customerMarkupPercentage: endUserQuota.markupPercentage,
-                    flatRatePerRequest: endUserQuota.flatRatePerRequest,
-                    currency: endUserQuota.currency,
-                    pricingModel: endUserQuota.pricingModel,
-                    pricingTiers: endUserQuota.pricingTiers,
-                    monthlyTokensUsed: endUserQuota.monthlyTokensUsed,
-                    platformCommissionPercentage: endUserQuota.platformCommissionPercentage,
-                });
-            }
-        };
+        // Metering happens in logGatewayRequest; engines still take a callback.
+        const maybeRecordEndUserUsage = () => undefined;
 
         if (!gatewayCtx) {
             return respondError(500, "Request context missing", "gateway_context_missing");
@@ -881,7 +841,7 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                     queryText: lastUserMessageText,
                     tier: (activeGatewayCtx.tier || "free") as SubscriptionTier,
                     settings: memorySettings ?? undefined,
-                    billing: { reference: activeGatewayCtx.requestId, endpoint: "/v1/chat/completions", apiKeyId: activeGatewayCtx.apiKeyId },
+                    billing: { reference: activeGatewayCtx.requestId, endpoint: "/v1/chat/completions", apiKeyId: activeGatewayCtx.apiKeyId, endUserId: activeGatewayCtx.billedEndUserId, environment: activeGatewayCtx.environment },
                     onEmbeddingUsage: usage => {
                         waitUntil(Promise.all([
                             logGatewayRequest(activeGatewayCtx, {

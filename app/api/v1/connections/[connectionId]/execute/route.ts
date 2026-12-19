@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { gateEndUser } from '@/lib/end-user-billing';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { validateGatewayRequest, addGatewayHeaders, handleCorsPreFlight } from '@/lib/gateway-middleware';
 import { embeddedError, dePrefixId } from '@/lib/embedded/http';
@@ -21,7 +22,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connection
     if (validation.context.keyType !== 'secret') return addGatewayHeaders(embeddedError(403, 'secret_key_required', 'This operation requires a secret project key', { requestId }), { requestId });
     const { connectionId } = await ctx.params;
 
-    let body: { tool?: unknown; arguments?: unknown };
+    let body: { tool?: unknown; arguments?: unknown; user?: unknown };
     try {
         body = await req.json();
     } catch {
@@ -54,6 +55,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connection
     }
     if (!tool) return addGatewayHeaders(embeddedError(404, 'invalid_request_error', `No tool '${name}' on this connection`, { requestId }), { requestId });
 
+    // The customer: `user`, else the end user who owns the connection, else the X-Cencori-User-Id header.
+    const refusal = await gateEndUser(validation.context, {
+        bodyUser: (typeof body.user === 'string' && body.user.trim()) || (conn as { external_user_id?: string | null }).external_user_id || undefined,
+    });
+    if (refusal) {
+        const res = addGatewayHeaders(embeddedError(refusal.status, refusal.code, refusal.message, { requestId }), { requestId });
+        if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
+        return res;
+    }
+
     const out = await runManagedTool({
         organizationId: validation.context.organizationId,
         owner: connectionOwner(conn as { project_id: string }),
@@ -62,6 +73,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ connection
         version,
         args,
         reference: `execute:${requestId}`,
+        endUser: { projectId: validation.context.projectId, externalUserId: validation.context.billedEndUserId, environment: validation.context.environment },
     });
     if (!out.ok) {
         return addGatewayHeaders(embeddedError(out.signedOut ? 409 : 422, out.signedOut ? 'connection_not_active' : 'tool_failed', out.error, { requestId }), { requestId });

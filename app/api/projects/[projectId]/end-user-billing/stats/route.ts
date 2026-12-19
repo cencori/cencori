@@ -82,34 +82,56 @@ export async function GET(
             .order("created_at", { ascending: true })
             .limit(50000);
 
-        // 2-3. Every metered request in the period. Paginated: a plain select
-        // stops at PostgREST's 1,000-row cap, and with oldest-first ordering
-        // that silently dropped the most recent days. Narrow columns only;
-        // id breaks created_at ties so pages can't skip or repeat a row.
-        const requests = await fetchAllRows<{
-            total_tokens: number | null;
-            provider_cost_usd: string | number | null;
-            cencori_charge_usd: string | number | null;
+        // 2-3. Every billed event in the period, from the ledger
+        // (end_user_usage_events): what each customer was charged and what it
+        // cost the project, the same numbers invoices are cut from. Production
+        // unless ?environment=test. Paginated past PostgREST's 1,000-row cap;
+        // id breaks ties so pages can't skip or repeat a row.
+        const environment = url.searchParams.get("environment") === "test" ? "test" : "production";
+        const events = await fetchAllRows<{
+            kind: string;
+            total_tokens: number | string | null;
+            cost_basis_usd: string | number | null;
+            charge_usd: string | number | null;
+            charge: string | number | null;
+            currency: string;
             end_user_id: string;
-            created_at: string;
+            occurred_at: string;
         }>((from, to) =>
             admin
-                .from("ai_requests")
-                .select("total_tokens, provider_cost_usd, cencori_charge_usd, end_user_id, created_at")
+                .from("end_user_usage_events")
+                .select("kind, total_tokens, cost_basis_usd, charge_usd, charge, currency, end_user_id, occurred_at")
                 .eq("project_id", projectId)
-                .not("end_user_id", "is", null)
-                .neq("end_user_id", "")
-                .gte("created_at", startISO)
-                .order("created_at", { ascending: true })
+                .eq("environment", environment)
+                .gte("occurred_at", startISO)
+                .order("occurred_at", { ascending: true })
                 .order("id", { ascending: true })
                 .range(from, to),
         );
+        const ids = [...new Set(events.map((e) => e.end_user_id))];
+        const externalOf = new Map<string, string>();
+        for (let i = 0; i < ids.length; i += 500) {
+            const { data } = await admin.from("end_users").select("id, external_id").in("id", ids.slice(i, i + 500));
+            for (const row of (data ?? []) as Array<{ id: string; external_id: string }>) externalOf.set(row.id, row.external_id);
+        }
+        const revenueByCurrency: Record<string, number> = {};
+        const requests = events.map((e) => {
+            revenueByCurrency[e.currency] = (revenueByCurrency[e.currency] ?? 0) + (Number(e.charge) || 0);
+            return {
+                counts: e.kind !== "platform",
+                total_tokens: Number(e.total_tokens) || 0,
+                provider_cost_usd: e.cost_basis_usd,
+                cencori_charge_usd: e.charge_usd,
+                end_user_id: externalOf.get(e.end_user_id) ?? e.end_user_id,
+                created_at: e.occurred_at,
+            };
+        });
 
         // Active end users: distinct customers with requests in the period.
         const activeEndUsers = new Set(requests.map((r) => r.end_user_id)).size;
 
         const allRequests = requests;
-        const totalRequests = allRequests.length;
+        const totalRequests = allRequests.filter((r) => r.counts).length;
         let totalTokens = 0;
         let providerCostUsd = 0;
         let customerRevenueUsd = 0;
@@ -180,7 +202,7 @@ export async function GET(
                     revenue: 0,
                 };
             }
-            userStats[userId].requests += 1;
+            if (r.counts) userStats[userId].requests += 1;
             userStats[userId].tokens += tokens;
             userStats[userId].cost += cost;
             userStats[userId].revenue += revenue;
@@ -194,7 +216,7 @@ export async function GET(
                     revenue: 0,
                 };
             }
-            dailyMap[dateKey].requests += 1;
+            if (r.counts) dailyMap[dateKey].requests += 1;
             dailyMap[dateKey].tokens += tokens;
             dailyMap[dateKey].cost += cost;
             dailyMap[dateKey].revenue += revenue;
@@ -208,9 +230,9 @@ export async function GET(
                 ? Math.round((marginUsd / providerCostUsd) * 10000) / 100
                 : 0;
 
-        // Top 10 users by cost
+        // Top 10 customers by revenue
         const topUsers = Object.entries(userStats)
-            .sort(([, a], [, b]) => b.cost - a.cost)
+            .sort(([, a], [, b]) => b.revenue - a.revenue)
             .slice(0, 10)
             .map(([endUserId, stats]) => ({
                 end_user_id: endUserId,
@@ -247,6 +269,9 @@ export async function GET(
                 Math.round(customerRevenueUsd * 1e6) / 1e6,
             margin_usd: Math.round(marginUsd * 1e6) / 1e6,
             margin_percentage: marginPercentage,
+            environment,
+            // What customers were charged, in the currencies they were charged in.
+            revenue_by_currency: Object.fromEntries(Object.entries(revenueByCurrency).map(([c, v]) => [c, Math.round(v * 100) / 100])),
             top_users: topUsers,
             daily_breakdown: dailyBreakdown,
         });

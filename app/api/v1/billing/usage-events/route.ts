@@ -10,6 +10,11 @@ import crypto from 'crypto';
 
 interface UsageEvent {
     end_user_id: string;
+    /**
+     * Unique per event, so a retried report is not billed twice. Optional; an
+     * event without one can't be told apart from a resend of itself.
+     */
+    id?: string;
     model?: string;
     provider?: string;
     prompt_tokens?: number;
@@ -86,8 +91,7 @@ async function authenticateApiKey(req: NextRequest) {
         projectId: project.id,
         organizationId: project.organization_id,
         apiKeyId: keyData.id,
-        environment: keyData.environment || 'production',
-        customerMarkupPercentage: project.customer_markup_percentage ?? 0,
+        environment: keyData.environment === 'test' ? 'test' : 'production',
     };
 }
 
@@ -145,7 +149,7 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: auth.error }, { status: auth.status });
         }
 
-        const { supabase, projectId, apiKeyId, environment, customerMarkupPercentage } = auth;
+        const { supabase, projectId, apiKeyId, environment } = auth;
 
         const body = await req.json();
 
@@ -184,126 +188,36 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: 'All events failed validation', details: errors }, { status: 400 });
         }
 
-        // Look up rate plan markup for each unique end-user
-        const uniqueUserIds = [...new Set(validated.map(e => e.end_user_id))];
-        const userMarkups: Record<string, {
-            markupPercentage: number;
-            flatRatePerRequest: number | null;
-            currency: string;
-            pricingModel: 'flat' | 'tiered' | 'volume';
-            pricingTiers: Array<{ up_to: number | null; unit_amount: number }>;
-            platformCommissionPercentage: number;
-        }> = {};
-
-        if (uniqueUserIds.length > 0) {
-            const { data: endUsers } = await supabase
-                .from('end_users')
-                .select(`
-                    external_id, 
-                    rate_plan_id, 
-                    rate_plans(
-                        markup_percentage, 
-                        flat_rate_per_request,
-                        currency,
-                        pricing_model,
-                        pricing_tiers,
-                        platform_commission_percentage
-                    )
-                `)
-                .eq('project_id', projectId)
-                .in('external_id', uniqueUserIds);
-
-            if (endUsers) {
-                for (const eu of endUsers) {
-                    const plan = eu.rate_plans as {
-                        markup_percentage?: number;
-                        flat_rate_per_request?: number | null;
-                        currency?: string;
-                        pricing_model?: 'flat' | 'tiered' | 'volume';
-                        pricing_tiers?: Array<{ up_to: number | null; unit_amount: number }>;
-                        platform_commission_percentage?: number;
-                    } | null;
-                    userMarkups[eu.external_id] = {
-                        markupPercentage: plan?.markup_percentage ?? customerMarkupPercentage,
-                        flatRatePerRequest: plan?.flat_rate_per_request ?? null,
-                        currency: plan?.currency ?? 'USD',
-                        pricingModel: plan?.pricing_model ?? 'flat',
-                        pricingTiers: plan?.pricing_tiers ?? [],
-                        platformCommissionPercentage: plan?.platform_commission_percentage ?? 20,
-                    };
-                }
-            }
-        }
-
-        // Month-to-date tokens per user so tiered/volume pricing graduates
-        // correctly instead of always computing from zero.
-        const monthlyTokens: Record<string, number> = {};
-        try {
-            const { data: userRows } = await supabase
-                .from('end_users')
-                .select('id, external_id')
-                .eq('project_id', projectId)
-                .in('external_id', uniqueUserIds);
-            const idByExternal = new Map(((userRows ?? []) as Array<{ id: string; external_id: string }>).map((u) => [u.external_id, u.id]));
-            const monthStart = new Date();
-            monthStart.setUTCDate(1);
-            monthStart.setUTCHours(0, 0, 0, 0);
-            const ids = [...idByExternal.values()];
-            if (ids.length > 0) {
-                const { data: usageRows } = await supabase
-                    .from('end_user_usage')
-                    .select('end_user_id, total_tokens')
-                    .in('end_user_id', ids)
-                    .gte('period_start', monthStart.toISOString().slice(0, 10));
-                for (const row of (usageRows ?? []) as Array<{ end_user_id: string; total_tokens: number }>) {
-                    const ext = [...idByExternal.entries()].find(([, id]) => id === row.end_user_id)?.[0];
-                    if (ext) monthlyTokens[ext] = (monthlyTokens[ext] ?? 0) + Number(row.total_tokens ?? 0);
-                }
-            }
-        } catch {
-            // Fall back to zero on lookup failure (previous behavior).
-        }
-
-        // Process events
-        const results: { end_user_id: string; status: 'recorded' | 'error'; error?: string }[] = [];
+        // Process events. Pricing (plan, default markup, currency, tiers) is
+        // record_end_user_usage's job, the same as for calls through Cencori.
+        const results: { end_user_id: string; id?: string; status: 'recorded' | 'duplicate' | 'error'; error?: string }[] = [];
         const aiRequestRows: Record<string, unknown>[] = [];
 
         for (const event of validated) {
-            const markup = userMarkups[event.end_user_id] ?? {
-                markupPercentage: customerMarkupPercentage,
-                flatRatePerRequest: null,
-            };
-
             const providerCostUsd = event.cost_usd ?? 0;
-            const cencoriChargeUsd = 0; // External provider usage is paid outside Cencori.
-            const monthBase = monthlyTokens[event.end_user_id] ?? 0;
-            monthlyTokens[event.end_user_id] = monthBase + event.total_tokens;
+            const requestId = crypto.randomUUID();
+            const eventId = typeof event.id === 'string' && event.id.trim() ? event.id.trim().slice(0, 200) : null;
 
             try {
-                // Record in end-user usage aggregates (daily + monthly)
-                await recordEndUserUsageAsync({
+                const outcome = await recordEndUserUsageAsync({
                     projectId,
                     externalUserId: event.end_user_id,
+                    ref: eventId ? `ext:${eventId}` : `ext:${requestId}`,
                     environment,
-                    tokens: {
-                        prompt: event.prompt_tokens,
-                        completion: event.completion_tokens,
-                        total: event.total_tokens,
-                    },
-                    cost: {
-                        providerUsd: providerCostUsd,
-                        cencoriChargeUsd,
-                    },
-                    customerMarkupPercentage: markup.markupPercentage,
-                    flatRatePerRequest: markup.flatRatePerRequest,
-                    currency: markup.currency,
-                    pricingModel: markup.pricingModel,
-                    pricingTiers: markup.pricingTiers,
-                    monthlyTokensUsed: monthBase,
-                    platformCommissionPercentage: markup.platformCommissionPercentage,
+                    kind: 'external',
+                    meter: 'usage-events',
+                    model: event.model ?? null,
+                    promptTokens: event.prompt_tokens,
+                    completionTokens: event.completion_tokens || Math.max(0, event.total_tokens - event.prompt_tokens),
+                    providerCostUsd,
+                    // Paid to the provider outside Cencori: the markup applies to that cost.
+                    costBasisUsd: providerCostUsd,
                 });
+                if (!outcome.recorded) {
+                    results.push({ end_user_id: event.end_user_id, ...(eventId ? { id: eventId } : {}), status: 'duplicate' });
+                    continue;
+                }
 
-                // Build ai_requests row for the raw log
                 aiRequestRows.push({
                     project_id: projectId,
                     api_key_id: apiKeyId,
@@ -315,17 +229,18 @@ export async function POST(req: NextRequest) {
                     prompt_tokens: event.prompt_tokens,
                     completion_tokens: event.completion_tokens,
                     total_tokens: event.total_tokens,
-                    cost_usd: cencoriChargeUsd,
+                    cost_usd: 0,
                     provider_cost_usd: providerCostUsd,
                     cencori_charge_usd: 0,
                     markup_percentage: 0,
                     latency_ms: event.latency_ms ?? 0,
                     end_user_id: event.end_user_id,
-                    metadata: event.metadata ?? {},
-                    request_id: crypto.randomUUID(),
+                    metadata: { ...(event.metadata ?? {}), ...(eventId ? { event_id: eventId } : {}) },
+                    request_payload: {},
+                    request_id: requestId,
                 });
 
-                results.push({ end_user_id: event.end_user_id, status: 'recorded' });
+                results.push({ end_user_id: event.end_user_id, ...(eventId ? { id: eventId } : {}), status: 'recorded' });
             } catch (err) {
                 const msg = err instanceof Error ? err.message : 'Unknown error';
                 results.push({ end_user_id: event.end_user_id, status: 'error', error: msg });
@@ -344,10 +259,12 @@ export async function POST(req: NextRequest) {
         }
 
         const recorded = results.filter(r => r.status === 'recorded').length;
+        const duplicates = results.filter(r => r.status === 'duplicate').length;
         const failed = results.filter(r => r.status === 'error').length;
 
         return NextResponse.json({
             recorded,
+            duplicates,
             failed,
             total: validated.length,
             ...(errors.length > 0 ? { validation_errors: errors } : {}),

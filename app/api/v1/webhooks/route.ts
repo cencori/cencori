@@ -17,6 +17,7 @@ const M1_EVENT_FAMILIES = [
     'knowledge_source.queued', 'knowledge_source.ready', 'knowledge_source.failed',
     // Money: the project's monthly budget, the organization's credit balance and its spending cap.
     'cost.threshold', 'credits.*', 'credits.low', 'spending_cap.*', 'spending_cap.threshold',
+    'end_user.*', 'end_user.limit_exceeded', 'end_user_invoice.*', 'end_user_invoice.paid',
 ];
 
 function serialize(row: Record<string, unknown>) {

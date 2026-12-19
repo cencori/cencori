@@ -1,11 +1,11 @@
 ---
 title: "Revenue Setup"
-description: "Step-by-step guide to billing your customers for AI usage — from enabling billing to collecting your first payment."
+description: "Step-by-step guide to charging your customers for the AI they use, in dollars or naira, from turning billing on to your first paid invoice."
 section: "Guides"
 order: 7
 ---
 
-This guide walks you through setting up Revenue from scratch. By the end, you'll have plans, markup pricing, and Stripe payments — all managed from the Cencori dashboard.
+This guide walks you through setting up Revenue from scratch. By the end, you'll have plans, prices and limits for your customers, and invoices they pay into your own Stripe, Paystack or Flutterwave account.
 
 No code is required for the setup. Your engineering team only needs to integrate later (and it's minimal).
 
@@ -14,7 +14,7 @@ No code is required for the setup. Your engineering team only needs to integrate
 You need:
 - A Cencori account with a project created
 - Admin or owner access to the organization
-- A Stripe account (for collecting payments — can be set up during this guide)
+- A Stripe, Paystack or Flutterwave account to collect payments (can be set up during this guide)
 
 ## Step 1: Turn on usage billing
 
@@ -56,7 +56,8 @@ Plans define what each tier of customer gets — their limits, their pricing, wh
 3. Fill in the basics:
    - **Name**: Something your team understands (e.g. "Free Tier", "Pro", "Enterprise").
    - **Slug**: A URL-friendly version (e.g. `free`, `pro`, `enterprise`). Used in the API.
-   - **Currency**: The currency the plan bills in.
+   - **Currency**: US dollars or naira. Every price and spend limit on the plan is in this currency, and its invoices are too.
+   - **Pricing**: **Flat** (your markup on cost), or **Tiered** / **Volume** (a price per million tokens that drops as the customer uses more each month).
 
 4. Set the limits. Start simple — you can always adjust later:
 
@@ -76,7 +77,7 @@ Plans define what each tier of customer gets — their limits, their pricing, wh
 | Monthly request limit | 10,000 |
 | Daily token limit | 2,000,000 |
 | Monthly token limit | 50,000,000 |
-| Provider cost markup | 20 |
+| Markup | 20 |
 | When a limit is reached | Continue and send an alert |
 
 5. Turn on **Default plan** for the plan you want new customers to start with (usually your Free tier).
@@ -89,38 +90,39 @@ Repeat for as many tiers as you need.
 - **Token limits** (daily/monthly): Caps how many tokens (input + output) a user can consume. One token is roughly 4 characters of English text.
 - **Request limits** (daily/monthly): Caps how many API calls a user can make.
 - **Requests per minute**: Burst protection. Prevents a single user from hammering your API.
-- **Cost limits** (daily/monthly USD): Hard cap on spend. Useful if you offer unlimited requests but want to cap dollar exposure.
-- **Provider cost markup**: Your margin on top of the AI provider's cost. Overrides the project default.
-- **Platform commission**: Cencori's fee — a percentage of your profit on each request (what you charge the customer minus the provider cost). Defaults to 20%.
-- **Flat rate per request**: A fixed fee added to every request on top of the usage-based charge. Good for premium models.
+- **Spend limits** (daily/monthly): The most a customer can be charged per day or month, in the plan's currency. Useful if you offer unlimited requests but want to cap exposure.
+- **Markup**: Your margin on top of what each call costs. Leave it empty to use the project default; 0% passes cost through.
+- **Flat fee per request**: A fixed amount added to each model call, on top of the usage charge.
+- **Tiers** (tiered and volume plans): The price per million tokens up to each monthly token count. Tiered prices each token at the tier it falls in; volume prices all of the month's tokens at the tier the total has reached.
 - **Allowed models**: Restrict which AI models this tier can access. Leave empty to allow all.
 - **When a limit is reached**:
   - **Block further requests**: Stops requests when limits are hit. Model calls through Cencori return `429 Too Many Requests` with a `Retry-After` header. If you use `check-quota` directly, it returns `allowed: false`.
-  - **Continue and send an alert**: Lets requests through but flags the overage. Good for monitoring before enforcing.
+  - **Continue and send an alert**: Lets requests through and tells you, once per customer, limit and period: an email to your organization's admins and an `end_user.limit_exceeded` webhook. Good for monitoring before enforcing.
 
 The **Plans** tab lists every plan in a table. Click a plan to edit it.
 
-## Step 4: Connect Stripe
+## Step 4: Connect a payment account
 
-This lets you collect real payments from your end-users.
+Your customers pay you directly. Cencori never holds the money.
 
-Stripe Connect is organization-scoped. Connecting it once makes it available to every project in the same organization.
+**Stripe** (for dollar invoices, and any currency Stripe supports). Stripe is connected once per organization and every project uses it.
 
 1. Go back to the **Overview** tab.
-2. Under **Payment providers**, find the **Stripe** card.
-3. Click **Connect**.
-4. You'll be redirected to Stripe to complete onboarding:
-   - **If you have a Stripe account**: Sign in and authorize Cencori.
-   - **If you don't**: Stripe will walk you through creating one (takes ~5 minutes).
-5. Once done, you'll be redirected back to the dashboard.
-6. The card should now show **Connected** and **Ready to collect payments**. If it shows **Action required**, click **Complete setup** to finish onboarding in Stripe.
+2. Under **Payment providers**, click **Connect** on the **Stripe** card.
+3. Sign in to Stripe (or create an account) and authorize Cencori.
+4. Back in the dashboard, the card shows **Connected**. If it shows **Action required**, click **Complete setup** to finish in Stripe.
 
-> [!NOTE]
-> Stripe Connect uses the "Standard" model. Your customers pay you directly. Cencori never touches the funds. You manage payouts, refunds, and disputes from your own Stripe dashboard.
+**Paystack or Flutterwave** (for naira invoices). These are connected per project.
+
+1. Under **Payment providers**, click **Connect** on the **Paystack** or **Flutterwave** card.
+2. Paste your secret key. In Paystack: Settings → API Keys & Webhooks. In Flutterwave: Settings → API Keys. Use a test key (`sk_test_…`, `FLWSECK_TEST-…`) to try it first.
+3. The card shows **Connected**, the mode (live or test) and currency.
+
+A naira invoice goes through Paystack or Flutterwave when one is connected; anything else goes through Stripe.
 
 ## Step 5: Understand How Customers Appear
 
-Customers show up in the **Customers** tab. A customer is created automatically the first time usage is recorded for them — after a successful model call that includes their user ID, or a Usage Events API write. A quota check by itself does not create the customer. There is no button to add customers by hand; to create them ahead of usage, use the End Users API (`/v1/end-users`).
+Customers show up in the **Customers** tab. A customer is created automatically the first time they're billed: after a successful request that names them, or a Usage Events API write. A quota check by itself does not create the customer. Add their email (in the dashboard or with the End Users API) so their invoices can be sent. There is no button to add customers by hand; to create them ahead of usage, use the End Users API (`/v1/end-users`).
 
 ### Managing Customers
 
@@ -157,30 +159,36 @@ const response = await client.chat.completions.create({
 });
 ```
 
-That's it. Billing, rate limits, quotas — all handled automatically.
+That's it. Billing, rate limits, quotas — all handled automatically. Once usage billing is on, every request has to name its customer: `user` in the body, or the `X-Cencori-User-Id` header for endpoints without one (images, audio, documents, memory). A request that names no one is refused, so nothing goes unbilled.
+
+**If you use agents:** issue each customer's client token for their user ID (or start the session with `external_user_id`). Everything that session does is billed to them: turns, runs, tool calls, searches.
 
 **If you have your own AI infrastructure:**
 
-Your engineers add two API calls — one before processing (quota check) and one after (usage report). See the [Revenue API Reference](/docs/platform/monetization#option-2-usage-events-api) for the full integration guide.
+Your engineers add two API calls — one before processing (quota check) and one after (usage report). See the [Revenue API Reference](/docs/platform/monetization#your-own-ai-calls-usage-events-api) for the full integration guide.
 
 ## Step 7: Generate Invoices
 
-Once you have usage data, you can generate invoices for your customers:
+At the end of each period:
 
 1. Switch to the **Invoices** tab.
-2. In the **Invoices** card, click **Generate invoices**.
-3. The invoice period ends today and starts yesterday (daily cycle), seven days ago (weekly), or on the first day of last month (monthly). Customers with no usage, or who already have an invoice for that period, are skipped.
-4. If Stripe is connected, optionally turn on **Send via Stripe** to create and finalize Stripe invoices for customers with an email address.
+2. Click **Generate invoices**.
+3. Leave the period on **Last complete period**: yesterday (daily cycle), last Monday to Monday (weekly) or last month (monthly), in UTC. Or choose your own dates.
+4. Turn on **Send for payment** to email each customer a payment link through your connected Stripe, Paystack or Flutterwave.
 5. Click **Generate**.
 
-Invoice statuses update automatically: `draft` when generated, `sent` when dispatched via Stripe, `paid` when payment is received, and `overdue` if payment fails.
+Each invoice covers the customer's production usage that isn't on an invoice yet, so you can't bill the same usage twice, even if periods overlap. Test-key usage is never invoiced. A customer billed in dollars and naira gets one invoice for each.
+
+From an invoice's menu you can **Send** a draft, **Copy payment link**, **Check payment**, **Mark paid** (for money you received another way) or **Void** it. Voiding puts its usage back to be billed on the next invoice.
+
+Statuses update on their own: `sent` when sent, `paid` when payment arrives, `overdue` if a Stripe payment fails.
 
 ## Step 8: Monitor Revenue
 
 Once traffic starts flowing, the **Invoices** tab also shows your revenue:
 
-- **Customer revenue**, **Provider cost**, **Margin**, and **Margin rate** over time
-- **Revenue and cost** — daily revenue compared with provider spend
+- **Charged to customers**, **Your cost**, **Margin**, and **Margin rate** over time (naira charges show in naira too)
+- **Revenue and cost** — what customers were charged each day against what it cost you
 - **Top customers** — who's spending the most
 
 Use the period selector (7 days / 30 days / 90 days) to zoom in or out.
@@ -199,6 +207,7 @@ Click **Export** on the Invoices tab to download revenue data as CSV or JSON. Us
 | Turn billing on/off | Overview tab > Usage billing switch |
 | Set default markup | Overview tab > Usage billing > Default markup |
 | Connect Stripe | Overview tab > Payment providers > Stripe |
+| Connect Paystack or Flutterwave | Overview tab > Payment providers |
 | Create plans | Plans tab > Create plan |
 | View/manage customers | Customers tab |
 | Block a customer | Customers tab > customer row > menu > Block user |
@@ -212,15 +221,21 @@ Click **Export** on the Invoices tab to download revenue data as CSV or JSON. Us
 It depends on **When a limit is reached** in their plan:
 
 - **Block further requests**: Model calls through Cencori return a `429` error with a `Retry-After` header and a JSON body explaining which limit was hit. If you call `check-quota` directly, it returns `allowed: false` with a `reason` field and `retry_after_seconds`.
-- **Continue and send an alert**: Everything works normally, and the overage is flagged. Good for monitoring before enforcing.
+- **Continue and send an alert**: Everything works normally, and you get an email and an `end_user.limit_exceeded` webhook, once per customer, limit and period.
 
 ## Common Questions
 
 **Can I change a user's plan mid-cycle?**
 Yes. Changes take effect immediately. The new limits apply from that moment — usage already consumed in the current period still counts.
 
-**What if I don't set up Stripe?**
-Everything else still works — quota enforcement, usage tracking, the dashboard. You just won't be collecting payments through Cencori. You can use the exported data to bill through your own system.
+**What if I don't connect a payment account?**
+Everything else still works: limits, metering, the dashboard and invoices. Mark invoices paid when you collect another way, or bill from the export.
+
+**Can I charge in naira?**
+Yes. Make the plan's currency NGN. Its prices and spend limits are in naira, costs are converted at ₦1,500 to $1, and its invoices are in naira, paid through Paystack or Flutterwave.
+
+**What does Cencori charge for this?**
+From January 1, 2027: 1% of each invoice your customers pay, added to your Cencori bill. Nothing on unpaid or voided invoices, and no other commission on what you charge.
 
 **Do users need to create a Cencori account?**
 No. End-users are your customers. They never interact with Cencori directly. Everything goes through your app.
