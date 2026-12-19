@@ -362,6 +362,19 @@
         @apply border-border outline-ring/50;
     }
 
+    /* Browser autofill paints filled fields blue (Chrome) or yellow. Keep the
+       field's own background and text colour: the background change is
+       delayed so long it never shows. */
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    textarea:-webkit-autofill,
+    select:-webkit-autofill {
+        -webkit-text-fill-color: currentColor;
+        caret-color: currentColor;
+        transition: background-color 9999s ease-out 0s;
+    }
+
     /* Hide the document scrollbar app-wide. Scrolling itself is unaffected. */
     html {
         background-color: var(--background);
