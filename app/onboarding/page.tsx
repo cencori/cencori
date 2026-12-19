@@ -43,7 +43,7 @@ type ProvisionedOrganization = {
 
 export default function OnboardingPage() {
   return (
-    <Suspense fallback={<div className="flex h-dvh items-center justify-center bg-black"><HugeiconsIcon icon={Loading03Icon} className="size-6 animate-spin text-zinc-400" /></div>}>
+    <Suspense fallback={<div className="flex h-dvh items-center justify-center bg-black"><HugeiconsIcon icon={Loading03Icon} className="size-6 animate-spin text-neutral-400" /></div>}>
       <OnboardingContent />
     </Suspense>
   );
@@ -329,7 +329,7 @@ function OnboardingContent() {
   if (checkingAuth) {
     return (
       <div className="flex h-dvh items-center justify-center bg-black">
-        <HugeiconsIcon icon={Loading03Icon} className="size-6 animate-spin text-zinc-400" />
+        <HugeiconsIcon icon={Loading03Icon} className="size-6 animate-spin text-neutral-400" />
       </div>
     );
   }
@@ -340,12 +340,12 @@ function OnboardingContent() {
         <div className="text-center mb-8">
           <Logo variant="mark" className="h-6 mx-auto mb-5" />
           <h1 className="text-2xl font-semibold text-white">Glad to have you!</h1>
-          <p className="text-zinc-400 mt-1 text-sm">Set up your organization to get started</p>
+          <p className="text-neutral-400 mt-1 text-sm">Set up your organization to get started</p>
         </div>
 
         <div className="rounded-xl bg-black p-6 space-y-6">
           <div>
-            <label htmlFor="fullName" className="block text-sm font-medium text-zinc-300 mb-1.5">
+            <label htmlFor="fullName" className="block text-sm font-medium text-neutral-300 mb-1.5">
               Full name
             </label>
             <Input
@@ -359,12 +359,12 @@ function OnboardingContent() {
               onChange={(e) => setFullName(e.target.value)}
               disabled={loading || Boolean(provisionedOrganization)}
               required
-              className="h-10 border-white/10 bg-zinc-900 text-white placeholder:text-zinc-500 transition-colors hover:border-white/[0.16] focus-visible:border-white/25 focus-visible:ring-white/[0.06]"
+              className="h-10 border-white/10 bg-neutral-900 text-white autofill:shadow-[inset_0_0_0_1000px_#171717] autofill:[-webkit-text-fill-color:#fff] placeholder:text-neutral-500 transition-colors hover:border-white/[0.16] focus-visible:border-white/25 focus-visible:ring-white/[0.06]"
             />
           </div>
 
           <div>
-            <label htmlFor="orgName" className="block text-sm font-medium text-zinc-300 mb-1.5">
+            <label htmlFor="orgName" className="block text-sm font-medium text-neutral-300 mb-1.5">
               Organization Name
             </label>
             <Input
@@ -374,16 +374,16 @@ function OnboardingContent() {
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
               disabled={loading || Boolean(provisionedOrganization)}
-              className="h-10 border-white/10 bg-zinc-900 text-white placeholder:text-zinc-500 transition-colors hover:border-white/[0.16] focus-visible:border-white/25 focus-visible:ring-white/[0.06]"
+              className="h-10 border-white/10 bg-neutral-900 text-white autofill:shadow-[inset_0_0_0_1000px_#171717] autofill:[-webkit-text-fill-color:#fff] placeholder:text-neutral-500 transition-colors hover:border-white/[0.16] focus-visible:border-white/25 focus-visible:ring-white/[0.06]"
             />
           </div>
 
           {track === "business" && (
-            <p className="text-xs text-zinc-500">Free for 14 days or 50 conversations. No card needed.</p>
+            <p className="text-xs text-neutral-500">Free for 14 days or 50 conversations. No card needed.</p>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-3">
+            <label className="block text-sm font-medium text-neutral-300 mb-3">
               How did you hear about us?
             </label>
             <div className="flex flex-wrap gap-2">
@@ -396,8 +396,8 @@ function OnboardingContent() {
                   aria-pressed={heard === option.id}
                   className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
                     heard === option.id
-                      ? "border-blue-500/45 bg-zinc-900 text-white"
-                      : "border-white/[0.06] bg-zinc-900/50 text-zinc-400 hover:border-white/10 hover:text-zinc-200"
+                      ? "border-white/60 bg-neutral-900 text-white"
+                      : "border-white/[0.06] bg-neutral-900/50 text-neutral-400 hover:border-white/10 hover:text-neutral-200"
                   } disabled:cursor-wait disabled:opacity-60`}
                 >
                   {option.label}
@@ -411,14 +411,14 @@ function OnboardingContent() {
                 onChange={(e) => setHeardDetail(e.target.value)}
                 disabled={loading}
                 maxLength={200}
-                className="mt-2 h-9 border-white/10 bg-zinc-900 text-sm text-white placeholder:text-zinc-500"
+                className="mt-2 h-9 border-white/10 bg-neutral-900 text-sm text-white placeholder:text-neutral-500"
               />
             )}
           </div>
 
           {track === "developer" && (
           <div>
-            <label className="block text-sm font-medium text-zinc-300 mb-3">
+            <label className="block text-sm font-medium text-neutral-300 mb-3">
               Choose your plan
             </label>
             <div className="grid grid-cols-2 gap-3">
@@ -431,8 +431,8 @@ function OnboardingContent() {
                   aria-pressed={plan === p.id}
                   className={`relative rounded-lg border p-4 text-left transition-colors ${
                     plan === p.id
-                      ? "border-blue-500/45 bg-zinc-900"
-                      : "border-white/[0.06] bg-zinc-900/50 hover:border-white/10 hover:bg-zinc-900/80"
+                      ? "border-white/60 bg-neutral-900"
+                      : "border-white/[0.06] bg-neutral-900/50 hover:border-white/10 hover:bg-neutral-900/80"
                   } disabled:cursor-wait disabled:opacity-60`}
                 >
                   {p.popular && (
@@ -441,7 +441,7 @@ function OnboardingContent() {
                     </span>
                   )}
                   <span className="text-sm font-medium text-white">{p.name}</span>
-                  <p className="text-xs text-zinc-500 mt-0.5">{p.description}</p>
+                  <p className="text-xs text-neutral-500 mt-0.5">{p.description}</p>
                 </button>
               ))}
             </div>
@@ -451,7 +451,7 @@ function OnboardingContent() {
           <Button
             onClick={handleSubmit}
             disabled={loading}
-            className="w-full h-10 bg-white text-black hover:bg-zinc-200 font-medium disabled:opacity-50"
+            className="w-full h-10 bg-white text-black hover:bg-neutral-200 font-medium disabled:opacity-50"
           >
             {loading ? (
               <HugeiconsIcon icon={Loading03Icon} className="size-4 animate-spin mr-2" />
@@ -460,11 +460,11 @@ function OnboardingContent() {
           </Button>
           <p className="text-xs text-muted-foreground text-center mt-4">
             By continuing, you agree to the{" "}
-            <Link href="/terms" className="underline underline-offset-2 hover:text-zinc-400 transition-colors">
+            <Link href="/terms" className="underline underline-offset-2 hover:text-neutral-400 transition-colors">
               Terms of Service
             </Link>{" "}
             and{" "}
-            <Link href="/privacy" className="underline underline-offset-2 hover:text-zinc-400 transition-colors">
+            <Link href="/privacy" className="underline underline-offset-2 hover:text-neutral-400 transition-colors">
               Privacy Policy
             </Link>.
           </p>
