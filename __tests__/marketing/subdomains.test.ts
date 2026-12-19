@@ -3,9 +3,10 @@ import { DEVELOPER_PAGES, mainSiteSubdomainRedirect, marketingSubdomainFor, rout
 import { generateStaticParams } from '@/app/(marketing)/developers/[slug]/page';
 
 describe('front-door subdomains', () => {
+    // The blog and billing are pages of their own, not [slug] pages.
     it('knows every developers page', () => {
         const slugs = generateStaticParams().map((params) => params.slug);
-        expect([...DEVELOPER_PAGES].filter((page) => page && page !== 'blog').sort()).toEqual(slugs.sort());
+        expect([...DEVELOPER_PAGES].filter((page) => page && page !== 'blog' && page !== 'billing').sort()).toEqual(slugs.sort());
     });
 
     it('serves each subdomain from its root and sends the rest to cencori.com', () => {
