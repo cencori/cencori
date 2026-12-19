@@ -2459,10 +2459,16 @@ async function upstreamFailure(response: Response | null): Promise<{ code: strin
   if (!response) return { code: "upstream_unavailable", error: "Tensor could not reach its model. Try again." };
   let code = "upstream_error";
   let resetAt: string | null = null;
+  // TEMPORARY (2026-12-19): what the refusal said, shown with its code below.
+  let said = "";
   try {
-    const body = (await response.json()) as { code?: unknown; reset_at?: unknown };
+    const raw = await response.text();
+    said = raw;
+    const body = JSON.parse(raw) as { code?: unknown; reset_at?: unknown; error?: unknown; message?: unknown };
     if (typeof body.code === "string") code = body.code;
     if (typeof body.reset_at === "string") resetAt = body.reset_at;
+    const error = body.error as { message?: unknown } | string | undefined;
+    said = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : typeof body.message === "string" ? body.message : raw;
   } catch {
     // Not JSON; the status says enough.
   }
@@ -2482,8 +2488,8 @@ async function upstreamFailure(response: Response | null): Promise<{ code: strin
   if (response.status === 429) return { code, error: "Too many requests at once just now. Try again in a moment." };
   // TEMPORARY (2026-12-19): the refusal's code and status in the message, to find why every
   // answer failed after the billing deploy while Brimble's logs are unreadable. Take out once found.
-  console.error("[Tensor Chats] The model call was refused", { status: response.status, code });
-  return { code, error: `Tensor could not answer just now. Try again. (${code}, ${response.status})` };
+  console.error("[Tensor Chats] The model call was refused", { status: response.status, code, said: said.slice(0, 1000) });
+  return { code, error: `Tensor could not answer just now. Try again. (${code}, ${response.status}: ${said.replace(/\s+/g, " ").slice(0, 300)})` };
 }
 
 /** The person's plan and how much of it is used, as the usage card reads it. */
