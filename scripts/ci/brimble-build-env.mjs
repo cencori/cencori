@@ -16,10 +16,22 @@ if (!projectId || !key) {
 const api = "https://api.brimble.io/core/v1";
 const headers = { "x-brimble-key": key, "content-type": "application/json" };
 
+// Brimble's API rate-limits (429) in bursts, and one refusal used to fail the
+// whole deploy before it built anything. Retry 429s and 5xx with backoff,
+// honouring Retry-After when it is sent: up to ~3 minutes in all.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function call(path, init) {
-    const res = await fetch(`${api}${path}`, { ...init, headers });
-    if (!res.ok) throw new Error(`Brimble ${path}: HTTP ${res.status}`);
-    return res.json();
+    for (let attempt = 1; ; attempt++) {
+        const res = await fetch(`${api}${path}`, { ...init, headers });
+        if (res.ok) return res.json();
+        const retryable = res.status === 429 || res.status >= 500;
+        if (!retryable || attempt >= 7) throw new Error(`Brimble ${path}: HTTP ${res.status}`);
+        const after = Number(res.headers.get("retry-after"));
+        const wait = Number.isFinite(after) && after > 0 ? Math.min(after, 60) * 1000 : Math.min(5000 * 2 ** (attempt - 1), 60000);
+        console.error(`[brimble-build-env] ${path}: HTTP ${res.status}, retry ${attempt} in ${Math.round(wait / 1000)}s`);
+        await sleep(wait);
+    }
 }
 
 const { data } = await call(`/envs/${projectId}`);
