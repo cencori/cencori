@@ -2480,7 +2480,10 @@ async function upstreamFailure(response: Response | null): Promise<{ code: strin
     };
   }
   if (response.status === 429) return { code, error: "Too many requests at once just now. Try again in a moment." };
-  return { code, error: "Tensor could not answer just now. Try again." };
+  // TEMPORARY (2026-12-19): the refusal's code and status in the message, to find why every
+  // answer failed after the billing deploy while Brimble's logs are unreadable. Take out once found.
+  console.error("[Tensor Chats] The model call was refused", { status: response.status, code });
+  return { code, error: `Tensor could not answer just now. Try again. (${code}, ${response.status})` };
 }
 
 /** The person's plan and how much of it is used, as the usage card reads it. */
