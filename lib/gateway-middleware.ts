@@ -1016,7 +1016,23 @@ interface HeaderOptions {
  * Add standard gateway headers to every response:
  * request ID, rate limit info, and CORS.
  */
+/**
+ * cencori.com sits behind Cloudflare, which replaces the body of any 502 or
+ * 504 from the app with its own "Error code: 502" page. Our JSON error (what
+ * actually went wrong upstream) never reached the caller: a failed agent
+ * version test, a dead source URL or an unhealthy provider all looked like a
+ * Cencori outage. Send those as 503, which passes through with its body, and
+ * keep the original code in X-Cencori-Upstream-Status.
+ */
+function passableStatus(response: NextResponse): NextResponse {
+    if (response.status !== 502 && response.status !== 504) return response;
+    const headers = new Headers(response.headers);
+    headers.set('X-Cencori-Upstream-Status', String(response.status));
+    return new NextResponse(response.body, { status: 503, statusText: 'Service Unavailable', headers });
+}
+
 export function addGatewayHeaders(response: NextResponse, options: HeaderOptions): NextResponse {
+    response = passableStatus(response);
     // Request ID
     response.headers.set('X-Request-Id', options.requestId);
 
@@ -1031,7 +1047,7 @@ export function addGatewayHeaders(response: NextResponse, options: HeaderOptions
     response.headers.set('Access-Control-Allow-Origin', '*');
     response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, CENCORI_API_KEY, X-Agent-ID, X-Skip-Cache, X-Public-Playground, X-Playground-Project-ID, X-Playground-Environment, X-Cencori-User-IP, X-Cencori-User-Country, X-Cencori-Prompt, X-Cencori-Prompt-Vars, ' + REQUEST_TAG_HEADERS.join(', '));
-    response.headers.set('Access-Control-Expose-Headers', 'X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Cache, X-Cencori-Cache, X-Cache-Similarity');
+    response.headers.set('Access-Control-Expose-Headers', 'X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Cache, X-Cencori-Cache, X-Cache-Similarity, X-Cencori-Upstream-Status');
 
     return response;
 }
