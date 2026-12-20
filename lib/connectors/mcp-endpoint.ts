@@ -53,7 +53,9 @@ export function servedTools(connections: ServedConnection[], opts: { all?: boole
         const app = connection.slug.replace(/[^a-z0-9-]/g, '_').slice(0, 18);
         const prefix = (perApp.get(connection.slug) ?? 0) > 1 ? `${app}_${connection.id.replace(/-/g, '').slice(0, 4)}` : app;
         const important = connection.operations.filter((operation) => operation.managed?.important);
-        const offered = opts.all
+        // An app running its own MCP server chose its own tools (lib/tensor-remote-connectors.ts keeps
+        // up to 100): all of them are offered. The cap is for catalog apps with hundreds of actions.
+        const offered = opts.all || connection.remote
             ? connection.operations
             : (important.length > 0 ? important : connection.operations).slice(0, MCP_DEFAULT_TOOLS_PER_CONNECTION);
         for (const operation of offered) {

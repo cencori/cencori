@@ -34,6 +34,13 @@ describe('connectors MCP endpoint', () => {
         expect(tools[0].description).toBe('Slack: does slack_list');
     });
 
+    it('offers every tool of an app running its own MCP server, past the usual cap', () => {
+        const many = Array.from({ length: 90 }, (_, i) => ({ ...op(`tool_${i}`, 'POST', false), managed: undefined }));
+        const own: ServedConnection = { ...connection('cccc3333-0000-0000-0000-000000000000', 'metrifox', 'Metrifox'), operations: many, remote: { url: 'https://example.com/mcp', organizationId: 'o1' } };
+        expect(servedTools([own])).toHaveLength(90);
+        expect(servedTools([{ ...own, remote: undefined }])).toHaveLength(30);
+    });
+
     it('keeps two accounts of the same app apart', () => {
         const other = connection('bbbb2222-0000-0000-0000-000000000000', 'slack', 'Slack');
         const names = servedTools([slack, other]).map((t) => t.name);

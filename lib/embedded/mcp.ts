@@ -153,14 +153,13 @@ export async function discoverMcpTools(opts: { url: string; headers?: Record<str
 
     if (modernFirst) {
         try {
-            const { result } = await rpc(
+            const tools = await listAllTools((cursor) => rpc(
                 normalized,
                 modernHeaders(headers, 'tools/list'),
                 'tools/list',
-                withClientMeta({}),
-            );
-            const tools = (result ?? {}) as { tools?: DiscoveredTool[] };
-            return { tools: Array.isArray(tools.tools) ? tools.tools : [], transport: 'modern' };
+                withClientMeta(cursor ? { cursor } : {}),
+            ));
+            return { tools, transport: 'modern' };
         } catch (e) {
             if (!isModernNotSupported(e)) throw e;
             // Fall through to the legacy handshake below.
@@ -168,9 +167,27 @@ export async function discoverMcpTools(opts: { url: string; headers?: Record<str
     }
 
     const sessionHeaders = await initializeMcpSession(opts.url, headers);
-    const { result: listed } = await rpc(normalized, sessionHeaders, 'tools/list', {});
-    const tools = (listed ?? {}) as { tools?: DiscoveredTool[] };
-    return { tools: Array.isArray(tools?.tools) ? (tools.tools as DiscoveredTool[]) : [], transport: 'legacy' };
+    const tools = await listAllTools((cursor) => rpc(normalized, sessionHeaders, 'tools/list', cursor ? { cursor } : {}));
+    return { tools, transport: 'legacy' };
+}
+
+/** Most pages a tools/list is followed for (a server that pages forever is stopped). */
+const MAX_TOOL_PAGES = 20;
+
+/** Every page of a tools/list, following nextCursor as MCP pages it. */
+async function listAllTools(page: (cursor: string | null) => Promise<RpcResult>): Promise<DiscoveredTool[]> {
+    const tools: DiscoveredTool[] = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    for (let i = 0; i < MAX_TOOL_PAGES; i++) {
+        const { result } = await page(cursor);
+        const listed = (result ?? {}) as { tools?: unknown; nextCursor?: unknown };
+        if (Array.isArray(listed.tools)) tools.push(...(listed.tools as DiscoveredTool[]));
+        cursor = typeof listed.nextCursor === 'string' && listed.nextCursor && !seen.has(listed.nextCursor) ? listed.nextCursor : null;
+        if (!cursor) break;
+        seen.add(cursor);
+    }
+    return tools;
 }
 
 /**
