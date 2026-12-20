@@ -328,9 +328,10 @@ type SystemToolsConfig = {
     request_callback?: { description?: string } | true | null;
     take_payments?: { description?: string } | true | null;
     sell_products?: { description?: string } | true | null;
+    browser?: { description?: string; confirm_submits?: boolean; allowed_sites?: string[] } | true | null;
 };
-type SystemToolKey = "end_conversation" | "transfer_to_human" | "request_callback" | "take_payments" | "sell_products";
-type SystemToolDraft = { description: string; url: string; rules: string[] };
+type SystemToolKey = "end_conversation" | "transfer_to_human" | "request_callback" | "take_payments" | "sell_products" | "browser";
+type SystemToolDraft = { description: string; url: string; rules: string[]; confirmSubmits: boolean; allowedSites: string };
 
 const SYSTEM_TOOLS: Array<{ key: SystemToolKey; label: string; summary: string }> = [
     { key: END_CONVERSATION_TOOL, label: "End conversation", summary: "Closes the chat once the person is done, so the next message starts fresh." },
@@ -338,6 +339,7 @@ const SYSTEM_TOOLS: Array<{ key: SystemToolKey; label: string; summary: string }
     { key: TAKE_PAYMENTS_TOOL, label: "Take payments", summary: "Sends payment links for deposits, event tables and orders, and confirms when they're paid. Connect Paystack, Flutterwave or Stripe under Integrations." },
     { key: SELL_PRODUCTS_TOOL, label: "Sell products", summary: "Answers about your products, prices and stock, and takes orders, paid through a link when payments are connected. Add your products under Integrations." },
     { key: REQUEST_CALLBACK_TOOL, label: "Request a callback", summary: "Takes a name, number and what they need, and emails your team to call back. Set who's emailed under Settings → Owner alerts." },
+    { key: "browser", label: "Browse the web", summary: "Opens websites in a real browser, reads them, fills in forms and signs in with the person's logins from the Vault, without ever seeing the passwords. Charged per browser minute." },
 ];
 
 /** The saved settings as the server expects them back. */
@@ -349,6 +351,7 @@ function systemPayload(saved: SystemToolsConfig): Record<SystemToolKey, unknown>
         request_callback: saved.request_callback ? (saved.request_callback === true ? {} : saved.request_callback) : null,
         take_payments: saved.take_payments ? (saved.take_payments === true ? {} : saved.take_payments) : null,
         sell_products: saved.sell_products ? (saved.sell_products === true ? {} : saved.sell_products) : null,
+        browser: saved.browser ? (saved.browser === true ? {} : saved.browser) : null,
     };
 }
 
@@ -389,6 +392,8 @@ function SystemTools() {
                 description: (settings as { description?: string }).description ?? "",
                 url: (settings as { url?: string }).url ?? "",
                 rules: [...((settings as { rules?: string[] }).rules ?? [])],
+                confirmSubmits: (settings as { confirm_submits?: boolean }).confirm_submits === true,
+                allowedSites: ((settings as { allowed_sites?: string[] }).allowed_sites ?? []).join(", "),
             },
         });
     };
@@ -406,7 +411,13 @@ function SystemTools() {
         const label = SYSTEM_TOOLS.find((tool) => tool.key === key)?.label ?? key;
         const value = key === TRANSFER_TO_HUMAN_TOOL
             ? { url: draft.url.trim(), description: draft.description.trim(), rules: draft.rules.map((rule) => rule.trim()).filter(Boolean) }
-            : { description: draft.description.trim() };
+            : key === "browser"
+                ? {
+                    description: draft.description.trim(),
+                    confirm_submits: draft.confirmSubmits,
+                    allowed_sites: draft.allowedSites.split(/[\s,]+/).map((site) => site.trim()).filter(Boolean),
+                }
+                : { description: draft.description.trim() };
         if (await save(key, value, `${label} saved`)) setEditing(null);
     };
 
@@ -467,6 +478,7 @@ function SystemToolForm({ toolKey, draft, onChange, disabled, error, saving, onC
     const [showDefault, setShowDefault] = useState(false);
     const set = (patch: Partial<SystemToolDraft>) => onChange({ ...draft, ...patch });
     const isTransfer = toolKey === TRANSFER_TO_HUMAN_TOOL;
+    const isBrowser = toolKey === "browser";
     const label = SYSTEM_TOOLS.find((tool) => tool.key === toolKey)?.label ?? toolKey;
 
     return (
@@ -534,6 +546,22 @@ function SystemToolForm({ toolKey, draft, onChange, disabled, error, saving, onC
                                 </div>
                             )}
                         </div>
+                    </>
+                )}
+                {isBrowser && (
+                    <>
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <span className="text-xs font-medium">Ask before submitting</span>
+                                <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                                    Before sending anything on someone&apos;s behalf (an application, an order, a message), the agent gets their yes in the chat. A background run waits for approval.
+                                </p>
+                            </div>
+                            <Switch checked={draft.confirmSubmits} onCheckedChange={(checked) => set({ confirmSubmits: checked })} disabled={disabled} aria-label="Ask before submitting" />
+                        </div>
+                        <Field label="Only these sites (optional)" hint="Separate with commas. Each covers its subdomains. Leave blank to allow any public site.">
+                            <input value={draft.allowedSites} onChange={(event) => set({ allowedSites: event.target.value })} disabled={disabled} placeholder="linkedin.com, indeed.com" className={cn(inputClass, "font-mono text-[13px]")} />
+                        </Field>
                     </>
                 )}
                 {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

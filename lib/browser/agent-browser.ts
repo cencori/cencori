@@ -21,6 +21,7 @@ import { chargePlatformUsage } from '@/lib/billing/platform-pricing';
 import { browserMinutes } from '@/lib/web/browse-billing';
 import { hostAllowed, normalizeHosts, placeholderNames, PLACEHOLDER_RE, redactSecrets, revealSecret, secretValuesForMasking, usableSecrets, VaultError } from '@/lib/vault/vault';
 import { BrowserbaseError, browserbaseConfigured, createContext, createSession, getSession, releaseSession } from './browserbase';
+import { SYSTEM_TOOL_DEFAULT_DESCRIPTIONS } from '@/lib/embedded/system-tool-defaults';
 
 type Db = ReturnType<typeof createAdminClient>;
 
@@ -95,7 +96,7 @@ const REF = { type: 'integer', description: 'The element\'s number from the last
 
 export function browserDefinitions(config: BrowserToolConfig): FunctionToolDefinition[] {
     const sites = config.allowed_sites?.length ? ` You can only open ${config.allowed_sites.join(', ')} (and their subdomains).` : '';
-    const intro = (config.description ? `${config.description}\n\n` : '')
+    const intro = `${config.description || SYSTEM_TOOL_DEFAULT_DESCRIPTIONS.browser}\n\n`
         + 'Every browser tool returns the page as it is afterwards: its URL, its elements numbered [n] (links, buttons, fields, with their current values), and its text. Use those numbers as ref.';
     const confirm = config.confirm_submits
         ? ' This agent must have a person\'s yes before submitting: in a live chat, say exactly what you\'ll submit and wait for them to agree, then call this with person_confirmed: true; in a background run it waits for approval.'

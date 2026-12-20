@@ -20,6 +20,7 @@ export const SYSTEM_TOOL_DEFAULT_DESCRIPTIONS = {
     [TAKE_PAYMENTS_TOOL]: 'Send the person a payment link for a deposit, an event table or an order, once the amount is settled. Say what it\'s for and the amount. The booking or order is only confirmed once they\'ve paid: they get a confirmation here automatically, or use check_payment when they say they\'ve paid.',
     [SELL_PRODUCTS_TOOL]: 'Look up the business\'s products: what\'s for sale, prices, options and stock. Only quote prices and stock from here, never from memory. Search with the customer\'s own words; with no words it lists the catalog.',
     [REQUEST_CALLBACK_TOOL]: 'Ask the team to call the person back, for anything you can\'t settle yourself: a request you can\'t book or answer, a complaint, a large group or private event, or when they ask for a person. Get their name and phone number first. Only tell them someone will call once this succeeds.',
+    browser: 'Browse the web in a real browser to do what the person asks: open sites, read them, fill in forms and sign in. Sign in only with what\'s saved for them (list_saved_logins), typed as placeholders like {{vault.linkedin_password}}; never ask for a password in the chat. Tell the person what you did and what you found.',
 } as const;
 
 export const SYSTEM_TOOL_DESCRIPTION_MAX = 1000;
