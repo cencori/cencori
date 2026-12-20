@@ -188,6 +188,7 @@ const AGENT_MARKDOWN_STYLES = cn(
 );
 
 function getSurfaceLabel(pathname: string, section: string | null) {
+    if (/\/agents\/vault(\/|$)/.test(pathname)) return "Agents / Vault";
     if (/\/agents\/[^/]+/.test(pathname)) return "Agents / Agent";
     if (pathname.includes("/agents")) return "Agents";
     if (pathname.includes("/memory")) return "Memory";

@@ -127,7 +127,7 @@ function useOrganization(orgSlug: string) {
 
 // Revenue (formerly Monetization) keeps its own URL but belongs to the AI Gateway sub-nav.
 function isAgentPath(pathname: string): boolean {
-    return /\/agents\/(?!new(?:\/|$))[^/]+/.test(pathname);
+    return /\/agents\/(?!(?:new|vault)(?:\/|$))[^/]+/.test(pathname);
 }
 
 /** Phone nav sheet heights, as fractions of the screen: resting, then dragged to the top (the maintenance banner's edge when it shows). */

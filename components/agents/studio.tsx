@@ -113,7 +113,8 @@ export function useAgentsBasePath(): string {
 /** The agent id in the current path, if on one agent's pages. */
 export function agentIdFromPath(pathname: string): string | null {
     const match = pathname.match(/\/agents\/([^/?#]+)/);
-    return match && match[1] !== "new" ? decodeURIComponent(match[1]) : null;
+    // "new" and "vault" are pages of the Agents section, not agents.
+    return match && match[1] !== "new" && match[1] !== "vault" ? decodeURIComponent(match[1]) : null;
 }
 
 const LOCKED_STATUSES = ["published", "deprecated", "retired"];

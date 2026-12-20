@@ -303,7 +303,7 @@ function LayoutContent({ user, avatar, name, children, initialAgentOpen, initial
   // The full-screen Copilot page replaces the docked panel while it's open.
   const isCopilotPage = /\/copilot\/?$/.test(pathname);
   // One agent's pages (/agents/<id>/…) are a full-height workspace with a docked test panel.
-  const isAgentWorkspace = /\/agents\/(?!new(?:\/|$))[^/]+/.test(pathname);
+  const isAgentWorkspace = /\/agents\/(?!(?:new|vault)(?:\/|$))[^/]+/.test(pathname);
   // The memory graph is a canvas: it fills the workspace edge to edge.
   const isMemoryGraph = /\/memory\/graph\/?$/.test(pathname);
   // A session's trace (/observability/<id>) fills the workspace edge to edge too.

@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { agentStatus, statusTone, useAgentStudio, useAgentsBasePath } from "@/components/agents/studio";
 import { AgentsGetStarted } from "@/components/agents/AgentsGetStarted";
 import { AgentOrb } from "@/components/agents/AgentOrb";
+import { AgentsTabs } from "@/components/agents/AgentsTabs";
 import { cn } from "@/lib/utils";
 
 /** The project's agents, or a way to make the first one. */
@@ -37,7 +38,7 @@ export function AgentsList({ projectId }: { projectId: string }) {
 
     return (
         <div>
-            <header className="mb-6 flex items-end justify-between gap-4">
+            <header className="mb-4 flex items-end justify-between gap-4">
                 <div>
                     <h1 className="text-base font-medium">Agents</h1>
                 </div>
@@ -45,6 +46,7 @@ export function AgentsList({ projectId }: { projectId: string }) {
                     <Button asChild size="sm" className="h-7 text-xs"><Link href={`${basePath}/new`}>Create agent</Link></Button>
                 )}
             </header>
+            <AgentsTabs />
 
             {isLoading ? (
                 <ListSkeleton />
@@ -136,11 +138,12 @@ function ListSkeleton() {
 export function AgentsListSkeleton() {
     return (
         <div>
-            <header className="mb-6 flex items-end justify-between gap-4">
+            <header className="mb-4 flex items-end justify-between gap-4">
                 <div>
                     <h1 className="text-base font-medium">Agents</h1>
                 </div>
             </header>
+            <AgentsTabs />
             <ListSkeleton />
         </div>
     );
