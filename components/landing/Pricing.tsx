@@ -256,6 +256,8 @@ const matrixSections: Array<{
             { feature: "Memories saved", values: { ...platformPrice("memory.writes", "/ memory"), free: false } },
             { feature: "Document pages read", values: platformPrice("vision.documents", "/ page") },
             { feature: "WhatsApp messages", values: platformPrice("channels.whatsapp", "/ message") },
+            { feature: "Agent browser (Browse the web)", values: platformPrice("web.agent_browser", "/ minute") },
+            { feature: "Agent browser proxy data", values: platformPrice("web.proxy_data", "/ MB") },
             { feature: "Trace spans over the monthly allowance", values: { free: false, pro: platformPrice("observability.traces", "/ 100,000 spans", 100_000).pro, enterprise: "Custom" } },
             { feature: "Agent tests and built-in tools", values: { free: "Free", pro: "Free", enterprise: "Free" } },
         ],

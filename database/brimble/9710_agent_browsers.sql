@@ -5,7 +5,7 @@
 -- to stays signed in next time.
 -- agent_browser_sessions: the browser a conversation (a run or a session) has
 -- open. Each tool call connects to it, acts and lets go; it's released when the
--- run ends or it sits idle, and charged by the minute (web.browse).
+-- run ends or it sits idle, and charged by the minute (web.agent_browser) and proxy MB (web.proxy_data).
 -- Idempotent.
 
 CREATE TABLE IF NOT EXISTS public.agent_browser_profiles (
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS public.agent_browser_sessions (
     last_used_at timestamptz NOT NULL DEFAULT now(),
     released_at timestamptz NULL,
     minutes integer NULL,
+    proxy_bytes bigint NULL,
     charged_usd numeric(12,6) NULL
 );
 -- At most one open browser per conversation.
@@ -46,6 +47,7 @@ CREATE INDEX IF NOT EXISTS agent_browser_sessions_project_time
     ON public.agent_browser_sessions (project_id, created_at DESC);
 
 ALTER TABLE public.agent_browser_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_browser_sessions ADD COLUMN IF NOT EXISTS proxy_bytes bigint NULL;
 ALTER TABLE public.agent_browser_sessions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.agent_browser_profiles FROM anon, authenticated;
 REVOKE ALL ON TABLE public.agent_browser_sessions FROM anon, authenticated;

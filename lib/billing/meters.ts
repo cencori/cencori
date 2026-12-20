@@ -53,6 +53,8 @@ export const METERS = {
     'web.fetches': { category: 'web', label: 'Page fetches', unit: 'pages' },
     'web.crawls': { category: 'web', label: 'Crawls', unit: 'crawls' },
     'web.browse': { category: 'web', label: 'Browser sessions', unit: 'sessions' },
+    'web.agent_browser': { category: 'web', label: 'Agent browser', unit: 'minutes' },
+    'web.proxy_data': { category: 'web', label: 'Browser proxy data', unit: 'MB' },
     'voice.tts': { category: 'voice', label: 'Text to speech', unit: 'requests' },
     'voice.stt': { category: 'voice', label: 'Transcription', unit: 'requests' },
     'voice.realtime': { category: 'voice', label: 'Realtime voice', unit: 'sessions' },

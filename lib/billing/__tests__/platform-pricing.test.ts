@@ -39,6 +39,13 @@ describe('platform prices', () => {
         expect(platformPricesLive(new Date(PLATFORM_PRICES_START))).toBe(true);
     });
 
+    it('charge the agent browser and its proxy data from launch, before the notice date', () => {
+        expect(platformCharge('web.agent_browser', 10, BEFORE)).toBe(0.05);
+        expect(platformCharge('web.proxy_data', 5, BEFORE)).toBe(0.1);
+        expect(platformCharge('web.browse', 10, BEFORE)).toBe(0);
+        expect(platformCharge('web.agent_browser', 10, new Date('2026-12-18T23:59:59Z'))).toBe(0);
+    });
+
     it('price by quantity', () => {
         expect(platformCharge('runtime.runs', 1, LIVE)).toBe(0.005);
         expect(platformCharge('memory.searches', 2, LIVE)).toBe(0.01);

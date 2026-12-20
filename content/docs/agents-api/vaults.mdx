@@ -107,7 +107,9 @@ Pass `external_user_id` on the run or session so the agent can reach that user's
 
 ## Billing and limits
 
-- **Billed per browser minute** on the `web.browse` meter, from your credits.
+- **$0.005 a browser minute** (`web.agent_browser`), counted from when the browser opens until it closes and rounded up to the minute.
+- **$0.02 per MB of proxy data** (`web.proxy_data`). Pages load through residential IPs so sites treat the agent like a person; most pages are a few MB.
+- **Charged from your included usage, then credits**, like model usage. If you bill your own customers through Cencori, it's passed on to the user the browser worked for.
 - **One browser per conversation.** It closes when a run ends, or after 5 minutes idle in a chat.
 - **Up to 60 tool steps a turn** with the browser on.
 - **No file uploads yet.** The agent can't attach a CV or other file to a form.

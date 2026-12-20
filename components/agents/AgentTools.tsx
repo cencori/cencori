@@ -339,7 +339,7 @@ const SYSTEM_TOOLS: Array<{ key: SystemToolKey; label: string; summary: string }
     { key: TAKE_PAYMENTS_TOOL, label: "Take payments", summary: "Sends payment links for deposits, event tables and orders, and confirms when they're paid. Connect Paystack, Flutterwave or Stripe under Integrations." },
     { key: SELL_PRODUCTS_TOOL, label: "Sell products", summary: "Answers about your products, prices and stock, and takes orders, paid through a link when payments are connected. Add your products under Integrations." },
     { key: REQUEST_CALLBACK_TOOL, label: "Request a callback", summary: "Takes a name, number and what they need, and emails your team to call back. Set who's emailed under Settings → Owner alerts." },
-    { key: "browser", label: "Browse the web", summary: "Opens websites in a real browser, reads them, fills in forms and signs in with the person's logins from the Vault, without ever seeing the passwords. Charged per browser minute." },
+    { key: "browser", label: "Browse the web", summary: "Opens websites in a real browser, reads them, fills in forms and signs in with the person's logins from the Vault, without ever seeing the passwords. $0.005 a browser minute, plus $0.02 per MB of proxy data." },
 ];
 
 /** The saved settings as the server expects them back. */

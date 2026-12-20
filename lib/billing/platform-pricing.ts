@@ -18,19 +18,21 @@
  */
 import { usageFor } from './meters';
 
-import { PLATFORM_PRICES_START, PLATFORM_PRICES_USD } from './platform-prices';
+import { PLATFORM_PRICE_STARTS, PLATFORM_PRICES_START, PLATFORM_PRICES_USD } from './platform-prices';
 
-export { PLATFORM_PRICES_START, PLATFORM_PRICES_USD };
+export { PLATFORM_PRICE_STARTS, PLATFORM_PRICES_START, PLATFORM_PRICES_USD };
 
 export type PlatformMeter = keyof typeof PLATFORM_PRICES_USD;
 
-export function platformPricesLive(now: Date = new Date()): boolean {
-    return now.getTime() >= Date.parse(PLATFORM_PRICES_START);
+/** Whether prices apply yet: `meter`'s own start date, or the general one. */
+export function platformPricesLive(now: Date = new Date(), meter?: PlatformMeter): boolean {
+    const start = (meter && PLATFORM_PRICE_STARTS[meter]) || PLATFORM_PRICES_START;
+    return now.getTime() >= Date.parse(start);
 }
 
 /** The charge for `quantity` units of a platform meter, rounded to a millionth of a dollar. */
 export function platformCharge(meter: PlatformMeter, quantity = 1, now: Date = new Date()): number {
-    if (!platformPricesLive(now) || !(quantity > 0)) return 0;
+    if (!platformPricesLive(now, meter) || !(quantity > 0)) return 0;
     return Math.round(PLATFORM_PRICES_USD[meter] * quantity * 1_000_000) / 1_000_000;
 }
 

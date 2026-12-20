@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { browserDefinitions, browserNeedsApproval, BROWSER_SUBMIT, BROWSER_CLICK, buildBrowserConfig, checkOpenUrl, formatSnapshot, pageSnapshot, readBrowserConfig } from '../agent-browser';
+import { browserDefinitions, browserNeedsApproval, BROWSER_SUBMIT, BROWSER_CLICK, buildBrowserConfig, checkOpenUrl, proxyChargeMb, formatSnapshot, pageSnapshot, readBrowserConfig } from '../agent-browser';
 
 describe('checkOpenUrl', () => {
     test('adds https and keeps public pages', () => {
@@ -14,6 +14,15 @@ describe('checkOpenUrl', () => {
         const config = { allowed_sites: ['linkedin.com'] };
         expect(checkOpenUrl('https://www.linkedin.com/', config).hostname).toBe('www.linkedin.com');
         expect(() => checkOpenUrl('https://evillinkedin.com/', config)).toThrow();
+    });
+});
+
+describe('proxyChargeMb', () => {
+    test('rounds up to whole MB, nothing for none', () => {
+        expect(proxyChargeMb(0)).toBe(0);
+        expect(proxyChargeMb(1)).toBe(1);
+        expect(proxyChargeMb(1_000_000)).toBe(1);
+        expect(proxyChargeMb(4_200_000)).toBe(5);
     });
 });
 

@@ -416,8 +416,13 @@ async function connectBrowser(db: Db, ctx: BrowserCallContext, conversationId: s
     return { rowId: (row as { id: string }).id, browserbaseSessionId: session.id, browser };
 }
 
+/** Proxy data charged in whole MB (decimal), rounded up; nothing when none went through it. */
+export function proxyChargeMb(bytes: number): number {
+    return bytes > 0 ? Math.ceil(bytes / 1_000_000) : 0;
+}
+
 /**
- * Release a browser and charge its minutes, once. Safe to call twice: only
+ * Release a browser and charge its minutes and proxy data, once. Safe to call twice: only
  * the call that flips it from open to released charges.
  */
 async function finishBrowserSession(db: Db, rowId: string): Promise<void> {
@@ -430,29 +435,21 @@ async function finishBrowserSession(db: Db, rowId: string): Promise<void> {
     if (!row) return;
     let startedAt: string | null = row.created_at;
     let endedAt: string | null = new Date().toISOString();
+    let proxyBytes = 0;
+    try { await releaseSession(row.browserbase_session_id); } catch { /* already over: read it below */ }
     try {
-        const released = await releaseSession(row.browserbase_session_id);
-        startedAt = released.startedAt ?? startedAt;
-        endedAt = released.endedAt ?? endedAt;
-    } catch {
-        try {
-            const s = await getSession(row.browserbase_session_id);
-            startedAt = s.startedAt ?? startedAt;
-            endedAt = s.endedAt ?? endedAt;
-        } catch { /* our own times stand */ }
-    }
+        // Read after release: the final times and the proxy data it used.
+        const s = await getSession(row.browserbase_session_id);
+        startedAt = s.startedAt ?? startedAt;
+        endedAt = s.endedAt ?? endedAt;
+        proxyBytes = Math.max(0, Number(s.proxyBytes) || 0);
+    } catch { /* our own times stand */ }
     const minutes = browserMinutes(startedAt, endedAt);
-    // Previews are the owner trying their agent: recorded, not charged twice for one test.
-    const charged = await chargePlatformUsage({
-        organizationId: row.organization_id,
-        meter: 'web.browse',
-        quantity: minutes,
-        reference: `agent-browser:${row.id}`,
-        endpoint: 'agents/browser',
-        projectId: row.project_id,
-        endUserId: row.external_user_id,
-    });
-    await db.from('agent_browser_sessions').update({ minutes, charged_usd: charged }).eq('id', row.id);
+    const proxyMb = proxyChargeMb(proxyBytes);
+    const charge = { organizationId: row.organization_id, endpoint: 'agents/browser', projectId: row.project_id, endUserId: row.external_user_id };
+    const charged = await chargePlatformUsage({ ...charge, meter: 'web.agent_browser', quantity: minutes, reference: `agent-browser:${row.id}` })
+        + (proxyMb > 0 ? await chargePlatformUsage({ ...charge, meter: 'web.proxy_data', quantity: proxyMb, reference: `agent-browser-proxy:${row.id}` }) : 0);
+    await db.from('agent_browser_sessions').update({ minutes, proxy_bytes: proxyBytes, charged_usd: Math.round(charged * 1_000_000) / 1_000_000 }).eq('id', row.id);
 }
 
 /** Let go of a conversation's browser (a run finished). */

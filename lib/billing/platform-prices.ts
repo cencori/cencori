@@ -7,6 +7,15 @@ import type { MeterId } from './meters';
 
 export const PLATFORM_PRICES_START = '2027-01-01T00:00:00Z';
 
+/**
+ * Meters that start on their own date instead of PLATFORM_PRICES_START:
+ * products launched after the notice went out, priced from launch.
+ */
+export const PLATFORM_PRICE_STARTS: Partial<Record<keyof typeof PLATFORM_PRICES_USD, string>> = {
+    'web.agent_browser': '2026-12-19T00:00:00Z',
+    'web.proxy_data': '2026-12-19T00:00:00Z',
+};
+
 export const PLATFORM_PRICES_USD = {
     /** Per agent run, scheduled and subagent runs included. Agent tests are free. */
     'runtime.runs': 0.005,
@@ -26,6 +35,14 @@ export const PLATFORM_PRICES_USD = {
     'vision.documents': 0.003,
     /** Per minute of a browser session. */
     'web.browse': 0.002,
+    /**
+     * Per minute of an agent's own browser (Browse the web): vault sign-ins,
+     * captcha solving, residential IPs. $0.30 an hour; Browserbase costs us
+     * $0.10–0.12.
+     */
+    'web.agent_browser': 0.005,
+    /** Per MB through the residential proxy ($20 a GB; costs us $10–12). */
+    'web.proxy_data': 0.02,
     /** Per WhatsApp message sent or received, on top of Meta's own fee. */
     'channels.whatsapp': 0.002,
     /** Per span over the plan's monthly trace allowance. */
