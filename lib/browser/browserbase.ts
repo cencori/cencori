@@ -64,12 +64,19 @@ export interface BrowserbaseSession {
     proxyBytes?: number | null;
 }
 
+/**
+ * Until when proxies are skipped: Browserbase answered 402 (its free plan has
+ * none). Rechecked hourly, so upgrading the plan turns them back on by itself.
+ */
+let proxiesRefusedUntil = 0;
+const PROXY_RECHECK_MS = 60 * 60_000;
+
 export async function createSession(opts: {
     contextId?: string | null;
     timeoutSeconds: number;
     metadata?: Record<string, string>;
 }): Promise<BrowserbaseSession & { connectUrl: string }> {
-    const proxies = process.env.BROWSERBASE_PROXIES?.trim().toLowerCase() !== 'false';
+    const proxies = process.env.BROWSERBASE_PROXIES?.trim().toLowerCase() !== 'false' && Date.now() >= proxiesRefusedUntil;
     const body: Record<string, unknown> = {
         // Kept open between tool calls: each call connects, acts and disconnects.
         keepAlive: true,
@@ -84,7 +91,16 @@ export async function createSession(opts: {
         ...(opts.metadata ? { userMetadata: opts.metadata } : {}),
     };
     if (projectId()) body.projectId = projectId();
-    return call<BrowserbaseSession & { connectUrl: string }>('/sessions', { method: 'POST', body });
+    try {
+        return await call<BrowserbaseSession & { connectUrl: string }>('/sessions', { method: 'POST', body });
+    } catch (error) {
+        // The plan has no proxies: browse without them rather than not at all.
+        if (!proxies || !(error instanceof BrowserbaseError) || error.status !== 402 || !/prox/i.test(error.message)) throw error;
+        console.warn('[browserbase] Proxies refused by the plan; opening browsers without them for the next hour.');
+        proxiesRefusedUntil = Date.now() + PROXY_RECHECK_MS;
+        delete body.proxies;
+        return call<BrowserbaseSession & { connectUrl: string }>('/sessions', { method: 'POST', body });
+    }
 }
 
 export async function getSession(sessionId: string): Promise<BrowserbaseSession> {
