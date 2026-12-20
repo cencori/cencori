@@ -195,6 +195,7 @@ const cost = { providerCostUsd: 0.01, cencoriChargeUsd: 0.01, markupPercentage: 
 function seedDb(manifestTools: Array<{ server_id: string; tool: string }>, snapshotTools: Row[]) {
     return makeDb({
         agents: [{ id: 'agent-1', project_id: 'proj-1', is_active: true }],
+        embedded_run_pauses: [],
         projects: [{ id: 'proj-1', organization_id: 'org-1', organizations: { subscription_tier: 'free' } }],
         agent_versions: [{
             id: 'v1', agent_id: 'agent-1', project_id: 'proj-1', version: '1', status: 'published',
@@ -261,7 +262,7 @@ describe('direct-run hosted MCP loop', () => {
         expect(tables.actions).toHaveLength(0);
     });
 
-    it('fails loudly with pending actions for approval-gated tools', async () => {        const { POST } = await import('@/app/api/v1/agents/[agentId]/runs/route');
+    it('pauses for approval on approval-gated tools, without calling them', async () => {        const { POST } = await import('@/app/api/v1/agents/[agentId]/runs/route');
         const { db, tables } = seedDb(
             [{ server_id: 'srv1', tool: 'deleteIndex' }],
             [{ name: 'deleteIndex', description: 'Drop it', inputSchema: { type: 'object' }, annotations: { destructiveHint: true } }],
@@ -277,10 +278,12 @@ describe('direct-run hosted MCP loop', () => {
         const res = (await POST(
             req('http://x/v1/agents/agent-1/runs', { input: { task: 'drop it' }, mode: 'sync' }),
             { params: Promise.resolve({ agentId: 'agent-1' }) },
-        )) as { status: number; __body: { error: string } };
+        )) as { status: number; __body: { status: string; error: string | null } };
 
         expect(res.status).toBe(201);
-        expect(String(res.__body.error)).toContain('Approval required');
+        expect(res.__body.status).toBe('requires_action');
+        expect(res.__body.error).toBeNull();
+        expect(tables.embedded_run_pauses).toHaveLength(1);
         expect(mcpCalls).toHaveLength(0);
         expect(tables.actions).toHaveLength(1);
         expect(tables.actions[0].status).toBe('pending');
