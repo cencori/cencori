@@ -28,6 +28,7 @@
 import type { CencoriConfig, RequestOptions } from './types';
 import { AINamespace } from './ai';
 import { AgentsNamespace } from './agents';
+import { VaultsNamespace } from './vaults';
 import { VisionNamespace } from './vision';
 import { VoiceNamespace } from './voice';
 import { JudgmentNamespace } from './judgment';
@@ -195,6 +196,15 @@ export class Cencori {
     readonly agents: AgentsNamespace;
 
     /**
+     * Vaults - Logins and keys agents use on people's behalf without seeing them.
+     *
+     * @example
+     * const vault = await cencori.vaults.forUser(user.id);
+     * await cencori.vaults.secrets.set(vault.id, { name: 'linkedin_password', value, allowed_hosts: ['linkedin.com'] });
+     */
+    readonly vaults: VaultsNamespace;
+
+    /**
      * Compute - Serverless functions & GPU access
      * 
      * 🚧 Coming Soon
@@ -322,6 +332,7 @@ export class Cencori {
         this.judgment = new JudgmentNamespace(this.config);
         this.documents = new DocumentsNamespace(this.config);
         this.agents = new AgentsNamespace(this.config);
+        this.vaults = new VaultsNamespace(this.config);
         this.compute = new ComputeNamespace();
         this.workflow = new WorkflowNamespace();
         this.storage = new StorageNamespace();
