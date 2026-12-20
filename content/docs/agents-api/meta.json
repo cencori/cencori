@@ -6,6 +6,7 @@
     "tool-calls",
     "widgets",
     "events",
-    "browser-access"
+    "browser-access",
+    "vaults"
   ]
 }

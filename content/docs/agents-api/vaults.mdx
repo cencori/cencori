@@ -1,0 +1,113 @@
+---
+title: "Vaults and the browser"
+description: "Let an agent sign in to websites for your users with their own logins, without ever seeing the passwords."
+section: "Agent API"
+order: 7
+---
+
+An agent with **Browse the web** switched on opens sites in a real browser, reads them, fills in forms and signs in. A **vault** holds the logins it signs in with. The model never sees a value: it types a placeholder such as `{{vault.linkedin_password}}`, and Cencori fills in the real value only on a site that secret allows.
+
+Use it for agents that act on someone's behalf: applying to jobs, booking, filing forms, checking an account.
+
+## Two kinds of vault
+
+- **Shared:** one per project, for logins that belong to your business. Manage it in the console under **Agents → Vault**, or with the API.
+- **Per user:** one for each of your end users, keyed by the `external_user_id` you already pass on runs and sessions. Your app saves them with the API when a user connects an account.
+
+A run or session for a user can use that user's secrets and the shared ones, nothing else. Another user's vault is never in reach.
+
+## Save a user's logins
+
+```ts
+import { Cencori } from 'cencori';
+
+const cencori = new Cencori({ apiKey: process.env.CENCORI_API_KEY });
+
+// When a user connects their LinkedIn account in your app:
+const vault = await cencori.vaults.forUser(user.id);
+await cencori.vaults.secrets.set(vault.id, {
+  name: 'linkedin_email',
+  value: email,
+  allowed_hosts: ['linkedin.com'],
+});
+await cencori.vaults.secrets.set(vault.id, {
+  name: 'linkedin_password',
+  value: password,
+  allowed_hosts: ['linkedin.com'],
+});
+```
+
+Or over HTTP, with a secret key (`csk_`):
+
+```http
+POST /v1/vaults
+CENCORI_API_KEY: csk_...
+Content-Type: application/json
+
+{ "external_user_id": "user_123" }
+```
+
+```http
+POST /v1/vaults/vault_…/secrets
+CENCORI_API_KEY: csk_...
+Content-Type: application/json
+
+{ "name": "linkedin_password", "value": "…", "allowed_hosts": ["linkedin.com"] }
+```
+
+- **Names** are 1 to 64 lowercase letters, digits and underscores, starting with a letter.
+- **`allowed_hosts`** lists 1 to 16 sites. Each covers its subdomains, so `linkedin.com` covers `www.linkedin.com`.
+- **Saving a name that exists replaces it.** Use this to rotate a password or change its sites.
+- **Values are encrypted and write-only.** No endpoint, SDK method or console page returns them.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/v1/vaults` | The vault for `external_user_id`, or the shared vault if you leave it out. It is made the first time (`201`) and returned as-is after that (`200`). |
+| `GET` | `/v1/vaults` | Lists vaults. Filter with `?external_user_id=`, or `?external_user_id=shared` for the shared one. |
+| `GET` | `/v1/vaults/{id}` | One vault and its secrets: names and sites, never values. |
+| `DELETE` | `/v1/vaults/{id}` | Deletes the vault and every secret in it. |
+| `POST` | `/v1/vaults/{id}/secrets` | Saves a secret. |
+| `GET` | `/v1/vaults/{id}/secrets` | Lists its secrets. |
+| `GET`, `PATCH`, `DELETE` | `/v1/vaults/{id}/secrets/{name}` | Reads, changes or deletes one secret. |
+| `GET` | `/v1/vaults/{id}/uses` | Each time an agent used a secret, or was refused one. |
+
+## Switch on the browser
+
+In the console, open the agent and go to **Tools → Configure → System tools → Browse the web**. Its settings:
+
+- **Ask before submitting** (off by default):
+  - In a chat, the agent gets the person's yes before it sends anything on their behalf, such as an application, an order or a message.
+  - In a [run](/docs/agents-api/tool-calls), each submit pauses for approval, the same way approval-gated tools do.
+- **Only these sites**: leave it blank to allow any public site, or list the sites the agent may open.
+
+The agent then has these tools:
+
+| Tool | What it does |
+| --- | --- |
+| `browser_open` | Opens a URL. |
+| `browser_read` | Reads the page: text, links and form fields, each field with a reference to act on. |
+| `browser_click` | Clicks a button or link. |
+| `browser_type` | Types into a field. Accepts placeholders such as `{{vault.linkedin_password}}`. |
+| `browser_select` | Picks an option in a dropdown. |
+| `browser_press` | Presses a key, such as Enter. |
+| `browser_scroll` | Scrolls the page. |
+| `browser_back` | Goes back a page. |
+| `browser_submit` | Submits a form. |
+| `list_saved_logins` | Lists the secret names this conversation may use, and their sites. Never values. |
+
+Pass `external_user_id` on the run or session so the agent can reach that user's vault. Without it, only the shared vault is available.
+
+## What keeps the passwords safe
+
+- **The model never sees values.** It only sees names and placeholders.
+- **Values are filled in by host.** A placeholder is filled in only when the page's host is one the secret allows. On any other site the agent gets an error, and the refusal is recorded.
+- **Values are masked in what comes back.** If a page shows a saved value back (in a field, a URL or the page text), the agent reads its placeholder (`{{vault.linkedin_email}}`) instead.
+- **Every use is recorded:** which secret, site, agent, conversation and user. See it under **Agents → Vault → Recent use**, or with `GET /v1/vaults/{id}/uses`.
+- **Each user gets their own browser profile.** Cookies and sign-ins stay with that user and are never shared with another.
+
+## Billing and limits
+
+- **Billed per browser minute** on the `web.browse` meter, from your credits.
+- **One browser per conversation.** It closes when a run ends, or after 5 minutes idle in a chat.
+- **Up to 60 tool steps a turn** with the browser on.
+- **No file uploads yet.** The agent can't attach a CV or other file to a form.
