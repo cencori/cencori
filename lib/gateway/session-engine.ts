@@ -487,7 +487,7 @@ function makeStream(params: {
                             const requested = Object.values(toolCalls).filter((t) => t.name);
                             if (
                                 requested.length > 0
-                                && round < WEBHOOK_TOOL_MAX_ITERATIONS
+                                && round < (agentTools?.toolset.maxIterations ?? WEBHOOK_TOOL_MAX_ITERATIONS)
                                 && !(forceSchemaResult && schemaToolName)
                                 && requested.every((t) => runsOnServer(t.name))
                             ) {

@@ -459,7 +459,7 @@ async function runModelLoop(
         provider = response.provider;
 
         const calls = (response.toolCalls ?? []).filter((tc) => tc.function?.name);
-        if (calls.length === 0 || iteration >= MAX_TOOL_ITERATIONS) break;
+        if (calls.length === 0 || iteration >= Math.max(MAX_TOOL_ITERATIONS, ctx.runAgentTools.toolset.maxIterations)) break;
 
         const spend = await enforceSpendGate(supabase as never, { projectId: run.project_id, tenantId: run.tenant_id, installationId: run.installation_id, agentId: run.agent_id });
         if (!spend.ok) {
@@ -478,7 +478,8 @@ async function runModelLoop(
             }
             // The version's own tools (webhook and system) run directly. One
             // that needs approval waits for it, then runs when the run carries on.
-            if (ctx.runAgentTools.toolset.has(tc.function.name) && rule === 'required') {
+            // The browser's submit waits too when the owner asked to confirm submits.
+            if (ctx.runAgentTools.toolset.has(tc.function.name) && (rule === 'required' || ctx.runAgentTools.toolset.needsApproval(tc.function.name))) {
                 let ownArgs: Record<string, unknown> = {};
                 try { ownArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>; } catch { /* shown as sent */ }
                 await waitFor(iteration, tc, { risk: 'write', policy: { agent_tool: true }, runsOn: 'cencori', agentTool: true, args: ownArgs });
@@ -820,6 +821,7 @@ async function chargeRunSegment(args: FinalizeArgs): Promise<{ billingMs: number
  * accumulate across tool-loop iterations in both sync and streaming modes.
  */
 async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
+    await releaseRunBrowser(args.run.project_id, args.runId);
     const { supabase, run, runId, organizationId, tier, prep, loop, executorStartedAt, finish } = args;
     const { billingMs, meteringMs } = await chargeRunSegment(args);
     const { addTotals, ZERO_TOTALS } = await import('@/lib/embedded/run-pauses');
@@ -895,6 +897,16 @@ async function finalizeRunExecution(args: FinalizeArgs): Promise<void> {
     }
 }
 
+/** A finished run lets go of its browser (lib/browser): charged by the minute until then. */
+async function releaseRunBrowser(projectId: string, runId: string): Promise<void> {
+    try {
+        const { releaseConversationBrowser } = await import('@/lib/browser/agent-browser');
+        await releaseConversationBrowser(projectId, runId);
+    } catch (error) {
+        console.warn('[runs] could not release the browser', error instanceof Error ? error.message : 'unknown');
+    }
+}
+
 async function recordRunFailure(args: {
     supabase: ReturnType<typeof createAdminClient>;
     run: RunRow;
@@ -903,6 +915,7 @@ async function recordRunFailure(args: {
     executorStartedAt: number;
 }, e: unknown): Promise<void> {
     const { supabase, run, runId, attemptedModel, executorStartedAt } = args;
+    await releaseRunBrowser(run.project_id, runId);
     const message = e instanceof Error ? e.message : 'Run failed';
     const providerTimeout = attemptedModel !== null && /timed out after \d+ms/.test(message);
     const errorText = providerTimeout ? `billing_reconciliation_required:provider_timeout; ${message}` : message;

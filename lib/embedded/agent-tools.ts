@@ -12,10 +12,11 @@
 import { waitUntil } from '@vercel/functions';
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
 import { isBookingTool } from './owner-alerts';
-import { executeWebhookTool, readWebhookTools, webhookToolDefinitions, type WebhookTool } from './webhook-tools';
+import { executeWebhookTool, readWebhookTools, WEBHOOK_TOOL_MAX_ITERATIONS, webhookToolDefinitions, type WebhookTool } from './webhook-tools';
 import { guardToolResult } from '@/lib/safety/tool-result-injection';
 import { agentMcpBindings, readAgentIntegrations, readAgentMcpServers, runAgentMcpTool } from './agent-mcp';
 import { APPOINTMENT_DEFINITIONS, APPOINTMENT_TOOL_NAMES, runAppointmentTool } from './appointment-tools';
+import { BROWSER_TOOL_MAX_ITERATIONS, BROWSER_TOOL_NAMES, browserDefinitions, browserNeedsApproval, buildBrowserConfig, readBrowserConfig, runBrowserTool, type BrowserToolConfig } from '@/lib/browser/agent-browser';
 import {
     CHECK_PAYMENT_TOOL,
     END_CONVERSATION_TOOL,
@@ -34,7 +35,7 @@ import {
 
 export { END_CONVERSATION_TOOL, REQUEST_CALLBACK_TOOL, TRANSFER_TO_HUMAN_TOOL };
 /** Names webhook tools can't take: the model would see two tools with one name. */
-export const SYSTEM_TOOL_NAMES = [END_CONVERSATION_TOOL, TRANSFER_TO_HUMAN_TOOL, REQUEST_CALLBACK_TOOL, REQUEST_PAYMENT_TOOL, CHECK_PAYMENT_TOOL, FIND_PRODUCTS_TOOL, PLACE_ORDER_TOOL, ...APPOINTMENT_TOOL_NAMES] as const;
+export const SYSTEM_TOOL_NAMES = [END_CONVERSATION_TOOL, TRANSFER_TO_HUMAN_TOOL, REQUEST_CALLBACK_TOOL, REQUEST_PAYMENT_TOOL, CHECK_PAYMENT_TOOL, FIND_PRODUCTS_TOOL, PLACE_ORDER_TOOL, ...APPOINTMENT_TOOL_NAMES, ...BROWSER_TOOL_NAMES] as const;
 
 const TRANSFER_TIMEOUT_MS = 10_000;
 
@@ -68,6 +69,8 @@ export interface SystemTools {
     take_payments?: { description?: string };
     /** The agent may look up the project's product catalog and take orders from it. */
     sell_products?: { description?: string };
+    /** The agent may browse the web in a real browser, signing in with the person's saved logins (lib/browser). */
+    browser?: BrowserToolConfig;
 }
 
 export type AgentToolCall = { id: string; name: string; args: string };
@@ -141,6 +144,8 @@ export function readSystemTools(config: Record<string, unknown> | null | undefin
         const description = typeof selling === 'object' ? cleanDescription(selling.description) : '';
         tools.sell_products = description ? { description } : {};
     }
+    const browser = raw.browser === true ? {} : readBrowserConfig(raw.browser);
+    if (browser) tools.browser = browser;
     return tools;
 }
 
@@ -183,6 +188,12 @@ export function buildSystemTools(input: unknown): { ok: true; tools: SystemTools
     if (selling === true || (selling && typeof selling === 'object')) {
         const description = typeof selling === 'object' ? cleanDescription(selling.description) : '';
         tools.sell_products = description ? { description } : {};
+    }
+    if (raw.browser === true) tools.browser = {};
+    else if (raw.browser && typeof raw.browser === 'object') {
+        const browser = buildBrowserConfig(raw.browser);
+        if (!browser.ok) return { ok: false, message: browser.message };
+        tools.browser = browser.config;
     }
     return { ok: true, tools };
 }
@@ -245,6 +256,10 @@ export interface AgentToolset {
     definitions: FunctionToolDefinition[];
     has(name: string): boolean;
     run(call: AgentToolCall, context: AgentToolContext): Promise<AgentToolOutcome>;
+    /** A call to this tool waits for a person's approval in a background run (the browser's confirm_submits). */
+    needsApproval(name: string): boolean;
+    /** Tool rounds one reply may take: more when the browser is on (a whole application is dozens of steps). */
+    maxIterations: number;
 }
 
 /**
@@ -268,6 +283,7 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
         ...(system.take_payments ? paymentDefinitions(system) : []),
         ...(system.sell_products ? catalogDefinitions(system) : []),
         ...(opts.takesBookings ? APPOINTMENT_DEFINITIONS : []),
+        ...(system.browser ? browserDefinitions(system.browser) : []),
     ];
     const appointmentTools = new Set<string>(opts.takesBookings ? APPOINTMENT_TOOL_NAMES : []);
     // MCP and connected-app tool names never shadow the agent's own tools.
@@ -276,10 +292,13 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
     const byName = new Map<string, WebhookTool>(webhooks.map((tool) => [tool.name, tool]));
     const mcpByName = new Map(mcp.map((binding) => [binding.definition.function.name, binding]));
     const names = new Set(definitions.map((definition) => definition.function.name));
+    const browserTools = new Set<string>(system.browser ? BROWSER_TOOL_NAMES : []);
 
     return {
         definitions,
         has: (name) => names.has(name),
+        needsApproval: (name) => browserNeedsApproval(name, system.browser ?? null),
+        maxIterations: system.browser ? BROWSER_TOOL_MAX_ITERATIONS : WEBHOOK_TOOL_MAX_ITERATIONS,
         async run(call, context) {
             if (call.name === END_CONVERSATION_TOOL && system.end_conversation) {
                 return { ok: true, output: 'The conversation will close after your reply. Say a short goodbye.', endsConversation: true };
@@ -296,6 +315,18 @@ export function agentToolset(config: Record<string, unknown> | null | undefined,
             if (call.name === FIND_PRODUCTS_TOOL && system.sell_products) return findProductsTool(call.args, context);
             if (call.name === PLACE_ORDER_TOOL && system.sell_products) return placeOrderTool(call.args, context);
             if (appointmentTools.has(call.name)) return runAppointmentTool(call.name, call.args, context);
+            if (browserTools.has(call.name) && system.browser) {
+                // Pages come from anywhere: masked secrets, then the injection guard like any outside result.
+                return guardOutside(await runBrowserTool(call.name, call.args, {
+                    organizationId: context.organizationId,
+                    projectId: context.projectId,
+                    agentId: context.agentId,
+                    surface: context.surface,
+                    conversationId: context.conversationId,
+                    endUserId: context.endUserId,
+                    environment: context.environment,
+                }, system.browser), call, context);
+            }
             const webhook = byName.get(call.name);
             if (webhook) return guardOutside(await executeWebhookTool(webhook, call.args, { organizationId: context.organizationId, signal: context.signal }), call, context);
             const binding = mcpByName.get(call.name);

@@ -279,6 +279,19 @@ export async function revealSecret(db: Db, name: string, host: string, ctx: Reve
     return decryptApiKey(row.value_encrypted, ctx.organizationId);
 }
 
+/**
+ * Every value this conversation could use, by name, to mask in what a tool
+ * reads back (a page that shows the email you signed in with, a form echoing a
+ * token). Not a use: nothing leaves Cencori, so nothing is recorded.
+ */
+export async function secretValuesForMasking(db: Db, ctx: { organizationId: string; projectId: string; externalUserId: string | null }): Promise<Map<string, string>> {
+    const values = new Map<string, string>();
+    for (const row of await scopedSecretRows(db, ctx.projectId, ctx.externalUserId)) {
+        try { values.set(row.name, decryptApiKey(row.value_encrypted, ctx.organizationId)); } catch { /* unreadable: nothing to mask */ }
+    }
+    return values;
+}
+
 /** Text with every given value replaced by its placeholder, for anything the model reads back. */
 export function redactSecrets(text: string, revealed: ReadonlyMap<string, string>): string {
     let out = text;

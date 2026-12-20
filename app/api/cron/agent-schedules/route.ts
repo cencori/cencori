@@ -19,7 +19,13 @@ async function run(req: NextRequest) {
     try {
         const result = await runDueSchedules(createAdminClient(), Date.now() + TICK_BUDGET_MS);
         const pauses = await sweepExpiredRunPauses(Date.now() + 30_000);
-        return NextResponse.json({ success: true, ...result, expired_waits: pauses, timestamp: new Date().toISOString() });
+        // Agents' browsers nobody is using any more (a chat that went quiet): released and charged.
+        const { sweepIdleBrowsers } = await import('@/lib/browser/agent-browser');
+        const browsers = await sweepIdleBrowsers().catch((error: unknown) => {
+            console.error('[Cron] Releasing idle browsers failed', error instanceof Error ? error.message : error);
+            return 0;
+        });
+        return NextResponse.json({ success: true, ...result, expired_waits: pauses, released_browsers: browsers, timestamp: new Date().toISOString() });
     } catch (error) {
         console.error('[Cron] Agent schedules failed:', error);
         return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });

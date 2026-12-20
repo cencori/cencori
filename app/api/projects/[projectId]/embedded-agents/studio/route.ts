@@ -7,7 +7,7 @@ import { normalizeManifest, validateManifest } from '@/lib/embedded/manifest';
 import { checkInstallationCap, checkTenantCap } from '@/lib/embedded/limits';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import { invalidateAgentConfig } from '@/lib/config-cache';
-import { buildWebhookTools, publicWebhookTools, readWebhookTools, WEBHOOK_TOOL_MAX_ITERATIONS } from '@/lib/embedded/webhook-tools';
+import { buildWebhookTools, publicWebhookTools, readWebhookTools } from '@/lib/embedded/webhook-tools';
 import { agentClock, agentToolset, buildSystemTools, readSystemTools } from '@/lib/embedded/agent-tools';
 import { isBusinessTemplate, TEMPLATE_RECOMMENDED_TOOLS } from '@/lib/embedded/templates';
 import { AGENT_APPS_MAX, AGENT_MCP_SERVERS_MAX, buildAgentMcpServers, connectAgentMcpServer, normalizeMcpServerUrl, publicAgentMcpServers, readAgentIntegrations, readAgentMcpServers, type AgentMcpServer } from '@/lib/embedded/agent-mcp';
@@ -797,7 +797,7 @@ export async function POST(request: Request, ctx: Context) {
                                 // Text from an earlier round stays; the next starts on its own line.
                                 let separated = content === '';
                                 // Once the agent has ended the conversation it only says goodbye.
-                                const offerTools = toolset.definitions.length > 0 && round < WEBHOOK_TOOL_MAX_ITERATIONS && !conversationEnded;
+                                const offerTools = toolset.definitions.length > 0 && round < toolset.maxIterations && !conversationEnded;
                                 for await (const chunk of streamGatewayChat({
                                     supabase: db as never, projectId, organizationId, tier, planCovered,
                                     request: { messages: conversation, model: resolved.model, maxTokens: TEST_MAX_TOKENS, stream: true, ...(offerTools ? { tools: toolset.definitions as never } : {}) },
@@ -859,6 +859,8 @@ export async function POST(request: Request, ctx: Context) {
                                     send('tool', { id: call.id, name: call.name, status: 'running' });
                                     const outcome = await toolset.run(call, {
                                         organizationId, projectId, agentId, agentName, surface: 'preview',
+                                        // The browser keeps its page between Preview messages: one per agent's Preview.
+                                        conversationId: `preview:${agentId}`,
                                         transcript: conversation.map((m) => ({ role: m.role, content: m.content })),
                                     });
                                     if (outcome.endsConversation) conversationEnded = true;
