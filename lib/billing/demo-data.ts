@@ -31,6 +31,8 @@ const DEMO_ROWS: SummaryRow[] = [
     { meter: 'memory.writes', category: 'memory', endpoint: '/v1/memory/write', project_id: P.support, api_key_id: K.prod, unit: 'writes', quantity: 390, amount_usd: 0.35, included_usd: 0, events: 390 },
     { meter: 'web.searches', category: 'web', endpoint: '/v1/web/search', project_id: P.web, api_key_id: K.prod, unit: 'searches', quantity: 1040, amount_usd: 10.4, included_usd: 0, events: 1040 },
     { meter: 'web.fetches', category: 'web', endpoint: '/v1/web/fetch', project_id: P.web, api_key_id: K.prod, unit: 'pages', quantity: 200, amount_usd: 2.0, included_usd: 0, events: 200 },
+    { meter: 'web.agent_browser', category: 'web', detail: 'job-applier', endpoint: 'agents/browser', project_id: P.support, unit: 'minutes', quantity: 1260, amount_usd: 6.3, included_usd: 0, events: 214 },
+    { meter: 'web.proxy_data', category: 'web', detail: 'job-applier', endpoint: 'agents/browser', project_id: P.support, unit: 'MB', quantity: 1480, amount_usd: 29.6, included_usd: 0, events: 214 },
     { meter: 'voice.tts', category: 'voice', detail: 'cartesia sonic-2', endpoint: '/api/ai/audio/speech', project_id: P.support, api_key_id: K.prod, unit: 'requests', quantity: 248, amount_usd: 4.95, included_usd: 0, events: 248 },
     { meter: 'voice.stt', category: 'voice', detail: 'whisper-1', endpoint: '/api/ai/audio/transcriptions', project_id: P.support, api_key_id: K.prod, unit: 'requests', quantity: 64, amount_usd: 1.8, included_usd: 0, events: 64 },
     { meter: 'vision.documents', category: 'vision', endpoint: '/api/ai/documents/extract', project_id: P.web, api_key_id: K.prod, unit: 'documents', quantity: 96, amount_usd: 3.1, included_usd: 0, events: 96 },

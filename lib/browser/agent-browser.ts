@@ -429,9 +429,9 @@ async function finishBrowserSession(db: Db, rowId: string): Promise<void> {
     const { data } = await db.from('agent_browser_sessions')
         .update({ status: 'released', released_at: new Date().toISOString() })
         .eq('id', rowId).eq('status', 'open')
-        .select('id, organization_id, project_id, browserbase_session_id, external_user_id, created_at, surface')
+        .select('id, organization_id, project_id, agent_id, browserbase_session_id, external_user_id, created_at, surface')
         .maybeSingle();
-    const row = data as { id: string; organization_id: string; project_id: string; browserbase_session_id: string; external_user_id: string | null; created_at: string; surface: string | null } | null;
+    const row = data as { id: string; organization_id: string; project_id: string; agent_id: string | null; browserbase_session_id: string; external_user_id: string | null; created_at: string; surface: string | null } | null;
     if (!row) return;
     let startedAt: string | null = row.created_at;
     let endedAt: string | null = new Date().toISOString();
@@ -446,7 +446,13 @@ async function finishBrowserSession(db: Db, rowId: string): Promise<void> {
     } catch { /* our own times stand */ }
     const minutes = browserMinutes(startedAt, endedAt);
     const proxyMb = proxyChargeMb(proxyBytes);
-    const charge = { organizationId: row.organization_id, endpoint: 'agents/browser', projectId: row.project_id, endUserId: row.external_user_id };
+    // The agent's name, so the usage breakdown splits browser time by agent.
+    let agentName: string | undefined;
+    if (row.agent_id) {
+        const { data: agent } = await db.from('agents').select('name').eq('id', row.agent_id).maybeSingle();
+        agentName = (agent as { name?: string } | null)?.name || undefined;
+    }
+    const charge = { organizationId: row.organization_id, endpoint: 'agents/browser', detail: agentName, projectId: row.project_id, endUserId: row.external_user_id };
     const charged = await chargePlatformUsage({ ...charge, meter: 'web.agent_browser', quantity: minutes, reference: `agent-browser:${row.id}` })
         + (proxyMb > 0 ? await chargePlatformUsage({ ...charge, meter: 'web.proxy_data', quantity: proxyMb, reference: `agent-browser-proxy:${row.id}` }) : 0);
     await db.from('agent_browser_sessions').update({ minutes, proxy_bytes: proxyBytes, charged_usd: Math.round(charged * 1_000_000) / 1_000_000 }).eq('id', row.id);

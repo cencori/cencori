@@ -264,6 +264,8 @@ const ITEM_LABELS: Record<string, string> = {
     'memory.writes': 'Memories saved',
     'vision.documents': 'Document pages',
     'web.browse': 'Browser time',
+    'web.agent_browser': 'Browser time',
+    'web.proxy_data': 'Browser data',
     'channels.whatsapp': 'WhatsApp messages',
 };
 
