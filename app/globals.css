@@ -9,7 +9,9 @@
 @source "../hooks";
 @source "../internal";
 @source "../config";
-@source "../assets";
+/* Only the icons: Tailwind reads any file here as text, and a 16MB 3D model in assets/imported took it 80s. */
+@source "../assets/icons";
+@source "../assets/language";
 @import "tw-animate-css";
 
 /* Patch: fumadocs-ui uses @apply -inset-s-4 but Tailwind v4 doesn't auto-generate
