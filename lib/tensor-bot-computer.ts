@@ -546,6 +546,27 @@ export async function leaveProject(admin: Admin, bot: Bot, which: string): Promi
 // ---------------------------------------------------------------------------------------------
 // The bot's tools on its computer, kept current.
 
+type ToolFile = { path: string; text: string };
+
+/** The web's address, and its www one: whichever answers (the bare domain's certificate has failed, 2026-12-21). */
+const TOOL_ORIGINS = [...new Set([ORIGIN, "https://www.tensorade.app"])];
+
+/** The guide, command and skills for a computer, from the web. Throws, saying why, when no address gives them. */
+export async function fetchTools(computerId: string, origins = TOOL_ORIGINS): Promise<ToolFile[]> {
+  const problems: string[] = [];
+  for (const origin of origins) {
+    try {
+      const response = await fetch(`${origin}/api/tools?project=${encodeURIComponent(computerId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+      const files = response.ok ? ((await response.json()) as { files?: ToolFile[] }).files : undefined;
+      if (files?.length) return files;
+      problems.push(`${origin}: answered ${response.status} without them`);
+    } catch (failure) {
+      problems.push(`${origin}: ${failure instanceof Error ? failure.message : String(failure)}`);
+    }
+  }
+  throw new Error(`The project's tools could not be fetched (${problems.join("; ")})`);
+}
+
 /**
  * Writes the current guide, project command and skills onto a computer (the web's app/api/tools,
  * what a project's page writes as it connects): a bot's computer is rarely opened in a page, so
@@ -553,10 +574,7 @@ export async function leaveProject(admin: Admin, bot: Bot, which: string): Promi
  */
 export async function refreshTools(client: import("@/lib/tensor-runtime-client").RuntimeClient, computerId: string): Promise<void> {
   try {
-    const response = await fetch(`${ORIGIN}/api/tools?project=${encodeURIComponent(computerId)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) return;
-    const { files } = (await response.json()) as { files?: Array<{ path: string; text: string }> };
-    for (const file of files ?? []) {
+    for (const file of await fetchTools(computerId)) {
       if (!file.path.startsWith("/data/home/")) continue;
       await client.request("fs/createDirectory", { path: file.path.slice(0, file.path.lastIndexOf("/")), recursive: true });
       await client.request("fs/writeFile", { path: file.path, dataBase64: Buffer.from(file.text).toString("base64") });

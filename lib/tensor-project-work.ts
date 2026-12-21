@@ -134,8 +134,8 @@ export async function startProjectWork(
 }
 
 /** What the project's conversation is told: the work, from where it came, and how to answer. */
-function workPrompt(job: string, project: string): string {
-  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview, and do not tell them to run commands, install anything, or open localhost, ports or paths.] ${job}`;
+export function workPrompt(job: string, project: string): string {
+  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview, and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.] ${job}`;
 }
 
 async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<void> {

@@ -81,6 +81,24 @@ const finishingTurn: Handler = (_params, runtime) => {
 };
 
 describe("Tensor turns with no page open", () => {
+  it("writes the project's tools before opening the conversation, which is when its guide is read", async () => {
+    for (const threadId of [null, "thr_1"]) {
+      const runtime = new FakeRuntime({ "fs/writeFile": () => ({}), "thread/start": () => THREAD, "thread/resume": () => THREAD, "turn/start": finishingTurn });
+      const { all } = deps([runtime], { equip: async (client) => void (await client.request("fs/writeFile", { path: "/data/home/AGENTS.md" })) });
+      const result = await driveBackgroundTurn({ prompt: "Publish it", taskId: "task", threadId, userId: "user" }, all);
+      expect(result.status).toBe("completed");
+      expect(runtime.calls.map((call) => call.method)).toEqual(["fs/writeFile", threadId ? "thread/resume" : "thread/start", "turn/start"]);
+    }
+  });
+
+  it("does the work even when the tools could not be written", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const runtime = new FakeRuntime({ "thread/start": () => THREAD, "turn/start": finishingTurn });
+    const { all } = deps([runtime], { equip: async () => Promise.reject(new Error("no answer")) });
+    expect((await driveBackgroundTurn({ prompt: "Centre the footer", taskId: "task", userId: "user" }, all)).status).toBe("completed");
+    quiet.mockRestore();
+  });
+
   it("starts a conversation, reserves, runs the turn to its end and closes the reservation", async () => {
     const runtime = new FakeRuntime({ "thread/start": () => THREAD, "turn/start": finishingTurn });
     const { all, spies } = deps([runtime]);

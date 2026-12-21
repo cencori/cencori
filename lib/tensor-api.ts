@@ -287,18 +287,10 @@ export async function queueApiTurn(session: ApiSession, task: TensorCloudTask, b
 }
 
 /**
- * Runs an API turn to its end, then tells the key's webhook. The project's guide and its `tensor`
- * command are written onto its machine first: an API project is never opened in a page, which is
- * what puts them there for the website's projects.
+ * Runs an API turn to its end, then tells the key's webhook.
  */
 export async function runApiTurn(admin: Admin, cloud: TensorCloudConfig, row: BackgroundTurnRow): Promise<void> {
-  const { refreshTools } = await import("@/lib/tensor-bot-computer");
-  await runBackgroundTurn(admin, cloud, row, {
-    prepare: async (client) => {
-      await refreshTools(client, row.task_id);
-      return apiPrompt(row.prompt);
-    },
-  });
+  await runBackgroundTurn(admin, cloud, row, { prepare: async () => apiPrompt(row.prompt) });
   const { data } = await admin.from(TURNS).select("*").eq("id", row.id).maybeSingle();
   if (data) await notifyTurn(admin, data as BackgroundTurnRow);
 }

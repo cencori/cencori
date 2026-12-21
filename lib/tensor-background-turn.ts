@@ -20,7 +20,9 @@ import { finishTensorTurn, reserveTensorTurn, type TurnReservation } from "@/lib
  * restarting) does not stop it: the connection is opened again and the turn followed from there.
  *
  * These turns have a conversation of their own in the project, which no chat shows. The project's
- * guide and command (AGENTS.md, tensor.mjs) are already on its disk from the page's sessions, and
+ * guide and command (AGENTS.md, tensor.mjs: how it publishes, pushes and sets variables) are written
+ * onto its machine first (deps.equip): a project worked on from a chat may never be opened in a page,
+ * which is what puts them there otherwise, and without them the work cannot publish. And
  * Tensor's memory hook reports each turn as it does any other, so a chat can recall it later.
  */
 
@@ -91,6 +93,11 @@ export type BackgroundTurnDeps = {
   reconnectDelayMs?: number;
   /** Told everything the runtime says about the turn's conversation, as it says it. */
   notified?: (notification: RuntimeNotification) => void;
+  /**
+   * Run on the machine before a new turn's conversation is opened, which is when the runtime reads
+   * its standing guide: what the agent works with (refreshTools). The turn goes on if it fails.
+   */
+  equip?: (client: RuntimeClient) => Promise<void>;
   /**
    * Run on the machine before a new turn starts: files the turn should find, say. What it returns,
    * if anything, is the turn's prompt, made now rather than when the turn was queued.
@@ -256,6 +263,7 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
       // Picked up from a server that went away: the turn is wherever it got to.
       if (!(await look())) return failed("The turn could not be found in the project.", threadId, turnId);
     } else {
+      await deps.equip?.(client).catch((error) => console.error("[Tensor Background] Writing a project's tools failed", error));
       // The project's background conversation, or a new one if it has none (or it is gone).
       let thread: { thread: Thread; model: string } | null = null;
       if (input.threadId) {
@@ -466,6 +474,7 @@ export async function runBackgroundTurn(
   const deps: BackgroundTurnDeps = {
     alive,
     connect: () => connectSandbox(admin, cloud, row.user_id, row.task_id),
+    equip: async (client) => (await import("@/lib/tensor-bot-computer")).refreshTools(client, row.task_id),
     finish: (key, turnId) => finishTensorTurn(admin, row.user_id, key, turnId),
     open: (url) => new RuntimeClient(url, ORIGIN),
     reserve: (key, model) => reserveTensorTurn(admin, row.user_id, key, model),

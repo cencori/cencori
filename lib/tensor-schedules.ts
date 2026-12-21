@@ -511,6 +511,7 @@ export async function runInProjectChat(
   if (!threadId && !input.startThread) return { ok: false, error: "That chat has no conversation yet." };
   const deps = {
     connect: () => connectSandbox(admin, cloud, input.userId, input.taskId),
+    equip: async (client: InstanceType<typeof RuntimeClient>) => (await import("@/lib/tensor-bot-computer")).refreshTools(client, input.taskId),
     open: (url: string) => new RuntimeClient(url, WEB_ORIGIN),
     reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, input.userId, key, model),
     finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, input.userId, key, turnId),
