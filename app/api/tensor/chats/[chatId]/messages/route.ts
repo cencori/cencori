@@ -1557,6 +1557,8 @@ export async function POST(request: NextRequest, context: Context) {
           send({ type: "took", ids: fresh.map((one) => one.id) });
           return true;
         };
+        // Held once to a promise to come back (promisesToComeBack).
+        let heldToPromise = false;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           // Between steps: anything they sent since is read in before the next one.
           if (round > 0 && !wrapping && round < MAX_ROUNDS - 1) await takeArrived().catch(() => false);
@@ -1692,6 +1694,19 @@ export async function POST(request: NextRequest, context: Context) {
               continue;
             }
             if (said.trim()) conversation.pop();
+          }
+          // About to end on a promise to come back ("I'm on it, I'll tell you when it's done") with
+          // nothing running to keep it: nothing would ever come back. It does the work now instead.
+          if (calls.length === 0 && !wrapping && !heldToPromise && round < MAX_ROUNDS - 2 && promisesToComeBack(said) && !parts.some((part) => part.type === "action" && part.name === "work_on_computer")) {
+            heldToPromise = true;
+            conversation.push({ role: "assistant", content: said });
+            conversation.push({
+              role: "user",
+              content:
+                "[Tensor's note, not written by them: you just said you would come back to them, but this answer is about to end and nothing keeps running after it, so nothing would ever come back. Do the work now, with your tools, in this answer (or start it with work_on_computer if it is long work on a project), then tell them what you found. If you cannot, say so plainly. Do not mention this note.]",
+            });
+            if (said && !said.endsWith("\n")) write("\n\n");
+            continue;
           }
           if (calls.length === 0 || wrapping) break;
 
@@ -2453,6 +2468,15 @@ async function nearCeiling(admin: Parameters<typeof readPlainMessages>[0], turnK
   const row = data as { actual_cost_microusd: number | null; cost_cap_microusd: number | null } | null;
   if (!row?.cost_cap_microusd) return false;
   return (row.actual_cost_microusd ?? 0) >= row.cost_cap_microusd * WRAP_UP_SHARE;
+}
+
+/**
+ * Whether an answer ends by promising to come back later: "I'll tell you when", "I'm on it",
+ * "I'll get back to you". A chat answer that ends has nothing running after it.
+ */
+function promisesToComeBack(said: string): boolean {
+  const end = said.trim().slice(-400);
+  return /\b(I'?ll|I will|I'?m going to)\s+(tell you|let you know|get back to you|report back|update you|come back|ping you|confirm (it|once|when))|\bI'?m on it\b|\bwill (tell|update) you (when|once|as soon)/i.test(end);
 }
 
 /** What to tell the person when the model call itself was refused. */
