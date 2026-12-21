@@ -4,6 +4,7 @@ import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { botsPreview, ensureBotComputer, ensureTensorBot, readBot } from "@/lib/tensor-bots";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { connectSandbox } from "@/lib/tensor-cloud-connect";
+import { syncDesktopNow } from "@/lib/tensor-computer-desktop";
 import { lacksScreen, renewComputerNow } from "@/lib/tensor-computer-move";
 import { isMidTurn, readTask } from "@/lib/tensor-cloud-tasks";
 
@@ -45,7 +46,11 @@ export async function POST(request: NextRequest, context: Context) {
       return json({ moving: "Moving to a computer with a screen. It is ready in a few minutes." }, 202);
     }
     const connection = await connectSandbox(session.admin, config, session.user.id, ready.task_id, "screen");
-    if (connection.ok) return json({ url: connection.url });
+    if (connection.ok) {
+      // Its projects, as folders on its desktop (lib/tensor-computer-desktop.ts): kept in step as it opens.
+      if (task) syncDesktopNow(session.admin, config, task);
+      return json({ url: connection.url });
+    }
     if (connection.code === "moving") return json({ moving: connection.error }, 202);
     return json({ error: connection.error, ...(connection.code ? { code: connection.code } : {}) }, connection.status);
   } catch (error) {

@@ -75,7 +75,8 @@ export const PACK_SCRIPT = [
     "--exclude=home/config.toml --exclude=home/tmp --exclude='home/*.sqlite' --exclude='home/*.sqlite-*'",
     // The screen's browser keeps its sign-ins; its lock names the old machine and would keep it shut.
     "--exclude='home/screen/chromium/Singleton*'",
-    "repo home",
+    // The desktop's folder (its files and folders) comes too, where the computer has one.
+    "repo home $(ls -d desktop 2>/dev/null)",
   ].join(" "),
   `cd ${STAGE}; split -b ${PIECE_BYTES} -d -a 4 all.tgz piece.`,
   `stat -c %s all.tgz; sha256sum all.tgz | cut -d' ' -f1; ls piece.* | tr '\\n' ' '`,

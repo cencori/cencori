@@ -40,8 +40,12 @@ const API = "https://api.agent37.com/v1";
 
 type Instance = { id: string; status: string; region: string; template_revision?: number | string | null };
 
-/** The first revision of the tensor-sandbox template whose computers have a screen (cloud/sandbox/screen). */
-export const SCREEN_SINCE_REVISION = 2;
+/**
+ * The first revision of the tensor-sandbox template whose computers have today's screen: a real
+ * desktop with its folders and file manager, the size of whoever watches (cloud/sandbox/screen).
+ * A computer made from an earlier one moves to a new one when its screen is opened.
+ */
+export const SCREEN_SINCE_REVISION = 4;
 
 /** Agent37's states in Fly's words, which is what the rest of Tensor Cloud reads. */
 export function flyState(status: string): string {
