@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
-import { motion, useScroll, useTransform } from "framer-motion";
+import { motion, useScroll, useTransform } from "motion/react";
 import styles from "./AboutHero.module.css";
 
 /** `children` sit along the base of the pinned screen, outside the fading statement. */

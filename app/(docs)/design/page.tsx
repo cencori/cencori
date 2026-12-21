@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { MoonIcon, SunIcon, ChartBarIcon, CurrencyDollarIcon, ClockIcon } from "@heroicons/react/24/outline";
+import { Moon as MoonIcon, Sun as SunIcon, ChartColumn as ChartBarIcon, CircleDollarSign as CurrencyDollarIcon, Clock as ClockIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useTheme } from "next-themes";
@@ -81,7 +81,7 @@ export default function DesignIntroPage() {
                                         }`}
                                     aria-label="Light mode"
                                 >
-                                    <SunIcon className="h-3 w-3" />
+                                    <SunIcon strokeWidth={1.5} className="h-3 w-3" />
                                 </button>
                                 <button
                                     onClick={() => setTheme('dark')}
@@ -91,7 +91,7 @@ export default function DesignIntroPage() {
                                         }`}
                                     aria-label="Dark mode"
                                 >
-                                    <MoonIcon className="h-3 w-3" />
+                                    <MoonIcon strokeWidth={1.5} className="h-3 w-3" />
                                 </button>
                             </div>
                         </div>
@@ -111,7 +111,7 @@ export default function DesignIntroPage() {
                                     }`}
                                 aria-label="Light mode"
                             >
-                                <SunIcon className="h-3 w-3" />
+                                <SunIcon strokeWidth={1.5} className="h-3 w-3" />
                             </button>
                             <button
                                 onClick={() => setTheme('dark')}
@@ -121,7 +121,7 @@ export default function DesignIntroPage() {
                                     }`}
                                 aria-label="Dark mode"
                             >
-                                <MoonIcon className="h-3 w-3" />
+                                <MoonIcon strokeWidth={1.5} className="h-3 w-3" />
                             </button>
                         </div>
                     </div>
@@ -136,7 +136,7 @@ export default function DesignIntroPage() {
                     <DashboardCard
                         title="Requests"
                         subtitle="API Calls"
-                        icon={<ChartBarIcon className="h-5 w-5" />}
+                        icon={<ChartBarIcon strokeWidth={1.5} className="h-5 w-5" />}
                         value={1234}
                         description="44 successful"
                         chartData={[
@@ -154,7 +154,7 @@ export default function DesignIntroPage() {
                     <DashboardCard
                         title="Cost"
                         subtitle="Total Spend"
-                        icon={<CurrencyDollarIcon className="h-5 w-5" />}
+                        icon={<CurrencyDollarIcon strokeWidth={1.5} className="h-5 w-5" />}
                         value={0.005985}
                         format="currency"
                         description="1,520 tokens"
@@ -171,7 +171,7 @@ export default function DesignIntroPage() {
                     <DashboardCard
                         title="Performance"
                         subtitle="Avg Latency"
-                        icon={<ClockIcon className="h-5 w-5" />}
+                        icon={<ClockIcon strokeWidth={1.5} className="h-5 w-5" />}
                         value={3380}
                         format="ms"
                         description="0 errors"

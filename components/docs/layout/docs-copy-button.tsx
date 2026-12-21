@@ -9,7 +9,6 @@ import {
 import { Popover, PopoverAnchor } from "@/components/ui/popover";
 import { CheckIcon, CopyIcon } from "@/assets/icons";
 import { Button } from "@/components/ui/button";
-import { CaretDown } from "@carbon/icons-react";
 import { useClipboard } from "@mantine/hooks";
 import { cn } from "@/lib/utils";
 
@@ -100,7 +99,7 @@ export function DocsCopyPage({ mdx, url }: { mdx: string; url: string }) {
       aria-label="Open dropdown menu"
       className="peer text-muted-foreground hover:text-primary bg-transparent px-1! hover:bg-transparent focus-visible:ring-0!"
     >
-      <CaretDown />
+      <svg width={16} height={16} viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M24 12 16 22 8 12z" /></svg>
     </Button>
   );
 

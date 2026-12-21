@@ -86,7 +86,7 @@ const nextConfig: NextConfig = {
     // its own copy of the app.
     cpus: 2,
     // Packages imported by name from their index: load only what is used.
-    optimizePackageImports: ["lucide-react", "@hugeicons/core-free-icons", "@carbon/icons-react"],
+    optimizePackageImports: ["lucide-react", "@hugeicons/core-free-icons"],
     staleTimes: {
       dynamic: 300,
       static: 300,

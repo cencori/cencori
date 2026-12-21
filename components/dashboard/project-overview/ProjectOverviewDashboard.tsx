@@ -2,7 +2,7 @@
 
 import { useCostFormat } from "@/hooks/useDisplayCurrency";
 import { useId, useMemo } from "react";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "motion/react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   ChartContainer,

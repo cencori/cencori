@@ -3,12 +3,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from "motion/react";
-import {
-    CheckIcon,
-    ClipboardDocumentIcon,
-    CommandLineIcon,
-    DocumentTextIcon,
-} from "@heroicons/react/24/outline";
+import { Check as CheckIcon, Clipboard as ClipboardDocumentIcon, SquareTerminal as CommandLineIcon, FileText as DocumentTextIcon } from "lucide-react";
 
 type CodeKind = "terminal" | "env" | "typescript";
 type PackageManager = "npm" | "pnpm" | "yarn" | "bun";

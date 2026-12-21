@@ -2,14 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import {
-    ArrowRightIcon,
-    CodeBracketIcon,
-    PuzzlePieceIcon,
-    CursorArrowRaysIcon,
-    GlobeAltIcon,
-    CheckCircleIcon,
-} from "@heroicons/react/24/outline";
+import { ArrowRight as ArrowRightIcon, CodeXml as CodeBracketIcon, Puzzle as PuzzlePieceIcon, MousePointerClick as CursorArrowRaysIcon, Globe as GlobeAltIcon, CircleCheck as CheckCircleIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import { CTA } from "@/components/landing/CTA";
@@ -133,7 +126,7 @@ export default function IntegrationPage() {
                                                 )}
                                             >
                                                 <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center mb-4", colors.bg, colors.border, "border")}>
-                                                    <path.icon className={cn("h-4 w-4", colors.text)} aria-hidden="true" />
+                                                    <path.icon strokeWidth={1.5} className={cn("h-4 w-4", colors.text)} aria-hidden="true" />
                                                 </div>
 
                                                 <h3 className="text-base font-semibold tracking-tight mb-1">{path.title}</h3>
@@ -145,7 +138,7 @@ export default function IntegrationPage() {
                                                 <ul className="mt-auto space-y-1.5">
                                                     {path.features.map((feature: string, i: number) => (
                                                         <li key={i} className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                            <CheckCircleIcon className={cn("w-3 h-3", colors.text)} aria-hidden="true" />
+                                                            <CheckCircleIcon strokeWidth={1.5} className={cn("w-3 h-3", colors.text)} aria-hidden="true" />
                                                             {feature}
                                                         </li>
                                                     ))}
@@ -190,7 +183,7 @@ export default function IntegrationPage() {
                                 <div className="mt-6">
                                     <Link href="/docs/sdk">
                                         <Button variant="outline" size="sm" className="h-8 px-4 text-xs rounded-full">
-                                            SDK Documentation <ArrowRightIcon className="ml-2 w-3 h-3" aria-hidden="true" />
+                                            SDK Documentation <ArrowRightIcon strokeWidth={1.5} className="ml-2 w-3 h-3" aria-hidden="true" />
                                         </Button>
                                     </Link>
                                 </div>

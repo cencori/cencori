@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { motion, useScroll, useTransform } from "framer-motion";
+import { motion, useScroll, useTransform } from "motion/react";
 import { useMarketingPath } from "@/components/marketing/useMarketingPath";
 import { isLightMarketingPath } from "@/components/marketing/lightRoutes";
 import { SiteNav } from "./SiteNav";

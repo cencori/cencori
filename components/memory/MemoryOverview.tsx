@@ -3,7 +3,7 @@
 import { useUpgrade } from '@/components/billing/UpgradeProvider';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useReducedMotion } from 'framer-motion';
+import { useReducedMotion } from 'motion/react';
 import { Brain } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';

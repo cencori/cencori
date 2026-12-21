@@ -23,7 +23,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { Lock } from "lucide-react";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "motion/react";
 import { useCostFormat } from "@/hooks/useDisplayCurrency";
 import {
     MetricCard,

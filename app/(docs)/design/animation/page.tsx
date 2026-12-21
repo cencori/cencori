@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { motion } from "framer-motion";
+import { motion } from "motion/react";
 import { Copy, Check, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -126,7 +126,7 @@ className="transition-transform hover:scale-105"`} />
                         </motion.div>
                     </div>
                 </div>
-                <CodeBlock code={`import { motion } from "framer-motion";
+                <CodeBlock code={`import { motion } from "motion/react";
 
 // Fade in
 <motion.div

@@ -2,13 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import {
-    Squares2X2Icon,
-    ArrowsRightLeftIcon,
-    ClockIcon,
-    UserGroupIcon,
-    CheckCircleIcon,
-} from "@heroicons/react/24/outline";
+import { LayoutGrid as Squares2X2Icon, ArrowRightLeft as ArrowsRightLeftIcon, Clock as ClockIcon, Users as UserGroupIcon, CircleCheck as CheckCircleIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import { CTA } from "@/components/landing/CTA";
@@ -131,7 +125,7 @@ export default function WorkflowPage() {
                                                 )}
                                             >
                                                 <div className={cn("w-8 h-8 rounded-lg flex items-center justify-center mb-4", colors.bg, colors.border, "border")}>
-                                                    <pillar.icon className={cn("h-4 w-4", colors.text)} aria-hidden="true" />
+                                                    <pillar.icon strokeWidth={1.5} className={cn("h-4 w-4", colors.text)} aria-hidden="true" />
                                                 </div>
 
                                                 <h3 className="text-base font-semibold tracking-tight mb-1">{pillar.title}</h3>
@@ -143,7 +137,7 @@ export default function WorkflowPage() {
                                                 <ul className="mt-auto space-y-1.5">
                                                     {pillar.features.map((feature, i) => (
                                                         <li key={i} className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                            <CheckCircleIcon className={cn("w-3 h-3", colors.text)} aria-hidden="true" />
+                                                            <CheckCircleIcon strokeWidth={1.5} className={cn("w-3 h-3", colors.text)} aria-hidden="true" />
                                                             {feature}
                                                         </li>
                                                     ))}

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "motion/react";
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
 import { useAgentRuns, useAgentStats } from "@/components/agents/useAgentStats";
 import { RunsTable } from "@/components/agents/RunsTable";

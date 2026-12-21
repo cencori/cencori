@@ -3,7 +3,7 @@
 import { useCostFormat } from "@/hooks/useDisplayCurrency";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useReducedMotion } from "framer-motion";
+import { useReducedMotion } from "motion/react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   ChartContainer,

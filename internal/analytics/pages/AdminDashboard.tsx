@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useReducedMotion } from 'framer-motion';
+import { useReducedMotion } from 'motion/react';
 import { useGatewayLatency, usePlatformMetrics } from '../hooks/useMetrics';
 import type { CaptureMetrics, LatencyByCountry, LatencyWindow, PlatformOverviewMetrics, TimePeriod } from '../lib/types';
 import {

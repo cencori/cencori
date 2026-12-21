@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ArrowRightIcon, ArrowUpRightIcon } from "@heroicons/react/24/outline";
+import { ArrowRight as ArrowRightIcon, ArrowUpRight as ArrowUpRightIcon } from "lucide-react";
 import { EXAMPLE_PROJECTS, type ExampleProject } from "@/config/examples";
 
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,7 @@ function ExampleCard({ project }: { project: ExampleProject }) {
                     {project.description}
                 </p>
             </div>
-            <ArrowUpRightIcon className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ml-4" />
+            <ArrowUpRightIcon strokeWidth={1.5} className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ml-4" />
         </a>
     );
 }
@@ -111,7 +111,7 @@ export default function ExamplesPage() {
                         </p>
                         <a href="https://github.com/cencori/examples" target="_blank" rel="noopener noreferrer">
                             <Button variant="outline" size="sm" className="h-8 px-4 text-xs rounded-full">
-                                Contribute on GitHub <ArrowRightIcon className="ml-2 w-3 h-3" />
+                                Contribute on GitHub <ArrowRightIcon strokeWidth={1.5} className="ml-2 w-3 h-3" />
                             </Button>
                         </a>
                     </div>

@@ -1,17 +1,4 @@
-import {
-    ArrowsRightLeftIcon,
-    BoltIcon,
-    CircleStackIcon,
-    CodeBracketSquareIcon,
-    CommandLineIcon,
-    DocumentMagnifyingGlassIcon,
-    EyeIcon,
-    MagnifyingGlassIcon,
-    QueueListIcon,
-    ServerStackIcon,
-    SignalIcon,
-    WrenchScrewdriverIcon,
-} from "@heroicons/react/24/outline";
+import { ArrowRightLeft as ArrowsRightLeftIcon, Zap as BoltIcon, Database as CircleStackIcon, SquareCode as CodeBracketSquareIcon, SquareTerminal as CommandLineIcon, FileSearch as DocumentMagnifyingGlassIcon, Eye as EyeIcon, Search as MagnifyingGlassIcon, Rows3 as QueueListIcon, Server as ServerStackIcon, Radio as SignalIcon, Wrench as WrenchScrewdriverIcon } from "lucide-react";
 import { Reveal } from "@/components/landing/Reveal";
 
 const capabilities = [

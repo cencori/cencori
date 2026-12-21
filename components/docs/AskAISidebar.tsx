@@ -9,7 +9,7 @@ import { useDocsContext } from "./DocsContext";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "motion/react";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 
 interface Message {

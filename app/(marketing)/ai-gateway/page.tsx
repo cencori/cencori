@@ -7,15 +7,7 @@ import { BorderBeam } from "border-beam";
 import { ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Check, Copy, RotateCcw, Volume2 } from "lucide-react";
-import {
-  ArrowRightIcon,
-  ShieldCheckIcon,
-  EyeIcon,
-  CodeBracketIcon,
-  DocumentCheckIcon,
-  Square3Stack3DIcon,
-  CurrencyDollarIcon,
-} from "@heroicons/react/24/outline";
+import { ArrowRight as ArrowRightIcon, ShieldCheck as ShieldCheckIcon, Eye as EyeIcon, CodeXml as CodeBracketIcon, FileCheck as DocumentCheckIcon, Layers as Square3Stack3DIcon, CircleDollarSign as CurrencyDollarIcon } from "lucide-react";
 import {
   OpenAI,
   Anthropic,
@@ -1601,7 +1593,7 @@ export default function AIGatewayPage() {
                           title={provider.name}
                           className="flex items-center gap-2.5 px-6 text-muted-foreground/70 hover:text-foreground transition-colors"
                         >
-                          <provider.icon className="w-5 h-5" aria-hidden="true" />
+                          <provider.icon strokeWidth={1.5} className="w-5 h-5" aria-hidden="true" />
                           <span className="text-sm font-medium whitespace-nowrap">
                             {provider.name}
                           </span>
@@ -1616,7 +1608,7 @@ export default function AIGatewayPage() {
                 className="group mt-5 inline-flex items-center gap-1 text-[11px] text-muted-foreground/60 hover:text-foreground transition-colors"
               >
                 Browse all 150+ models
-                <ArrowRightIcon className="size-3 -translate-x-1 opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100" />
+                <ArrowRightIcon strokeWidth={1.5} className="size-3 -translate-x-1 opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100" />
               </Link>
             </div>
         </section>

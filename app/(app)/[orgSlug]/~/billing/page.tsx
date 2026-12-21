@@ -8,7 +8,7 @@ import { supabase } from '@/lib/supabaseClient';
 import { useSearchParams } from 'next/navigation';
 import { getInvoices } from './actions';
 import { CreditCard, Info } from 'lucide-react';
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "motion/react";
 import Link from 'next/link';
 import { UpgradeDialog } from "@/components/billing/UpgradeDialog";
 import { CurrencyToggle } from "@/components/dashboard/CurrencyToggle";
