@@ -55,14 +55,18 @@ export async function* readStream(
             };
           }[];
           model?: string;
-          error?: { message?: unknown };
+          // The gateway's chat stream says what failed as a string; others as { message }.
+          error?: string | { message?: unknown };
         };
         try {
           parsed = JSON.parse(data);
         } catch {
           continue;
         }
-        if (parsed.error) throw new Error(String(parsed.error.message ?? "upstream_error"));
+        if (parsed.error) {
+          const why = typeof parsed.error === "string" ? parsed.error : parsed.error.message;
+          throw new Error(typeof why === "string" && why ? why : "upstream_error");
+        }
         if (seen) {
           seen.chunks += 1;
           if (parsed.model) seen.model = parsed.model;
