@@ -236,3 +236,46 @@ export function getCanonicalConsoleRedirect(pathname: string): ScopedConsoleRedi
 
   return null;
 }
+
+/**
+ * Console pages that have no page of their own on the main site. On
+ * cencori.com they fell through to the organization route and showed
+ * "This workspace isn't available" for an organization called `home` (or
+ * `logs`, `billing`, …). Names that are also marketing pages (security,
+ * memory, agents, ai-gateway, cost-control) are not here: those stay on
+ * cencori.com.
+ */
+const MAIN_HOST_CONSOLE_ONLY_ROOTS = new Set([
+  "home",
+  "organization",
+  "projects",
+  "billing",
+  "usage",
+  "teams",
+  "audit-log",
+  "governance",
+  "observability",
+  "logs",
+  "deployments",
+  "monetization",
+  "revenue",
+  "copilot",
+  "embedded-agents",
+  "webhooks",
+  "settings",
+  "providers",
+]);
+
+/**
+ * Where a console page asked for on the main host belongs on the console
+ * host, or null when the path is not a console page. A confused scoped shape
+ * like `/home/~/projects` (a console name read as an organization) is
+ * straightened to the page it meant: `/projects`.
+ */
+export function mainHostConsolePath(pathname: string): string | null {
+  const segments = normalizePathname(pathname).split("/").filter(Boolean);
+  const [first, second, ...rest] = segments;
+  if (!first || !MAIN_HOST_CONSOLE_ONLY_ROOTS.has(first.toLowerCase())) return null;
+  if (second === "~") return rest.length ? `/${rest.join("/")}` : "/home";
+  return `/${segments.join("/")}`;
+}

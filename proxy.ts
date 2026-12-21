@@ -20,6 +20,7 @@ import {
   getConsoleRoute,
   getConsoleSurface,
   isConsoleHostname,
+  mainHostConsolePath,
 } from "@/lib/console/routing";
 import { getMainSiteUrl } from "@/lib/main-site-url";
 import {
@@ -733,6 +734,14 @@ export async function proxy(request: NextRequest) {
       url.search = request.nextUrl.search;
       return applySecurityHeaders(NextResponse.redirect(url, 308));
     };
+
+    // Console pages on the main host (/home, /logs, /billing, …): a bookmark,
+    // a typed address or the browser's autocomplete. They have no page here,
+    // and the organization route read them as an organization called "home".
+    const consolePath = mainHostConsolePath(pathname);
+    if (consolePath) {
+      return redirectHostOnly(consolePath);
+    }
 
     // /dashboard -> console /home (workspace resolves via cookies/server).
     if (pathname === "/dashboard" || pathname === "/dashboard/") {
