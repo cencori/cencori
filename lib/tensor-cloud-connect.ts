@@ -37,6 +37,8 @@ export async function connectSandbox(
   config: TensorCloudConfig,
   userId: string,
   taskId: string,
+  /** The runtime (a chat), or the computer's screen (its live view, watched or taken control of). */
+  to: "runtime" | "screen" = "runtime",
 ): Promise<SandboxConnection> {
   try {
     const found = await readTask(admin, userId, taskId);
@@ -111,7 +113,7 @@ export async function connectSandbox(
     await updateTask(admin, task.id, { last_connected_at: new Date().toISOString() });
 
     const ticket = signGatewayTicket({ userId, taskId: task.id, machineId: task.machine_id }, config.ticketSecret);
-    return { ok: true, url: `${config.gatewayUrl}/v1/connect?ticket=${encodeURIComponent(ticket)}` };
+    return { ok: true, url: `${config.gatewayUrl}/v1/${to === "screen" ? "screen" : "connect"}?ticket=${encodeURIComponent(ticket)}` };
   } catch (error) {
     if (error instanceof RunningTaskLimitError) {
       return { ok: false, status: 409, code: "running_limit", error: STILL_WORKING };
