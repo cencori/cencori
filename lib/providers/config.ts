@@ -467,8 +467,8 @@ export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
         // or the gateway answers 503 pricing_unavailable.
         models: [
             // API is text-only for now (its /models lists input_modalities: text),
-            // max 2,048 output tokens, no tool calling.
-            { id: 'soltura-4', name: 'Soltura 4', type: ['chat'], contextWindow: 200000, description: 'Ordina\'s conversation model: reads the feeling under a message and replies warmly and briefly. 200K context, 2K max output. Top 10 on EQ-Bench 3.', addedAt: '2026-12-19' },
+            // max 2,048 output tokens. Tool calling and response_format on since 2026-12-21.
+            { id: 'soltura-4', name: 'Soltura 4', type: ['chat'], contextWindow: 200000, description: 'Ordina\'s conversation model: reads the feeling under a message and replies warmly and briefly. 200K context, 2K max output. Top 10 on EQ-Bench 3.', capabilities: { tools: true, structuredOutput: true }, addedAt: '2026-12-19' },
         ],
     },
     // ── Judgment provider (TypeSafe Jev) ─────────────────────────────
