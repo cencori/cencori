@@ -122,7 +122,7 @@ test('scaffolds Next.js no-chat without chat-only assets', () => {
         assert.equal(packageJson.dependencies['@ai-sdk/react'], undefined);
         assert.match(route, /cencoriConfig\.defaultModel/);
         // and must actually use it — a hardcoded id here silently ignores the config
-        assert.match(route, /cencori\(selectedModel\)/);
+        assert.match(route, /cencori\(selectedModel, \{ userId: user\.id \}\)/);
         assert.equal(existsSync(join(projectDir, '.env.example')), true);
     });
 });

@@ -24,6 +24,7 @@ import type {
     Modality,
     DefaultMessageMetadataByModality,
 } from '@tanstack/ai';
+import { apiErrorMessage } from '../utils';
 
 // Re-export types for convenience
 export type {
@@ -177,14 +178,14 @@ class CencoriTextAdapter implements TextAdapter<
         });
 
         if (!response.ok) {
-            const errorData = await response.json().catch(() => ({ error: 'Unknown error' })) as { error?: string };
+            const errorData: unknown = await response.json().catch(() => ({ error: 'Unknown error' }));
             const errorChunk: ErrorStreamChunk = {
                 type: 'error',
                 id: this.generateId(),
                 model: this.model,
                 timestamp: Date.now(),
                 error: {
-                    message: errorData.error || response.statusText,
+                    message: apiErrorMessage(errorData, response.statusText),
                     code: String(response.status),
                 },
             };
@@ -351,8 +352,8 @@ class CencoriTextAdapter implements TextAdapter<
         });
 
         if (!response.ok) {
-            const errorData = await response.json().catch(() => ({ error: 'Unknown error' })) as { error?: string };
-            throw new Error(`Cencori API error: ${errorData.error || response.statusText}`);
+            const errorData: unknown = await response.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(`Cencori API error: ${apiErrorMessage(errorData, response.statusText)}`);
         }
 
         const result = await response.json() as { content: string };

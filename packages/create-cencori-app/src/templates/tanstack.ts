@@ -596,6 +596,7 @@ export function getCencori() {
     // ── server/index.ts ──
     files['server/index.ts'] = `import 'dotenv/config';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { cencoriConfig } from '../cencori.config';
 import { getCencori } from './cencori';
 
@@ -623,9 +624,22 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
     res.end(JSON.stringify(body));
 }
 
+// Who is chatting. Cencori needs this when your project charges its
+// customers (Revenue): every request must name the customer it is for.
+// This starter has no sign-in, so each browser gets its own random ID in a
+// cookie. Once you add sign-in, return your signed-in user's ID instead.
+const USER_COOKIE = 'cencori_uid';
+
+function currentUser(req: IncomingMessage): { id: string; isNew: boolean } {
+    const match = (req.headers.cookie || '').match(/(?:^|;\\s*)cencori_uid=([A-Za-z0-9-]{8,64})/);
+    if (match) return { id: match[1], isNew: false };
+    return { id: randomUUID(), isNew: true };
+}
+
 async function sendChatStream(
     res: ServerResponse,
-    request: { model?: string; messages?: Message[] }
+    request: { model?: string; messages?: Message[] },
+    user: { id: string; isNew: boolean }
 ) {
     const cencori = getCencori();
     const model = request.model || cencoriConfig.defaultModel;
@@ -634,6 +648,9 @@ async function sendChatStream(
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
+        ...(user.isNew
+            ? { 'Set-Cookie': USER_COOKIE + '=' + user.id + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000' }
+            : {}),
     });
 
     // General rule: only send temperature when explicitly configured.
@@ -642,6 +659,7 @@ async function sendChatStream(
     for await (const chunk of cencori.ai.chatStream({
         model,
         messages: request.messages || [],
+        user: user.id,
         ...(cencoriConfig.temperature !== undefined
             ? { temperature: cencoriConfig.temperature }
             : {}),
@@ -668,7 +686,7 @@ const server = createServer(async (req, res) => {
                 model?: string;
             };
 
-            await sendChatStream(res, { model, messages });
+            await sendChatStream(res, { model, messages }, currentUser(req));
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Unknown error';
 

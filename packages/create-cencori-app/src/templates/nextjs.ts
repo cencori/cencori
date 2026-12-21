@@ -547,13 +547,27 @@ import { convertToModelMessages, streamText, type UIMessage } from 'ai';
 
 export const maxDuration = 60;
 
+// Who is chatting. Cencori needs this when your project charges its
+// customers (Revenue): every request must name the customer it is for.
+// This starter has no sign-in, so each browser gets its own random ID in a
+// cookie. Once you add sign-in, return your signed-in user's ID instead.
+const USER_COOKIE = 'cencori_uid';
+
+function currentUser(req: Request): { id: string; isNew: boolean } {
+    const cookies = req.headers.get('cookie') || '';
+    const match = cookies.match(/(?:^|;\\s*)cencori_uid=([A-Za-z0-9-]{8,64})/);
+    if (match) return { id: match[1], isNew: false };
+    return { id: crypto.randomUUID(), isNew: true };
+}
+
 export async function POST(req: Request) {
     try {
         const { messages, model }: { messages: UIMessage[]; model?: string } = await req.json();
         const selectedModel = model || cencoriConfig.defaultModel;
+        const user = currentUser(req);
 
         const result = streamText({
-            model: cencori(selectedModel),
+            model: cencori(selectedModel, { userId: user.id }),
             messages: await convertToModelMessages(messages),
             // General rule: only send temperature when explicitly configured.
             // Never hardcode a per-model blocklist here — the gateway strips
@@ -569,6 +583,9 @@ export async function POST(req: Request) {
         });
 
         return result.toUIMessageStreamResponse({
+            headers: user.isNew
+                ? { 'Set-Cookie': USER_COOKIE + '=' + user.id + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000' }
+                : undefined,
             // Surface a readable message instead of a silent empty stream.
             onError: (error) =>
                 error instanceof Error ? error.message : 'Chat request failed.',

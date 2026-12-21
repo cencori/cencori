@@ -70,3 +70,35 @@ export async function fetchWithRetry(
 
     throw lastError || new Error('Max retries reached');
 }
+
+/**
+ * The readable message in an API error body, whatever its shape. The flat
+ * shape is `{ error: <code>, message: <text> }`, so `message` comes first:
+ * reading only `error` shows the user a bare code like `end_user_required`.
+ */
+export function apiErrorMessage(body: unknown, fallback: string): string {
+    if (!body || typeof body !== 'object') return fallback;
+    const record = body as Record<string, unknown>;
+    if (typeof record.message === 'string' && record.message) return record.message;
+    const error = record.error;
+    if (typeof error === 'string' && error) return error;
+    if (error && typeof error === 'object') {
+        const nested = error as Record<string, unknown>;
+        if (typeof nested.message === 'string' && nested.message) return nested.message;
+    }
+    return fallback;
+}
+
+/** The machine-readable code in an API error body, if it has one. */
+export function apiErrorCode(body: unknown): string | undefined {
+    if (!body || typeof body !== 'object') return undefined;
+    const record = body as Record<string, unknown>;
+    if (typeof record.code === 'string' && record.code) return record.code;
+    const error = record.error;
+    if (typeof error === 'string' && error && typeof record.message === 'string' && record.message) return error;
+    if (error && typeof error === 'object') {
+        const code = (error as Record<string, unknown>).code;
+        if (typeof code === 'string' && code) return code;
+    }
+    return undefined;
+}

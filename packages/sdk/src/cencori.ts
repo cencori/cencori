@@ -62,7 +62,7 @@ import {
     RatePlansNamespace,
     parseRetryAfterSeconds,
 } from './embedded';
-import { fetchWithRetry } from './utils';
+import { apiErrorCode, apiErrorMessage, fetchWithRetry } from './utils';
 import {
     CencoriError,
     AuthenticationError,
@@ -417,7 +417,7 @@ export class Cencori {
                 const errorData = data as ErrorResponse;
 
                 if (response.status === 401) {
-                    throw new AuthenticationError(errorData.error || 'Invalid API key');
+                    throw new AuthenticationError(apiErrorMessage(errorData, 'Invalid API key'));
                 }
                 if (response.status === 429) {
                     const rawRetryAfter = response.headers.get('Retry-After') ?? response.headers.get('retry-after');
@@ -430,14 +430,15 @@ export class Cencori {
                             retryAfterSeconds = Math.ceil((errorData.retry_after_ms as number) / 1000);
                         }
                     }
-                    throw new RateLimitError(errorData.error || 'Rate limit exceeded', retryAfterSeconds);
+                    throw new RateLimitError(apiErrorMessage(errorData, 'Rate limit exceeded'), retryAfterSeconds);
                 }
                 if (response.status === 400 && errorData.reasons) {
                     throw new SafetyError(errorData.error, errorData.reasons);
                 }
                 throw new CencoriError(
-                    errorData.error || 'Request failed',
-                    response.status
+                    apiErrorMessage(errorData, 'Request failed'),
+                    response.status,
+                    apiErrorCode(errorData)
                 );
             }
 
