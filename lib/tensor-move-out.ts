@@ -3,7 +3,7 @@ import "server-only";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { SandboxMachines } from "@/lib/tensor-agent37";
 import { sandboxMachineRequest, type TensorCloudConfig } from "@/lib/tensor-cloud";
-import { isMidTurn, type TensorCloudTask } from "@/lib/tensor-cloud-tasks";
+import type { TensorCloudTask } from "@/lib/tensor-cloud-tasks";
 import { MOST_BYTES, PIECE_BYTES, reach, readPacked, run, STAGE, unpackScript } from "@/lib/tensor-computer-move";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -107,6 +107,19 @@ export async function moveOut(admin: Admin, config: TensorCloudConfig, taskId: s
   try {
     if (!isProjectFolder(task.folder)) throw new Error(`Its folder (${task.folder}) is not one a project is kept in.`);
 
+    // The bot's computer it is on, woken if it sleeps: reached before anything is made, so a
+    // computer that cannot be reached costs nothing. One that no longer exists took the folder with
+    // it: the project gets a computer of its own, empty, and nothing is carried.
+    const { connectSandbox } = await import("@/lib/tensor-cloud-connect");
+    const { RuntimeClient } = await import("@/lib/tensor-runtime-client");
+    const host = await connectSandbox(admin, config, task.user_id, task.host_task_id);
+    if (!host.ok) {
+      // Gone for certain (no row, or deleted), not merely unreadable by this person.
+      const { data: there } = await admin.from(TASKS).select("id, status").eq("id", task.host_task_id).maybeSingle();
+      const gone = host.status === 404 && (!there || (there as { status: string }).status === "deleted");
+      if (!gone) throw new Error(`The computer it is on could not be reached: ${host.error}`);
+    }
+
     // Its own computer, made as a new project's would be.
     const disk = await machines.createVolume(task.id);
     if (!disk.ok) throw new Error(`Its computer's disk could not be made (${disk.status}): ${disk.error}`);
@@ -118,11 +131,10 @@ export async function moveOut(admin: Admin, config: TensorCloudConfig, taskId: s
     made = created.value.id;
     log("made", { machine: made });
 
-    // The bot's computer, woken if it sleeps, and the new one, both reached as Cencori.
-    const { connectSandbox } = await import("@/lib/tensor-cloud-connect");
-    const { RuntimeClient } = await import("@/lib/tensor-runtime-client");
-    const host = await connectSandbox(admin, config, task.user_id, task.host_task_id);
-    if (!host.ok) throw new Error(`The computer it is on could not be reached: ${host.error}`);
+    let bytes = 0;
+    if (!host.ok) log("its computer is gone: nothing to carry");
+    else {
+    // Both reached as Cencori.
     from = new RuntimeClient(host.url, ORIGIN);
     [, to] = await Promise.all([from.ready, reach(config, task, made)]);
     log("reached");
@@ -153,6 +165,8 @@ export async function moveOut(admin: Admin, config: TensorCloudConfig, taskId: s
     }
     void run(from, `rm -rf ${STAGE}`).catch(() => undefined);
     log("checked", { files: hereFiles });
+    bytes = pack.bytes;
+    }
 
     // The project is its own computer now, unless something changed it meanwhile. A machine it had
     // before it went into the folder is removed a week on (lib/tensor-computer-move.ts).
@@ -177,14 +191,14 @@ export async function moveOut(admin: Admin, config: TensorCloudConfig, taskId: s
     const moved = made;
     made = volume = null;
     // Its folder on the bot's computer goes; other bots' copies of it were of the folder.
-    await run(from, `rm -rf ${quote(`/data/repo/${task.folder}`)}`).catch(() => undefined);
+    if (from) await run(from, `rm -rf ${quote(`/data/repo/${task.folder}`)}`).catch(() => undefined);
     await admin.from("tensor_project_copies").delete().eq("project_id", task.id);
-    from.close();
-    to.close();
+    from?.close();
+    to?.close();
     from = to = null;
     await machines.stop(moved).catch(() => undefined);
     log("moved", { machine: moved });
-    return { ok: true, machineId: moved, bytes: pack.bytes, ms: Date.now() - startedAt };
+    return { ok: true, machineId: moved, bytes, ms: Date.now() - startedAt };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[Tensor Move Out] Failed; the project stays in its folder", { task: task.id, error: message });
@@ -214,29 +228,4 @@ export function moveOutNow(admin: Admin, config: TensorCloudConfig, taskId: stri
   const move = moveOut(admin, config, taskId).finally(() => underWay.delete(taskId));
   underWay.set(taskId, move);
   return move;
-}
-
-/** Once a minute (lib/tensor-background-sweep.ts): one project still in a folder, its computer idle, is moved out. */
-export async function moveOutNext(admin: Admin, config: TensorCloudConfig): Promise<MoveOutResult | null> {
-  if (underWay.size) return null;
-  const { data, error } = await admin
-    .from(TASKS)
-    .select("id, host_task_id")
-    .not("host_task_id", "is", null)
-    .not("folder", "is", null)
-    .not("status", "in", "(deleted,failed,spare)")
-    .or(`moving_since.is.null,moving_since.lt.${new Date(Date.now() - RETRY_AFTER_MS).toISOString()}`)
-    .order("updated_at", { ascending: false })
-    .limit(20);
-  if (error) {
-    console.error("[Tensor Move Out] Finding projects to move failed", error.message);
-    return null;
-  }
-  const rows = (data ?? []) as Array<{ id: string; host_task_id: string }>;
-  if (!rows.length) return null;
-  // Not while Tensor is working on that computer: moving waits for a quiet moment.
-  const { data: hosts } = await admin.from(TASKS).select("*").in("id", [...new Set(rows.map((row) => row.host_task_id))]);
-  const busy = new Set(((hosts ?? []) as TensorCloudTask[]).filter((host) => isMidTurn(host)).map((host) => host.id));
-  const next = rows.find((row) => !busy.has(row.host_task_id));
-  return next ? moveOutNow(admin, config, next.id) : null;
 }
