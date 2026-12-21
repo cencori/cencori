@@ -39,6 +39,44 @@ export interface VaultSecretUse {
     used_at: string;
 }
 
+/** A saved file (a CV, a cover letter) as the API returns it: never its contents. */
+export interface VaultFile {
+    object: 'vault.file';
+    /** What the agent asks for, e.g. `cv`. */
+    name: string;
+    filename: string;
+    content_type: string;
+    size_bytes: number;
+    /** Null: any site the browser may open. */
+    allowed_hosts: string[] | null;
+    description: string | null;
+    created_at: string;
+    updated_at: string;
+    last_used_at: string | null;
+}
+
+export interface UploadVaultFileParams {
+    /** 1–64 lowercase letters, digits and underscores, starting with a letter, e.g. `cv`. */
+    name: string;
+    /** With its extension: pdf, doc, docx, odt, rtf, txt, png, jpg, jpeg or webp. */
+    filename: string;
+    /** The file: bytes, a Blob, or base64. Up to 5 MB. */
+    file: Uint8Array | ArrayBuffer | Blob | string;
+    /** Only these sites (and their subdomains). Leave out for any site the browser may open. */
+    allowed_hosts?: string[];
+    description?: string;
+}
+
+async function toBase64(file: UploadVaultFileParams['file']): Promise<string> {
+    if (typeof file === 'string') return file;
+    const bytes = file instanceof Uint8Array ? file : file instanceof ArrayBuffer ? new Uint8Array(file) : new Uint8Array(await file.arrayBuffer());
+    const B = (globalThis as { Buffer?: { from(b: Uint8Array): { toString(enc: string): string } } }).Buffer;
+    if (B) return B.from(bytes).toString('base64');
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+}
+
 export interface SetVaultSecretParams {
     /** 1–64 lowercase letters, digits and underscores, starting with a letter. */
     name: string;
@@ -58,15 +96,19 @@ export interface SetVaultSecretParams {
  * const vault = await cencori.vaults.forUser(user.id);
  * await cencori.vaults.secrets.set(vault.id, { name: 'linkedin_email', value: email, allowed_hosts: ['linkedin.com'] });
  * await cencori.vaults.secrets.set(vault.id, { name: 'linkedin_password', value: password, allowed_hosts: ['linkedin.com'] });
- * // Runs and sessions with external_user_id: user.id can now sign in to LinkedIn with the browser tool.
+ * // And their CV, for the browser to attach to applications:
+ * await cencori.vaults.files.upload(vault.id, { name: 'cv', filename: 'Ada CV.pdf', file: pdfBytes });
+ * // Runs and sessions with external_user_id: user.id can now sign in to LinkedIn and attach the CV.
  */
 export class VaultsNamespace {
     private config: Required<CencoriConfig>;
     readonly secrets: VaultSecretsNamespace;
+    readonly files: VaultFilesNamespace;
 
     constructor(config: Required<CencoriConfig>) {
         this.config = config;
         this.secrets = new VaultSecretsNamespace((method, path, body) => this.request(method, path, body));
+        this.files = new VaultFilesNamespace((method, path, body) => this.request(method, path, body));
     }
 
     private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -106,8 +148,8 @@ export class VaultsNamespace {
         return this.request('GET', `/v1/vaults${query ? `?${query}` : ''}`);
     }
 
-    /** The vault with its secrets (names and sites, never values). */
-    async retrieve(vaultId: string): Promise<Vault> {
+    /** The vault with its secrets (names and sites, never values) and files (never contents). */
+    async retrieve(vaultId: string): Promise<Vault & { files?: VaultFile[] }> {
         return this.request<Vault>('GET', `/v1/vaults/${encodeURIComponent(vaultId)}`);
     }
 
@@ -148,5 +190,27 @@ export class VaultSecretsNamespace {
 
     async delete(vaultId: string, name: string): Promise<{ object: 'vault.secret'; name: string; deleted: boolean }> {
         return this.request('DELETE', `/v1/vaults/${encodeURIComponent(vaultId)}/secrets/${encodeURIComponent(name)}`);
+    }
+}
+
+export class VaultFilesNamespace {
+    constructor(private request: Request) {}
+
+    /** Save a file for the browser to attach to forms; saving a name that exists replaces it. */
+    async upload(vaultId: string, params: UploadVaultFileParams): Promise<VaultFile> {
+        const { file, ...rest } = params;
+        return this.request<VaultFile>('POST', `/v1/vaults/${encodeURIComponent(vaultId)}/files`, { ...rest, data: await toBase64(file) });
+    }
+
+    async list(vaultId: string): Promise<{ data: VaultFile[]; next_cursor: null }> {
+        return this.request('GET', `/v1/vaults/${encodeURIComponent(vaultId)}/files`);
+    }
+
+    async get(vaultId: string, name: string): Promise<VaultFile> {
+        return this.request<VaultFile>('GET', `/v1/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(name)}`);
+    }
+
+    async delete(vaultId: string, name: string): Promise<{ object: 'vault.file'; name: string; deleted: boolean }> {
+        return this.request('DELETE', `/v1/vaults/${encodeURIComponent(vaultId)}/files/${encodeURIComponent(name)}`);
     }
 }

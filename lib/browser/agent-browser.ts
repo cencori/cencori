@@ -19,6 +19,7 @@ import { decryptApiKey, encryptApiKey } from '@/lib/encryption';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { chargePlatformUsage } from '@/lib/billing/platform-pricing';
 import { browserMinutes } from '@/lib/web/browse-billing';
+import { readVaultFile, usableFiles } from '@/lib/vault/files';
 import { hostAllowed, normalizeHosts, placeholderNames, PLACEHOLDER_RE, redactSecrets, revealSecret, secretValuesForMasking, usableSecrets, VaultError } from '@/lib/vault/vault';
 import { BrowserbaseError, browserbaseConfigured, createContext, createSession, getSession, releaseSession } from './browserbase';
 import { SYSTEM_TOOL_DEFAULT_DESCRIPTIONS } from '@/lib/embedded/system-tool-defaults';
@@ -43,9 +44,10 @@ export const BROWSER_PRESS = 'browser_press';
 export const BROWSER_SCROLL = 'browser_scroll';
 export const BROWSER_BACK = 'browser_back';
 export const BROWSER_SUBMIT = 'browser_submit';
+export const BROWSER_UPLOAD = 'browser_upload';
 export const LIST_SAVED_LOGINS = 'list_saved_logins';
 
-export const BROWSER_TOOL_NAMES = [BROWSER_OPEN, BROWSER_READ, BROWSER_CLICK, BROWSER_TYPE, BROWSER_SELECT, BROWSER_PRESS, BROWSER_SCROLL, BROWSER_BACK, BROWSER_SUBMIT, LIST_SAVED_LOGINS] as const;
+export const BROWSER_TOOL_NAMES = [BROWSER_OPEN, BROWSER_READ, BROWSER_CLICK, BROWSER_TYPE, BROWSER_SELECT, BROWSER_PRESS, BROWSER_SCROLL, BROWSER_BACK, BROWSER_SUBMIT, BROWSER_UPLOAD, LIST_SAVED_LOGINS] as const;
 
 /** Tool rounds a reply may take when the browser is on: a job application is dozens of steps. */
 export const BROWSER_TOOL_MAX_ITERATIONS = 60;
@@ -125,7 +127,14 @@ export function browserDefinitions(config: BrowserToolConfig): FunctionToolDefin
                 ...(config.confirm_submits ? { person_confirmed: { type: 'boolean', description: 'True only when the person said yes to exactly this, in this conversation.' } } : {}),
             },
             ['ref', 'summary']),
-        fn(LIST_SAVED_LOGINS, 'The logins and other secrets saved for this person (names and the sites each works on, never the values). Type one with its placeholder, e.g. {{vault.linkedin_password}}.'),
+        fn(BROWSER_UPLOAD,
+            'Attach one of the person\'s saved files (a CV, a cover letter) to a file field. Give the field\'s ref, or the ref of its "Upload" / "Attach resume" button. list_saved_logins lists the saved files; you never see their contents.',
+            {
+                ref: REF,
+                file: { type: 'string', description: 'The saved file\'s name, e.g. cv.' },
+            },
+            ['ref', 'file']),
+        fn(LIST_SAVED_LOGINS, 'The logins, other secrets and files saved for this person: names, the sites each works on and filenames, never the values or contents. Type a login with its placeholder, e.g. {{vault.linkedin_password}}; attach a file with browser_upload.'),
     ];
 }
 
@@ -275,6 +284,25 @@ export function pageSnapshot(maxElements: number, maxText: number): Snapshot {
         if (type === 'submit' || (tag === 'button' && (!type || type === 'submit') && el.form)) item.submits = true;
         elements.push(item);
     }
+    // File fields are usually hidden behind a styled "Upload" button: list them anyway, for browser_upload.
+    for (const node of Array.from(document.querySelectorAll('input[type=file]'))) {
+        if (elements.length >= maxElements) break;
+        const input = node as HTMLInputElement;
+        if (input.hasAttribute('data-cencori-ref') || input.disabled) continue;
+        n += 1;
+        input.setAttribute('data-cencori-ref', String(n));
+        let label = input.getAttribute('aria-label') || '';
+        if (!label && input.id) label = (document.querySelector(`label[for="${CSS.escape(input.id)}"]`) as HTMLElement | null)?.innerText || '';
+        if (!label) label = (input.closest('label') as HTMLElement | null)?.innerText || '';
+        if (!label) {
+            let parent = input.parentElement;
+            for (let i = 0; i < 3 && parent && !label; i += 1, parent = parent.parentElement) label = (parent.innerText || '').trim();
+        }
+        if (!label) label = input.getAttribute('name') || 'File';
+        const item: SnapshotElement = { ref: n, role: 'file', label: label.replace(/\s+/g, ' ').trim().slice(0, 100) };
+        if (input.required) item.required = true;
+        elements.push(item);
+    }
     const text = (document.body?.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
     return { url: location.href, title: document.title, elements, text: text.slice(0, maxText), truncated: text.length > maxText };
 }
@@ -331,7 +359,18 @@ async function elementFor(page: Page, ref: number): Promise<ElementHandle<Elemen
     return handle;
 }
 
+/**
+ * Functions sent into the page are sent as their source. A bundler that keeps
+ * function names (esbuild's keepNames, as tsx uses) wraps inner functions in
+ * __name(), which the page doesn't have: define it there first. Per page load,
+ * so call it before each evaluate of our own functions.
+ */
+export async function pageShim(page: Page): Promise<void> {
+    await page.evaluate('globalThis.__name = globalThis.__name || ((f) => f)');
+}
+
 async function snapshotOf(page: Page): Promise<Snapshot> {
+    await pageShim(page);
     return page.evaluate(pageSnapshot, MAX_ELEMENTS, MAX_PAGE_TEXT);
 }
 
@@ -507,12 +546,60 @@ async function fillPlaceholders(db: Db, text: string, host: string, ctx: Browser
 }
 
 async function listSavedLogins(db: Db, ctx: BrowserCallContext): Promise<BrowserOutcome> {
-    const secrets = await usableSecrets(db, ctx.projectId, ctx.endUserId?.trim() || null);
-    if (secrets.length === 0) return { ok: true, output: 'Nothing is saved for this person yet. If a site needs them to sign in, ask them to add their login to their vault.' };
-    return {
-        ok: true,
-        output: ['Saved (type the placeholder; the value is filled in on the page):', ...secrets.map((s) => `- {{vault.${s.name}}}: works on ${s.allowed_hosts.join(', ')}${s.description ? ` (${s.description})` : ''}`)].join('\n'),
-    };
+    const user = ctx.endUserId?.trim() || null;
+    const [secrets, files] = await Promise.all([usableSecrets(db, ctx.projectId, user), usableFiles(db, ctx.projectId, user)]);
+    if (secrets.length === 0 && files.length === 0) {
+        return { ok: true, output: 'Nothing is saved for this person yet. If a site needs them to sign in, or a form needs their CV, ask them to add it to their vault.' };
+    }
+    const lines: string[] = [];
+    if (secrets.length > 0) {
+        lines.push('Logins and secrets (type the placeholder; the value is filled in on the page):', ...secrets.map((s) => `- {{vault.${s.name}}}: works on ${s.allowed_hosts.join(', ')}${s.description ? ` (${s.description})` : ''}`));
+    }
+    if (files.length > 0) {
+        if (lines.length) lines.push('');
+        lines.push('Files (attach with browser_upload and the name):', ...files.map((f) => `- ${f.name}: ${f.filename}, ${Math.max(1, Math.round(f.size_bytes / 1024))} KB${f.allowed_hosts ? `, only on ${f.allowed_hosts.join(', ')}` : ''}${f.description ? ` (${f.description})` : ''}`));
+    }
+    return { ok: true, output: lines.join('\n') };
+}
+
+/**
+ * Runs in the page: the file field for an element (the field itself, one
+ * inside it, the one its label is for, or the only one near it), marked
+ * data-cencori-upload. False when there's none.
+ */
+export function markUploadField(el: Element): boolean {
+    document.querySelectorAll('[data-cencori-upload]').forEach((e) => e.removeAttribute('data-cencori-upload'));
+    const isFile = (e: Element | null | undefined): e is HTMLInputElement => !!e && e.tagName === 'INPUT' && (e as HTMLInputElement).type === 'file';
+    let field: HTMLInputElement | null = null;
+    if (isFile(el)) field = el;
+    if (!field) field = el.querySelector('input[type=file]');
+    if (!field && el.tagName === 'LABEL') {
+        const control = (el as HTMLLabelElement).control;
+        if (isFile(control)) field = control;
+    }
+    let parent = el.parentElement;
+    for (let i = 0; i < 6 && !field && parent; i += 1, parent = parent.parentElement) {
+        const inside = parent.querySelectorAll('input[type=file]');
+        if (inside.length === 1) field = inside[0] as HTMLInputElement;
+        else if (inside.length > 1) break;
+    }
+    if (!field) return false;
+    field.setAttribute('data-cencori-upload', '1');
+    return true;
+}
+
+/** Runs in the page: put a file in a file field, as if chosen, and tell the page. */
+export function setFieldFile(input: Element, base64: string, filename: string, type: string): number {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], filename, { type, lastModified: Date.now() }));
+    const field = input as HTMLInputElement;
+    field.files = transfer.files;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    return field.files?.length ?? 0;
 }
 
 /**
@@ -590,6 +677,28 @@ export async function runBrowserTool(name: string, argsJson: string, ctx: Browse
                         await page.keyboard.press('Enter');
                         await settle(page);
                     }
+                } else if (name === BROWSER_UPLOAD) {
+                    const fileName = String(args.file ?? '').trim();
+                    if (!fileName) throw new BrowserToolError('Say which saved file to attach (list_saved_logins lists them).');
+                    await pageShim(page);
+                    const found = await element.evaluate(markUploadField);
+                    if (!found) throw new BrowserToolError(`[${ref}] isn't a file field, and there's no single file field next to it. Read the page and give the file field's ref.`);
+                    const field = await page.$('[data-cencori-upload="1"]');
+                    if (!field) throw new BrowserToolError('The file field went away. Read the page again.');
+                    const host = new URL(page.url()).hostname;
+                    const file = await readVaultFile(db, fileName, host, {
+                        organizationId: ctx.organizationId,
+                        projectId: ctx.projectId,
+                        externalUserId: ctx.endUserId?.trim() || null,
+                        agentId: ctx.agentId,
+                        conversationId: ctx.conversationId ?? null,
+                        surface: ctx.surface,
+                        tool: BROWSER_UPLOAD,
+                    });
+                    const attached = await field.evaluate(setFieldFile, file.bytes.toString('base64'), file.filename, file.contentType);
+                    if (attached !== 1) throw new BrowserToolError('The page didn\'t take the file. Try its upload button\'s ref instead.');
+                    await settle(page);
+                    note = `Attached ${file.filename} (${fileName}). Check the page below shows it before submitting.`;
                 } else if (name === BROWSER_SELECT) {
                     const option = String(args.option ?? '').trim();
                     if (!option) throw new BrowserToolError('Say which option to choose.');

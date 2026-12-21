@@ -71,6 +71,37 @@ Content-Type: application/json
 | `GET`, `PATCH`, `DELETE` | `/v1/vaults/{id}/secrets/{name}` | Reads, changes or deletes one secret. |
 | `GET` | `/v1/vaults/{id}/uses` | Each time an agent used a secret, or was refused one. |
 
+## Save their files
+
+Save a user's CV, cover letter or other documents, and the agent attaches them to forms with `browser_upload`. The model only sees the file's name, never its contents.
+
+```ts
+await cencori.vaults.files.upload(vault.id, {
+  name: 'cv',
+  filename: 'Ada Lovelace CV.pdf',
+  file: pdfBytes, // a Uint8Array, ArrayBuffer, Blob or base64 string
+});
+```
+
+Or over HTTP, as multipart form data:
+
+```bash
+curl https://api.cencori.com/v1/vaults/vault_…/files \
+  -H "CENCORI_API_KEY: csk_..." \
+  -F name=cv \
+  -F file=@"Ada Lovelace CV.pdf"
+```
+
+- **Size and types:** up to 5 MB a file and 10 files a vault. Accepted types are pdf, doc, docx, odt, rtf, txt, png, jpg and webp.
+- **Sites:** a file goes to any site the agent may open. Set `allowed_hosts` to limit it to particular sites.
+- **Storage:** contents are encrypted and never returned. Saving a name that exists replaces the file.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/v1/vaults/{id}/files` | Saves a file: multipart (`name`, `file`), or JSON (`name`, `filename`, `data` in base64). |
+| `GET` | `/v1/vaults/{id}/files` | Lists its files: names, filenames and sizes. |
+| `GET`, `DELETE` | `/v1/vaults/{id}/files/{name}` | Reads one file's details, or deletes it. |
+
 ## Switch on the browser
 
 In the console, open the agent and go to **Tools → Configure → System tools → Browse the web**. Its settings:
@@ -93,7 +124,8 @@ The agent then has these tools:
 | `browser_scroll` | Scrolls the page. |
 | `browser_back` | Goes back a page. |
 | `browser_submit` | Submits a form. |
-| `list_saved_logins` | Lists the secret names this conversation may use, and their sites. Never values. |
+| `browser_upload` | Attaches a saved file to a file field. Give it the field, or its "Upload" button. |
+| `list_saved_logins` | Lists the secrets and files this conversation may use, and their sites. Never values or contents. |
 
 Pass `external_user_id` on the run or session so the agent can reach that user's vault. Without it, only the shared vault is available.
 
@@ -112,4 +144,3 @@ Pass `external_user_id` on the run or session so the agent can reach that user's
 - **Charged from your included usage, then credits**, like model usage. If you bill your own customers through Cencori, it's passed on to the user the browser worked for.
 - **One browser per conversation.** It closes when a run ends, or after 5 minutes idle in a chat.
 - **Up to 60 tool steps a turn** with the browser on.
-- **No file uploads yet.** The agent can't attach a CV or other file to a form.

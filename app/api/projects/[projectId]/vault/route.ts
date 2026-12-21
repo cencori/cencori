@@ -38,9 +38,15 @@ export async function GET(req: NextRequest, { params }: Params) {
         ]);
         const vaultRows = (userVaults ?? []) as Array<{ id: string; external_user_id: string; updated_at: string }>;
         const counts = new Map<string, string[]>();
+        const files = new Map<string, string[]>();
         if (vaultRows.length > 0) {
-            const { data: names } = await db.from('agent_vault_secrets').select('vault_id, name').in('vault_id', vaultRows.map((v) => v.id));
+            const ids = vaultRows.map((v) => v.id);
+            const [{ data: names }, { data: fileRows }] = await Promise.all([
+                db.from('agent_vault_secrets').select('vault_id, name').in('vault_id', ids),
+                db.from('agent_vault_files').select('vault_id, filename').in('vault_id', ids),
+            ]);
             for (const row of (names ?? []) as Array<{ vault_id: string; name: string }>) counts.set(row.vault_id, [...(counts.get(row.vault_id) ?? []), row.name]);
+            for (const row of (fileRows ?? []) as Array<{ vault_id: string; filename: string }>) files.set(row.vault_id, [...(files.get(row.vault_id) ?? []), row.filename]);
         }
         return NextResponse.json({
             can_manage: ['owner', 'admin'].includes(access.role),
@@ -48,7 +54,7 @@ export async function GET(req: NextRequest, { params }: Params) {
                 vault_id: shared ? `vault_${shared.id}` : null,
                 secrets: shared ? (await listSecrets(db, shared.id)).map(serializeSecret) : [],
             },
-            user_vaults: vaultRows.map((v) => ({ vault_id: `vault_${v.id}`, external_user_id: v.external_user_id, updated_at: v.updated_at, secrets: (counts.get(v.id) ?? []).sort() })),
+            user_vaults: vaultRows.map((v) => ({ vault_id: `vault_${v.id}`, external_user_id: v.external_user_id, updated_at: v.updated_at, secrets: (counts.get(v.id) ?? []).sort(), files: (files.get(v.id) ?? []).sort() })),
             uses: uses ?? [],
         });
     } catch (error) {

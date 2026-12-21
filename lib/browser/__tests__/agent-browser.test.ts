@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { browserDefinitions, browserNeedsApproval, BROWSER_SUBMIT, BROWSER_CLICK, buildBrowserConfig, checkOpenUrl, proxyChargeMb, formatSnapshot, pageSnapshot, readBrowserConfig } from '../agent-browser';
+import { browserDefinitions, browserNeedsApproval, BROWSER_SUBMIT, BROWSER_CLICK, buildBrowserConfig, checkOpenUrl, markUploadField, proxyChargeMb, setFieldFile, formatSnapshot, pageSnapshot, readBrowserConfig } from '../agent-browser';
 
 describe('checkOpenUrl', () => {
     test('adds https and keeps public pages', () => {
@@ -85,6 +85,41 @@ describe.skipIf(!process.env.BROWSER_TESTS)('in a real page', () => {
             const again = await page.evaluate(pageSnapshot, 150, 6000);
             expect(again.elements.length).toBe(6);
             expect(await page.$$eval('[data-cencori-ref]', (els) => els.length)).toBe(6);
+        } finally {
+            await browser.close();
+        }
+    }, 60_000);
+
+    test('finds a hidden file field behind its upload button and attaches a file the page receives', async () => {
+        const puppeteer = (await import('puppeteer')).default;
+        const browser = await puppeteer.launch({ headless: true });
+        try {
+            const page = await browser.newPage();
+            await page.setContent(`<!doctype html><title>Apply</title>
+                <form><div class="drop"><p>Resume / CV</p>
+                <input type="file" id="cv" accept=".pdf" style="display:none" required>
+                <button type="button" onclick="document.getElementById('cv').click()">Attach resume</button></div>
+                <p id="got"></p></form>
+                <script>document.getElementById('cv').addEventListener('change', (e) => {
+                    const f = e.target.files[0]; f.text().then((t) => { document.getElementById('got').textContent = f.name + '|' + f.type + '|' + t; });
+                });</script>`);
+            const snap = await page.evaluate(pageSnapshot, 150, 6000);
+            const text = formatSnapshot(snap);
+            // The visible button, then the hidden field, labelled by what's around it.
+            expect(text).toContain('[1] button "Attach resume"');
+            expect(text).toMatch(/\[2\] file "Resume \/ CV[^"]*" required/);
+            // Given the button's ref, it finds the field next to it.
+            const button = (await page.$('[data-cencori-ref="1"]'))!;
+            expect(await button.evaluate(markUploadField)).toBe(true);
+            const field = (await page.$('[data-cencori-upload="1"]'))!;
+            expect(await field.evaluate((el) => el.id)).toBe('cv');
+            const attached = await field.evaluate(setFieldFile, Buffer.from('%PDF-1.4 hello').toString('base64'), 'Ada CV.pdf', 'application/pdf');
+            expect(attached).toBe(1);
+            await page.waitForFunction(() => document.getElementById('got')!.textContent !== '');
+            expect(await page.$eval('#got', (el) => el.textContent)).toBe('Ada CV.pdf|application/pdf|%PDF-1.4 hello');
+            // Nothing to attach to: no file field anywhere near.
+            await page.setContent('<button>Next</button>');
+            expect(await (await page.$('button'))!.evaluate(markUploadField)).toBe(false);
         } finally {
             await browser.close();
         }

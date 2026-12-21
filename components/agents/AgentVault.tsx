@@ -24,7 +24,7 @@ interface Secret {
 interface VaultData {
     can_manage: boolean;
     shared: { vault_id: string | null; secrets: Secret[] };
-    user_vaults: Array<{ vault_id: string; external_user_id: string; updated_at: string; secrets: string[] }>;
+    user_vaults: Array<{ vault_id: string; external_user_id: string; updated_at: string; secrets: string[]; files?: string[] }>;
     uses: Array<{ secret_name: string; external_user_id: string | null; agent_id: string | null; surface: string | null; tool: string; host: string; allowed: boolean; used_at: string }>;
 }
 
@@ -181,7 +181,7 @@ export function AgentVault({ projectId }: { projectId: string }) {
             <section>
                 <h2 className="text-sm font-medium">Your users&apos; vaults</h2>
                 <p className="mt-0.5 max-w-2xl text-xs text-muted-foreground">
-                    Each person your agent works for keeps their own logins. Your app saves them with the API (<code className="font-mono text-[11px]">POST /v1/vaults</code>, then <code className="font-mono text-[11px]">POST /v1/vaults/&#123;id&#125;/secrets</code>), and a run or session for that person can use only theirs and the shared ones.
+                    Each person your agent works for keeps their own logins and files, like a CV the agent attaches to applications. Your app saves them with the API (<code className="font-mono text-[11px]">POST /v1/vaults</code>, then <code className="font-mono text-[11px]">/secrets</code> or <code className="font-mono text-[11px]">/files</code>), and a run or session for that person can use only theirs and the shared ones.
                 </p>
                 {data.user_vaults.length === 0 ? (
                     <p className="mt-3 rounded-lg border border-dashed border-border/60 px-5 py-8 text-center text-xs text-muted-foreground">No user vaults yet.</p>
@@ -192,6 +192,7 @@ export function AgentVault({ projectId }: { projectId: string }) {
                                 <tr>
                                     <th className="px-4 py-2 font-normal">User</th>
                                     <th className="px-4 py-2 font-normal">Secrets</th>
+                                    <th className="px-4 py-2 font-normal">Files</th>
                                     <th className="px-4 py-2 font-normal">Vault ID</th>
                                     <th className="px-4 py-2 font-normal">Updated</th>
                                 </tr>
@@ -201,6 +202,7 @@ export function AgentVault({ projectId }: { projectId: string }) {
                                     <tr key={vault.vault_id}>
                                         <td className="px-4 py-2.5 font-mono text-[12px]">{vault.external_user_id}</td>
                                         <td className="px-4 py-2.5 font-mono text-[11px] text-muted-foreground">{vault.secrets.length ? vault.secrets.join(", ") : "None yet"}</td>
+                                        <td className="px-4 py-2.5 text-[11px] text-muted-foreground">{vault.files?.length ? vault.files.join(", ") : "None"}</td>
                                         <td className="px-4 py-2.5 font-mono text-[11px] text-muted-foreground">{vault.vault_id}</td>
                                         <td className="px-4 py-2.5 text-muted-foreground">{when(vault.updated_at)}</td>
                                     </tr>
