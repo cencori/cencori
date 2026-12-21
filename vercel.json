@@ -50,6 +50,14 @@
             "destination": "/api/v1/agents/:path*"
         },
         {
+            "source": "/v1/vaults",
+            "destination": "/api/v1/vaults"
+        },
+        {
+            "source": "/v1/vaults/:path*",
+            "destination": "/api/v1/vaults/:path*"
+        },
+        {
             "source": "/v1/agent/actions/poll",
             "destination": "/api/v1/agent/actions/poll"
         },
