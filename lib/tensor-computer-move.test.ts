@@ -16,7 +16,10 @@ describe("moving computers to Agent37", () => {
     expect(isMoving({ machine_id: "865901fe5d7568", moving_since: "2026-12-19T09:50:00Z" }, now)).toBe(true);
     expect(isMoving({ machine_id: "865901fe5d7568", moving_since: "2026-12-19T09:00:00Z" }, now)).toBe(false);
     expect(isMoving({ machine_id: "865901fe5d7568", moving_since: null }, now)).toBe(false);
-    expect(isMoving({ machine_id: "z37abc", moving_since: "2026-12-19T09:59:00Z" }, now)).toBe(false);
+    // An Agent37 computer moving to one with a screen (renewComputer) is held too.
+    expect(isMoving({ machine_id: "z37abc", moving_since: "2026-12-19T09:59:00Z" }, now)).toBe(true);
+    // A project moving out of a bot's computer is that move's to hold (lib/tensor-move-out.ts).
+    expect(isMoving({ machine_id: "z37abc", moving_since: "2026-12-19T09:59:00Z", host_task_id: "h" }, now)).toBe(false);
   });
 
   it("reads what the pack said, and refuses what it cannot", () => {

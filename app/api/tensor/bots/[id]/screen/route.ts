@@ -4,6 +4,8 @@ import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { botsPreview, ensureBotComputer, ensureTensorBot, readBot } from "@/lib/tensor-bots";
 import { readTensorCloudConfig } from "@/lib/tensor-cloud";
 import { connectSandbox } from "@/lib/tensor-cloud-connect";
+import { lacksScreen, renewComputerNow } from "@/lib/tensor-computer-move";
+import { isMidTurn, readTask } from "@/lib/tensor-cloud-tasks";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -36,8 +38,15 @@ export async function POST(request: NextRequest, context: Context) {
     if (!ready.task_id) {
       return json({ error: "A computer comes with Tensor's paid plans. Choose a plan to use it.", code: "plan_required" }, 402);
     }
+    // A computer made before screens moves to one that has one: Tensor's computer always has a screen.
+    const task = await readTask(session.admin, session.user.id, ready.task_id);
+    if (task && !isMidTurn(task) && (await lacksScreen(config, task.machine_id))) {
+      renewComputerNow(session.admin, config, ready.task_id);
+      return json({ moving: "Moving to a computer with a screen. It is ready in a few minutes." }, 202);
+    }
     const connection = await connectSandbox(session.admin, config, session.user.id, ready.task_id, "screen");
     if (connection.ok) return json({ url: connection.url });
+    if (connection.code === "moving") return json({ moving: connection.error }, 202);
     return json({ error: connection.error, ...(connection.code ? { code: connection.code } : {}) }, connection.status);
   } catch (error) {
     console.error("[Tensor Bots] Opening a computer's screen failed", error);

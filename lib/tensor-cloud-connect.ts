@@ -55,6 +55,7 @@ export async function connectSandbox(
     // now would be left behind on the old one.
     const { isMoving } = await import("@/lib/tensor-computer-move");
     if (isMoving(found)) {
+      if (to === "screen") return { ok: false, status: 409, code: "moving", error: "Moving to a computer with a screen. It is ready in a few minutes." };
       return { ok: false, status: 409, error: "Tensor is moving this project to a faster computer. It is back in a few minutes." };
     }
     if (found.archived_at) {

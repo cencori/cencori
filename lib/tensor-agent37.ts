@@ -38,7 +38,10 @@ export function isAgent37Machine(machineId: string | null | undefined): boolean 
 
 const API = "https://api.agent37.com/v1";
 
-type Instance = { id: string; status: string; region: string };
+type Instance = { id: string; status: string; region: string; template_revision?: number | string | null };
+
+/** The first revision of the tensor-sandbox template whose computers have a screen (cloud/sandbox/screen). */
+export const SCREEN_SINCE_REVISION = 2;
 
 /** Agent37's states in Fly's words, which is what the rest of Tensor Cloud reads. */
 export function flyState(status: string): string {
@@ -148,6 +151,14 @@ export class Agent37Machines {
   async get(machineId: string): Promise<FlyResult<FlyMachine>> {
     const found = await this.#call<Instance>("GET", `/instances/${Agent37Machines.#id(machineId)}`);
     return found.ok ? { ok: true, value: Agent37Machines.#machine(found.value) } : found;
+  }
+
+  /** The template revision it was made from: a computer keeps it for life. */
+  async revision(machineId: string): Promise<FlyResult<number | null>> {
+    const found = await this.#call<Instance>("GET", `/instances/${Agent37Machines.#id(machineId)}`);
+    if (!found.ok) return found;
+    const revision = Number(found.value.template_revision);
+    return { ok: true, value: Number.isFinite(revision) ? revision : null };
   }
 
   /** Starts a stopped machine, or wakes a sleeping one with its memory as it was. */

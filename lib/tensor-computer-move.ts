@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import { AGENT37_DISK, Agent37Machines, isAgent37Machine, SandboxMachines } from "@/lib/tensor-agent37";
+import { AGENT37_DISK, Agent37Machines, isAgent37Machine, SandboxMachines, SCREEN_SINCE_REVISION } from "@/lib/tensor-agent37";
 import { sandboxMachineRequest, signGatewayTicket, type TensorCloudConfig } from "@/lib/tensor-cloud";
 import { isMidTurn, type TensorCloudTask } from "@/lib/tensor-cloud-tasks";
 
@@ -52,8 +52,11 @@ export function movesWanted(env: Record<string, string | undefined> = process.en
 }
 
 /** Whether opening this project should wait: it is being moved right now. */
-export function isMoving(task: { moving_since?: string | null; moved_at?: string | null; machine_id: string | null }, now = Date.now()): boolean {
-  if (!task.moving_since || isAgent37Machine(task.machine_id)) return false;
+export function isMoving(
+  task: { moving_since?: string | null; moved_at?: string | null; machine_id: string | null; host_task_id?: string | null },
+  now = Date.now(),
+): boolean {
+  if (!task.moving_since || task.host_task_id) return false;
   const since = Date.parse(task.moving_since);
   return Number.isFinite(since) && now - since < MOVING_HOLDS_MS;
 }
@@ -70,6 +73,8 @@ export const PACK_SCRIPT = [
     // Tensor's own: its settings are written at every start, its logs and databases are its own on
     // the new computer (they are open there), its scratch is scratch.
     "--exclude=home/config.toml --exclude=home/tmp --exclude='home/*.sqlite' --exclude='home/*.sqlite-*'",
+    // The screen's browser keeps its sign-ins; its lock names the old machine and would keep it shut.
+    "--exclude='home/screen/chromium/Singleton*'",
     "repo home",
   ].join(" "),
   `cd ${STAGE}; split -b ${PIECE_BYTES} -d -a 4 all.tgz piece.`,
@@ -149,23 +154,62 @@ export type MoveResult = { ok: true; machineId: string; bytes: number; ms: numbe
  * Moves one project's computer from Fly to Agent37. Claimed first, so servers side by side never
  * move the same one; a failure leaves the project where it was (the new computer removed).
  */
-export async function moveToAgent37(admin: Admin, config: TensorCloudConfig, taskId: string): Promise<MoveResult> {
+export function moveToAgent37(admin: Admin, config: TensorCloudConfig, taskId: string): Promise<MoveResult> {
+  return move(admin, config, taskId, false);
+}
+
+/**
+ * Whether this Agent37 computer was made before computers had a screen (an Agent37 computer keeps
+ * the template it was made from; a Fly one takes the new image when it wakes). Unknown: no.
+ */
+export async function lacksScreen(config: TensorCloudConfig, machineId: string | null): Promise<boolean> {
+  if (!config.agent37 || !isAgent37Machine(machineId)) return false;
+  const revision = await new Agent37Machines(config.agent37).revision(machineId!);
+  return revision.ok && revision.value !== null && revision.value < SCREEN_SINCE_REVISION;
+}
+
+/**
+ * Moves an Agent37 computer made before screens to a new one, made from today's template: the
+ * same move as from Fly (its files carried, checked, then switched), the old one kept a week.
+ */
+export function renewComputer(admin: Admin, config: TensorCloudConfig, taskId: string): Promise<MoveResult> {
+  return move(admin, config, taskId, true);
+}
+
+const renewing = new Set<string>();
+
+/** A renewal started now and left to run: opening the computer waits for it (isMoving). */
+export function renewComputerNow(admin: Admin, config: TensorCloudConfig, taskId: string): void {
+  if (renewing.has(taskId)) return;
+  renewing.add(taskId);
+  void renewComputer(admin, config, taskId)
+    .then((result) => {
+      if (!result.ok && !result.skipped) console.error("[Tensor Move] Renewing a computer failed", { task: taskId, error: result.error });
+    })
+    .catch((failure: unknown) => console.error("[Tensor Move] Renewing a computer failed", failure))
+    .finally(() => renewing.delete(taskId));
+}
+
+async function move(admin: Admin, config: TensorCloudConfig, taskId: string, renew: boolean): Promise<MoveResult> {
   if (!config.agent37) return { ok: false, error: "Agent37 is not set up here.", skipped: true };
   const startedAt = Date.now();
   const stale = new Date(startedAt - RETRY_AFTER_MS).toISOString();
-  const { data: claimed, error: claimError } = await admin
+  let claim = admin
     .from("tensor_cloud_tasks")
     .update({ moving_since: new Date(startedAt).toISOString() })
     .eq("id", taskId)
-    .is("moved_at", null)
     .not("machine_id", "is", null)
-    .not("machine_id", "like", "z37%")
-    .in("status", ["ready", "stopped"])
-    .or(`moving_since.is.null,moving_since.lt.${stale}`)
+    .in("status", ["ready", "stopped"]);
+  // From Fly once; a renewal is from Agent37, however it got there. One asked for again right
+  // after a failure may try again (it is asked for by someone opening it, not by a sweep).
+  claim = renew ? claim.like("machine_id", "z37%") : claim.is("moved_at", null).not("machine_id", "like", "z37%");
+  const recent = new Date(startedAt - MOVING_HOLDS_MS).toISOString();
+  const { data: claimed, error: claimError } = await claim
+    .or(`moving_since.is.null,moving_since.lt.${renew ? recent : stale}`)
     .select("*")
     .maybeSingle();
   if (claimError) return { ok: false, error: claimError.message };
-  if (!claimed) return { ok: false, error: "Not there to move (moved, moving, or not on Fly).", skipped: true };
+  if (!claimed) return { ok: false, error: "Not there to move (moved, moving, or not where it is moved from).", skipped: true };
   const task = claimed as TensorCloudTask;
   const oldMachine = task.machine_id!;
   const fly = new SandboxMachines(config);
@@ -185,12 +229,12 @@ export async function moveToAgent37(admin: Admin, config: TensorCloudConfig, tas
     made = created.value.id;
     log("made", { machine: made });
 
-    // The Fly machine, started if it sleeps, and both reached through the gateway as Cencori.
+    // The old machine, started if it sleeps, and both reached through the gateway as Cencori.
     const before = await fly.get(oldMachine);
-    if (!before.ok) throw new Error(`The Fly machine could not be read (${before.status}): ${before.error}`);
+    if (!before.ok) throw new Error(`The old machine could not be read (${before.status}): ${before.error}`);
     if (before.value.state !== "started") {
       const started = await fly.start(oldMachine);
-      if (!started.ok) throw new Error(`The Fly machine could not be started (${started.status}): ${started.error}`);
+      if (!started.ok) throw new Error(`The old machine could not be started (${started.status}): ${started.error}`);
       oldWasStarted = true;
     }
     [from, to] = await Promise.all([reach(config, task, oldMachine), reach(config, task, made)]);
@@ -244,13 +288,13 @@ export async function moveToAgent37(admin: Admin, config: TensorCloudConfig, tas
     from = to = null;
     // The Fly machine goes back to sleep, kept a week; the new one sleeps too if nobody had it open.
     const stopped = await fly.stop(oldMachine);
-    if (!stopped.ok) console.error(`[Tensor Move] Stopping Fly machine ${oldMachine} failed (${stopped.status}): ${stopped.error}`);
+    if (!stopped.ok) console.error(`[Tensor Move] Stopping the old machine ${oldMachine} failed (${stopped.status}): ${stopped.error}`);
     if ((switched as { status: string }).status !== "ready") await agent37.stop(moved).catch(() => undefined);
     log("moved", { machine: moved });
     return { ok: true, machineId: moved, bytes: pack.bytes, ms: Date.now() - startedAt };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error("[Tensor Move] Failed; the project stays on Fly", { task: task.id, error: message });
+    console.error("[Tensor Move] Failed; the computer stays where it was", { task: task.id, renew, error: message });
     from?.close();
     to?.close();
     if (made) {
