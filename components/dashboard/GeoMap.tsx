@@ -211,12 +211,13 @@ export function GeoMap({ projectId, timeRange = "7d" }: GeoMapProps) {
                 <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`} style={{ transformOrigin: `${width / 2}px ${height / 2}px` }}>
                     {/* Country paths */}
                     {geoFeatures.map((feat) => {
-                        const numericId = String(feat.id);
-                        const isoCode = ISO_NUMERIC_TO_ALPHA2[numericId] || null;
+                        // Kosovo, Somaliland and N. Cyprus have no ISO number in the map data.
+                        const featureId = String(feat.id ?? feat.properties?.name);
+                        const isoCode = ISO_NUMERIC_TO_ALPHA2[featureId] || null;
                         const countryInfo = isoCode ? countryDataMap.get(isoCode) : null;
                         const hasData = countryInfo && countryInfo.requests > 0;
                         const intensity = hasData ? Math.min(countryInfo.requests / maxRequests, 1) : 0;
-                        const isHovered = hoveredId === numericId;
+                        const isHovered = hoveredId === featureId;
                         const name = (feat.properties as Record<string, string>)?.name || isoCode || "Unknown";
 
                         let fillColor: string;
@@ -235,14 +236,14 @@ export function GeoMap({ projectId, timeRange = "7d" }: GeoMapProps) {
 
                         return (
                             <path
-                                key={numericId}
+                                key={featureId}
                                 d={d}
                                 fill={fillColor}
                                 stroke={isHovered ? "rgba(249, 115, 22, 0.6)" : "rgba(255, 255, 255, 0.1)"}
                                 strokeWidth={isHovered ? 1.5 / zoom : 0.5 / zoom}
                                 className="transition-colors duration-150"
                                 onMouseMove={(e) => {
-                                    setHoveredId(numericId);
+                                    setHoveredId(featureId);
                                     handleMouseMove(e, name, isoCode || "XX", countryInfo?.requests || 0);
                                 }}
                                 onMouseLeave={handleMouseLeave}
