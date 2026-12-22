@@ -109,6 +109,68 @@ export default function BrandPageContent() {
                     </div>
                 </div>
             </section>
+            <section id="tensor" className="mx-auto mt-16 max-w-2xl scroll-mt-24 text-left font-inter">
+                <div className="flex items-center justify-between">
+                    <h2 className="text-3xl font-semibold">Tensor</h2>
+                    <a
+                        href="/tensor-logos.zip"
+                        download
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.12] px-2 py-1.5 text-[13px] font-medium tracking-[-0.005em] text-white transition-colors hover:bg-white/20 whitespace-nowrap"
+                    >
+                        <HugeiconsIcon icon={DownloadCircle01Icon} size={14} strokeWidth={1.9} />
+                        Download assets
+                    </a>
+                </div>
+                <p className="mt-4 text-[1rem] leading-relaxed tracking-[-0.005em] text-white">
+                    Tensor is made by Cencori and has its own symbol and
+                    wordmark. The symbol is three tiles, for small spaces like
+                    avatars, favicons, and app icons.
+                </p>
+                <div className="mt-6 grid grid-cols-1 overflow-hidden rounded-xl border border-white/10">
+                    <div className="flex aspect-[21/9] items-center justify-center bg-white p-8">
+                        <Image
+                            src="/logos/tensor-symbol-black.svg"
+                            alt="Tensor symbol — black"
+                            width={312}
+                            height={326}
+                            className="h-auto w-full max-w-[56px] object-contain"
+                        />
+                    </div>
+                    <div className="flex aspect-[21/9] items-center justify-center border-t border-white/10 bg-black p-8">
+                        <Image
+                            src="/logos/tensor-symbol-white.svg"
+                            alt="Tensor symbol — white"
+                            width={312}
+                            height={326}
+                            className="h-auto w-full max-w-[56px] object-contain"
+                        />
+                    </div>
+                </div>
+                <p className="mt-8 text-[1rem] leading-relaxed tracking-[-0.005em] text-white">
+                    The wordmark is drawn in the same style as Cencori&apos;s.
+                    Use it wherever the name needs to be read.
+                </p>
+                <div className="mt-6 grid grid-cols-1 overflow-hidden rounded-xl border border-white/10">
+                    <div className="flex aspect-[21/9] items-center justify-center bg-white p-8">
+                        <Image
+                            src="/logos/tensor-wordmark-black.svg"
+                            alt="Tensor wordmark — black"
+                            width={1841}
+                            height={246}
+                            className="h-auto w-full max-w-[320px] object-contain"
+                        />
+                    </div>
+                    <div className="flex aspect-[21/9] items-center justify-center border-t border-white/10 bg-black p-8">
+                        <Image
+                            src="/logos/tensor-wordmark-white.svg"
+                            alt="Tensor wordmark — white"
+                            width={1841}
+                            height={246}
+                            className="h-auto w-full max-w-[320px] object-contain"
+                        />
+                    </div>
+                </div>
+            </section>
             <section className="mx-auto mt-16 max-w-2xl text-left font-inter">
                 <h2 className="text-3xl font-semibold">Usage</h2>
                 <div className="mt-6 grid grid-cols-1 gap-8 sm:grid-cols-2">

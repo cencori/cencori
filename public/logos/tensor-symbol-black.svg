@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 312 326" fill="#000000">
+  <!-- One tile: a 144 square, corners rounded 7, one corner cut by a 132.5 arc. Two are turned 180°. -->
+  <defs>
+    <path id="tile" d="M7 0H137A7 7 0 0 1 144 7V11.5A132.5 132.5 0 0 1 11.5 144H7A7 7 0 0 1 0 137V7A7 7 0 0 1 7 0Z"/>
+  </defs>
+  <use href="#tile" x="0" y="30"/>
+  <use href="#tile" transform="translate(168 0) rotate(180 72 72)"/>
+  <use href="#tile" transform="translate(72 182) rotate(180 72 72)"/>
+</svg>

@@ -2,7 +2,7 @@ import BrandPageContent from "@/components/brand/BrandPageContent";
 
 export const metadata = {
     title: { absolute: "Brand" },
-    description: "Download official Cencori logos and brand assets.",
+    description: "Download official Cencori and Tensor logos and brand assets.",
     openGraph: {
         images: ["/brand/og"],
     },
