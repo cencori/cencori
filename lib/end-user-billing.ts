@@ -18,6 +18,7 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { CREDIT_NGN_PER_USD } from "@/lib/billing/credit-pricing";
+import { planAllowsModel } from "@/lib/gateway/model-id";
 
 // ──────────────────────────────────────────────
 // Currencies
@@ -108,7 +109,7 @@ export function parseQuotaResult(data: Record<string, unknown>, model?: string):
     monthlySpendLimit: numOrNull(data.monthly_spend_limit),
   };
 
-  if (model && result.allowedModels && result.allowedModels.length > 0 && !result.allowedModels.includes(model)) {
+  if (model && !planAllowsModel(result.allowedModels, model)) {
     result.allowed = false;
     result.reason = `model_not_allowed: ${model}`;
   }

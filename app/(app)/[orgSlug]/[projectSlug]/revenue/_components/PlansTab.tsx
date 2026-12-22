@@ -35,6 +35,7 @@ import type { RevenuePageState } from "./useRevenuePage";
 export function PlansTab({ page }: { page: RevenuePageState }) {
   const {
     ratePlans,
+    blockedAgents,
     openRpEdit,
     config,
     setRpDeleteTarget,
@@ -55,6 +56,21 @@ export function PlansTab({ page }: { page: RevenuePageState }) {
   return (
     <>
       <section aria-label="Plans">
+      {blockedAgents.length > 0 && (
+        <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/5 px-5 py-3">
+          <p className="text-sm font-medium">
+            {blockedAgents.length === 1 ? "New customers can't chat with one of your agents" : `New customers can't chat with ${blockedAgents.length} of your agents`}
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Your default plan, {blockedAgents[0].plan}, doesn&apos;t allow the models they run on. Add these to its allowed models, or clear the list to allow every model.
+          </p>
+          <ul className="mt-2 space-y-0.5 text-xs">
+            {blockedAgents.map((agent) => (
+              <li key={agent.id}>{agent.name} <span className="font-mono text-muted-foreground">{agent.model}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
       {Array.isArray(ratePlans) && ratePlans.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-border/40 bg-muted/30 px-6 py-16 text-center">
           <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-md bg-secondary">
@@ -312,7 +328,7 @@ export function PlansTab({ page }: { page: RevenuePageState }) {
                 <div className="space-y-1.5">
                   <Label htmlFor="allowed-models" className="text-[10px]">Allowed models</Label>
                   <Input id="allowed-models" placeholder="gpt-4o, claude-sonnet-4" className="h-9 font-mono text-xs" value={rpForm.allowed_models} onChange={(e) => setRpForm(prev => ({ ...prev, allowed_models: e.target.value }))} />
-                  <p className="text-[9px] text-muted-foreground">Comma-separated. Empty allows every model.</p>
+                  <p className="text-[9px] text-muted-foreground">Comma-separated model IDs. Empty allows every model. Include the ones your agents use.</p>
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-[10px]">When a limit is reached</Label>

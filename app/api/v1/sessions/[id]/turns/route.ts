@@ -17,6 +17,7 @@ import { denyOnScopeMismatch, hasClientPermission } from "@/lib/embedded/session
 import { RENDER_UI_TOOL_NAME } from "@/lib/gateway/render-ui-tool";
 import { asNestedFunctionTool, unnamedFunctionToolIndex } from "@/lib/gateway/function-tools";
 import { checkEndUserQuota, endUserRefusal, projectBillsEndUsers, type QuotaCheckResult } from "@/lib/end-user-billing";
+import { normalizeGatewayModelId } from "@/lib/gateway/model-id";
 import type { UnifiedMessage } from "@/lib/providers/base";
 import {
     translateResponsesInputItems,
@@ -48,20 +49,6 @@ import { installedTurnTools } from '@/lib/embedded/turn-tools';
 import { intersectBrowserEnabled, intersectNetworkPolicy, type NetworkPolicy } from '@/lib/embedded/net-policy';
 import type { CapabilityManifest } from '@/lib/embedded/manifest';
 import { planIncludesMemory, memoryPlanRequiredBody } from '@/lib/entitlements';
-
-const normalizeGatewayModelId = (modelId: string): string => {
-    const strippedModel = modelId.startsWith("cencori/")
-        ? modelId.slice("cencori/".length)
-        : modelId;
-
-    const aliases: Record<string, string> = {
-        "gpt-5.4-thinking": "gpt-5.4",
-        "gpt-5.3": "gpt-5.3-chat-latest",
-        "gpt-5.3-instant": "gpt-5.3-chat-latest",
-    };
-
-    return aliases[strippedModel] || strippedModel;
-};
 
 export async function OPTIONS() {
     return handleCorsPreFlight();
@@ -484,7 +471,7 @@ export async function POST(
                 return respond(NextResponse.json({
                     error: { message: refusal.message, type: 'invalid_request_error' as const, code: refusal.code },
                     status: 'failed' as const,
-                }, { status: refusal.status, headers }));
+                }, { status: refusal.status, headers }), refusal.code, refusal.message);
             }
             gatewayCtx.billedEndUserId = endUserId;
         }

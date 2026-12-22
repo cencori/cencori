@@ -27,6 +27,7 @@ import {
 } from "@/lib/gateway-middleware";
 import { extractCencoriApiKeyFromHeaders } from "@/lib/api-keys";
 import { checkEndUserQuota, endUserRefusal, type QuotaCheckResult } from "@/lib/end-user-billing";
+import { normalizeGatewayModelId } from "@/lib/gateway/model-id";
 import type { Tool, UnifiedChatRequest, UnifiedMessage } from "@/lib/providers/base";
 import {
     computeExactCacheKey,
@@ -164,22 +165,6 @@ const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", 
 function parseReasoningEffort(value: unknown): UnifiedChatRequest["reasoningEffort"] {
     return REASONING_EFFORTS.find((effort) => effort === value);
 }
-
-const normalizeGatewayModelId = (modelId: string): string => {
-    // OpenClaw custom provider aliases may send "cencori/<model>".
-    // Normalize to the actual upstream model ID used in provider configs.
-    const strippedModel = modelId.startsWith("cencori/")
-        ? modelId.slice("cencori/".length)
-        : modelId;
-
-    const aliases: Record<string, string> = {
-        "gpt-5.4-thinking": "gpt-5.4",
-        "gpt-5.3": "gpt-5.3-chat-latest",
-        "gpt-5.3-instant": "gpt-5.3-chat-latest",
-    };
-
-    return aliases[strippedModel] || strippedModel;
-};
 
 /** Pull the assistant text out of a cached completion, whatever shape it was stored in. */
 function extractCachedResponseText(cached: unknown): string {

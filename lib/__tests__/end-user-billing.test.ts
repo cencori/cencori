@@ -29,6 +29,14 @@ describe('parseQuotaResult', () => {
         expect(endUserRefusal(result)).toMatchObject({ status: 403, code: 'end_user_model_not_allowed' });
     });
 
+    it('allows a plan model written with an older name, a prefix or other capitals', () => {
+        const allows = (listed: string, model: string) => parseQuotaResult({ allowed: true, allowed_models: [listed] }, model).allowed;
+        expect(allows('gpt-5.3', 'gpt-5.3-chat-latest')).toBe(true);
+        expect(allows('cencori/gpt-5.4', 'gpt-5.4')).toBe(true);
+        expect(allows(' GPT-5.4 ', 'gpt-5.4')).toBe(true);
+        expect(allows('gpt-5.4', 'gpt-5.4-mini')).toBe(false);
+    });
+
     it('treats a missing answer as not allowed (fails closed)', () => {
         expect(parseQuotaResult({}).allowed).toBe(false);
     });

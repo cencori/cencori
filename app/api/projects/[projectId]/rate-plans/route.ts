@@ -4,6 +4,7 @@ import { cleanRatePlanInput } from '@/lib/rate-plan-input';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { createServerClient } from '@/lib/supabaseServer';
 import { writeAuditLog } from '@/lib/audit-log';
+import { planBlockedAgents } from '@/lib/plan-blocked-agents';
 
 export async function GET(
     req: NextRequest,
@@ -56,7 +57,13 @@ export async function GET(
             return NextResponse.json({ error: 'Failed to fetch rate plans' }, { status: 500 });
         }
 
-        return NextResponse.json({ ratePlans });
+        // Agents the default plan stops from answering. The plans still load if this can't be worked out.
+        const blockedAgents = await planBlockedAgents(supabaseAdmin, projectId).catch((error: unknown) => {
+            console.error('Error checking agents against the default plan:', error);
+            return [];
+        });
+
+        return NextResponse.json({ ratePlans, blockedAgents });
     } catch (error) {
         console.error('Error in GET /api/projects/[projectId]/rate-plans:', error);
         return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
@@ -114,6 +121,10 @@ export async function POST(
             return NextResponse.json({ error: 'Plan slug is required' }, { status: 400 });
         }
 
+        // Checked before the old default is unset, so a refused plan leaves it in place.
+        const cleaned = cleanRatePlanInput(body);
+        if (!cleaned.ok) return NextResponse.json({ error: cleaned.error }, { status: 400 });
+
         // If setting as default, unset existing default
         if (body.is_default) {
             await supabaseAdmin
@@ -131,8 +142,6 @@ export async function POST(
             priority: body.priority ?? 0,
         };
 
-        const cleaned = cleanRatePlanInput(body);
-        if (!cleaned.ok) return NextResponse.json({ error: cleaned.error }, { status: 400 });
         Object.assign(insert, cleaned.fields);
 
         const { data: ratePlan, error: createError } = await supabaseAdmin

@@ -4,6 +4,7 @@ import { use, useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
+import type { PlanBlockedAgent } from "@/lib/plan-blocked-agents";
 import { useReducedMotion } from "motion/react";
 import { useProjectId } from "./useProjectId";
 import {
@@ -49,7 +50,7 @@ export function useRevenuePage(params: PageProps["params"]) {
   const [demoUsers, setDemoUsers] = useState<EndUser[]>(DEMO_USERS);
   const [demoInvoices, setDemoInvoices] = useState<Invoice[]>(DEMO_INVOICES);
 
-  const [tab, setTab] = useState<Tab>("configuration");
+  const [tab, setTab] = useState<Tab>(searchParams.get("tab") === "plans" ? "rate_plans" : "configuration");
 
   // ── Configuration state ──
   const [enabled, setEnabled] = useState(false);
@@ -159,6 +160,7 @@ export function useRevenuePage(params: PageProps["params"]) {
   const ratePlansData = isDemo ? demoRatePlans : persistedRatePlansData;
   const ratePlans: RatePlan[] = ratePlansData?.rate_plans ?? ratePlansData?.ratePlans ?? (Array.isArray(ratePlansData) ? ratePlansData : []);
   const ratePlansList: { id: string; name: string }[] = ratePlans;
+  const blockedAgents: PlanBlockedAgent[] = isDemo ? [] : persistedRatePlansData?.blockedAgents ?? [];
 
   const { data: persistedStats, isLoading: persistedStatsLoading } = useQuery<BillingStats>({
     queryKey: ["endUserBillingStats", projectId, period, statsEnv],
@@ -281,7 +283,11 @@ export function useRevenuePage(params: PageProps["params"]) {
     onSuccess: () => {
       toast.success("Billing configuration saved");
       setConfigDirty(false);
-      if (!isDemo) queryClient.invalidateQueries({ queryKey: ["endUserBillingConfig", projectId] });
+      if (!isDemo) {
+        queryClient.invalidateQueries({ queryKey: ["endUserBillingConfig", projectId] });
+        // Turning billing on, or a new default plan, changes which agents can answer.
+        queryClient.invalidateQueries({ queryKey: ["rate-plans", projectId] });
+      }
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -735,6 +741,7 @@ export function useRevenuePage(params: PageProps["params"]) {
     paymentAccount,
     paymentAccountLoading,
     ratePlans,
+    blockedAgents,
     ratePlansList,
     stats,
     statsLoading,
