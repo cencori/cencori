@@ -210,7 +210,7 @@ class Cencori:
 
         request_headers = {
             "Content-Type": "application/json",
-            "CENCORI_API_KEY": self._api_key,
+            "Cencori-Api-Key": self._api_key,
         }
         if headers:
             request_headers.update(headers)
@@ -264,7 +264,7 @@ class Cencori:
 
         request_headers = {
             "Content-Type": "application/json",
-            "CENCORI_API_KEY": self._api_key,
+            "Cencori-Api-Key": self._api_key,
         }
         if headers:
             request_headers.update(headers)

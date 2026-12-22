@@ -85,7 +85,7 @@ class FakeCencori:
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else {}
         self.requests.append((request.url.path, body))
-        assert request.headers["CENCORI_API_KEY"] == "csk_test"
+        assert request.headers["Cencori-Api-Key"] == "csk_test"
         if request.url.path == "/v1/sessions":
             self.sessions += 1
             if body.get("turn") and not self.legacy:

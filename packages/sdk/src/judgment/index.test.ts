@@ -28,7 +28,7 @@ describe('judgment', () => {
         expect(spy).toHaveBeenCalledOnce();
         const [url, init] = spy.mock.calls[0] as [string, RequestInit];
         expect(url).toBe('https://cencori.com/api/v1/judgments');
-        expect((init.headers as Record<string, string>)['CENCORI_API_KEY']).toBe('csk_test');
+        expect((init.headers as Record<string, string>)['Cencori-Api-Key']).toBe('csk_test');
         const body = JSON.parse(String(init.body));
         expect(body.questions.refund.type).toBe('noul');
         expect(res.model).toBe('jev-1.13.0');

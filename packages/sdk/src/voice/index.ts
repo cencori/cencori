@@ -148,7 +148,7 @@ export class VoiceNamespace {
         const response = await fetch(`${this.config.baseUrl}/api/ai/audio/speech`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -186,7 +186,7 @@ export class VoiceNamespace {
         const response = await fetch(`${this.config.baseUrl}/api/ai/audio/transcriptions`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 ...this.config.headers,
             },
             body: form,

@@ -154,7 +154,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/chat`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -226,7 +226,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/chat`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -328,7 +328,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/embeddings`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -370,7 +370,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/moderation`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -469,7 +469,7 @@ export class AINamespace {
             method: 'POST',
             signal: request.signal,
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -540,7 +540,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/images/generate`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -601,7 +601,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/rag`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -662,7 +662,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/v1/responses`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -715,7 +715,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/v1/responses`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -809,7 +809,7 @@ export class AINamespace {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/rag`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },

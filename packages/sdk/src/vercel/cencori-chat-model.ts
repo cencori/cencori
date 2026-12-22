@@ -157,7 +157,7 @@ export class CencoriChatLanguageModel implements LanguageModelV3 {
     private getHeaders(): Record<string, string> {
         return {
             'Content-Type': 'application/json',
-            'CENCORI_API_KEY': this.settings.apiKey,
+            'Cencori-Api-Key': this.settings.apiKey,
             ...this.settings.headers,
         };
     }

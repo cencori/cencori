@@ -162,7 +162,7 @@ class CencoriTextAdapter implements TextAdapter<
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'CENCORI_API_KEY': this.config.apiKey!,
+                'Cencori-Api-Key': this.config.apiKey!,
                 ...this.config.headers,
             },
             body: JSON.stringify({
@@ -331,7 +331,7 @@ class CencoriTextAdapter implements TextAdapter<
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'CENCORI_API_KEY': this.config.apiKey!,
+                'Cencori-Api-Key': this.config.apiKey!,
                 ...this.config.headers,
             },
             body: JSON.stringify({

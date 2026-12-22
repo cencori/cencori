@@ -92,7 +92,7 @@ export class SessionsNamespace {
         const response = await fetch(`${this.config.baseUrl}${path}`, {
             method,
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -136,7 +136,7 @@ export class SessionsNamespace {
         return fetch(url, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -170,7 +170,7 @@ export class SessionsNamespace {
         return fetch(url, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
@@ -223,7 +223,7 @@ export class SessionsNamespace {
         const response = await fetch(url, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },

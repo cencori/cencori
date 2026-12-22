@@ -62,7 +62,7 @@ export interface ChatMessage {
 export interface ChatProps {
     /** Model to route to (e.g. "gpt-4o", "claude-sonnet-4-5"). */
     model: string;
-    /** Cencori API key. Sent as `CENCORI_API_KEY`. Use a publishable/test key on the client. */
+    /** Cencori API key. Sent as `Cencori-Api-Key`. Use a publishable/test key on the client. */
     apiKey?: string;
     /**
      * Turn on gateway memory. `{ userId }` is enough — retrieval + writeback
@@ -162,7 +162,7 @@ export function Chat({
             };
 
             const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-            if (apiKey) headers['CENCORI_API_KEY'] = apiKey;
+            if (apiKey) headers['Cencori-Api-Key'] = apiKey;
 
             try {
                 const res = await fetch(endpoint, {

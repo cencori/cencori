@@ -54,7 +54,7 @@ async function request<T>(config: Required<CencoriConfig>, method: string, path:
         method,
         signal: options?.signal,
         headers: {
-            'CENCORI_API_KEY': config.apiKey,
+            'Cencori-Api-Key': config.apiKey,
             ...(isForm ? {} : { 'Content-Type': 'application/json' }),
             ...config.headers,
             ...extraHeaders,
@@ -803,7 +803,7 @@ export class UsageNamespace {
         if (params?.tenant_id) search.set('tenant_id', params.tenant_id);
         if (params?.agent_id) search.set('agent_id', params.agent_id);
         const response = await fetch(`${this.config.baseUrl}/v1/usage/export?${search.toString()}`, {
-            headers: { 'CENCORI_API_KEY': this.config.apiKey, ...this.config.headers },
+            headers: { 'Cencori-Api-Key': this.config.apiKey, ...this.config.headers },
         });
         if (!response.ok) {
             throw new Error(`Cencori API error: ${response.statusText}`);

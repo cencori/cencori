@@ -398,7 +398,7 @@ export class Cencori {
 
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
-            'CENCORI_API_KEY': this.config.apiKey,
+            'Cencori-Api-Key': this.config.apiKey,
             ...this.config.headers,
             ...options.headers
         };

@@ -435,7 +435,7 @@ export class MemoryClient {
         };
 
         if (this.config.apiKey) {
-            headers['CENCORI_API_KEY'] = this.config.apiKey;
+            headers['Cencori-Api-Key'] = this.config.apiKey;
         }
 
         const response = await fetchWithRetry(url, {

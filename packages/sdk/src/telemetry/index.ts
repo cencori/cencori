@@ -81,7 +81,7 @@ export class TelemetryClient {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'CENCORI_API_KEY': this.config.apiKey,
+                    'Cencori-Api-Key': this.config.apiKey,
                 },
                 body: JSON.stringify(payload),
             });

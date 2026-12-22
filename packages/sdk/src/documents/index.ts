@@ -147,7 +147,7 @@ export class DocumentsNamespace {
         const response = await fetch(`${this.config.baseUrl}${path}`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },

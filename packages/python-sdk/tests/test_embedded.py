@@ -141,6 +141,6 @@ class TestEmbeddedUsage:
                 "GET",
                 "https://cencori.com/v1/usage/export",
                 params={"format": "csv", "days": 7, "tenant_id": "ten_1", "agent_id": "agt_1"},
-                headers={"CENCORI_API_KEY": api_key},
+                headers={"Cencori-Api-Key": api_key},
             )
             response.raise_for_status.assert_called_once_with()

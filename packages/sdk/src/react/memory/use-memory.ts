@@ -29,7 +29,7 @@ export interface UseMemoryOptions {
     scope?: MemoryScope;
     /** Optional sub-scope partition (e.g. per-project). */
     namespace?: string;
-    /** Cencori API key. Sent as `CENCORI_API_KEY`. */
+    /** Cencori API key. Sent as `Cencori-Api-Key`. */
     apiKey?: string;
     /** Gateway base URL. Default: `https://cencori.com`. */
     baseUrl?: string;
@@ -88,7 +88,7 @@ export function useMemory(options: UseMemoryOptions): UseMemoryResult {
 
     const headers = useMemo(() => {
         const h: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (apiKey) h['CENCORI_API_KEY'] = apiKey;
+        if (apiKey) h['Cencori-Api-Key'] = apiKey;
         return h;
     }, [apiKey]);
 

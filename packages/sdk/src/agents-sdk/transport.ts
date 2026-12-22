@@ -84,7 +84,7 @@ export class Transport {
         const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.apiKey,
+                'Cencori-Api-Key': this.apiKey,
                 'Content-Type': 'application/json',
                 'Accept': 'text/event-stream, application/json',
             },
@@ -105,7 +105,7 @@ export class Transport {
         const response = await this.fetchImpl(`${this.baseUrl}/v1/sessions`, {
             method: 'POST',
             headers: {
-                'CENCORI_API_KEY': this.apiKey,
+                'Cencori-Api-Key': this.apiKey,
                 'Content-Type': 'application/json',
                 'Accept': 'text/event-stream, application/json',
             },
@@ -143,7 +143,7 @@ export class Transport {
     async humanStatus(sessionId: string, after?: string): Promise<unknown> {
         const query = after ? `?after=${encodeURIComponent(after)}` : '';
         const response = await this.fetchImpl(`${this.baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/human${query}`, {
-            headers: { 'CENCORI_API_KEY': this.apiKey, 'Accept': 'application/json' },
+            headers: { 'Cencori-Api-Key': this.apiKey, 'Accept': 'application/json' },
             signal: this.signal,
         });
         if (!response.ok) throw await errorFrom(response, sessionId);

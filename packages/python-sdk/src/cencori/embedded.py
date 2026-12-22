@@ -285,7 +285,7 @@ class UsageModule:
             params["agent_id"] = agent_id
 
         url = f"{self._client._base_url}/v1/usage/export"
-        headers = {"CENCORI_API_KEY": self._client._api_key}
+        headers = {"Cencori-Api-Key": self._client._api_key}
         with nullcontext(self._client._http_client()) as client:
             response = client.request("GET", url, params=params, headers=headers)
             response.raise_for_status()

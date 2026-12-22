@@ -167,7 +167,7 @@ class AIModule:
         url = f"{self._client._base_url}/api/ai/chat"
         headers = {
             "Content-Type": "application/json",
-            "CENCORI_API_KEY": self._client._api_key,
+            "Cencori-Api-Key": self._client._api_key,
         }
 
         with nullcontext(self._client._http_client()) as http_client:
@@ -442,7 +442,7 @@ class AIModule:
         url = f"{self._client._base_url}/api/ai/rag"
         headers = {
             "Content-Type": "application/json",
-            "CENCORI_API_KEY": self._client._api_key,
+            "Cencori-Api-Key": self._client._api_key,
         }
 
         with nullcontext(self._client._http_client()) as http_client:
@@ -541,7 +541,7 @@ class AIModule:
         url = f"{self._client._base_url}/v1/responses"
         headers = {
             "Content-Type": "application/json",
-            "CENCORI_API_KEY": self._client._api_key,
+            "Cencori-Api-Key": self._client._api_key,
         }
 
         with nullcontext(self._client._http_client()) as http_client:

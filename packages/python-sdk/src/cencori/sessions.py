@@ -124,7 +124,7 @@ class SessionsModule:
         url = f"{self._client._base_url}/v1/sessions/{session_id}/turns"
         headers = {
             "Content-Type": "application/json",
-            "CENCORI_API_KEY": self._client._api_key,
+            "Cencori-Api-Key": self._client._api_key,
         }
 
         payload = self._turn_params_to_dict(params)
@@ -202,7 +202,7 @@ class SessionsModule:
         url = f"{self._client._base_url}/v1/sessions/{session_id}/approve"
         headers = {
             "Content-Type": "application/json",
-            "CENCORI_API_KEY": self._client._api_key,
+            "Cencori-Api-Key": self._client._api_key,
         }
         payload: Dict[str, Any] = {"action_id": params.action_id}
         if params.tool_results is not None:

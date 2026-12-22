@@ -55,7 +55,7 @@ class Transport:
 
     def _headers(self, stream: bool = True) -> Dict[str, str]:
         return {
-            "CENCORI_API_KEY": self.api_key,
+            "Cencori-Api-Key": self.api_key,
             "Content-Type": "application/json",
             "Accept": "text/event-stream, application/json" if stream else "application/json",
         }

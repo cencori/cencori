@@ -148,7 +148,7 @@ class VoiceModule:
         return f"{self._client.get_base_url()}{path}"
 
     def _headers(self, json: bool = False) -> Dict[str, str]:
-        headers = {"CENCORI_API_KEY": self._client.get_api_key()}
+        headers = {"Cencori-Api-Key": self._client.get_api_key()}
         if json:
             headers["Content-Type"] = "application/json"
         return headers

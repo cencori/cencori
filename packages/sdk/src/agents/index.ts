@@ -88,7 +88,7 @@ export class AgentsNamespace {
         const response = await fetch(`${this.config.baseUrl}${path}`, {
             method,
             headers: {
-                'CENCORI_API_KEY': this.config.apiKey,
+                'Cencori-Api-Key': this.config.apiKey,
                 'Content-Type': 'application/json',
                 ...this.config.headers,
             },
