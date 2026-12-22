@@ -196,7 +196,7 @@ Use separate Cencori projects or keys for development and production if you want
 
 | Symptom | Meaning | Fix |
 |---------|---------|-----|
-| `Missing API key` | The server process cannot read `CENCORI_API_KEY` | Add the env var and restart the server |
+| `Missing API key` | The server process cannot read `CENCORI_API_KEY`, or an older SDK is sending the [old header](/docs/api/authentication#moving-from-the-old-header) | Add the env var, upgrade the SDK, and restart the server |
 | `Invalid API key` | The key is wrong, revoked, or being sent in the wrong header | Create a new secret key and use `Authorization: Bearer ...` for `/v1` clients |
 | `Provider 'openai' is not configured` | Cencori auth worked, but the selected model cannot route | Use a catalog/free model that is enabled, or add the provider in **Models → BYOK** |
 | No dashboard log | Your app did not call Cencori | Check the base URL, route handler, SDK import, and environment |

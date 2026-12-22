@@ -1142,7 +1142,7 @@ For the managed agent loop, the Responses API built-in `web_search_preview` tool
 
 ## Authentication Rules
 
-Every gateway endpoint accepts a secret project key as either header — `Cencori-Api-Key: csk_...` or `Authorization: Bearer csk_...` — on both `https://cencori.com` and `https://api.cencori.com`. The older `CENCORI_API_KEY` header name still works, but some proxies drop header names with underscores, so always generate `Cencori-Api-Key`. `CENCORI_API_KEY` is still the environment variable name. Generated examples pick the conventional form per surface:
+Every gateway endpoint accepts a secret project key as either header — `Cencori-Api-Key: csk_...` or `Authorization: Bearer csk_...` — on both `https://cencori.com` and `https://api.cencori.com`. The older `CENCORI_API_KEY` header name no longer works (requests fail with `401 missing_api_key`), so always generate `Cencori-Api-Key`. `CENCORI_API_KEY` is still the environment variable name. Generated examples pick the conventional form per surface:
 
 ### Use `Cencori-Api-Key` Header For
 - `https://cencori.com/api/ai/*`

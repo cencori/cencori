@@ -74,9 +74,22 @@ Make sure to add `.env` to your `.gitignore` file.
 ## Required Headers
 
 When making direct API requests, include these headers:
-- **AI & Memory endpoints:** `Cencori-Api-Key: csk_...` (preferred). `Authorization: Bearer csk_...` is also accepted. The older `CENCORI_API_KEY` header still works, but some proxies drop header names with underscores, so use `Cencori-Api-Key`.
+- **AI & Memory endpoints:** `Cencori-Api-Key: csk_...` (preferred). `Authorization: Bearer csk_...` is also accepted. The older `CENCORI_API_KEY` header no longer works; see [Moving from the old header](#moving-from-the-old-header).
 - **OpenAI-compatible and REST endpoints (`https://api.cencori.com/v1/*`):** `Authorization: Bearer csk_...` is preferred because OpenAI-compatible SDKs expect it.
 - **Content-Type:** `application/json` (required for POST)
+
+## Moving from the old header
+
+Requests that send the key in a `CENCORI_API_KEY` header fail with `401 missing_api_key`. Older SDK versions send that header. Upgrade the SDK and redeploy:
+
+| SDK | Upgrade with |
+|-----|--------------|
+| JavaScript | `npm install cencori@latest` (1.23.1 or later) |
+| Python | `pip install --upgrade cencori` (1.6.1 or later) |
+| Go | `go get github.com/cencori/cencori-go@latest` (1.6.2 or later) |
+| Rust | `cargo add cencori@1.5.1` (1.5.1 or later) |
+
+If you call the API directly, rename the header to `Cencori-Api-Key`. Your key stays the same, and so does the `CENCORI_API_KEY` environment variable. Requests that use `Authorization: Bearer` are not affected.
 
 ## Authentication Errors
 

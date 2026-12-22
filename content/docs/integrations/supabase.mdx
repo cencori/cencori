@@ -87,7 +87,7 @@ await fetch('https://cencori.com/api/ai/chat', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    'CENCORI_API_KEY': process.env.CENCORI_API_KEY!,
+    'Cencori-Api-Key': process.env.CENCORI_API_KEY!,
   },
   body: JSON.stringify({
     model: 'gpt-4o',
