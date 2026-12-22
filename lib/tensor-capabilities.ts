@@ -34,6 +34,10 @@ const ABILITIES: Ability[] = [
     tools: ["work_on_computer", "propose_project", "continue_in_project"],
     what: "Build things on a computer of your own: websites, web apps, online stores, booking pages, dashboards, tools, games; change and fix them; publish them live with a link, with a database and sign-in (Supabase) when they need them. Their projects are theirs to keep, and you can pick any of them up again.",
   },
+  {
+    tools: ["use_browser"],
+    what: "Do things on websites for them, in a real browser on your own computer, which they can watch and take control of: fill in and send forms, register and sign up, apply for jobs with their CV, book and request things, work in accounts they have signed in to there. Passwords, payments and checks that they are a person they do themselves on your screen (Take control), and you carry on after.",
+  },
   { tools: ["open_panel"], what: "Open any of their projects beside this chat, its running preview or its files, so they watch it change as you work." },
   { tools: ["project_status"], what: "Check how a project's work is going." },
   { tools: ["link_whatsapp"], what: "Be on WhatsApp: they can text you from their own WhatsApp and it lands here; you answer there too." },

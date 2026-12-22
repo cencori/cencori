@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { chatWorkFor, workPrompt } from "@/lib/tensor-project-work";
+import { capabilitiesNote } from "@/lib/tensor-capabilities";
+import { chatWorkFor, webPrompt, workPrompt } from "@/lib/tensor-project-work";
 
 describe("who has Tensor's long work in classic chats", () => {
   const before = process.env.TENSOR_CHAT_WORK;
@@ -29,5 +30,23 @@ describe("what work on a project is told", () => {
     expect(prompt).toContain("a git push does not publish");
     expect(prompt).toContain("fetch the live address");
     expect(prompt.endsWith("Add the gallery and publish it.")).toBe(true);
+  });
+});
+
+describe("what work on a website is told", () => {
+  const prompt = webPrompt("Register them on https://example.org/register. Name: Ada. Send it.");
+  it("to press the button itself, and to say it was sent only when the site said so", () => {
+    expect(prompt).toContain("the final button included");
+    expect(prompt).toContain("Never say it was sent when you did not see that it was");
+    expect(prompt.endsWith("Name: Ada. Send it.")).toBe(true);
+  });
+  it("to make nothing up, and leave passwords, payments and checks to them", () => {
+    expect(prompt).toContain("Never make up a fact about them");
+    expect(prompt).toContain("A password, a card number, a payment");
+    expect(prompt).toContain("Take control");
+  });
+  it("what Tensor knows it can do follows from having the browser", () => {
+    expect(capabilitiesNote(["use_browser"])).toContain("fill in and send forms");
+    expect(capabilitiesNote(["web_search"])).not.toContain("fill in and send forms");
   });
 });

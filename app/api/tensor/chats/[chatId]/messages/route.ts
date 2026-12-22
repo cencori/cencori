@@ -548,6 +548,25 @@ const COMPUTER_TOOL = {
   },
 } as const;
 
+/**
+ * Doing things on websites (lib/tensor-project-work.ts startWebWork): in the browser on the bot's
+ * own computer, or Tensor's in a classic chat, in the background. Kept and shown as work on the
+ * computer (work_on_computer), which every app already follows.
+ */
+const BROWSER_TOOL = {
+  type: "function",
+  function: {
+    name: "use_browser",
+    description:
+      "Do something on a website for them, yourself, in the real browser on your own computer: fill in and send a form, register or sign up, apply for a job, book, request, check something behind a sign-in, change something in an account. You click, type, choose, upload files and press the buttons as a person would, and they can watch. So never say you cannot press a button, fill in a form or submit something on a site, and never hand them the answers to paste in: do it. Put it all in job: the site's address, what to do there, and every fact it needs, word for word (names, email, phone, answers you agreed, the address of any file or picture to upload), since the work sees only this. When they asked for it to be sent (\"register for me\", \"apply\"), say in the job to send it, and do not ask again. If you already know something required is missing (read_page often shows what a form asks), ask for all of it at once first; never make up a fact about them. For something open-ended (\"apply for jobs for me\"), find good ones first and agree which with them, then do each. Agree the total with them before anything that costs money. Passwords, card numbers and checks that they are a person they do themselves: open your computer, Take control; never ask for one here. When it stopped for something and they have given it or done it, call this again saying to go on from where it was, with what is new. For what a connected app of theirs does (their email, their calendar), use the app instead; to only read a page, read_page. It runs in the background and you come back with what came of it: say in a few words that you are on it.",
+    parameters: {
+      type: "object",
+      properties: { job: { type: "string", description: "What to do, on which site, with every fact it needs." } },
+      required: ["job"],
+    },
+  },
+} as const;
+
 /** What a bot has going on its computer, and how each stands. */
 const JOBS_TOOL = {
   type: "function",
@@ -739,11 +758,11 @@ const TEXTING_FIRST_TOOLS = new Set(["connected_apps", "use_app", "search_chats"
 /** Telling them of an event, whose words come from someone else: only what is theirs, read. */
 const EVENT_TOOLS = new Set(["connected_apps", "search_chats", "read_chat", "follow_up_later"]);
 /** Classic chats with the long work: it builds in place of the proposal cards that sent them to a project. */
-const CLASSIC_WORK_TOOLS = [...CLASSIC_APP_TOOLS.filter((tool) => tool.function.name !== "propose_project" && tool.function.name !== "continue_in_project"), PROJECT_WORK_TOOL];
+const CLASSIC_WORK_TOOLS = [...CLASSIC_APP_TOOLS.filter((tool) => tool.function.name !== "propose_project" && tool.function.name !== "continue_in_project"), PROJECT_WORK_TOOL, BROWSER_TOOL];
 // Work and the panel are on a project's own computer (2026-12-19, lib/tensor-move-out.ts), as in classic Tensor.
-const TENSOR_TOOLS = [...CHAT_TOOLS, PROJECT_WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, HOME_PANEL_TOOL, ASK_BOT_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
+const TENSOR_TOOLS = [...CHAT_TOOLS, PROJECT_WORK_TOOL, BROWSER_TOOL, COMPUTER_TOOL, JOBS_TOOL, HOME_PANEL_TOOL, ASK_BOT_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A bot's own conversation: no projects of its own to propose (it has a computer), no bots to make. */
-const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), PROJECT_WORK_TOOL, COMPUTER_TOOL, JOBS_TOOL, HOME_PANEL_TOOL, ASK_BOT_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
+const BOT_TOOLS = [...CHAT_TOOLS.filter((tool) => !["propose_project", "continue_in_project", "make_bot"].includes(tool.function.name)), PROJECT_WORK_TOOL, BROWSER_TOOL, COMPUTER_TOOL, JOBS_TOOL, HOME_PANEL_TOOL, ASK_BOT_TOOL, ACTIONS_TOOL, DO_TOOL, BACKGROUND_TOOL, CONNECT_APP_TOOL, APPS_TOOL, USE_APP_TOOL, WRITE_DOCUMENT_TOOL, READ_DOCUMENT_TOOL, WRITE_SHEET_TOOL, READ_SHEET_TOOL];
 /** A scheduled run, with nobody there: nothing that asks them, offers a project, starts research or changes schedules. */
 const UNATTENDED = new Set(["ask_questions", "propose_project", "continue_in_project", "deep_research", "make_bot"]);
 // Their apps too: a reminder can go out from their own Gmail.
@@ -1158,7 +1177,7 @@ export async function POST(request: NextRequest, context: Context) {
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
   /** Every tool this conversation has: what Tensor knows it can do, even in a turn that may use fewer. */
   const allTurnTools = () =>
-    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL>([
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL>([
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
       ...(home && !schedule ? NAME_TOOLS : []),
@@ -1703,7 +1722,7 @@ export async function POST(request: NextRequest, context: Context) {
             conversation.push({
               role: "user",
               content:
-                "[Tensor's note, not written by them: you just said you would come back to them, but this answer is about to end and nothing keeps running after it, so nothing would ever come back. Do the work now, with your tools, in this answer (or start it with work_on_computer if it is long work on a project), then tell them what you found. If you cannot, say so plainly. Do not mention this note.]",
+                "[Tensor's note, not written by them: you just said you would come back to them, but this answer is about to end and nothing keeps running after it, so nothing would ever come back. Do the work now, with your tools, in this answer (or start it with work_on_computer if it is long work on a project, use_browser if it is something to do on a website), then tell them what you found. If you cannot, say so plainly. Do not mention this note.]",
             });
             if (said && !said.endsWith("\n")) write("\n\n");
             continue;
@@ -2202,6 +2221,22 @@ export async function POST(request: NextRequest, context: Context) {
                       : "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself.",
                   }
                 : { error: begun.error };
+            } else if (action.name === "work_on_computer" && action.input.on === "web") {
+              const started =
+                chatBot || chatWork
+                  ? await import("@/lib/tensor-project-work")
+                      .then(({ startWebWork }) => startWebWork(admin, { userId: user.id, plainChatId: chat.id, job: action.input.job ?? "", bot: chatBot }))
+                      .catch((failure: unknown) => {
+                        console.error("[Tensor Chats] Starting work on a website failed", failure);
+                        return { ok: false as const, error: "It could not be started just now." };
+                      })
+                  : { ok: false as const, error: "This chat has no computer." };
+              step = started.ok
+                ? { type: "action", name: action.name, input: { job: started.job.job.slice(0, 300), jobId: started.job.id, on: "web" }, status: "done" }
+                : { type: "action", name: action.name, input: { job: (action.input.job ?? "").slice(0, 300), on: "web" }, status: "failed", error: started.error };
+              result = started.ok
+                ? { started: "You are on it, in the browser on your computer, in the background; you come back here with what came of it. Nothing has been sent to the site yet, so do not say it has. Say in a few words that you are on it; they can open your computer to watch." }
+                : { error: started.error };
             } else if (action.name === "work_on_computer") {
               const { startJob } = await import("@/lib/tensor-bot-jobs");
               const started = chatBot
@@ -2556,6 +2591,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const name = text("name", 100);
     const brief = text("brief", 4000);
     return name && brief ? { name: "propose_project", input: { name, brief, ...(args.start === true ? { start: "yes" } : {}) } } : null;
+  }
+  if (call.function.name === "use_browser") {
+    const job = text("job", 6000);
+    return job ? { name: "work_on_computer", input: { job, on: "web" } } : null;
   }
   if (call.function.name === "work_on_computer") {
     const job = text("job", 6000);
