@@ -254,8 +254,8 @@ export interface LaunchTemplateOptions {
   preheader?: string;
   /** Line above the body, e.g. `Hi bola,`. Rendered as its own paragraph. */
   greeting?: string;
-  /** One paragraph per array entry, rendered in order. */
-  paragraphs: string[];
+  /** One paragraph per array entry, rendered in order. `{ html }` is a block, such as a table, left unwrapped. */
+  paragraphs: Array<string | { html: string }>;
   /** Optional heading above the links list (e.g. `To get started:`). */
   linksHeader?: string;
   /** Zero or more link rows. Each renders as `Label →`. */
@@ -265,10 +265,10 @@ export interface LaunchTemplateOptions {
   ctaUrl?: string;
   /** One final paragraph after the CTA (e.g. `Build different.`). */
   signOff?: string;
-  /** Where "Manage preferences" points. */
-  preferencesUrl: string;
+  /** Where "Manage preferences" points. Leave both links out only for a service notice. */
+  preferencesUrl?: string;
   /** Where "Unsubscribe" points. */
-  unsubscribeUrl: string;
+  unsubscribeUrl?: string;
   /** One-line footer explaining why the recipient got the email. */
   footerContext?: string;
   /** Whose email it is: Cencori's (the default), or Tensor's, with Tensor's footer. */
@@ -325,7 +325,7 @@ export function launchTemplate(options: LaunchTemplateOptions): string {
     `<p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#555;">${text}</p>`;
 
   const greetingBlock = greeting ? paragraph(greeting) : '';
-  const paragraphsBlock = paragraphs.map(paragraph).join('');
+  const paragraphsBlock = paragraphs.map((entry) => (typeof entry === 'string' ? paragraph(entry) : entry.html)).join('');
 
   const linksBlock = links && links.length > 0
     ? (linksHeader ? `<p style="margin:0 0 8px;font-size:14px;line-height:1.6;color:#555;">${linksHeader}</p>` : '') +
@@ -344,6 +344,11 @@ export function launchTemplate(options: LaunchTemplateOptions): string {
   const preheaderBlock = preheader
     ? `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${preheader}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>`
     : '';
+
+  const manageBlock = [
+    preferencesUrl ? `<a href="${preferencesUrl}" style="color:#888;text-decoration:underline;">Manage preferences</a>` : '',
+    unsubscribeUrl ? `<a href="${unsubscribeUrl}" style="color:#888;text-decoration:underline;">Unsubscribe</a>` : '',
+  ].filter(Boolean).join(' &nbsp;&middot;&nbsp; ');
 
   const bannerBlock = bannerUrl
     ? `<img src="${bannerUrl}" alt="${bannerAlt}" style="display:block;width:100%;height:auto;margin-bottom:32px;">`
@@ -367,7 +372,7 @@ ${signOffBlock}
 <div style="margin-top:32px;padding-top:24px;border-top:1px solid #eee;">
 ${brandFooter}
 <p style="margin:0 0 12px;font-size:11px;color:#aaa;text-align:center;line-height:1.5;">${footerContext}</p>
-<p style="margin:0 0 4px;font-size:11px;color:#aaa;text-align:center;"><a href="${preferencesUrl}" style="color:#888;text-decoration:underline;">Manage preferences</a> &nbsp;&middot;&nbsp; <a href="${unsubscribeUrl}" style="color:#888;text-decoration:underline;">Unsubscribe</a></p>
+${manageBlock ? `<p style="margin:0 0 4px;font-size:11px;color:#aaa;text-align:center;">${manageBlock}</p>` : ''}
 <p style="margin:0;font-size:11px;color:#aaa;text-align:center;">Cencori, Inc. &middot; San Francisco, CA</p>
 </div>
 </div>
