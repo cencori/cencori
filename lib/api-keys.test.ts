@@ -21,6 +21,16 @@ describe('extractCencoriApiKeyFromHeaders', () => {
         expect(extractCencoriApiKeyFromHeaders(headers)).toBe('csk_test_abc123');
     });
 
+    it('returns the Cencori-Api-Key header', () => {
+        const headers = new MockHeaders({ 'Cencori-Api-Key': ' csk_test_new ' });
+        expect(extractCencoriApiKeyFromHeaders(headers)).toBe('csk_test_new');
+    });
+
+    it('prefers Cencori-Api-Key, and falls back to CENCORI_API_KEY when it is blank', () => {
+        expect(extractCencoriApiKeyFromHeaders(new MockHeaders({ 'Cencori-Api-Key': 'csk_new', CENCORI_API_KEY: 'csk_old' }))).toBe('csk_new');
+        expect(extractCencoriApiKeyFromHeaders(new MockHeaders({ 'Cencori-Api-Key': ' ', CENCORI_API_KEY: 'csk_old' }))).toBe('csk_old');
+    });
+
     it('returns known bearer API key formats', () => {
         const headers = new MockHeaders({ Authorization: 'Bearer cpk_abc123' });
         expect(extractCencoriApiKeyFromHeaders(headers)).toBe('cpk_abc123');

@@ -111,8 +111,17 @@ export function isCencoriApiKey(token: string | null): token is string {
     return CENCORI_API_KEY_PREFIXES.some((prefix) => token.startsWith(prefix));
 }
 
+/**
+ * The key sent in its own header. `Cencori-Api-Key` is the name to use: proxies such as nginx and
+ * Caddy drop header names with underscores. `CENCORI_API_KEY` stays accepted, because published
+ * SDKs and existing integrations send it.
+ */
+export function cencoriApiKeyHeader(headers: Pick<Headers, 'get'>): string | null {
+    return headers.get('Cencori-Api-Key')?.trim() || headers.get('CENCORI_API_KEY')?.trim() || null;
+}
+
 export function extractCencoriApiKeyFromHeaders(headers: Pick<Headers, 'get'>): string | null {
-    const directKey = headers.get('CENCORI_API_KEY')?.trim();
+    const directKey = cencoriApiKeyHeader(headers);
     if (directKey) return directKey;
 
     const bearerToken = extractBearerToken(headers.get('Authorization'));

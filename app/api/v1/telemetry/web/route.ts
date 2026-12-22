@@ -23,7 +23,7 @@ export async function OPTIONS() {
     const response = new NextResponse(null, { status: 204 });
     response.headers.set('Access-Control-Allow-Origin', '*');
     response.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, CENCORI_API_KEY');
+    response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Cencori-Api-Key, CENCORI_API_KEY');
     response.headers.set('Access-Control-Max-Age', '86400');
     return response;
 }

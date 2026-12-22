@@ -31,7 +31,7 @@ const REQUESTS_PER_MINUTE = 600;
 const CORS = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Content-Encoding, Authorization, CENCORI_API_KEY',
+    'Access-Control-Allow-Headers': 'Content-Type, Content-Encoding, Authorization, Cencori-Api-Key, CENCORI_API_KEY',
 };
 
 /** Plans whose spans over the monthly allowance are stored and charged, not refused. */

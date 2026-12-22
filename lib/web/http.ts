@@ -7,7 +7,7 @@ import {
     type GatewayContext,
 } from '@/lib/gateway-middleware';
 import { WebRuntimeError } from './errors';
-import { extractBearerToken, isCencoriApiKey } from '@/lib/api-keys';
+import { cencoriApiKeyHeader, extractBearerToken, isCencoriApiKey } from '@/lib/api-keys';
 import { CLIENT_TOKEN_PREFIX } from '@/lib/embedded/types';
 import { webCharge } from './pricing';
 import { gateEndUser } from '@/lib/end-user-billing';
@@ -31,7 +31,7 @@ const TENSOR_WEB_ENDPOINTS = new Set(['web/search', 'web/fetch', 'web/extract'])
 function signedInTensorBearer(req: NextRequest): boolean {
     const header = req.headers.get('authorization');
     const token = extractBearerToken(header);
-    if (!token || req.headers.get('cencori_api_key')) return false;
+    if (!token || cencoriApiKeyHeader(req.headers)) return false;
     if (token.startsWith(CLIENT_TOKEN_PREFIX)) return false;
     return !isCencoriApiKey(token);
 }

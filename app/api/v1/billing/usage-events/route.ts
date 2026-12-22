@@ -286,7 +286,7 @@ export async function OPTIONS() {
         headers: {
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Methods': 'POST, OPTIONS',
-            'Access-Control-Allow-Headers': 'Content-Type, Authorization, CENCORI_API_KEY',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization, Cencori-Api-Key, CENCORI_API_KEY',
             'Access-Control-Max-Age': '86400',
         },
     });
