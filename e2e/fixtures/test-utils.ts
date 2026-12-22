@@ -47,7 +47,7 @@ export async function apiRequest(
     };
 
     if (apiKey) {
-        requestHeaders['CENCORI_API_KEY'] = apiKey;
+        requestHeaders['Cencori-Api-Key'] = apiKey;
     }
 
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {

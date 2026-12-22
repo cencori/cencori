@@ -57,7 +57,7 @@ export async function GET(
         const providedApiKey = extractCencoriApiKeyFromHeaders(req.headers);
 
         if (!providedApiKey) {
-            return respondError(401, "Missing CENCORI_API_KEY", "missing_api_key");
+            return respondError(401, "Missing Cencori-Api-Key header", "missing_api_key");
         }
 
         const validation = await validateGatewayRequest(req);

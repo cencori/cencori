@@ -74,7 +74,7 @@ This test removes your framework from the equation:
 
 ```bash
 curl https://cencori.com/api/ai/chat \
-  -H "CENCORI_API_KEY: $CENCORI_API_KEY" \
+  -H "Cencori-Api-Key: $CENCORI_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
@@ -106,7 +106,7 @@ All requests are logged in your dashboard with:
 
 | Symptom | What it usually means | Fix |
 |---------|------------------------|-----|
-| `Missing API key` or `Invalid API key` | Your Cencori project key is absent, revoked, or in the wrong header | Set `CENCORI_API_KEY`, restart your server, and use `CENCORI_API_KEY` for native endpoints or `Authorization: Bearer ...` for OpenAI-compatible clients |
+| `Missing API key` or `Invalid API key` | Your Cencori project key is absent, revoked, or in the wrong header | Set `CENCORI_API_KEY`, restart your server, and send the `Cencori-Api-Key` header to native endpoints or `Authorization: Bearer ...` for OpenAI-compatible clients |
 | `Provider 'openai' is not configured` | Cencori auth worked, but the project cannot route to that upstream provider | Add your provider key in **Models → BYOK** or choose a model whose provider is configured |
 | No request appears in Logs | Your app is still calling the provider directly | Check the base URL, SDK import, and server route |
 | Works locally but fails in production | The production environment is missing `CENCORI_API_KEY` | Add the env var to Vercel, Render, Fly, or your host and redeploy |

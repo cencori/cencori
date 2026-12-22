@@ -80,7 +80,7 @@ test.describe('API Key Security @security', () => {
             const response = await apiRequest('/api/ai/chat', {
                 method: 'POST',
                 headers: {
-                    'CENCORI_API_KEY': TEST_API_KEY,
+                    'Cencori-Api-Key': TEST_API_KEY,
                     'X-API-KEY': 'another_key_' + randomString(),
                 },
                 body: {
@@ -89,7 +89,7 @@ test.describe('API Key Security @security', () => {
                 },
             });
 
-            // Should use CENCORI_API_KEY or reject
+            // Should use Cencori-Api-Key or reject
             expect([200, 401]).toContain(response.status);
         });
 

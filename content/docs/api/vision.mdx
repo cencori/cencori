@@ -110,7 +110,7 @@ Multipart uploads also support multi-image: send multiple `file` fields (or a si
 
 ```bash
 curl -X POST https://api.cencori.com/v1/vision \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -F "file=@before.jpg" \
   -F "file=@after.jpg" \
   -F "prompt=What changed between these two photos?"
@@ -128,7 +128,7 @@ Set `stream: true` to receive a Server-Sent Events stream of text deltas. The fi
 const res = await fetch('https://api.cencori.com/v1/vision', {
   method: 'POST',
   headers: {
-    'CENCORI_API_KEY': 'csk_...',
+    'Cencori-Api-Key': 'csk_...',
     'Content-Type': 'application/json',
   },
   body: JSON.stringify({
@@ -178,7 +178,7 @@ The endpoints also accept `multipart/form-data` for direct file upload:
 
 ```bash
 curl -X POST https://api.cencori.com/v1/vision \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -F "file=@photo.jpg" \
   -F "prompt=What's in this image?" \
   -F "model=gpt-4o"
@@ -203,7 +203,7 @@ import { VisionUploader } from 'cencori/react';
 
 ```bash
 curl -X POST https://api.cencori.com/v1/vision \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -H "Content-Type: application/json" \
   -d '{
     "image_url": "https://example.com/receipt.png",

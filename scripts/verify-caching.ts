@@ -92,7 +92,7 @@ async function runVerification() {
         const start1 = Date.now();
         const res1 = await fetch(API_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'CENCORI_API_KEY': apiKey },
+            headers: { 'Content-Type': 'application/json', 'Cencori-Api-Key': apiKey },
             body: JSON.stringify(payload)
         });
         const lat1 = Date.now() - start1;
@@ -109,7 +109,7 @@ async function runVerification() {
         const start2 = Date.now();
         const res2 = await fetch(API_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'CENCORI_API_KEY': apiKey },
+            headers: { 'Content-Type': 'application/json', 'Cencori-Api-Key': apiKey },
             body: JSON.stringify(payload)
         });
         const lat2 = Date.now() - start2;
@@ -129,7 +129,7 @@ async function runVerification() {
         const start3 = Date.now();
         const res3 = await fetch(API_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'CENCORI_API_KEY': apiKey },
+            headers: { 'Content-Type': 'application/json', 'Cencori-Api-Key': apiKey },
             body: JSON.stringify(payload)
         });
         const cache3 = res3.headers.get('X-Cencori-Cache');

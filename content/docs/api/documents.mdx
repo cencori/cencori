@@ -147,7 +147,7 @@ Both endpoints accept `multipart/form-data`:
 
 ```bash
 curl -X POST https://api.cencori.com/v1/documents/query \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -F "file=@contract.pdf" \
   -F "question=What is the total contract value?"
 ```

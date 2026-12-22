@@ -41,11 +41,11 @@ export const cencori = new Cencori({
 ```
 
 ### Direct HTTP Requests (AI & Memory)
-If you're making direct HTTP requests to the AI or Memory endpoints, include your API key in the `CENCORI_API_KEY` header:
+If you're making direct HTTP requests to the AI or Memory endpoints, include your API key in the `Cencori-Api-Key` header:
 
 ```bash
 curl https://cencori.com/api/ai/chat \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
@@ -74,7 +74,7 @@ Make sure to add `.env` to your `.gitignore` file.
 ## Required Headers
 
 When making direct API requests, include these headers:
-- **AI & Memory endpoints:** `CENCORI_API_KEY: csk_...` (preferred). `Authorization: Bearer csk_...` is also accepted.
+- **AI & Memory endpoints:** `Cencori-Api-Key: csk_...` (preferred). `Authorization: Bearer csk_...` is also accepted. The older `CENCORI_API_KEY` header still works, but some proxies drop header names with underscores, so use `Cencori-Api-Key`.
 - **OpenAI-compatible and REST endpoints (`https://api.cencori.com/v1/*`):** `Authorization: Bearer csk_...` is preferred because OpenAI-compatible SDKs expect it.
 - **Content-Type:** `application/json` (required for POST)
 

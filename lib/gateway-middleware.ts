@@ -500,7 +500,7 @@ async function authenticateGatewayRequest(
             success: false,
             response: addGatewayHeaders(
                 NextResponse.json(
-                    { error: 'Missing API key. Provide CENCORI_API_KEY header or Authorization: Bearer <key>', code: 'missing_api_key' },
+                    { error: 'Missing API key. Provide Cencori-Api-Key header or Authorization: Bearer <key>', code: 'missing_api_key' },
                     { status: 401 }
                 ),
                 { requestId }

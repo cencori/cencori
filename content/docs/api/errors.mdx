@@ -54,7 +54,7 @@ These come from Cencori's shared request checks before the endpoint runs:
 
 | Code | Status | Meaning |
 |------|--------|---------|
-| `missing_api_key` | 401 | No `CENCORI_API_KEY` or `Authorization: Bearer` header |
+| `missing_api_key` | 401 | No `Cencori-Api-Key` or `Authorization: Bearer` header |
 | `invalid_api_key` | 401 | Key missing, revoked, or invalid |
 | `domain_not_allowed` | 403 | Publishable key used from an unapproved Origin |
 | `network_access_denied` | 403 | Request source blocked by the project ingress policy |

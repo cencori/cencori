@@ -40,7 +40,7 @@ interface ValidatedEvent extends UsageEvent {
 async function authenticateApiKey(req: NextRequest) {
     const apiKey = extractCencoriApiKeyFromHeaders(req.headers);
     if (!apiKey) {
-        return { error: 'Missing API key. Provide CENCORI_API_KEY header or Authorization: Bearer <key>', status: 401 };
+        return { error: 'Missing API key. Provide Cencori-Api-Key header or Authorization: Bearer <key>', status: 401 };
     }
 
     const supabase = createAdminClient();

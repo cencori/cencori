@@ -195,7 +195,7 @@ export async function POST(
                     return respondError(403, 'Client token lacks sessions:turn permission', 'insufficient_scope');
                 }
             } else {
-                return respondError(401, "Missing CENCORI_API_KEY", "missing_api_key");
+                return respondError(401, "Missing Cencori-Api-Key header", "missing_api_key");
             }
         } else {
             const validation = await validateGatewayRequest(req);

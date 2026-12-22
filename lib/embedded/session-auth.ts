@@ -83,7 +83,7 @@ export async function authSessionRequest(
                 respondError,
             };
         }
-        return NextResponse.json({ error: { message: 'Missing CENCORI_API_KEY', type: 'invalid_request_error', code: 'missing_api_key' }, status: 'failed' }, { status: 401 });
+        return NextResponse.json({ error: { message: 'Missing Cencori-Api-Key header', type: 'invalid_request_error', code: 'missing_api_key' }, status: 'failed' }, { status: 401 });
     }
 
     const validation = await validateGatewayRequest(req);
@@ -167,7 +167,7 @@ export async function authClientTokenAction(
     | { ok: false; status: number; message: string; code: string }
 > {
     const bearer = extractBearerToken(req.headers.get('Authorization'));
-    if (!bearer?.startsWith(CLIENT_TOKEN_PREFIX)) return { ok: false, status: 401, message: 'Missing CENCORI_API_KEY', code: 'missing_api_key' };
+    if (!bearer?.startsWith(CLIENT_TOKEN_PREFIX)) return { ok: false, status: 401, message: 'Missing Cencori-Api-Key header', code: 'missing_api_key' };
     const verified = verifyClientToken(bearer);
     if (!verified.ok) return { ok: false, status: 401, message: verified.message, code: verified.code };
     const admin = createAdminClient();

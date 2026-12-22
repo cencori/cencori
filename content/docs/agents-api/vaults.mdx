@@ -41,7 +41,7 @@ Or over HTTP, with a secret key (`csk_`):
 
 ```http
 POST /v1/vaults
-CENCORI_API_KEY: csk_...
+Cencori-Api-Key: csk_...
 Content-Type: application/json
 
 { "external_user_id": "user_123" }
@@ -49,7 +49,7 @@ Content-Type: application/json
 
 ```http
 POST /v1/vaults/vault_…/secrets
-CENCORI_API_KEY: csk_...
+Cencori-Api-Key: csk_...
 Content-Type: application/json
 
 { "name": "linkedin_password", "value": "…", "allowed_hosts": ["linkedin.com"] }
@@ -87,7 +87,7 @@ Or over HTTP, as multipart form data:
 
 ```bash
 curl https://api.cencori.com/v1/vaults/vault_…/files \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -F name=cv \
   -F file=@"Ada Lovelace CV.pdf"
 ```

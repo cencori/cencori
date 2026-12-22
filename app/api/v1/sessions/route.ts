@@ -108,7 +108,7 @@ async function authOrError(req: NextRequest): Promise<AuthResult> {
                 respond, respondError, method, startedAt, callerIdentity, errorResponse: null,
             };
         }
-        return { gatewayCtx: null, respond, respondError, method, startedAt, callerIdentity, errorResponse: respondError(401, "Missing CENCORI_API_KEY", "missing_api_key") };
+        return { gatewayCtx: null, respond, respondError, method, startedAt, callerIdentity, errorResponse: respondError(401, "Missing Cencori-Api-Key header", "missing_api_key") };
     }
 
     const validation = await validateGatewayRequest(req);

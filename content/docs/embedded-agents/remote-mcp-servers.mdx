@@ -11,7 +11,7 @@ Any standard remote MCP server speaks [Streamable HTTP](https://modelcontextprot
 
 ```bash
 curl -X POST https://cencori.com/v1/mcp/servers \
-  -H "CENCORI_API_KEY: sk_secret_..." \
+  -H "Cencori-Api-Key: sk_secret_..." \
   -H "Content-Type: application/json" \
   -d '{"name":"docs-search","url":"https://mcp.example.com/mcp"}'
 ```
@@ -28,7 +28,7 @@ If the server requires an OAuth credential or API key, first create a tool conne
 Don't know where to point? The registry lists Cencori-verified first-party servers (Notion, Linear, Atlassian, Sentry, GitHub, Stripe, Figma, PayPal, Cloudflare Docs) — each entry carries the `url` to register, its transport, auth requirement, and a `registered` marker for your project:
 
 ```bash
-curl https://cencori.com/v1/mcp/registry -H "CENCORI_API_KEY: sk_secret_..."
+curl https://cencori.com/v1/mcp/registry -H "Cencori-Api-Key: sk_secret_..."
 ```
 
 Entries with `requires_auth: true` front OAuth-gated APIs — register an auth connection for the same provider and pass `auth_connection_id` so calls ride the tenant's own consent.

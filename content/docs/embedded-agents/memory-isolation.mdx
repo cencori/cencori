@@ -19,7 +19,7 @@ That ordering is enforced, not advisory: a client token scoped to `tenantId` **c
 
 ```bash
 curl -X POST https://cencori.com/v1/sessions \
-  -H "CENCORI_API_KEY: sk_secret_..." \
+  -H "Cencori-Api-Key: sk_secret_..." \
   -d '{"agent_id": "agt_...", "tenant_id": "ten_...", "external_user_id": "u_42"}'
 ```
 

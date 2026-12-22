@@ -456,7 +456,7 @@ Cencori is built on a modern, scalable stack:
 
 ```typescript
 POST /api/ai/chat
-Headers: { "CENCORI_API_KEY": "csk_..." }
+Headers: { "Cencori-Api-Key": "csk_..." }
 Body: {
   "model": "gpt-4o",
   "messages": [
@@ -471,7 +471,7 @@ Body: {
 
 ```typescript
 POST /api/ai/chat
-Headers: { "CENCORI_API_KEY": "csk_..." }
+Headers: { "Cencori-Api-Key": "csk_..." }
 Body: {
   "model": "claude-sonnet-4.5",
   "messages": [

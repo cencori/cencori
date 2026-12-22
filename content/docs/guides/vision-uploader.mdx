@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
   const form = await req.formData();
   const res = await fetch('https://api.cencori.com/v1/vision/describe', {
     method: 'POST',
-    headers: { CENCORI_API_KEY: process.env.CENCORI_API_KEY! },
+    headers: { 'Cencori-Api-Key': process.env.CENCORI_API_KEY! },
     body: form,
   });
   const data = await res.json();

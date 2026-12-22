@@ -668,13 +668,13 @@ Common endpoints:
 
 OpenAI-compatible aliases (`/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, `/v1/images/generations`, `/v1/vision/*`, `/v1/documents/*`, `/v1/audio/*`) are served on both `https://api.cencori.com` and `https://cencori.com`.
 
-Every endpoint accepts the same secret project key as either `CENCORI_API_KEY: csk_...` or `Authorization: Bearer csk_...`; the examples below use `CENCORI_API_KEY`.
+Every endpoint accepts the same secret project key as either `Cencori-Api-Key: csk_...` or `Authorization: Bearer csk_...`; the examples below use `Cencori-Api-Key`.
 
 ### Native Chat Example
 
 ```bash
 curl https://cencori.com/api/ai/chat \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -H "Content-Type: application/json" \
   -d '{
     "model": "claude-opus-5-5",
@@ -898,7 +898,7 @@ Note: The `/v1/responses` endpoint requires `Authorization: Bearer <key>` header
 
 ## Vision Endpoints
 
-Image understanding. All three accept the same input and require a secret project key — either the `CENCORI_API_KEY` header or `Authorization: Bearer`.
+Image understanding. All three accept the same input and require a secret project key — either the `Cencori-Api-Key` header or `Authorization: Bearer`.
 
 Request body (any one of these image sources):
 - `{ "image_url": "https://..." }`
@@ -911,18 +911,18 @@ Optional fields: `prompt`, `model`, `max_tokens`, `temperature`, `response_forma
 ```bash
 # Describe → { "description", "model", "provider", "usage", "cost" }
 curl https://api.cencori.com/v1/vision/describe \
-  -H "CENCORI_API_KEY: csk_..." -H "Content-Type: application/json" \
+  -H "Cencori-Api-Key: csk_..." -H "Content-Type: application/json" \
   -d '{ "image_url": "https://example.com/photo.jpg" }'
 
 # OCR → { "text", "model", "provider", "usage", "cost" }
 curl https://api.cencori.com/v1/vision/ocr \
-  -H "CENCORI_API_KEY: csk_..." -H "Content-Type: application/json" \
+  -H "Cencori-Api-Key: csk_..." -H "Content-Type: application/json" \
   -d '{ "image_url": "https://example.com/receipt.png" }'
 
 # Classify → { "classification", "raw", "model", "provider", "usage", "cost" }
 # (`classification` is parsed JSON; `raw` is the model's original string.)
 curl https://api.cencori.com/v1/vision/classify \
-  -H "CENCORI_API_KEY: csk_..." -H "Content-Type: application/json" \
+  -H "Cencori-Api-Key: csk_..." -H "Content-Type: application/json" \
   -d '{ "image_url": "https://example.com/product.jpg" }'
 ```
 
@@ -939,15 +939,15 @@ Scanned PDFs with no embedded text are not yet supported — rasterize to per-pa
 ```bash
 # Extract → { "text", "method", "kind", "pageCount", "model", "provider", "usage", "cost" }
 curl https://api.cencori.com/v1/documents/extract \
-  -H "CENCORI_API_KEY: csk_..." -F "file=@contract.pdf"
+  -H "Cencori-Api-Key: csk_..." -F "file=@contract.pdf"
 
 # Summarize → summary of the extracted document (optional `prompt`, `model`)
 curl https://api.cencori.com/v1/documents/summarize \
-  -H "CENCORI_API_KEY: csk_..." -F "file=@contract.pdf"
+  -H "Cencori-Api-Key: csk_..." -F "file=@contract.pdf"
 
 # Query → answer a question about the document (`question` is required)
 curl https://api.cencori.com/v1/documents/query \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -F "file=@contract.pdf" -F "question=What is the termination notice period?"
 ```
 
@@ -960,7 +960,7 @@ Only `input` is required. Returns **binary audio** with the matching `Content-Ty
 
 ```bash
 curl https://api.cencori.com/v1/audio/speech \
-  -H "CENCORI_API_KEY: csk_..." -H "Content-Type: application/json" \
+  -H "Cencori-Api-Key: csk_..." -H "Content-Type: application/json" \
   -d '{ "input": "Hello from Cencori.", "model": "tts-1", "voice": "alloy" }' \
   --output speech.mp3
 ```
@@ -970,7 +970,7 @@ Default response: `{ "text": "..." }`. `verbose_json` adds `language`, `duration
 
 ```bash
 curl https://api.cencori.com/v1/audio/transcriptions \
-  -H "CENCORI_API_KEY: csk_..." \
+  -H "Cencori-Api-Key: csk_..." \
   -F "file=@meeting.mp3" -F "model=whisper-1"
 ```
 
@@ -991,7 +991,7 @@ Input tokens billed per vendor; output tokens unbilled. Jev $0.042/MTok; Clef $0
 
 ```bash
 curl https://cencori.com/api/v1/judgments \
-  -H "CENCORI_API_KEY: csk_..." -H "Content-Type: application/json" \
+  -H "Cencori-Api-Key: csk_..." -H "Content-Type: application/json" \
   -d '{ "model": "jev-latest", "state": "I was charged twice. Refund please.",
         "questions": { "refund": { "type": "noul", "instructions": "Requests a refund?" } } }'
 ```
@@ -1063,7 +1063,7 @@ const extracted = await cencori.web.extract({
 | `cencori.web.browserJob(id)` | `GET /api/v1/web/browse/:id` | Poll a browser job. |
 | `cencori.web.requestTakedown()` | `POST /api/v1/web/takedown` | Submit a removal request for review. |
 
-All endpoints require a secret Cencori project key. Use either `Authorization: Bearer csk_...` or `CENCORI_API_KEY: csk_...` on `cencori.com` native routes.
+All endpoints require a secret Cencori project key. Use either `Authorization: Bearer csk_...` or `Cencori-Api-Key: csk_...` on `cencori.com` native routes.
 
 ### Search result provenance
 
@@ -1142,9 +1142,9 @@ For the managed agent loop, the Responses API built-in `web_search_preview` tool
 
 ## Authentication Rules
 
-Every gateway endpoint accepts a secret project key as either header — `CENCORI_API_KEY: csk_...` or `Authorization: Bearer csk_...` — on both `https://cencori.com` and `https://api.cencori.com`. Generated examples pick the conventional form per surface:
+Every gateway endpoint accepts a secret project key as either header — `Cencori-Api-Key: csk_...` or `Authorization: Bearer csk_...` — on both `https://cencori.com` and `https://api.cencori.com`. The older `CENCORI_API_KEY` header name still works, but some proxies drop header names with underscores, so always generate `Cencori-Api-Key`. `CENCORI_API_KEY` is still the environment variable name. Generated examples pick the conventional form per surface:
 
-### Use `CENCORI_API_KEY` Header For
+### Use `Cencori-Api-Key` Header For
 - `https://cencori.com/api/ai/*`
 - `https://cencori.com/api/v1/*`
 

@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
 
     if (!apiKey) {
         return NextResponse.json(
-            { error: 'Missing API key. Provide CENCORI_API_KEY header or Authorization: Bearer <key>' },
+            { error: 'Missing API key. Provide Cencori-Api-Key header or Authorization: Bearer <key>' },
             { status: 401 }
         );
     }

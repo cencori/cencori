@@ -149,7 +149,7 @@ test.describe('Dashboard Access Control @security', () => {
             const response = await request.post(`${BASE_URL}/api/ai/chat`, {
                 headers: {
                     'Content-Type': 'application/json',
-                    'CENCORI_API_KEY': 'invalid',
+                    'Cencori-Api-Key': 'invalid',
                 },
                 data: null, // Invalid body
             });
