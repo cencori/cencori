@@ -8,11 +8,14 @@
  * task.
  */
 
-/** The one model helper calls run on, whatever they ask for. */
-export const HELPER_MODEL = process.env.TENSOR_HELPER_MODEL?.trim() || "deepseek-v4-flash";
 /**
- * The answer's whole budget, thinking included. The helper model reasons before it answers and the
- * gateway has no way to turn that off for it, so a small cap is spent thinking and the answer comes
+ * The one model helper calls run on, whatever they ask for: Maximo, as Tensor itself (Bola,
+ * 2026-12-22, when DeepSeek's balance ran out and every title, suggestion and hello failed).
+ */
+export const HELPER_MODEL = process.env.TENSOR_HELPER_MODEL?.trim() || "maximo-atlas-1.5";
+/**
+ * The answer's whole budget, thinking included. The helper model reasons before it answers (Maximo
+ * spends 200 to 450 tokens on a short text) and that cannot be turned off for it, so a small cap is spent thinking and the answer comes
  * back empty (`finish_reason: "length"`, `content: ""`): that is how a 200 cap broke every
  * suggestion and title. The answer itself is held to one line by the prompt, not by this.
  */

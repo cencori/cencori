@@ -6,9 +6,9 @@ import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 
 // Names a Tensor chat from its opening exchange, as Copilot names its own (app/api/agent/title):
 // a fast model through the Cencori gateway, on Cencori's own key, so it is not counted against the
-// person's plan. DeepSeek V4 Flash may think before it answers, so it is given room to (a budget
+// person's plan. Maximo thinks before it answers, so it is given room to (a budget
 // of a few words would be spent thinking and return nothing), and any thinking is dropped.
-const TITLE_MODEL = "deepseek-v4-flash";
+const TITLE_MODEL = "maximo-atlas-1.5";
 const GATEWAY_BASE_URL = process.env.CENCORI_GATEWAY_URL || "https://api.cencori.com/v1";
 
 const SYSTEM_PROMPT =
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: transcript },
       ],
-      max_tokens: 600,
+      max_tokens: 1_024,
       temperature: 0.2,
     });
     const title = (completion.choices[0]?.message?.content ?? "")
