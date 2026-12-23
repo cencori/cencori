@@ -16,9 +16,9 @@ function TensorMark({ className }: { className?: string }) {
   return (
     <>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/tensor/baseb.png" alt="" aria-hidden="true" className={cn("block w-auto dark:hidden", className)} />
+      <img src="/logos/tensor-symbol-black.svg" alt="" aria-hidden="true" className={cn("block w-auto dark:hidden", className)} />
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/tensor/base.png" alt="" aria-hidden="true" className={cn("hidden w-auto dark:block", className)} />
+      <img src="/logos/tensor-symbol-white.svg" alt="" aria-hidden="true" className={cn("hidden w-auto dark:block", className)} />
     </>
   );
 }
@@ -105,7 +105,7 @@ export function OverviewStrip({
     <section className="not-prose my-6 flex flex-col gap-4 rounded-2xl bg-foreground/[0.07] p-5 sm:flex-row sm:items-center">
       {logo === "tensor" && (
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.06] ring-1 ring-inset ring-foreground/10">
-          <TensorMark className="h-3.5" />
+          <TensorMark className="h-5" />
         </span>
       )}
       <div className="min-w-0 flex-1">

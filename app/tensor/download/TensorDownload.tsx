@@ -117,7 +117,7 @@ export function TensorDownload() {
           href="https://www.tensorade.app"
           className="font-inter mb-10 flex w-fit items-center gap-2 text-sm font-bold uppercase tracking-[0.2em] text-white"
         >
-          <img src="/tensor/base.png" alt="" aria-hidden="true" className="h-3 w-auto" />
+          <img src="/logos/tensor-symbol-white.svg" alt="" aria-hidden="true" className="h-4 w-auto" />
           Tensor
         </Link>
 

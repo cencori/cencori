@@ -36,9 +36,9 @@ export function AgentLogos({ size = 18 }: { size?: number }) {
             <Cursor size={size} />
             {/* Tensor ships a white mark for dark surfaces and a black one for light. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/tensor/base.png" alt="" aria-hidden="true" className="hidden w-auto dark:block" style={{ height: size * 0.6 }} />
+            <img src="/logos/tensor-symbol-white.svg" alt="" aria-hidden="true" className="hidden w-auto dark:block" style={{ height: size * 0.85 }} />
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/tensor/baseb.png" alt="" aria-hidden="true" className="block w-auto dark:hidden" style={{ height: size * 0.6 }} />
+            <img src="/logos/tensor-symbol-black.svg" alt="" aria-hidden="true" className="block w-auto dark:hidden" style={{ height: size * 0.85 }} />
         </div>
     );
 }

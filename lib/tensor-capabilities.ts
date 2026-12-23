@@ -8,6 +8,8 @@ type Ability = {
   /** Any of these tools makes it so. None: always so (the app itself does it). */
   tools?: string[];
   what: string;
+  /** Only on a paid plan: it runs in Tensor's cloud (lib/tensor-project-work.ts, lib/tensor-research-begin.ts). */
+  plan?: boolean;
 };
 
 const ABILITIES: Ability[] = [
@@ -15,7 +17,7 @@ const ABILITIES: Ability[] = [
   { what: "See and read what they send: pictures, screenshots, PDFs and other files, and work from them." },
   { what: "Talk out loud: they can speak to you (dictation, or voice mode for a spoken conversation) and have your answers read aloud, in a voice they pick." },
   { tools: ["web_search", "read_page"], what: "Look things up on the live web and read pages: news, prices, releases, opening hours, anything current, with the sources." },
-  { tools: ["deep_research"], what: "Deep research: a long, many-source investigation that ends in a full report (and an academic version), for a question worth more than a quick search." },
+  { tools: ["deep_research"], plan: true, what: "Deep research: a long, many-source investigation that ends in a full report (and an academic version), for a question worth more than a quick search." },
   { tools: ["in_background"], what: "Go off and do something in the background (several searches, comparing options, checking across their apps) while the conversation carries on, and come back with what you found." },
   { tools: ["remember", "correct_memory"], what: "Remember things for them, for good, on every device: names, birthdays, preferences, promises, how they like things; and correct or forget what is wrong." },
   { tools: ["search_chats", "read_chat"], what: "Find and reread anything from your past conversations with them." },
@@ -32,14 +34,16 @@ const ABILITIES: Ability[] = [
   { tools: ["write_sheet", "read_sheet"], what: "Make spreadsheets with formulas and tabs (budgets, trackers, lists, invoices), open them as Excel or CSV, and read or change them later." },
   {
     tools: ["work_on_computer", "propose_project", "continue_in_project"],
+    plan: true,
     what: "Build things on a computer of your own: websites, web apps, online stores, booking pages, dashboards, tools, games; change and fix them; publish them live with a link, with a database and sign-in (Supabase) when they need them. Their projects are theirs to keep, and you can pick any of them up again.",
   },
   {
     tools: ["use_browser"],
+    plan: true,
     what: "Do things on websites for them, in a real browser on your own computer, which they can watch and take control of: fill in and send forms, register and sign up, apply for jobs with their CV, book and request things, work in accounts they have signed in to there. Passwords, payments and checks that they are a person they do themselves on your screen (Take control), and you carry on after.",
   },
-  { tools: ["open_panel"], what: "Open any of their projects beside this chat, its running preview or its files, so they watch it change as you work." },
-  { tools: ["project_status"], what: "Check how a project's work is going." },
+  { tools: ["open_panel"], plan: true, what: "Open any of their projects beside this chat, its running preview or its files, so they watch it change as you work." },
+  { tools: ["project_status"], plan: true, what: "Check how a project's work is going." },
   { tools: ["link_whatsapp"], what: "Be on WhatsApp: they can text you from their own WhatsApp and it lands here; you answer there too." },
   {
     tools: ["tensor_actions", "tensor_do"],
@@ -61,4 +65,15 @@ export function capabilitiesNote(toolNames: Iterable<string>): string {
     "Everything you can do for them. Know all of it: when they ask whether you can do something, answer from this, and when something here would help them, offer it. Never recite it as a list unless they ask what you can do, and even then say it in your own words, the parts that fit them first.",
     ...lines,
   ].join("\n");
+}
+
+/**
+ * The same map for someone who has not signed in yet (lib/tensor-hello.ts): what a new account can
+ * do straight away, and what comes with a paid plan.
+ */
+export function newcomerCapabilities(): { free: string[]; withPlan: string[] } {
+  return {
+    free: ABILITIES.filter((ability) => !ability.plan).map((ability) => ability.what),
+    withPlan: ABILITIES.filter((ability) => ability.plan).map((ability) => ability.what),
+  };
 }

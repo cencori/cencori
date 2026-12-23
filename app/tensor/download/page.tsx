@@ -16,7 +16,7 @@ export const metadata: Metadata = {
     title: "Download Tensor",
     description: "Early access to Cencori's agentic development environment, for macOS and Windows.",
     url: "https://cencori.com/tensor/download",
-    images: [{ url: "/tensor/og.png", width: 1200, height: 630, alt: "Tensor" }],
+    images: [{ url: "/tensor/share-image.png", width: 2400, height: 1260, alt: "Tensor" }],
   },
 };
 

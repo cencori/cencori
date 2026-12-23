@@ -27,7 +27,7 @@ const PREVIEW_REQUEST: AuthorizeRequest = {
     name: "Tensor",
     description: "Sets up Cencori for the apps you build in Tensor.",
     website_url: "https://www.tensorade.app",
-    logo_url: "/tensor/baseb.png",
+    logo_url: "/logos/tensor-symbol-black.svg",
     client_id: "coa_000000000000000000000000",
     client_secret_last_four: "0000",
     redirect_uris: ["https://cencori.com/api/tensor/integrations/cencori/callback"],

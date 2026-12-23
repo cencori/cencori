@@ -9,9 +9,9 @@ export function AuthMark({ brand, className = "h-6" }: { brand: AuthBrand; class
     return (
       <a href="https://tensorade.app" aria-label="Tensor" className={`inline-flex items-center ${className}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/tensor/baseb.png" alt="Tensor" className="block h-full w-auto dark:hidden" />
+        <img src="/logos/tensor-symbol-black.svg" alt="Tensor" className="block h-full w-auto dark:hidden" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/tensor/base.png" alt="Tensor" className="hidden h-full w-auto dark:block" />
+        <img src="/logos/tensor-symbol-white.svg" alt="Tensor" className="hidden h-full w-auto dark:block" />
       </a>
     );
   }
