@@ -9,6 +9,7 @@
 import { randomUUID } from "crypto";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { memoryHome } from "@/lib/tensor-memory";
+import { signedOutNote } from "@/lib/tensor-chat-apps";
 import type { ServedConnection, ServedTool } from "@/lib/connectors/mcp-endpoint";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -255,6 +256,26 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
   return [...served, ...servedRemote].filter((connection): connection is ServedConnection => connection !== null);
 }
 
+/**
+ * The apps they had connected that have since signed them out, by name: not the same as never
+ * connected, so Tensor can say what happened and offer to reconnect. One connected again is left out.
+ */
+export async function signedOutApps(admin: Admin, userId: string): Promise<string[]> {
+  const { projectId } = await homeOf(admin);
+  const { data } = await admin.from("tool_connections").select(COLUMNS)
+    .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
+    .in("status", ["active", "expired"]).order("created_at", { ascending: false }).limit(100);
+  const rows = (data ?? []) as Array<{ connector_slug: string; status: string; metadata: unknown }>;
+  const { customOf } = await import("@/lib/tensor-custom-mcp");
+  const key = (row: (typeof rows)[number]) => customOf(row.metadata)?.name ?? row.connector_slug;
+  const connected = new Set(rows.filter((row) => row.status === "active").map(key));
+  const out = rows.filter((row) => row.status === "expired" && !connected.has(key(row)));
+  if (!out.length) return [];
+  const { data: catalog } = await admin.from("connectors").select("slug, name").in("slug", [...new Set(out.map((row) => row.connector_slug))]);
+  const names = new Map(((catalog ?? []) as Array<{ slug: string; name: string }>).map((row) => [row.slug, row.name]));
+  return [...new Set(out.map((row) => customOf(row.metadata)?.name ?? names.get(row.connector_slug) ?? row.connector_slug))];
+}
+
 /** Whether this action waits for the person's yes before it is done (paying for an order, say). */
 export function asksFirst(tool: ServedTool): boolean {
   return Boolean(tool.connection.asksFirst?.includes(tool.operation.name));
@@ -296,7 +317,7 @@ export async function runTensorTool(
       const data = await runRemoteTool(admin, tool.connection.id, tool.connection.remote.organizationId, tool.connection.remote.url, tool.operation.name, args);
       return { ok: true, data };
     } catch (error) {
-      if (error instanceof RemoteSignedOut) return { ok: false, error: `${tool.connection.name} needs signing in again. Tell the person to reconnect it in Settings.` };
+      if (error instanceof RemoteSignedOut) return { ok: false, error: signedOutNote(tool.connection.name) };
       const { McpToolError } = await import("@/lib/embedded/mcp");
       // The app answered and refused: its own reason, so the person hears why and what to do.
       if (error instanceof McpToolError) return { ok: false, error: `${tool.connection.name} refused this and did not do it. Its reason: ${error.reason}` };
@@ -324,7 +345,7 @@ export async function runTensorTool(
     return { ok: true, data: result.data };
   } catch (error) {
     const status = (error as { status?: number }).status;
-    if (status === 401 || status === 403) return { ok: false, error: `${tool.connection.name} needs signing in again. Tell the person to reconnect it in Settings.` };
+    if (status === 401 || status === 403) return { ok: false, error: signedOutNote(tool.connection.name) };
     return { ok: false, error: (error instanceof Error ? error.message : "The app did not answer.").slice(0, 300) };
   }
 }

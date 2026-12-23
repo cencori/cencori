@@ -49,8 +49,16 @@ describe("connected apps in a conversation", () => {
   });
 
   it("says how to connect an app that is not", () => {
-    expect(describeApps([gmail], "Slack")).toMatchObject({ error: expect.stringContaining("connection.start") });
+    expect(describeApps([gmail], "Slack")).toMatchObject({ error: expect.stringContaining("connect_app") });
     expect(describeApps([])).toMatchObject({ apps: [] });
+  });
+
+  it("says an app signed them out, not that it was never connected", () => {
+    const asked = describeApps([gmail], "chowdeck", undefined, ["Chowdeck"]) as { error: string };
+    expect(asked.error).toContain("Chowdeck was connected, but it has signed them out");
+    expect(asked.error).toContain("connect_app");
+    expect(describeApps([gmail], "", undefined, ["Chowdeck"])).toMatchObject({ signed_out: [{ app: "Chowdeck" }] });
+    expect(describeApps([gmail])).not.toHaveProperty("signed_out");
   });
 
   it("makes an inbox compact: HTML as text, long bodies trimmed, attachments out, every email kept", () => {

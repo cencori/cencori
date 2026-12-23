@@ -207,35 +207,82 @@ export async function finishRemoteConnection(
 
 type TokenRow = { id: string; status: string; encrypted_access_ref: string | null; encrypted_refresh_ref: string | null; expires_at: string | null; metadata: unknown };
 
-/** A usable access token: the stored one, or a refreshed one when it is about to expire (or `force`). */
-export async function remoteAccessToken(admin: Admin, connectionId: string, organizationId: string, opts: { force?: boolean } = {}): Promise<string> {
+/** The app itself said the sign-in is over. Anything else (a timeout, its server down) may pass. */
+function refusedForGood(error: unknown): boolean {
+  const { status, oauthError } = (error ?? {}) as { status?: number; oauthError?: string };
+  return ["invalid_grant", "invalid_client", "unauthorized_client"].includes(oauthError ?? "") || [400, 401, 403].includes(status ?? 0);
+}
+/** Renewals under way on this server: a refresh token often works only once, so one at a time. */
+const renewing = new Map<string, Promise<string>>();
+/** How long another server that renewed it first is given to save what it got. */
+const SAVED_ELSEWHERE_MS = 1500;
+
+async function tokenRow(admin: Admin, connectionId: string): Promise<TokenRow | null> {
   const { data } = await admin.from("tool_connections")
     .select("id, status, encrypted_access_ref, encrypted_refresh_ref, expires_at, metadata").eq("id", connectionId).maybeSingle();
-  const row = data as TokenRow | null;
+  return data as TokenRow | null;
+}
+
+/** A usable access token: the stored one, or a refreshed one when it is about to expire (or `force`). */
+export async function remoteAccessToken(admin: Admin, connectionId: string, organizationId: string, opts: { force?: boolean } = {}): Promise<string> {
+  const row = await tokenRow(admin, connectionId);
   const remote = remoteStateOf(row?.metadata);
   if (!row || row.status !== "active" || !remote || remoteAuthOf(remote) !== "oauth") throw new RemoteSignedOut();
   const expiring = !!row.expires_at && Date.parse(row.expires_at) - Date.now() < EXPIRY_SKEW_MS;
   if (!opts.force && !expiring && row.encrypted_access_ref) return decryptApiKey(row.encrypted_access_ref, organizationId);
+  const underWay = renewing.get(connectionId);
+  if (underWay) return underWay;
+  const renewal = renew(admin, row, remote, organizationId).finally(() => renewing.delete(connectionId));
+  renewing.set(connectionId, renewal);
+  return renewal;
+}
+
+async function renew(admin: Admin, row: TokenRow, remote: NonNullable<ReturnType<typeof remoteStateOf>>, organizationId: string): Promise<string> {
   if (!row.encrypted_refresh_ref) throw new RemoteSignedOut();
   const { tokenRequest } = await import("@/lib/embedded/mcp-oauth");
+  let tokens: Awaited<ReturnType<typeof tokenRequest>>;
   try {
-    const tokens = await tokenRequest(remote.token_endpoint, {
+    tokens = await tokenRequest(remote.token_endpoint, {
       grant_type: "refresh_token",
       refresh_token: decryptApiKey(row.encrypted_refresh_ref, organizationId),
       client_id: remote.client_id,
       resource: remote.resource,
     }, remote.client_secret_encrypted ? decryptApiKey(remote.client_secret_encrypted, organizationId) : null);
-    await admin.from("tool_connections").update({
-      encrypted_access_ref: encryptApiKey(tokens.access_token, organizationId),
-      ...(tokens.refresh_token ? { encrypted_refresh_ref: encryptApiKey(tokens.refresh_token, organizationId) } : {}),
-      expires_at: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null,
-      last_error: null,
-    }).eq("id", connectionId);
-    return tokens.access_token;
   } catch (error) {
-    // A refused refresh token: they have to sign in again.
-    await admin.from("tool_connections").update({ status: "expired", last_error: error instanceof Error ? error.message.slice(0, 300) : "Refresh failed" }).eq("id", connectionId);
+    const why = error instanceof Error ? error.message.slice(0, 300) : "Refresh failed";
+    if (!refusedForGood(error)) {
+      console.warn("[Tensor Connectors] Renewing a sign-in failed for now", { connection: row.id, host: hostOf(remote.url), why });
+      throw new Error("The app could not be reached just now.");
+    }
+    // Refused because another server had just renewed it: that one's token is the good one.
+    await new Promise((done) => setTimeout(done, SAVED_ELSEWHERE_MS));
+    const now = await tokenRow(admin, row.id);
+    if (now?.status === "active" && now.encrypted_access_ref && now.encrypted_access_ref !== row.encrypted_access_ref) return decryptApiKey(now.encrypted_access_ref, organizationId);
+    // They have to sign in again. Never over a sign-in made since.
+    console.warn("[Tensor Connectors] A sign-in was refused and is over", { connection: row.id, host: hostOf(remote.url), why });
+    await admin.from("tool_connections").update({ status: "expired", last_error: why }).eq("id", row.id).eq("encrypted_refresh_ref", row.encrypted_refresh_ref);
     throw new RemoteSignedOut();
+  }
+  const kept = {
+    encrypted_access_ref: encryptApiKey(tokens.access_token, organizationId),
+    ...(tokens.refresh_token ? { encrypted_refresh_ref: encryptApiKey(tokens.refresh_token, organizationId) } : {}),
+    expires_at: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null,
+    last_error: null,
+  };
+  // The old refresh token may be spent: losing the new one would sign them out, so it is tried again.
+  for (let tries = 0; tries < 3; tries += 1) {
+    const { error } = await admin.from("tool_connections").update(kept).eq("id", row.id);
+    if (!error) break;
+    console.error("[Tensor Connectors] Keeping a renewed sign-in failed", { connection: row.id, error: error.message });
+  }
+  return tokens.access_token;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
   }
 }
 
@@ -320,7 +367,12 @@ export async function remoteOperations(admin: Admin, connectionId: string, organ
   const cached = toolCache.get(connectionId);
   if (cached && cached.expiresAt > Date.now()) return cached.operations;
   const { discoverMcpTools } = await import("@/lib/embedded/mcp");
-  const { tools } = await withAuth(admin, connectionId, organizationId, (headers) => discoverMcpTools({ url, headers }));
+  const { tools } = await withAuth(admin, connectionId, organizationId, (headers) => discoverMcpTools({ url, headers })).catch((error: unknown) => {
+    // Not reached just now: what it could do a while ago, rather than looking like it is not connected.
+    if (cached && !(error instanceof RemoteSignedOut)) return { tools: null };
+    throw error;
+  });
+  if (!tools) return cached!.operations;
   const operations = tools.filter((tool) => typeof tool?.name === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(tool.name)).slice(0, MAX_REMOTE_TOOLS).map(remoteOperation);
   toolCache.set(connectionId, { operations, expiresAt: Date.now() + TOOLS_TTL_MS });
   // How many there are, for Settings to show without asking the server.

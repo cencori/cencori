@@ -1405,7 +1405,8 @@ export async function POST(request: NextRequest, context: Context) {
       ? "\n\nThis message came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full). " +
         "No card or button reaches WhatsApp, only your words: walk them through anything in the text itself. Ask what you need to know there, a question or two at a time. " +
         "To build something, say what you would make and ask them to say go; when they do, start it at once, so it never waits on a button they cannot see. " +
-        "Anything that has to happen in the app (signing in to an app, confirming a payment), tell them plainly to open Tensor for that step."
+        "To connect an app they sign in to, send them the link connect_app gives back, whole, on a line of its own. " +
+        "Anything that has to happen in the app (typing an app's keys, confirming a payment), tell them plainly to open Tensor for that step."
       : "") +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
     (home && !schedule
@@ -1974,15 +1975,18 @@ export async function POST(request: NextRequest, context: Context) {
               }
             } else if (action.name === "connected_apps" || action.name === "use_app") {
               const apps = await import("@/lib/tensor-chat-apps");
-              const { servedTensorConnections, runTensorTool } = await import("@/lib/tensor-connectors");
+              const { servedTensorConnections, signedOutApps, runTensorTool } = await import("@/lib/tensor-connectors");
               connections ??= servedTensorConnections(admin, user.id).catch((error) => {
                 console.error("[Tensor Chats] Reading connected apps failed", error);
                 return [];
               });
               const served = await connections;
+              // Connected once and signed out since: said as that, with the way back.
+              const asked = action.input.app ?? "";
+              const signedOut = action.input.confirm || (asked && apps.findConnection(served, asked)) ? [] : await signedOutApps(admin, user.id).catch(() => []);
               if (action.name === "connected_apps") {
                 step = { type: "action", ...action, status: "done" };
-                result = apps.describeApps(served, action.input.app, action.input.action);
+                result = apps.describeApps(served, action.input.app, action.input.action, signedOut);
               } else {
                 const { asksFirst } = await import("@/lib/tensor-connectors");
                 const confirms = await import("@/lib/tensor-actions");
@@ -2031,7 +2035,7 @@ export async function POST(request: NextRequest, context: Context) {
                 const ran = refused
                   ? { ok: false as const, error: refused }
                   : !connection
-                    ? { ok: false as const, error: `${action.input.app || "That app"} is not connected. To connect it: connect_app (in a scheduled run, with nobody here, tell them it needs connecting).` }
+                    ? { ok: false as const, error: asked ? String(apps.describeApps(served, asked, "", signedOut).error) : action.input.confirm ? "That app is not connected any more, so it was not done. Ask connected_apps where it stands." : "Say which app." }
                     : !tool
                       ? { ok: false as const, error: `${connection.name} has no action called ${action.input.action}. Ask connected_apps for its actions.` }
                       : sealed
@@ -2101,7 +2105,10 @@ export async function POST(request: NextRequest, context: Context) {
                       },
                       status: "done",
                     };
-              result = done;
+              result =
+                channelRun && !("error" in done) && connectAsked(done)
+                  ? { ...done, note: "They are on WhatsApp, where no card shows: send them this link itself, whole, on a line of its own, to tap and sign in. It works for a few minutes. Ask them to text you once they are done." }
+                  : done;
             } else if ((action.name === "share_project" || action.name === "leave_project") && chatBot) {
               const named = (action.name === "share_project" ? action.input.to : action.input.bot)?.trim();
               const otherId = named && !sameName(named, chatBot.name) ? colleagues.find((one) => sameName(one.name, named))?.id : chatBot.id;

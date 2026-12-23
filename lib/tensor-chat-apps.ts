@@ -25,6 +25,11 @@ export function findConnection(connections: ServedConnection[], app: string): Se
   return connections.find((one) => same(one.name, asked) || same(one.slug, asked)) ?? null;
 }
 
+/** What Tensor is told of an app that signed them out: what happened, and the way back. */
+export function signedOutNote(app: string): string {
+  return `${app} was connected, but it has signed them out, so it can't be used until they sign in again. Say that plainly (it was connected; it signed them out; never that it was not connected) and offer to reconnect it: connect_app, at once if they asked for something that needs it. Without connect_app, they reconnect it in Tensor's Settings, under Connections (an app they added by its address, always there).`;
+}
+
 /** What an action does to the world, from its method: reads, acts (sends, makes, changes) or removes. */
 function kindOf(method: string): "reads" | "acts" | "removes" {
   return method === "GET" ? "reads" : method === "DELETE" ? "removes" : "acts";
@@ -46,9 +51,10 @@ export function findTool(connection: ServedConnection, action: string): ServedTo
  * What connected_apps answers: with no app, their apps and a few of each one's most-used actions;
  * with an app, all its actions in a line each; with an action too, exactly what it takes.
  */
-export function describeApps(connections: ServedConnection[], app?: string, action?: string): Record<string, unknown> {
+export function describeApps(connections: ServedConnection[], app?: string, action?: string, signedOut: string[] = []): Record<string, unknown> {
+  const out = signedOut.length ? { signed_out: signedOut.map((name) => ({ app: name, note: signedOutNote(name) })) } : {};
   if (!app?.trim()) {
-    if (!connections.length) return { apps: [], note: "No apps are connected. To connect one: connect_app (in a scheduled run, with nobody here, tell them it needs connecting)." };
+    if (!connections.length) return { ...out, apps: [], note: "No apps are connected. To connect one: connect_app (in a scheduled run, with nobody here, tell them it needs connecting)." };
     return {
       apps: connections.map((connection) => {
         const important = connection.operations.filter((one) => one.managed?.important);
@@ -58,11 +64,14 @@ export function describeApps(connections: ServedConnection[], app?: string, acti
           most_used: (important.length ? important : connection.operations).slice(0, 10).map((one) => one.name),
         };
       }),
+      ...out,
       note: "Ask with an app for all its actions, and with an action too for what it takes.",
     };
   }
   const connection = findConnection(connections, app);
   if (!connection) {
+    const gone = signedOut.find((name) => same(name, app));
+    if (gone) return { error: signedOutNote(gone) };
     return { error: `${app} is not connected. Their apps: ${connections.map((one) => one.name).join(", ") || "none"}. To connect it: connect_app (in a scheduled run, with nobody here, tell them it needs connecting).` };
   }
   if (!action?.trim()) {
