@@ -19,10 +19,6 @@ import {
 } from '@/lib/bachsClient';
 import { verifySubscriptionCharge } from '@/lib/billing/bachs-plans';
 import {
-  applyVerifiedTensorPayment,
-  majorAmountToMinor,
-} from '@/lib/tensor-billing';
-import {
   handleTensorPassCharge,
   handleTensorRefillCharge,
   handleTensorTeamPlanCharge,
@@ -440,32 +436,8 @@ async function handleCollectionSucceeded(
         throw new Error(`Unknown Bachs Tensor product: ${productId}`);
       }
 
-      // The signed webhook starts the workflow; the independently retrieved
-      // charge is the only object allowed to grant value.
-      const charge = await getCharge(data.charge_id);
-      const amountMinor = majorAmountToMinor(charge.amount);
-      if (
-        !['succeeded', 'successful', 'paid'].includes(charge.status) ||
-        !charge.reference ||
-        (charge.currency !== 'USD' && charge.currency !== 'NGN') ||
-        !amountMinor
-      ) {
-        throw new Error('Bachs Tensor charge did not verify');
-      }
-
       // The checkout row decides which pass this buys; the product only has to agree with it.
-      await applyVerifiedTensorPayment(supabase, {
-        provider: 'bachs',
-        providerTransactionId: charge.charge_id,
-        reference: charge.reference,
-        amountMinor,
-        // Naira or dollars, whichever the customer chose on Bachs's checkout.
-        currency: charge.currency === 'NGN' ? 'NGN' : 'USD',
-        paymentMethod: charge.payment_method,
-        paidAt: charge.created_at,
-        providerPayload: charge as unknown as Record<string, unknown>,
-        planCode,
-      });
+      await handleTensorPassCharge(data, supabase, planCode);
       break;
     }
 

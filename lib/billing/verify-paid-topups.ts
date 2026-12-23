@@ -1,4 +1,5 @@
 import type { BachsCharge } from '@/lib/bachsClient';
+import { collectedMoney } from '@/lib/billing/collected-money';
 import type { CoinCircuitWebhookPayload } from '@/lib/coincircuit';
 import { NGN_TOPUP_MAX, NGN_TOPUP_MIN } from '@/lib/billing/credit-pricing';
 
@@ -19,14 +20,16 @@ export function getBachsTopupVerificationFailure(params: {
   if (!['succeeded', 'successful', 'paid'].includes(status)) return 'unsettled_status';
 
   // Bachs lets the buyer pay in naira at the product's NGN price, so each
-  // currency is checked against its own configured price.
-  const currency = String(charge.currency ?? '').toUpperCase();
+  // currency is checked against its own configured price. One paid in another
+  // currency is checked by what it settled as.
+  const money = collectedMoney(charge);
+  const currency = money?.currency ?? null;
   const minimumAmountMinor = currency === 'USD'
     ? params.minimumAmountMinor
     : currency === 'NGN' ? params.minimumNgnAmountMinor : null;
   if (minimumAmountMinor == null) return 'currency_mismatch';
 
-  const amountMajor = Number(String(charge.amount ?? '').replace(/,/g, '').trim());
+  const amountMajor = Number(String(money?.amount ?? '').replace(/,/g, '').trim());
   const amountMinor = Number.isFinite(amountMajor) ? Math.round(amountMajor * 100) : NaN;
   if (!Number.isSafeInteger(amountMinor) || amountMinor < minimumAmountMinor) {
     return 'amount_below_minimum';

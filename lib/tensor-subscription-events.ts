@@ -14,6 +14,7 @@ import {
   type BachsInvoiceData,
   type BachsSubscriptionData,
 } from "@/lib/bachsClient";
+import { collectedMoney } from "@/lib/billing/collected-money";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import {
   applyTensorSubscriptionPeriod,
@@ -23,6 +24,7 @@ import {
   majorAmountToMinor,
   oneMonthAfter,
   type TensorCurrency,
+  type TensorPaidPlanCode,
 } from "@/lib/tensor-billing";
 import { applyRefillPayment } from "@/lib/tensor-refills";
 import { applyTeamPlanCharge } from "@/lib/tensor-team-plan";
@@ -31,13 +33,21 @@ type Admin = ReturnType<typeof createAdminClient>;
 
 const PAID_STATUSES = ["succeeded", "successful", "paid"];
 
-/** A charge fetched back from Bachs, when it is paid and in a currency Tensor sells in. */
+/** A charge fetched back from Bachs, when it is paid, in the currency Tensor sells in that it was paid or settled in. */
 async function verifiedCharge(chargeId: string) {
   const charge = await getCharge(chargeId);
-  const amountMinor = majorAmountToMinor(charge?.amount);
-  const currency: TensorCurrency | null =
-    charge?.currency === "NGN" ? "NGN" : charge?.currency === "USD" ? "USD" : null;
+  const money = collectedMoney(charge);
+  const amountMinor = majorAmountToMinor(money?.amount);
+  const currency: TensorCurrency | null = money?.currency ?? null;
   if (!charge || !PAID_STATUSES.includes(String(charge.status).toLowerCase()) || !currency || !amountMinor) {
+    console.error("[Tensor Billing] A charge did not verify", {
+      charge_id: chargeId,
+      status: charge?.status ?? null,
+      currency: charge?.currency ?? null,
+      amount: charge?.amount ?? null,
+      settlement_currency: charge?.settlement_currency ?? null,
+      settlement_amount: charge?.settlement_amount ?? null,
+    });
     throw new Error("Bachs Tensor charge did not verify");
   }
   return { charge, amountMinor, currency };
@@ -88,8 +98,11 @@ export async function checkoutReference(
   return null;
 }
 
-/** One month bought without a catalog product: the checkout row says which plan it is. */
-export async function handleTensorPassCharge(data: BachsCollectionData, admin: Admin): Promise<void> {
+/**
+ * One month, paid once: the checkout row says which plan it is. One bought as a catalog product
+ * names the plan too (planCode), and the two must agree.
+ */
+export async function handleTensorPassCharge(data: BachsCollectionData, admin: Admin, planCode?: TensorPaidPlanCode): Promise<void> {
   if (!data.charge_id) throw new Error("Bachs Tensor collection is missing a charge ID");
   const { charge, amountMinor, currency } = await verifiedCharge(data.charge_id);
   const reference = await checkoutReference(admin, charge, data);
@@ -101,8 +114,11 @@ export async function handleTensorPassCharge(data: BachsCollectionData, admin: A
     amountMinor,
     currency,
     paymentMethod: charge.payment_method,
-    paidAt: null,
+    // When they paid, not when we heard: a checkout's 30 minutes may be long over by then. Their
+    // month still starts when it is granted.
+    paidAt: charge.created_at ?? null,
     providerPayload: charge as unknown as Record<string, unknown>,
+    ...(planCode ? { planCode } : {}),
   });
 }
 
