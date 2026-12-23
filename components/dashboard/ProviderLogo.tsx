@@ -37,6 +37,7 @@ export function getProviderLogoMark(providerId: string, size = 20): React.ReactN
         case "bai": return <img src="/providers/bai.png" alt="B.AI" width={size} height={size} className="rounded-[5px] object-cover" style={{ width: size, height: size }} />;
         // Judgment provider (TypeSafe Jev) — decision models, no brand icon in the set
         case "typesafe": return <Image src="/providers/typesafe.png" alt="TypeSafe" width={small} height={small} className="rounded-[5px]" />;
+        case "muken": return <Image src="/providers/muken.png" alt="Muken" width={small} height={small} className="rounded-[5px]" />;
         // Voice providers (no brand icons in the icon set) — neutral voice glyph
         case "deepgram":
         case "cartesia": return <AudioLines size={small} />;

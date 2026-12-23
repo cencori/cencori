@@ -1,13 +1,13 @@
 ---
 title: "Judgment API"
-description: "Structured decisions from decision models (TypeSafe Jev, Cloudflare Clef) — yes/no, choice, and score answers with probabilities over any state."
+description: "Structured decisions from decision models (TypeSafe Jev, Cloudflare Clef, Muken Grayson) — yes/no, choice, and score answers with probabilities over any state."
 section: "API Reference"
 order: 11
 ---
 
 Get calibrated decisions instead of generated text. Send a **state** plus **typed questions** and get back one answer per question with probabilities your code can branch on — routing tickets, gating automation on confidence, scoring content against a rubric. Any `judgment`-type catalog model works through this same endpoint (TypeSafe's Jev and Cloudflare's Clef today).
 
-Two vendors are wired in, one request contract. TypeSafe models proxy the System One API (`POST /v1/systemone`); Cloudflare Clef models run at one Workers AI path per size (`POST /accounts/.../ai/run/@cf/cloudflare/clef[-flash|-omni]`). Cencori adds its own auth, per-project keys (BYOK), input-token billing, logging, and usage metering either way.
+Three vendors are wired in, one request contract. TypeSafe models proxy the System One API (`POST /v1/systemone`); Cloudflare Clef models run at one Workers AI path per size (`POST /accounts/.../ai/run/@cf/cloudflare/clef[-flash|-omni]`); Muken's Grayson runs at its own `POST /v1/systemone`. Cencori adds its own auth, per-project keys (BYOK), input-token billing, logging, and usage metering either way.
 
 ## Endpoints
 
@@ -16,7 +16,7 @@ Two vendors are wired in, one request contract. TypeSafe models proxy the System
 | `POST /v1/judgments` | Judge a state against typed questions |
 | `GET /v1/judgments` | Judgment models + pricing + limits (no key required) |
 
-Authenticate with your Cencori key (`Cencori-Api-Key: csk_...` header or `Authorization: Bearer`). A vendor key is resolved per project — your own provider key first (`typesafe`, `cloudflare`), the managed key as fallback. BYOK calls are not charged; managed calls bill input tokens (output tokens are unbilled): Jev at $0.042/MTok, Clef at $0.24/MTok, Clef Flash at $0.038/MTok, Clef Omni at $0.15/MTok. Adding a project key in [Project Settings](/docs/platform/project-settings) makes calls BYOK — save a Workers AI key under Cloudflare as `<ACCOUNT_ID>:<API_TOKEN>` (Workers AI runs inside a Cloudflare account, so both halves are needed). A `typesafe` key is the API key alone.
+Authenticate with your Cencori key (`Cencori-Api-Key: csk_...` header or `Authorization: Bearer`). A vendor key is resolved per project — your own provider key first (`typesafe`, `cloudflare`, `muken`), the managed key as fallback. BYOK calls are not charged; managed calls bill input tokens (output tokens are unbilled): Jev at $0.042/MTok, Clef at $0.24/MTok, Clef Flash at $0.038/MTok, Clef Omni at $0.15/MTok, Grayson at $0.0175/MTok until January 31, 2027 and $0.035 after. Adding a project key in [Project Settings](/docs/platform/project-settings) makes calls BYOK — save a Workers AI key under Cloudflare as `<ACCOUNT_ID>:<API_TOKEN>` (Workers AI runs inside a Cloudflare account, so both halves are needed). A `typesafe` or `muken` key is the API key alone.
 
 ## Quick start
 
@@ -77,7 +77,7 @@ Omit `model` to use the default (`jev-latest`). Aliases resolve upstream — the
 
 Every question needs `instructions`. `choice` needs `criteria` as an option → rubric map (use `null` where an option needs no detail); `score` needs `criteria` as the ordered level array. `noul` accepts optional `true`/`false` criteria describing each side. Answers come back under the same ids you sent.
 
-`state` is what the questions are about: a string, a JSON object, or an array of text. The per-request budget covers the state plus all questions combined, measured as the state plus the single longest question (~4 characters per token, enforced before billing): 64k tokens for Jev, 64k for Clef and Clef Omni, 24k for Clef Flash. Over-budget requests are rejected before billing.
+`state` is what the questions are about: a string, a JSON object, or an array of text. The per-request budget covers the state plus all questions combined, measured as the state plus the single longest question (~4 characters per token, enforced before billing): 64k tokens for Jev, 64k for Clef and Clef Omni, 24k for Clef Flash. Grayson takes 32k tokens counting every question, a state of up to 64 KiB, up to 128 questions, and at least 2 options per `choice`. Over-budget requests are rejected before billing.
 
 ## Models
 
@@ -89,6 +89,7 @@ Every question needs `instructions`. `choice` needs `criteria` as an option → 
 | `clef-latest` | Cloudflare | Flagship 27B Clef (image/video states supported upstream) |
 | `clef-flash` | Cloudflare | Fast 9B Clef, cheap tier ($0.038/MTok), 24k budget |
 | `clef-omni` | Cloudflare | Omni Clef — the tier that adds WAV/MP3 audio and MP4/WebM video states upstream |
+| `grayson-1` | Muken | Low-cost model for text and JSON states ($0.0175/MTok until January 31, 2027, then $0.035), 32k budget |
 
 `GET /v1/judgments` is the authoritative list with live pricing, context windows, and availability.
 
@@ -113,7 +114,7 @@ Clef models can look at pictures alongside the text `state`: a screenshot to che
 - Each image is a base64 data URL or `{ content_type, base64 }`. Remote URLs aren't fetched.
 - PNG, JPEG or WebP; up to 4 MiB each and 8 MiB together.
 - Each image counts as about 1,024 input tokens toward the model's context and the bill.
-- Jev models don't read images: sending `images` to one returns `400 images_unsupported`.
+- Jev and Grayson don't read images: sending `images` to either returns `400 images_unsupported`.
 - With the SDK: `cencori.judgment.judge({ model: 'clef-latest', state, images, questions })`.
 
 ## Response
@@ -145,7 +146,7 @@ Clef models can look at pictures alongside the text `state`: a screenshot to che
 | `images_unsupported` | 400 | `images` sent to a model that can't read them; use a Clef model |
 | `unknown_model` | 404 | Not a judgment model id — see `GET /v1/judgments` |
 | `model_not_allowed` | 403 | The calling key is not granted this model |
-| `provider_connection_required` | 402 | No vendor key configured — add a `typesafe` or `cloudflare` provider key |
+| `provider_connection_required` | 402 | No vendor key configured — add a `typesafe`, `cloudflare` or `muken` provider key |
 | `rate_limited` | 429 | Upstream rate limit; honor `retry-after` and retry with backoff |
 | `provider_auth` / `provider_validation` / `upstream_error` | 502 | Upstream rejected the key or the call |
 

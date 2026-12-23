@@ -65,6 +65,7 @@ describe('catalog has no duplicate model ids', () => {
             ['clef-latest', 'cloudflare'],
             ['clef-flash', 'cloudflare'],
             ['clef-omni', 'cloudflare'],
+            ['grayson-1', 'muken'],
         ] as const) {
             const rows = SUPPORTED_PROVIDERS.flatMap(p => p.models.filter(m => m.id === id).map(m => ({ provider: p.id, types: Array.isArray(m.type) ? m.type : [m.type] })));
             expect(rows.map(r => r.provider), id).toEqual([provider]);

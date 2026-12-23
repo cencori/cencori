@@ -211,6 +211,11 @@ export class ProviderRouter {
             return 'cloudflare';
         }
 
+        // Muken Grayson (Judgment API) — evaluation-only, like Jev and Clef.
+        if (modelName.startsWith('grayson-')) {
+            return 'muken';
+        }
+
         // Perplexity models
         if (modelName.includes('sonar')) {
             return 'perplexity';

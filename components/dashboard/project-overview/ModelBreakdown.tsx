@@ -52,6 +52,7 @@ const MODEL_FAMILY_PROVIDERS: Array<[prefix: string, provider: string]> = [
   ["sonar", "perplexity"],
   ["maximo", "maximo"],
   ["jev", "typesafe"],
+  ["grayson", "muken"],
 ];
 
 const MODEL_NAME_WORDS: Record<string, string> = {

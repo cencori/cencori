@@ -83,6 +83,10 @@ const TypeSafeIcon = ({ size }: { size: number }) => (
     <img src="/providers/typesafe.png" alt="TypeSafe" width={size} height={size} className="rounded-[5px] object-cover" style={{ width: size, height: size }} />
 );
 
+const MukenIcon = ({ size }: { size: number }) => (
+    <img src="/providers/muken.png" alt="Muken" width={size} height={size} className="rounded-[5px] object-cover" style={{ width: size, height: size }} />
+);
+
 const BAIIcon = ({ size }: { size: number }) => (
     <img src="/providers/bai.png" alt="B.AI" width={size} height={size} className="rounded-[5px] object-cover" style={{ width: size, height: size }} />
 );
@@ -140,6 +144,7 @@ const PROVIDER_ICONS: Record<string, (size: number) => React.ReactNode> = {
     bai: (s) => <BAIIcon size={s} />,
     // Judgment provider (TypeSafe Jev) — no brand icon in the set, brand asset
     typesafe: (s) => <TypeSafeIcon size={s} />,
+    muken: (s) => <MukenIcon size={s} />,
     [CENCORI_PROVIDER_LABEL]: (s) => <CencoriIcon size={s} />,
     maximo: (s) => <MaximoIcon size={s} />,
     helix: (s) => <HelixIcon size={s} />,

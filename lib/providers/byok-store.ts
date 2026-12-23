@@ -46,7 +46,7 @@ const MIRRORABLE_PROVIDERS = new Set([
     'openai', 'anthropic', 'google', 'mistral', 'groq', 'cohere',
     'together', 'perplexity', 'xai', 'meta', 'huggingface', 'qwen', 'deepseek',
     'zai', 'cerebras', 'maximo', 'helix', 'bai', 'typesafe',
-    'cloudflare',
+    'cloudflare', 'muken',
     'deepgram', 'cartesia', 'spitch', 'assemblyai', 'elevenlabs',
 ]);
 

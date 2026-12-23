@@ -26,7 +26,7 @@ vi.mock('@/lib/gateway/model-access', () => ({
 
 vi.mock('@/lib/judgment/registry', () => ({
     getJudgmentAdapter: vi.fn((provider: string) =>
-        provider === 'typesafe' || provider === 'cloudflare'
+        ['typesafe', 'cloudflare', 'muken'].includes(provider)
             ? {
                 provider,
                 managedEnvVar: provider === 'cloudflare' ? 'CLOUDFLARE_API_TOKEN' : 'TYPESAFE_API_KEY',
@@ -164,10 +164,11 @@ describe('GET /v1/judgments', () => {
         const res = await GET();
         const body = await res.json();
         expect(body.data.map((m: { id: string }) => m.id)).toEqual([
-            'jev-latest', 'jev-preview', 'jev-1.13.0', 'clef-latest', 'clef-flash', 'clef-omni',
+            'jev-latest', 'jev-preview', 'jev-1.13.0', 'clef-latest', 'clef-flash', 'clef-omni', 'grayson-1',
         ]);
         for (const row of body.data) {
-            expect(row.owned_by).toBe(row.id.startsWith('clef-') ? 'cloudflare' : 'typesafe');
+            const owner = row.id.startsWith('clef-') ? 'cloudflare' : row.id.startsWith('grayson-') ? 'muken' : 'typesafe';
+            expect(row.owned_by).toBe(owner);
             expect(row.type).toBe('judgment');
             expect(row.available).toBe(true);
         }

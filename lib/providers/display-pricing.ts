@@ -25,11 +25,8 @@ export interface ModelDisplayPrice {
 }
 
 function price(inputPerMillion: number, outputPerMillion: number): ModelDisplayPrice {
-    // Two decimals normally ("$4.00"), three where the rate needs it ("$0.075").
-    const fmt = (n: number) => {
-        const three = n.toFixed(3);
-        return `$${three.endsWith('0') ? three.slice(0, -1) : three}`;
-    };
+    // Two decimals normally ("$4.00"), up to four where the rate needs it ("$0.0175").
+    const fmt = (n: number) => `$${n.toFixed(4).replace(/0{1,2}$/, '')}`;
     return {
         input: fmt(inputPerMillion),
         output: fmt(outputPerMillion),
@@ -228,6 +225,11 @@ export function getModelDisplayPrice(
     if (id === 'clef-latest') return price(0.24, 0);
     if (id === 'clef-omni') return price(0.15, 0);
     if (id === 'clef-flash') return price(0.038, 0);
+
+    // Grayson (Muken, via the Judgment API): launch rate through 2027-01-31,
+    // then the list rate, the same switch as its model_pricing row.
+    // Source: https://muken.ai/pricing
+    if (id === 'grayson-1') return price(Date.now() < Date.UTC(2027, 1, 1) ? 0.0175 : 0.035, 0);
 
     // Cerebras / Groq OSS
     if (id.includes('gpt-oss') || id.includes('gemma-')) return price(0.5, 1.5);

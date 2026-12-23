@@ -521,6 +521,21 @@ export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
             { id: 'clef-omni', name: 'Clef Omni', type: ['judgment'], contextWindow: 65536, description: 'Omni Clef decision model, text, JSON, images, WAV/MP3 audio and MP4/WebM video states, 64k context, $0.15 per 1M input, output tokens unbilled', addedAt: '2026-10-18' },
         ],
     },
+    // ── Judgment provider 3 (Muken Grayson) ──────────────────────────
+    // Decision model from Finic, served by Muken. Rides POST /v1/judgments
+    // like Jev and Clef; see lib/judgment/grayson.ts. Input tokens only:
+    // $0.0175 per 1M until 2027-01-31, then $0.035 (muken.ai/pricing).
+    {
+        id: 'muken',
+        name: 'Muken',
+        icon: '/providers/muken.png',
+        website: 'https://muken.ai',
+        docsUrl: 'https://muken.ai/docs/api/decisions',
+        keyPrefix: 'mk_live_',
+        models: [
+            { id: 'grayson-1', name: 'Grayson 1', type: ['judgment'], contextWindow: 32768, description: 'Low-cost decision model for classifying, routing, scoring and flagging text or JSON, such as payments and messages. Yes/no, choice & score answers with probabilities, 32k context, output tokens unbilled', addedAt: '2026-12-23' },
+        ],
+    },
     // ── Voice providers (BYOK) ──────────────────────────────────
     // Models are chosen per-call on the Voice endpoints, so these carry no
     // `models` list here — the entry exists so users can add a BYOK key and the

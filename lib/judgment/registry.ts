@@ -12,8 +12,8 @@
  *   2. an adapter below (key env, evaluate, price),
  *   3. active `<provider>:<model>` model_pricing rows.
  *
- * Two vendors are wired today: TypeSafe (Jev — ./typesafe.ts) and Cloudflare
- * (Clef — ./clef.ts). Both share the route's transport, validation shape and
+ * Three vendors are wired today: TypeSafe (Jev — ./typesafe.ts), Cloudflare
+ * (Clef — ./clef.ts) and Muken (Grayson — ./grayson.ts). All share the route's transport, validation shape and
  * error mapping; they differ only in the upstream contract and key format.
  */
 
@@ -26,6 +26,7 @@ import {
     priceClefJudgment,
     resolveClefKey,
 } from './clef';
+import { MUKEN_MANAGED_ENV_VAR, MUKEN_PROVIDER, evaluateGraysonJudgment, priceGraysonJudgment } from './grayson';
 import {
     DEFAULT_JUDGMENT_MODEL,
     JUDGMENT_PROVIDER,
@@ -82,6 +83,15 @@ const ADAPTERS: Record<string, JudgmentAdapter> = {
         price: priceClefJudgment,
         resolveKey: (supabase, projectId, organizationId) =>
             resolveClefKey(supabase, projectId, organizationId),
+    },
+    [MUKEN_PROVIDER]: {
+        provider: MUKEN_PROVIDER,
+        managedEnvVar: MUKEN_MANAGED_ENV_VAR,
+        managedEnvVars: [MUKEN_MANAGED_ENV_VAR],
+        evaluate: evaluateGraysonJudgment,
+        price: priceGraysonJudgment,
+        resolveKey: (supabase, projectId, organizationId) =>
+            resolveJudgmentKey(supabase, projectId, organizationId, MUKEN_PROVIDER, MUKEN_MANAGED_ENV_VAR),
     },
 };
 

@@ -25,6 +25,12 @@ describe('judgment provider registry', () => {
         }
     });
 
+    it('serves Muken Grayson through the muken adapter', () => {
+        const adapter = resolveJudgmentAdapter('grayson-1');
+        expect(adapter.provider).toBe('muken');
+        expect(adapter.managedEnvVar).toBe('MUKEN_API_KEY');
+    });
+
     describe('managed judgment providers', () => {
         afterEach(() => vi.unstubAllEnvs());
 
@@ -32,6 +38,7 @@ describe('judgment provider registry', () => {
             vi.stubEnv('TYPESAFE_API_KEY', 'ts-key');
             vi.stubEnv('CLOUDFLARE_API_TOKEN', 'cf-token');
             vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', '');
+            vi.stubEnv('MUKEN_API_KEY', '');
             expect([...getManagedJudgmentProviderNames()]).toEqual(['typesafe']);
 
             vi.stubEnv('CLOUDFLARE_ACCOUNT_ID', 'acct');
