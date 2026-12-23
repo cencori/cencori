@@ -5,17 +5,19 @@ import OpenAI from "openai";
 import { getCache, saveCache } from "@/lib/cache";
 import { safeProviderFetch } from "@/lib/security/outbound-url";
 import { newcomerCapabilities } from "@/lib/tensor-capabilities";
-import { noDashes } from "@/lib/tensor-no-dashes";
+import { checkCustomRateLimit } from "@/lib/rate-limit";
+import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
 
 /*
  * "What can you do?", asked on tensorade.app before signing in: the one question Tensor answers
- * for anybody. Tensor writes the answer itself (no scripted lines), once a day, and everyone who
- * asks that day reads the same one: the question is fixed, so there is nothing to abuse, and a
- * thousand visitors cost one model call. Anything else they say goes through sign-in.
+ * for anybody. Tensor writes the answer as they watch (streamHello), afresh for each of them, with
+ * no scripted lines. The question is fixed, so there is nothing to abuse, and Soltura 4 (Ordina's
+ * conversation model) is free to Cencori, so a visitor costs nothing.
  *
- * On Soltura 4 (Ordina's conversation model, free to Cencori); Maximo when it cannot answer. Soltura
- * writes prose whatever format it is asked for (JSON mode included, 2026-12-23), so the answer and
- * the things to ask next are two calls, each read as plain text.
+ * An answer is also written and kept each day (tensorHello), with the things to ask next: it is
+ * what a visitor gets when a live one cannot be written. Maximo writes that one when Soltura
+ * cannot. Soltura writes prose whatever format it is asked for (JSON mode included, 2026-12-23),
+ * so the answer and the things to ask next are two calls, each read as plain text.
  */
 
 export const HELLO_QUESTION = "What can you do?";
@@ -29,6 +31,8 @@ const LAST_KEY = "tensor:hello:last";
 const LAST_SECONDS = 30 * 24 * 60 * 60;
 /** After a failure, how long before a visitor's question tries the models again. */
 const RETRY_AFTER_MS = 60_000;
+/** Answers written live in a minute, for everyone together; past it, visitors get the kept one. */
+const LIVE_PER_MINUTE = 30;
 
 export type Hello = { answer: string; suggestions: string[] };
 
@@ -46,10 +50,35 @@ function whoAndWhat(): string[] {
   ];
 }
 
+/** What the abilities come to, for the people they are for. Only what they really allow. */
+const USES = [
+  "Their day: a morning brief of calendar, email and news; planning the day or week; booking and moving meetings; reminders; a nudge before things; following up on what they are waiting for.",
+  "Communication: sorting the inbox, finding what needs an answer, drafting and sending replies once they say so, following up, catching up on Slack; answering them on WhatsApp.",
+  "Food and errands: finding somewhere to eat, ordering food through Chowdeck (they approve the order first), shopping lists, meal plans, comparing prices, gift ideas.",
+  "Starting a business: testing an idea, sizing up a market and competitors, a name, a business plan, pricing, a pitch, a launch plan. (Paid: the website, online store or booking page, live.)",
+  "Running a company: proposals, invoices, contracts to review, job posts and interview questions, meeting notes and agendas, weekly updates, sales follow-ups, customer replies, checking sales in Paystack, trackers in sheets, issues in Linear or GitHub, records in HubSpot or Notion.",
+  "Marketing: a content calendar, posts and captions, newsletters, ads copy, product descriptions, a campaign plan.",
+  "Building (paid): websites, web apps, stores, dashboards, internal tools, games; changing and fixing them; publishing with a link, with sign-in and a database.",
+  "On the web (paid): filling in and sending forms, applying for jobs with their CV, registering, booking; they do passwords and payments themselves.",
+  "Students: explaining hard topics simply, study plans and timetables, turning notes or a PDF into summaries, flashcards and practice questions, essay feedback, exam practice, scholarship and school applications, citations.",
+  "Careers: CV and cover letter, finding openings, interview practice, asking for a raise, learning a skill step by step.",
+  "Research: live news, prices and facts with sources, comparing products, reading long documents, thinking through a decision. (Paid: deep research reports.)",
+  "Money and numbers: budgets, expense trackers, savings goals, invoices, formulas and charts of figures in spreadsheets, explaining financial terms.",
+  "Life and family: trips and itineraries, events and guest lists, routines for sleep, exercise and food, birthdays and what people like, difficult conversations, translating and practising a language, a listening ear.",
+  "Always there: one memory across phone, web and computer; talking out loud; working in the background; checking in first; doing a task every day, week or month.",
+];
+
 export function helloPrompt(): string {
   return [
     ...whoAndWhat(),
-    "Those lists are notes for you: say only what they support, in your own words, never their wording, and never tool names. Answer as yourself, warm, direct and concrete. Open with one or two sentences, then four to six short Markdown bullets, each beginning with a few words in bold and giving a real example from ordinary life or work, then one short closing sentence inviting them to try something. Building sites and apps, and doing things in a browser, are among the best of what you do: include them together in the last bullet, and say plainly there that all of it, the building and the browser alike, comes with a paid plan. Anything else you name from the paid list, say so there too. Under 170 words. No headings, no emoji, no em dashes, no links, no question at the end.",
+    "What people use you for, from those abilities (the ones that need the paid list are marked):",
+    ...USES.map((use) => `- ${use}`),
+    "",
+    "Those lists are notes for you: everything you say must rest on them, in your own words, never their wording, and never tool names. Do not claim anything else: you do not make phone calls, move money by yourself, or make pictures or videos on their own.",
+    "",
+    "They should come away seeing the whole of what you can do for someone, whoever they are. Open with one or two sentences of your own. Then nine or ten sections, each a Markdown heading (###) of two to four words and four or five bullets under it. Between them cover: running their day; email, messages and their apps; food and errands; starting and running a business; building websites and apps; getting things done on the web; writing and documents; studying and learning; research and decisions; money and numbers; life, family and travel; remembering things and checking in first. Each bullet is one concrete thing you do, starting with a verb, under 14 words, such as a person would recognise from their own week; no two alike. After the sections, one plain sentence saying which of it comes with a paid plan (building and publishing, working in a browser, deep research) and that the rest is free to start with. Then one short closing sentence inviting them to say what is on their plate.",
+    "",
+    "Between 480 and 620 words. Warm, direct, sure of yourself. No emoji, no em dashes, no links, no bold, no question at the end.",
   ].join("\n");
 }
 
@@ -65,9 +94,9 @@ const withoutThinking = (raw: string) => raw.replace(/<think>[\s\S]*?<\/think>/g
 /** The answer, if what the model sent back is one that can be shown. */
 export function parseAnswer(raw: string): string | null {
   const text = noDashes(withoutThinking(raw));
-  if (text.length < 80 || text.length > 3_000 || /^[{[`]/.test(text)) return null;
+  if (text.length < 80 || text.length > 9_000 || /^[{[`]/.test(text)) return null;
   // A line straight after a list belongs to its last bullet in Markdown: a blank line sets it apart.
-  return text.replace(/^([-*] .*)\n(?=[^\s*-])/gm, "$1\n\n");
+  return text.replace(/^([-*] .*)\n(?=[^\s*#-])/gm, "$1\n\n");
 }
 
 /** The things to ask next, one to a line: the first three that are worth a button. */
@@ -105,7 +134,7 @@ async function ask<T>(gateway: OpenAI, system: string, user: string, read: (raw:
 async function write(): Promise<Hello | null> {
   const apiKey = process.env.CENCORI_COPILOT_API_KEY;
   if (!apiKey) return null;
-  const gateway = new OpenAI({ apiKey, baseURL: GATEWAY_BASE_URL, fetch: safeProviderFetch, timeout: 25_000, maxRetries: 0 });
+  const gateway = new OpenAI({ apiKey, baseURL: GATEWAY_BASE_URL, fetch: safeProviderFetch, timeout: 50_000, maxRetries: 0 });
   const [answer, suggestions] = await Promise.all([
     ask(gateway, helloPrompt(), HELLO_QUESTION, parseAnswer),
     ask(gateway, suggestionsPrompt(), "The five things to ask next.", parseSuggestions),
@@ -147,4 +176,68 @@ export async function tensorHello(now: Date = new Date()): Promise<Hello | null>
     failedAt = now.getTime();
   }
   return kept?.hello ?? ((await getCache(LAST_KEY)) as Hello | null);
+}
+
+/** What a visitor's answer is sent as: words as they come, a fresh start, and what to ask next. */
+export type HelloEvent = { text: string } | { reset: true } | { suggestions: string[] };
+
+/** The model's words as they come, without em dashes. What a dash may still follow is held back. */
+async function* liveAnswer(signal: AbortSignal): AsyncGenerator<string> {
+  const apiKey = process.env.CENCORI_COPILOT_API_KEY;
+  if (!apiKey) throw new Error("Not configured");
+  const gateway = new OpenAI({ apiKey, baseURL: GATEWAY_BASE_URL, fetch: safeProviderFetch, timeout: 20_000, maxRetries: 0 });
+  const stream = await gateway.chat.completions.create(
+    {
+      model: MODELS[0],
+      messages: [
+        { role: "system", content: helloPrompt() },
+        { role: "user", content: HELLO_QUESTION },
+      ],
+      max_tokens: MAX_TOKENS,
+      stream: true,
+    },
+    { signal },
+  );
+  let said = "";
+  let held = "";
+  for await (const chunk of stream) {
+    held += chunk.choices[0]?.delta?.content ?? "";
+    const ready = held.replace(/[ \t\u2013\u2014]+$/, "");
+    if (!ready) continue;
+    held = held.slice(ready.length);
+    const piece = noDashesStreaming(ready, said);
+    said += piece;
+    yield piece;
+  }
+  if (said.length < 400) throw new Error("The answer stopped short");
+}
+
+/**
+ * The answer for one visitor, written as they watch; the kept one when it cannot be, in place of
+ * whatever had been written. Nothing at all when there is neither.
+ */
+export async function* streamHello(signal: AbortSignal): AsyncGenerator<HelloEvent> {
+  // The kept answer, and what to ask next, made ready meanwhile.
+  const kept = tensorHello().catch(() => null);
+  let said = false;
+  let whole = false;
+  try {
+    const { allowed } = await checkCustomRateLimit("tensor:hello:live", LIVE_PER_MINUTE, 60);
+    if (allowed) {
+      for await (const text of liveAnswer(signal)) {
+        said = true;
+        yield { text };
+      }
+      whole = true;
+    }
+  } catch (error) {
+    if (signal.aborted) return;
+    console.error("[Tensor Hello] The live answer failed", error);
+  }
+  const hello = await kept;
+  if (!whole && hello) {
+    if (said) yield { reset: true };
+    yield { text: hello.answer };
+  }
+  if ((whole || hello) && hello?.suggestions.length) yield { suggestions: hello.suggestions };
 }
