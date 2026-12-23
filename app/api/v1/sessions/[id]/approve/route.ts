@@ -389,6 +389,7 @@ export async function POST(
                 inputText: toolInputPipeline.inputText,
                 inputSecurity: toolInputPipeline.inputSecurity,
                 tokenMap: toolInputPipeline.tokenMap,
+                securityEnabled: toolInputPipeline.securityEnabled,
                 override: parsedNext.value,
                 logSuccess: (meta) => {
                     void logGatewayRequest(gatewayCtx!, {

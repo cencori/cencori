@@ -248,6 +248,7 @@ export async function POST(
                 inputText: reasonPipeline?.ok ? reasonPipeline.inputText : undefined,
                 inputSecurity: reasonPipeline?.ok ? reasonPipeline.inputSecurity : undefined,
                 tokenMap: reasonPipeline?.ok ? reasonPipeline.tokenMap : undefined,
+                securityEnabled: reasonPipeline?.ok ? reasonPipeline.securityEnabled : undefined,
                 override: undefined,
                 logSuccess: (meta) => {
                     void logGatewayRequest(ctx, {

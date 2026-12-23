@@ -1,6 +1,7 @@
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { checkInputSecurity, type SecurityCheckResult } from '@/lib/safety/multi-layer-check';
 import { getProjectSecurityConfig } from '@/lib/safety/utils';
+import { hidePIIInMessages } from '@/lib/safety/pii-redaction';
 import { triggerSecurityWebhook } from '@/lib/webhooks';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import type { UnifiedMessage } from '@/lib/providers/base';
@@ -27,13 +28,14 @@ export type RunGatewayInputPipelineParams = {
     region?: string | null;
 };
 
-async function logSecurityBlock(
+/** Records that PII was hidden. `inputText` is the text with it already hidden: the record must not keep it either. */
+async function logHiddenPII(
     supabase: SupabaseAdmin,
     params: RunGatewayInputPipelineParams,
     inputSecurity: SecurityCheckResult,
     inputText: string
 ) {
-    const description = `Blocked PII: ${inputSecurity.reasons.map((r) => r.replace(/^\[PII\] /, '')).join(', ')}`;
+    const description = `Hid PII: ${inputSecurity.reasons.map((r) => r.replace(/^\[PII\] /, '')).join(', ')}`;
     const { error } = await supabase.from('security_incidents').insert({
         project_id: params.projectId,
         api_key_id: params.apiKeyId ?? null,
@@ -43,7 +45,7 @@ async function logSecurityBlock(
         description,
         input_text: inputText,
         risk_score: 1,
-        action_taken: 'blocked',
+        action_taken: 'redacted',
         end_user_id: params.endUserId ?? null,
         blocked_at: 'input',
         detection_method: 'pii',
@@ -85,7 +87,8 @@ async function logCustomRuleBlock(
 }
 
 /**
- * Shared pre-provider pipeline: opt-in PII protection on the input.
+ * Shared pre-provider pipeline: opt-in PII protection on the input. PII is hidden from the model
+ * and the request goes on; only a governance policy the organization wrote can refuse one.
  * Used by /api/v1/chat/completions and /api/ai/chat (and other gateway routes).
  * Custom data rules are retired (no project used them); the empty result keeps
  * downstream consumers' shape without a per-request cache lookup.
@@ -107,19 +110,22 @@ export async function runGatewayInputPipeline(
     };
 
     const inputSecurity = checkInputSecurity(inputText, params.messages, securityConfig);
+    const hidesPII = securityConfig.enabled === true && securityConfig.filterPII !== false;
+    let messages = params.messages;
+    let tokenMap = customRules.inputResult.tokenMap;
+    let safeInputText = inputText;
 
-    if (!inputSecurity.safe) {
-        await logSecurityBlock(params.supabase, params, inputSecurity, inputText);
-        const block: GatewayGuardBlock = {
-            ok: false,
-            status: 403,
-            code: 'security_violation',
-            message: 'Request contains personal data (PII)',
-            assistantMessage:
-                'This request was blocked because it contains personal data such as an email, phone number or card number.',
-            reasons: inputSecurity.reasons,
-        };
-        return block;
+    if (hidesPII) {
+        const hidden = new Map(tokenMap ?? []);
+        messages = hidePIIInMessages(messages, hidden, params.projectId);
+        safeInputText = messages.slice().reverse().find((m) => m.role === 'user')?.content || '';
+        if (hidden.size > 0) tokenMap = hidden;
+        // Once per thing the person sent: an agent's later rounds resend the same message with
+        // tool results after it.
+        if (!inputSecurity.safe && messages[messages.length - 1]?.role === 'user') {
+            void logHiddenPII(params.supabase, params, inputSecurity, safeInputText)
+                .catch((error) => console.error('[SECURITY] Failed to log incident:', error));
+        }
     }
 
     if (customRules.inputResult.shouldBlock) {
@@ -163,7 +169,8 @@ export async function runGatewayInputPipeline(
             region: params.region,
             content: inputText,
             signals: {
-                risk_score: inputSecurity.riskScore,
+                // What was found is hidden by now, so it is no longer a risk to weigh.
+                risk_score: 0,
             },
             apiKeyId: params.apiKeyId,
             tier: params.tier,
@@ -182,9 +189,6 @@ export async function runGatewayInputPipeline(
         policyRedactions = enforcement.redactions;
         policyRoute = enforcement.route;
     }
-
-    let messages = params.messages;
-    let tokenMap = customRules.inputResult.tokenMap;
 
     if (customRules.inputResult.wasProcessed && customRules.rules.length > 0) {
         const applied = await applyCustomRulesToUserMessages(
@@ -210,9 +214,9 @@ export async function runGatewayInputPipeline(
     return {
         ok: true,
         messages,
-        inputText,
+        inputText: safeInputText,
         inputSecurity,
-        securityEnabled: securityConfig.enabled === true,
+        securityEnabled: hidesPII,
         customRules,
         tokenMap,
         route: policyRoute,

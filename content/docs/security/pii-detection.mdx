@@ -1,13 +1,13 @@
 ---
 title: "PII Protection"
-description: "Opt-in blocking of requests that contain personal data. Off by default; turn it on per project."
+description: "Opt-in hiding of personal data from the model. Off by default; turn it on per project."
 section: "Security"
 order: 2
 ---
 
 > PII protection is **off by default**. Cencori does not make security decisions for your project unless you turn this on. If you send an email address or a card number and get `200 OK`, that is the expected default. This page covers requests to the Cencori API. For scanning code repositories, see [Cencori Scan](/docs/security/scan).
 
-PII protection is the only built-in request check in Cencori. When it is on, any request whose input contains personal data is blocked before it reaches the model provider.
+PII protection is the only built-in request check in Cencori. When it is on, personal data is replaced with placeholders before a request reaches the model provider, and put back in the answer. The request is never refused for containing it.
 
 ## Turn it on
 
@@ -20,7 +20,7 @@ The change applies to the next request. Turn the switch off to stop checking.
 
 ## What is detected
 
-The check runs on the input text of a request (for chat, the last user message). It looks for:
+The check runs on the text of a request (for chat, every message, including earlier turns and tool results). It looks for:
 
 | Type | What matches |
 |------|--------------|
@@ -29,55 +29,33 @@ The check runs on the input text of a request (for chat, the last user message).
 | **SSN (US)** | `123-45-6789` |
 | **Card number** | 13–19 digit numbers that pass the Luhn check, or digit runs next to words like `card` or `payment` |
 
-**Any single match blocks the request.** There is no score or sensitivity setting, and nothing is masked: the request is either blocked or passed through unchanged.
+There is no score or sensitivity setting: every match is hidden. A bare number that is a JSON value, such as `"created": 1734912345`, is left alone, because it is usually a timestamp or a record ID.
 
-Only input is checked. Model responses are not scanned.
+Images and PDFs sent as files are not read by this check. Only text is.
 
 The check applies to every Cencori endpoint that takes text input: chat, Responses, sessions, embeddings, images, speech, transcription, documents, vision, and memory.
 
-## What a blocked request returns
+## What the model sees
 
-The request never reaches the provider. Cencori returns `403`:
+Each value becomes a placeholder that names its kind:
 
-```json
-{
-  "error": {
-    "message": "Request contains personal data (PII)",
-    "type": "invalid_request_error",
-    "code": "security_violation"
-  },
-  "message": "This request was blocked because it contains personal data such as an email, phone number or card number.",
-  "reasons": ["[PII] Email address detected", "[PII] Phone number detected"]
-}
+```text
+You send:        Email the invoice to jane@example.com
+The model sees:  Email the invoice to [EMAIL_kqzvtahw]
+The model says:  I'll send it to [EMAIL_kqzvtahw] now.
+You receive:     I'll send it to jane@example.com now.
 ```
 
-`reasons` lists each type of personal data that was found.
+- On chat, Responses and sessions, the real values are put back in the answer, streamed or not, and in tool-call arguments, so a tool that sends an email gets the real address.
+- The same value always gets the same placeholder within a project, so the model can tell two people apart.
+- Request logs and saved memories keep the placeholders, not the values.
+- Embeddings and speech use the placeholders, since there is no answer to put values back in.
 
-## Handling blocks in code
+Your code needs no changes. Requests that used to return `403 security_violation` for personal data now return `200`.
 
-```typescript
-try {
-  const response = await cencori.ai.chat({
-    model: 'gpt-4o',
-    messages: [{ role: 'user', content: userInput }],
-  });
-  return response.content;
-} catch (error: any) {
-  if (error.code === 'security_violation') {
-    return {
-      error: 'Your message contains personal information. Please remove it and try again.',
-      reasons: error.reasons,
-    };
-  }
-  throw error;
-}
-```
+## Seeing what was hidden
 
-See the [Error Reference](/docs/api/errors) for the general error shape.
-
-## Seeing blocked requests
-
-Blocked requests appear in **Models → Logs** with the **Filtered** status.
+A message that had something hidden appears in **Models → Logs** with the **Filtered** status, next to the request it belongs to. On Chat Completions, the response's `safety` object lists the kinds found.
 
 To be notified as they happen, add a webhook in **Settings → Webhooks** and subscribe to the **Security Violation** event (`security.violation`):
 
@@ -89,7 +67,7 @@ To be notified as they happen, add a webhook in **Settings → Webhooks** and su
   "data": {
     "incident_type": "pii_input",
     "severity": "high",
-    "description": "Blocked PII: Email address detected",
+    "description": "Hid PII: Email address detected",
     "end_user_id": "user_456"
   }
 }
@@ -103,10 +81,9 @@ Chat requests sent with `passthrough: true` or `fast_lane: true` in the body, or
 
 ## False positives
 
-The phone pattern matches any 10-digit number in the formats above, so order numbers, account numbers, or reference IDs can be blocked. Example data such as `test@example.com` is also blocked. If your traffic legitimately contains these, keep PII protection off for that project, or reformat the identifiers before sending them.
+The phone pattern matches any 10-digit number in the formats above, so order numbers, account numbers, or reference IDs can be hidden too. They come back in the answer, but the model cannot compare them, do arithmetic with them, or read anything from them. If your traffic depends on that, keep PII protection off for that project.
 
 ## Best practices
 
 - Turn PII protection on for production projects that handle real user input, and leave it off where you send test or synthetic data.
-- Tell your users not to share personal details in prompts — Cencori blocks, it does not mask.
 - Watch the Filtered requests in Logs after turning it on, to catch false positives early.

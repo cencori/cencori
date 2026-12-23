@@ -23,6 +23,7 @@ import {
     toUnifiedMessages,
 } from '@/lib/gateway/__tests__/fixtures';
 import { createMockSupabaseForSecurity } from '@/lib/gateway/__tests__/mock-supabase';
+import { deTokenize } from '@/lib/safety/custom-data-rules';
 import { clearLocalGatewayCache } from '@/lib/config-cache';
 
 describe('Gateway input pipeline contract', () => {
@@ -47,7 +48,7 @@ describe('Gateway input pipeline contract', () => {
         }
     });
 
-    it('blocks PII when protection is enabled', async () => {
+    it('hides PII and lets the request through when protection is enabled', async () => {
         const supabase = createMockSupabaseForSecurity({ tier: 'pro' });
         const messages = toUnifiedMessages([{ role: 'user', content: PII_USER_MESSAGE }]);
 
@@ -58,11 +59,31 @@ describe('Gateway input pipeline contract', () => {
             messages,
         });
 
-        expect(result.ok).toBe(false);
-        if (!result.ok) {
-            expect(result.status).toBe(403);
-            expect(result.code).toBe('security_violation');
+        // The request goes on; what the model would have read is hidden, and can be restored.
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+            const sent = result.messages[0].content;
+            expect(sent).toMatch(/^Please email the summary to \[EMAIL_[a-z]{8}\] and call me on \[PHONE_[a-z]{8}\]\.$/);
+            expect(result.inputText).toBe(sent);
+            expect(result.inputSecurity.safe).toBe(false);
+            expect(deTokenize(sent, result.tokenMap!)).toBe(PII_USER_MESSAGE);
         }
+    });
+
+    it('hides PII in earlier turns and tool results too, not only the last message', async () => {
+        const result = await runGatewayInputPipeline({
+            supabase: createMockSupabaseForSecurity({ tier: 'pro' }) as never,
+            projectId: 'proj-1',
+            tier: 'pro',
+            messages: [
+                { role: 'user', content: 'Find Jane' },
+                { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'find', arguments: '{"q":"jane.doe@example.com"}' } }] },
+                { role: 'tool', toolCallId: 'c1', content: 'jane.doe@example.com, 555-123-4567' },
+                { role: 'user', content: 'Thanks. Who is she?' },
+            ],
+        });
+        expect(result.ok).toBe(true);
+        if (result.ok) expect(JSON.stringify(result.messages)).not.toMatch(/example\.com|555-123/);
     });
 
     it('allows jailbreak-style prompts even with protection on (only PII is checked)', async () => {
@@ -120,7 +141,7 @@ describe('Gateway input pipeline contract', () => {
         expect(result.ok).toBe(true);
     });
 
-    it('same fixture: Pro block decision is identical across two invocations (route parity baseline)', async () => {
+    it('same fixture: the hidden text is identical across two invocations (route parity baseline)', async () => {
         const supabase = createMockSupabaseForSecurity({ tier: 'pro' });
         const messages = toUnifiedMessages([{ role: 'user', content: PII_USER_MESSAGE }]);
         const params = {
@@ -136,9 +157,6 @@ describe('Gateway input pipeline contract', () => {
         const second = await runGatewayInputPipeline(params);
 
         expect(first.ok).toBe(second.ok);
-        if (!first.ok && !second.ok) {
-            expect(first.status).toBe(second.status);
-            expect(first.code).toBe(second.code);
-        }
+        if (first.ok && second.ok) expect(first.messages).toEqual(second.messages);
     });
 });

@@ -1340,3 +1340,50 @@ describe('widgets (render_ui)', () => {
         expect(req.messages.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'call_c', content: '{"status":"shipped"}' });
     });
 });
+
+describe('PII protection in a session', () => {
+    const EMAIL = 'jane.doe@example.com';
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockResolveGatewayProvider.mockResolvedValue({ model: 'gpt-4o', actualModel: 'gpt-4o', actualProvider: 'openai', customProviderTag: undefined, provider: makeProvider() } as never);
+        mockPreProcessBuiltInTools.mockResolvedValue({ systemContext: '', toolOutputs: [] });
+        mockOrgHasOutputPolicies.mockResolvedValue(false);
+    });
+
+    it('hides what an earlier turn restored, and hands the caller the real value', async () => {
+        const inserted: Array<Record<string, unknown>> = [];
+        const gw = makeGateways();
+        const history = [
+            { event_type: 'turn.started', payload: { input_text: `My sister is ${EMAIL}` } },
+            { event_type: 'turn.completed', payload: { output: { text: `Noted: ${EMAIL}` } } },
+        ];
+        const supabase = {
+            from: vi.fn(() => {
+                const chain: Record<string, unknown> = {};
+                for (const name of ['select', 'eq', 'in', 'order', 'limit', 'lt', 'update']) chain[name] = () => chain;
+                chain.insert = async (row: Record<string, unknown>) => { inserted.push(row); return { error: null }; };
+                chain.single = async () => ({ data: null, error: null });
+                chain.then = (resolve: (v: unknown) => unknown) => Promise.resolve({ data: history, error: null }).then(resolve);
+                return chain;
+            }),
+            rpc: vi.fn().mockResolvedValue({ data: null, error: null }),
+        };
+        let sent = '';
+        mockStreamGatewayChat.mockImplementation((({ request }: { request: { messages: unknown[] } }) => (async function* () {
+            sent = JSON.stringify(request.messages);
+            const marker = /\[EMAIL_[a-z]{8}\]/.exec(sent)![0];
+            yield { delta: `She is at ${marker}`, actualModel: 'gpt-4o', actualProvider: 'openai' };
+            yield { delta: '', finishReason: 'stop', actualModel: 'gpt-4o', actualProvider: 'openai' };
+        })()) as never);
+        const result = await executeSessionTurn({
+            supabase: supabase as never, gatewayCtx: gw.gatewayCtx as never, sessionId: 'sid', turnNumber: 2, model: 'gpt-4o',
+            inputMessages: [{ role: 'user', content: 'What was her email?' }], inputText: 'What was her email?',
+            securityEnabled: true, endUserId: null, tier: 'pro' as never, logSuccess: gw.logSuccess, incrementUsage: gw.incrementUsage,
+        });
+        if (!result.ok) throw new Error('expected ok');
+        const all = await result.response.text();
+        expect(sent).toContain('What was her email?');
+        expect(sent).not.toContain(EMAIL);
+        expect(all).toContain(`She is at ${EMAIL}`);
+    });
+});

@@ -24,6 +24,7 @@ import {
     DocumentValidationError,
     MAX_DOCUMENT_BYTES,
 } from '@/lib/documents/extract';
+import { deTokenize } from '@/lib/safety/custom-data-rules';
 import { runGatewayInputPipeline } from '@/lib/gateway/input-guard';
 import { promptPayload, textResponsePayload } from '@/lib/gateway/log-payload';
 import { describeDocumentInput } from '@/lib/documents/log';
@@ -112,7 +113,8 @@ export async function POST(req: NextRequest) {
                 { requestId: ctx.requestId }
             );
         }
-        result.text = contentGuard.messages[0]?.content ?? result.text;
+        // The text goes back to whoever sent the document, not to a model: nothing in it is hidden.
+        result.text = deTokenize(contentGuard.messages[0]?.content ?? result.text, contentGuard.tokenMap ?? new Map());
 
         await logGatewayRequest(ctx, {
             endpoint: 'documents/extract',

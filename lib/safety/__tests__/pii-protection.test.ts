@@ -18,7 +18,7 @@ describe('PII protection (opt-in)', () => {
         ['phone', 'Call me on 555-123-4567'],
         ['ssn', 'My SSN is 123-45-6789'],
         ['card', 'My card number is 4242 4242 4242 4242'],
-    ])('blocks a single %s when on', (_kind, text) => {
+    ])('finds a single %s when on', (_kind, text) => {
         const result = checkInputSecurity(text, [], ON);
         expect(result.safe).toBe(false);
         expect(result.reasons.every((reason) => reason.startsWith('[PII]'))).toBe(true);
@@ -38,5 +38,18 @@ describe('PII protection (opt-in)', () => {
         const result = detectPII('jane@example.com or 555-123-4567');
         expect(result.safe).toBe(false);
         expect(result.reasons).toEqual(['Email address detected', 'Phone number detected']);
+    });
+
+    test.each([
+        ['property access that spells "at"', 'const x = obj.data.value; row.format.date'],
+        ['a JSON timestamp or id', '{"created": 1734912345, "id": 5551234567, "ms": 1734912345678}'],
+    ])('leaves %s alone', (_kind, text) => {
+        expect(detectPII(text).safe).toBe(true);
+    });
+
+    test('stays fast on long unbroken text', () => {
+        const started = Date.now();
+        detectPII(`${'aGk+/x.9'.repeat(60_000)} a@b.co ${'1 '.repeat(50_000)}`);
+        expect(Date.now() - started).toBeLessThan(2_000);
     });
 });

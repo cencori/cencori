@@ -8,6 +8,7 @@
  * function before the work lands.
  */
 
+import { hidePII } from '@/lib/safety/pii-redaction';
 import { waitUntil } from '@vercel/functions';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import type { GatewayContext } from '@/lib/gateway-middleware';
@@ -62,15 +63,20 @@ export async function buildMaskedLogPayloads(params: {
      */
     toolCalls?: Array<{ name: string; arguments: string }>;
     customRules?: CustomRulesPipelineResult | null;
+    /** Set when PII protection is on: the answer goes to the caller with real values in it, the log keeps them hidden. */
+    hidePIIFor?: string | null;
 }): Promise<{
     loggedMessages: Array<{ role: string; content: string }>;
     loggedResponse: string;
     loggedToolCalls: Array<{ name: string; arguments: string }>;
 }> {
-    const { messages, responseText, customRules } = params;
+    const { customRules } = params;
+    const hide = (text: string) => params.hidePIIFor ? hidePII(text, new Map(), params.hidePIIFor) : text;
+    const responseText = hide(params.responseText);
+    const messages = params.messages.map((message) => ({ ...message, content: hide(message.content) }));
     const toolCalls = (params.toolCalls ?? []).map((call) => ({
         name: call.name,
-        arguments: truncateForLog(call.arguments),
+        arguments: truncateForLog(hide(call.arguments)),
     }));
 
     if (!customRules || customRules.rules.length === 0) {

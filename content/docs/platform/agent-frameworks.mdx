@@ -15,7 +15,7 @@ Cencori solves this by sitting between your agent and the LLM:
 - **Full observability:** See every request, token count, and cost
 - **Automatic failover:** If OpenAI is down, route to Anthropic
 - **Rate limiting:** Prevent runaway agents from burning your budget
-- **PII protection (opt-in):** Block requests that contain personal data
+- **PII protection (opt-in):** Hide personal data from the model
 - **Multi-provider:** Use any model from any provider
 
 ## How It Works
@@ -185,7 +185,7 @@ Once your agent is routing through Cencori, you get:
 | **Full Observability** | Every LLM call logged with tokens, cost, latency, and full request/response. |
 | **Cost Tracking** | Real-time spend tracking per agent, per task, per user. |
 | **Automatic Failover** | If OpenAI is down, automatically route to Anthropic or Gemini. |
-| **Opt-in PII Protection** | Block requests that contain personal data after turning on **PII protection** in the project's **Settings → General**. |
+| **Opt-in PII Protection** | Hide personal data from the model after turning on **PII protection** in the project's **Settings → General**. |
 
 ## Troubleshooting
 

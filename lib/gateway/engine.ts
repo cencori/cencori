@@ -50,6 +50,7 @@ import { type GatewayBillingMode } from '@/lib/gateway/model-access';
 import type { QuotaCheckResult } from '@/lib/end-user-billing';
 import type { SecurityCheckResult } from '@/lib/safety/multi-layer-check';
 import { deTokenize } from '@/lib/safety/custom-data-rules';
+import { hidePIIInMessages, restoreToolArguments, withPlaceholderNote } from '@/lib/safety/pii-redaction';
 import {
     STREAM_GUARD_EMIT_BATCH_CHARS,
     STREAM_GUARD_HOLDBACK_CHARS,
@@ -252,8 +253,8 @@ export type GatewayEngineParams = {
     performance?: GatewayPerformanceTracker;
     onPerformance?: (metrics: GatewayPerformanceMetrics) => void;
     /**
-     * Explicit dashboard opt-in for the legacy output scanner. Absent/false =
-     * output passes with zero risk signals; governance policies still enforce.
+     * PII protection is on for the project: PII anywhere in the messages is hidden
+     * from the model and restored in what it says and calls.
      */
     securityEnabled?: boolean;
     /**
@@ -643,12 +644,13 @@ export async function runGatewayEngine(
             gatewayCtx,
             tier,
             endUserId: params.endUserId,
-            query: userInputText || inputText,
+            // With PII protection on, the search sees what the model sees.
+            query: params.securityEnabled ? inputText : userInputText || inputText,
             builtInTools,
         });
         const preProcessResult = { toolOutputs: builtInContext.toolOutputs };
 
-        const messages = params.messages ?? parseInputToMessages(body.input, body.instructions);
+        let messages = params.messages ?? parseInputToMessages(body.input, body.instructions);
 
         if (builtInContext.contextMessage) messages.unshift(builtInContext.contextMessage);
 
@@ -706,6 +708,13 @@ export async function runGatewayEngine(
                     },
                 });
             }
+        }
+
+        // PII protection covers what was added after the input was checked as well: stored
+        // responses, memories and knowledge. Already-hidden values are left as they are.
+        if (params.securityEnabled) {
+            messages = hidePIIInMessages(messages, effectiveTokenMap, gatewayCtx.projectId);
+            if (effectiveTokenMap.size > 0) messages = withPlaceholderNote(messages);
         }
 
         const tracelessCallIds = findTracelessCallTurns(messages);
@@ -840,7 +849,7 @@ export async function runGatewayEngine(
             if (forceSchemaResult && schemaToolName && result.toolCalls?.length) {
                 const schemaCall = result.toolCalls.find(tc => tc.function.name === schemaToolName);
                 if (schemaCall?.function.arguments) {
-                    content = schemaCall.function.arguments;
+                    content = restoreToolArguments(schemaCall.function.arguments, effectiveTokenMap);
                 }
             }
 
@@ -867,7 +876,7 @@ export async function runGatewayEngine(
                     id: tc.id,
                     type: tc.type || 'function',
                     name: tc.function.name,
-                    arguments: tc.function.arguments,
+                    arguments: restoreToolArguments(tc.function.arguments, effectiveTokenMap),
                 })),
                 ...recovered.calls.map(call => ({
                     id: generateId('call'),
@@ -1408,6 +1417,10 @@ export async function runGatewayEngine(
                 const complete = async (providerFinishReason: string) => {
                     closeReasoning();
                     if (effectiveTokenMap.size > 0) {
+                        // Tool calls go out with the real values: a mail tool needs the address.
+                        for (const call of Object.values(collectedToolCalls)) {
+                            call.arguments = restoreToolArguments(call.arguments, effectiveTokenMap);
+                        }
                         fullText = deTokenize(fullText, effectiveTokenMap);
                         if (fullReasoning) {
                             fullReasoning = deTokenize(fullReasoning, effectiveTokenMap);

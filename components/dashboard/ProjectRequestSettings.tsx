@@ -112,14 +112,14 @@ function ToggleRow({
 
 /**
  * PII protection is the only built-in check, and it is opt-in: Cencori does
- * not make security decisions for a project unless it turns this on. Blocked
- * requests show up in Logs as filtered.
+ * not make security decisions for a project unless it turns this on. What it
+ * finds is hidden from the model and the request goes on; Logs marks it as filtered.
  */
 export function PiiProtectionSetting({ projectId }: { projectId: string }) {
     const setting = useProjectToggleSetting({
         queryKey: ['securitySettings', projectId],
         title: 'PII protection',
-        description: 'Block requests that contain emails, phone numbers, SSNs or card numbers. Blocked requests appear in Logs.',
+        description: 'Hide emails, phone numbers, SSNs and card numbers from the model. It still answers, and the real values are put back in its reply.',
         load: () => fetch(`/api/projects/${projectId}/security/settings`),
         save: (enabled) => fetch(`/api/projects/${projectId}/security/settings`, {
             method: 'PUT',

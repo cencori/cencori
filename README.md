@@ -31,7 +31,7 @@ Cencori provides the five foundational building blocks required to ship and scal
 ### 1. Models (The Entryway)
 The secure, unified API for all your AI models.
 - **Multi-Provider Support** — One API for OpenAI, Anthropic, Gemini, Llama, and more.
-- **Opt-in Security** — PII detection and prompt injection blocking when you enable it in Project > Security (off by default; identical for BYOK and managed keys).
+- **Opt-in Security** — PII hidden from the model when you enable it in Project > Security (off by default; identical for BYOK and managed keys).
 - **Streaming & SSE** — Real-time responses with built-in token counting and cost tracking.
 - **Global Observability** — Complete audit logs and analytics for every request.
 
@@ -314,11 +314,10 @@ Transparent, prepaid pricing model:
 
 Enable per project in Project > Security (off by default). When on:
 
-- **PII Detection** - Blocks emails, phone numbers, SSNs, credit cards on inputs (`403 security_violation`)
-- **Content Safety** - Scores injection / jailbreak heuristics against your Safety Threshold
-- **Safety Scores** - Blocked requests log safety scores and incidents for compliance
+- **PII Protection** - Hides emails, phone numbers, SSNs and card numbers from the model. It still answers, and the real values are put back in the reply
+- **Incidents** - Each time something is hidden, an incident is logged with the placeholders, not the real values
 
-Output blocking additionally requires a governance policy or custom data rule — the master switch alone does not block outputs. `passthrough: true` / `fast_lane: true` skips all guards. Behavior is identical for BYOK and managed keys.
+Blocking a request or an answer takes a governance policy or custom data rule; the switch alone never blocks. `passthrough: true` / `fast_lane: true` skips all guards. Behavior is identical for BYOK and managed keys.
 
 ### **Global Observability**
 

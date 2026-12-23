@@ -159,6 +159,19 @@ Avoid generating code against these surfaces unless the target project already i
 - Use `https://api.cencori.com/v1` only for OpenAI-compatible clients.
 - Use the SDK default base URL unless you intentionally need to override it.
 
+## PII Protection
+
+Opt-in per project (project settings, Request handling; off by default; paid plans). When on:
+
+- Emails, phone numbers, SSNs and card numbers are hidden from the model behind placeholders such as `[EMAIL_…]`. This covers the whole conversation sent to the model, including tool results and recalled memories.
+- The request is NOT blocked. It returns `200`, and the real values are put back in the reply (streamed or not) and in tool-call arguments. Do not write `403` handling for PII.
+- The model cannot read, compare or calculate with a hidden value.
+- Logs and security incidents keep the placeholders, not the real values.
+- Passwords and text inside images are not detected.
+- A request can still be blocked by a rule you set yourself: `403 data_rule_block` (custom data rule), `403 policy_violation` or `403 policy_requires_approval` (governance policy).
+
+Docs: https://cencori.com/docs/security/pii-detection
+
 ## Recommended Next.js Setup
 
 Assumption: Next.js App Router with Vercel AI SDK.

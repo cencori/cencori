@@ -19,9 +19,13 @@ import { PII_USER_MESSAGE, toUnifiedMessages } from '@/lib/gateway/__tests__/fix
 import { createMockSupabaseForSecurity } from '@/lib/gateway/__tests__/mock-supabase';
 
 describe('Gateway input pipeline webhooks', () => {
-    it('fires triggerSecurityWebhook on PII block', async () => {
+    it('records hidden PII and fires triggerSecurityWebhook, without the PII itself', async () => {
         const supabase = createMockSupabaseForSecurity({ tier: 'pro' });
         const messages = toUnifiedMessages([{ role: 'user', content: PII_USER_MESSAGE }]);
+
+        const insert = vi.fn(async (_row: Record<string, unknown>) => ({ error: null }));
+        const from = supabase.from.getMockImplementation()!;
+        supabase.from.mockImplementation(((table: string) => table === 'security_incidents' ? { insert } : from(table)) as never);
 
         const result = await runGatewayInputPipeline({
             supabase: supabase as never,
@@ -33,7 +37,10 @@ describe('Gateway input pipeline webhooks', () => {
             endUserId: 'end-user-42',
         });
 
-        expect(result.ok).toBe(false);
+        expect(result.ok).toBe(true);
+        await vi.waitFor(() => expect(mockTriggerSecurityWebhook).toHaveBeenCalled());
+        expect(insert.mock.calls[0][0]).toMatchObject({ action_taken: 'redacted' });
+        expect(JSON.stringify(insert.mock.calls[0][0])).not.toMatch(/example\.com|555-123/);
         expect(mockTriggerSecurityWebhook).toHaveBeenCalledWith(
             'proj-webhook',
             expect.objectContaining({

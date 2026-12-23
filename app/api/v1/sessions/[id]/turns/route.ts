@@ -24,6 +24,7 @@ import {
     type TranslatableInputItem,
 } from "@/lib/gateway/responses-translate";
 import { runGatewayInputPipeline } from "@/lib/gateway/input-guard";
+import { hidePII } from "@/lib/safety/pii-redaction";
 import { buildMaskedLogPayloads } from "@/lib/gateway/chat-post-success";
 import { toOpenAiErrorBody } from "@/lib/gateway/guard-types";
 import type { ResponsesRequest } from "@/lib/gateway/v1-responses-execute";
@@ -643,7 +644,10 @@ export async function POST(
                         directive,
                         settings,
                         userText: inputPipeline.inputText,
-                        assistantText,
+                        // Facts are drawn out by a model too, which sees no more than the first did.
+                        assistantText: inputPipeline.securityEnabled
+                            ? hidePII(assistantText, new Map(), activeGatewayCtx.projectId)
+                            : assistantText,
                     })
                 );
             }
@@ -860,6 +864,7 @@ export async function POST(
             inputText: inputPipeline.inputText,
             inputSecurity: inputPipeline.inputSecurity,
             tokenMap: inputPipeline.tokenMap,
+            securityEnabled: inputPipeline.securityEnabled,
             onCompletion: scheduleMemoryWriteback,
             pauseOnToolCalls: body.pause_on_tool_calls ?? false,
             knowledgeContext,
@@ -886,6 +891,7 @@ export async function POST(
                             })),
                             responseText: meta.responseText ?? '',
                             customRules: inputPipeline.customRules,
+                            hidePIIFor: inputPipeline.securityEnabled ? activeGatewayCtx.projectId : null,
                         });
 
                         await logGatewayRequest(activeGatewayCtx, {

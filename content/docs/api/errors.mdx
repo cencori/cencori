@@ -78,7 +78,7 @@ The AI endpoints return these via `error` (and `code` where meaningful):
 | `provider_timeout` | 504 | Long-running provider job (e.g. AssemblyAI polling) expired |
 | `internal_error` | 500 | Unexpected server failure |
 
-[PII protection](/docs/security/pii-detection) blocks return `403` with `error.code: security_violation`, plus a top-level `message` and `reasons` — but only when PII protection is on for the project (default off). With it off, requests containing personal data return `200 OK` unmodified.
+[PII protection](/docs/security/pii-detection) does not return an error. When it is on, personal data is hidden from the model and the request is answered as usual.
 
 ## Rate Limit Headers
 

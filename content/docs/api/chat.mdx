@@ -311,7 +311,7 @@ Chat responses include a `safety` object that says whether [PII protection](/doc
 }
 ```
 
-- `scanned: true` — PII protection is on for the project and the input passed the check. A request that fails the check is not answered: it returns `403 security_violation` instead (see [What a blocked request returns](/docs/security/pii-detection#what-a-blocked-request-returns)).
+- `scanned: true` — PII protection is on for the project. `safe: false` means personal data was found and hidden from the model, with the kinds listed in `reasons`; the request is still answered (see [What the model sees](/docs/security/pii-detection#what-the-model-sees)).
 - `scanned: false` — PII protection is off for the project, or the request used the passthrough lane (`passthrough` / `fast_lane`).
 
 Streams carry the same information as headers: `X-Cencori-Safety-Scanned` (`true` / `false`), and when scanned, `X-Cencori-Safety-Input` and `X-Cencori-Safety-Score`.

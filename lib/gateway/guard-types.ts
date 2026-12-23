@@ -16,9 +16,10 @@ export type GatewayGuardBlock = {
 export type GatewayInputPipelineSuccess = {
     ok: true;
     messages: UnifiedMessage[];
+    /** The last user message, as the model may see it (PII hidden when protection is on). */
     inputText: string;
     inputSecurity: SecurityCheckResult;
-    /** Explicit dashboard opt-in for gateway scanning (false = checks skipped). */
+    /** PII protection is on for this project: PII is hidden from the model (false = checks skipped). */
     securityEnabled: boolean;
     customRules: CustomRulesPipelineResult;
     tokenMap?: Map<string, string>;

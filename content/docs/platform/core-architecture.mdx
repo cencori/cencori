@@ -16,7 +16,7 @@ Cencori is not just an "AI Proxy." We are a **Cloud Intelligence Provider (CIP)*
 
 1.  **Your app** calls Cencori with the SDK or the HTTP API.
 2.  **Your key is checked**, along with the project's limits, budget and network rules.
-3.  **PII protection (opt-in, off by default)**: if turned on in the project's **Settings → General**, the input is checked for personal data and blocked with `403` if any is found.
+3.  **PII protection (opt-in, off by default)**: if turned on in the project's **Settings → General**, personal data in the input is hidden from the model and put back in its answer.
 4.  **Routing**: Cencori sends the request to the right provider for the model, following your project's defaults and fallback rules.
 5.  **The provider answers**, and the response streams back to your app.
 6.  **Logging and billing**: the request is logged with its tokens, cost and latency, and billed to your credits (or to your provider account with BYOK).
@@ -61,4 +61,4 @@ Why choose Cencori over other solutions?
 
 - **Cencori API**: The unified entry point for all AI requests.
 - **Billing**: The economic engine. Meter, limit, and charge users for AI usage.
-- **PII Protection**: The opt-in check that blocks requests containing personal data, turned on in the project's Settings → General.
+- **PII Protection**: The opt-in setting that hides personal data from the model, turned on in the project's Settings → General.

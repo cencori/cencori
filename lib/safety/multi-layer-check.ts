@@ -31,8 +31,8 @@ const PASS: SecurityCheckResult = {
 };
 
 /**
- * Check user input before it reaches the model. Blocks when PII protection is
- * on and any PII is found.
+ * Check user input before it reaches the model. Not safe means PII protection is
+ * on and found something, which the gateway then hides; it does not refuse.
  */
 export function checkInputSecurity(
     inputText: string,

@@ -35,6 +35,7 @@ import type { AgentToolset } from '@/lib/embedded/agent-tools';
 import { recordSessionApprovalRequested } from '@/lib/governance/record-session';
 import { applyPolicyRedactions } from '@/lib/governance/policy-enforcement';
 import { deTokenize } from '@/lib/safety/custom-data-rules';
+import { hidePIIInMessages, restoreToolArguments, withPlaceholderNote } from '@/lib/safety/pii-redaction';
 import type { SecurityCheckResult } from '@/lib/safety/multi-layer-check';
 import { RENDER_UI_TOOL, RENDER_UI_TOOL_NAME, runRenderUi, widgetSummary } from '@/lib/gateway/render-ui-tool';
 
@@ -63,6 +64,8 @@ export type TurnExecuteParams = {
     inputText: string;
     inputSecurity?: SecurityCheckResult;
     tokenMap?: Map<string, string>;
+    /** PII protection is on: PII in the conversation is hidden from the model and restored after it. */
+    securityEnabled?: boolean;
     pauseOnToolCalls?: boolean;
     endUserId: string | null;
     tier: SubscriptionTier;
@@ -232,6 +235,7 @@ function makeStream(params: {
     inputSecurity?: SecurityCheckResult;
     knowledgeContext?: { block: string | null; citations: Array<{ chunk_id: string; source_id: string; ord?: number | null; score: number }> };
     tokenMap?: Map<string, string>;
+    securityEnabled?: boolean;
     endUserId?: string | null;
     tier: SubscriptionTier;
     logSuccess: (m: { provider: string; model: string; status: 'success' | 'success_fallback' | 'error'; promptTokens: number; completionTokens: number; totalTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; uncachedPromptTokens?: number; providerCostUsd: number; cencoriChargeUsd: number; markupPercentage: number; errorMessage?: string; responseText?: string }) => void;
@@ -253,10 +257,16 @@ function makeStream(params: {
         supabase, gatewayCtx, sessionId, turnNumber, resolved,
         messages, functionTools, forceSchemaResult, schemaToolName, tool_choice,
         temperature, max_output_tokens, pauseOnToolCalls, needsApprovalToolNames, collectedBuiltinToolOutputs,
-        instructions, inputText, inputSecurity, tokenMap, endUserId,
+        instructions, inputSecurity, securityEnabled, endUserId,
         tier, logSuccess, incrementUsage, recordEndUserUsage, onCompletion, knowledgeContext, reasoningEffort,
         pinnedConnectionId, agentTools, resumed, turnMetadata, widgets,
     } = params;
+    // With PII protection on, what tools return during the turn adds to this as well.
+    const tokenMap = params.tokenMap ?? (securityEnabled ? new Map<string, string>() : undefined);
+    // Stored and shown as the person wrote it; each later turn hides it again on the way to the model.
+    const inputText = securityEnabled && tokenMap && params.inputText
+        ? deTokenize(params.inputText, tokenMap)
+        : params.inputText;
 
     // Output can only be blocked or redacted by a governance output policy.
     // Without one, nothing can change the reply after the fact, so its text
@@ -359,7 +369,8 @@ function makeStream(params: {
                         : { input_text: inputText }),
                     input_messages: messages.map(storedMessage),
                     input_security: inputSecurity,
-                    input_token_map: tokenMap ? Object.fromEntries(tokenMap) : undefined,
+                    input_token_map: tokenMap?.size ? Object.fromEntries(tokenMap) : undefined,
+                    ...(securityEnabled ? { hide_pii: true } : {}),
                     // Frozen turn controls so an approved resume runs on the
                     // same key and effort as the paused turn.
                     ...(pinnedConnectionId ? { provider_connection_id: pinnedConnectionId } : {}),
@@ -434,13 +445,18 @@ function makeStream(params: {
                     let roundStarted = fullText.length;
                     for (const key of Object.keys(toolCalls)) delete toolCalls[key];
                     reportedUsage = undefined;
+                    let sent = conversation;
+                    if (securityEnabled && tokenMap) {
+                        sent = hidePIIInMessages(conversation, tokenMap, gatewayCtx.projectId);
+                        if (tokenMap.size > 0) sent = withPlaceholderNote(sent);
+                    }
                     for await (const chunk of streamGatewayChat({
                         supabase, projectId: gatewayCtx.projectId,
                         organizationId: gatewayCtx.organizationId,
                         allowedModels: gatewayCtx.allowedModels, sponsoredModels: gatewayCtx.sponsoredModels,
                         tensorModelPolicy: gatewayCtx.tensorModelPolicy, tier,
                         request: {
-                            messages: conversation, model: resolved.model,
+                            messages: sent, model: resolved.model,
                             temperature, maxTokens: max_output_tokens, stream: true,
                             // After ending the conversation the agent only says goodbye.
                             tools: functionTools.length > 0 && !conversationEnded ? functionTools : undefined,
@@ -512,7 +528,7 @@ function makeStream(params: {
                                 }];
                                 for (const call of requested) {
                                     // Arguments may carry masked placeholders; the endpoint gets the real values.
-                                    const args = tokenMap ? deTokenize(call.args, tokenMap) : call.args;
+                                    const args = restoreToolArguments(call.args, tokenMap);
                                     if (isRenderUi(call.name)) {
                                         conversation = [...conversation, { role: 'tool', content: await renderWidget(call, args), toolCallId: call.id }];
                                         continue;
@@ -549,7 +565,7 @@ function makeStream(params: {
 
                             fullText = tokenMap ? deTokenize(fullText, tokenMap) : fullText;
                             for (const toolCall of callValues) {
-                                if (tokenMap) toolCall.args = deTokenize(toolCall.args, tokenMap);
+                                toolCall.args = restoreToolArguments(toolCall.args, tokenMap);
                             }
 
                             const safeInputSecurity = inputSecurity ?? {
@@ -916,7 +932,7 @@ export async function executeSessionTurn(params: TurnExecuteParams): Promise<Tur
             pauseOnToolCalls: pauseOnToolCalls ?? false,
             needsApprovalToolNames,
             collectedBuiltinToolOutputs: [...builtIn.toolOutputs],
-            instructions, inputText, inputSecurity, tokenMap, endUserId: params.endUserId,
+            instructions, inputText, inputSecurity, tokenMap, securityEnabled: params.securityEnabled, endUserId: params.endUserId,
             tier, logSuccess, incrementUsage, recordEndUserUsage, onCompletion,
             knowledgeContext,
             reasoningEffort: params.reasoningEffort,
@@ -945,6 +961,7 @@ export type ResumeTurnParams = {
     inputText?: string;
     inputSecurity?: SecurityCheckResult;
     tokenMap?: Map<string, string>;
+    securityEnabled?: boolean;
     /** Continue under another agent configuration (a handoff); see session-resume-override. */
     override?: ResumeOverride;
     /** The installed agent's own tools, so the resumed turn can keep running them. */
@@ -1162,6 +1179,8 @@ export async function resumeSessionTurn(params: ResumeTurnParams): Promise<TurnE
             inputText: [inputText, resumedInputText].filter(Boolean).join('\n') || undefined,
             inputSecurity: resumedInputSecurity ?? storedInputSecurity,
             tokenMap: storedTokenMap.size > 0 ? storedTokenMap : undefined,
+            // A turn that began with PII hidden goes on that way.
+            securityEnabled: params.securityEnabled || sp.hide_pii === true,
             // The customer the approve/reject route checked the resumed turn for, if any.
             endUserId: gatewayCtx.billedEndUserId ?? null,
             tier, logSuccess, incrementUsage, recordEndUserUsage,

@@ -60,6 +60,7 @@ import { getGatewayFeatureFlags, mapProviderErrorToHttpResponse } from "@/lib/ga
 import { ChatContentError, chatToUnifiedMessages, type ChatMessage } from "@/lib/gateway/chat-content";
 import { detectProviderFromModel } from "@/lib/providers/config";
 import { waitUntil } from "@vercel/functions";
+import { hidePII } from "@/lib/safety/pii-redaction";
 import { promptPayload } from "@/lib/gateway/log-payload";
 import { buildInputSafetyBlock, safetyHeaders } from "@/lib/gateway/safety-response";
 import {
@@ -1011,6 +1012,8 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             && !memoryDirective?.retrieve
             && knowledgeBaseIds.length === 0
             && !fastLane
+            // An answer with hidden values restored in it belongs to this request alone.
+            && !inputPipeline.tokenMap?.size
             && !isAutoRouterModel(model)
             && !responsesBody?.previous_response_id
             && !responsesBody?.response_format
@@ -1239,7 +1242,10 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                         directive,
                         settings,
                         userText: inputPipeline.inputText,
-                        assistantText,
+                        // Facts are drawn out by a model too, which sees no more than the first did.
+                        assistantText: inputPipeline.securityEnabled
+                            ? hidePII(assistantText, new Map(), activeGatewayCtx.projectId)
+                            : assistantText,
                     })
                 );
             }
@@ -1262,6 +1268,7 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                         responseText: meta.responseText ?? "",
                         toolCalls: meta.toolCalls,
                         customRules: inputPipeline.customRules,
+                        hidePIIFor: inputPipeline.securityEnabled ? activeGatewayCtx.projectId : null,
                     });
 
                     await logGatewayRequest(activeGatewayCtx, {

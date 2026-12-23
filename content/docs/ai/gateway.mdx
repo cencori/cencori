@@ -124,7 +124,7 @@ Cencori's only built-in request check is [PII protection](/docs/security/pii-det
 
 - Default: off. Requests pass through unchanged and return `200 OK`, even if they contain personal data. This is expected, not a bypass.
 - To turn it on: open the project's **Settings → General**, and under **Request handling** turn on **PII protection** (paid plans).
-- When on: any email address, phone number, US SSN, or card number in the input blocks the request with `403 security_violation`. Nothing is masked — the request is either blocked or passed through unchanged. Model responses are not scanned.
+- When on: email addresses, phone numbers, US SSNs and card numbers in the input are replaced with placeholders before the model sees them, and put back in its answer and tool calls. The request is never refused for containing them. New personal data in a model's response is not scanned.
 - Bypass: `passthrough: true` / `fast_lane: true` body fields, or `x-cencori-passthrough: true` / `x-cencori-fast-lane: true` headers, skip the check on chat requests.
 
 If you test with an email or card number and get `200 OK`, check whether PII protection is on for the project before assuming a provider-key (BYOK) issue.
