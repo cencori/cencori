@@ -26,7 +26,9 @@ import {
   verifyGroupToken,
   verifyScheduleToken,
   verifyTaskToken,
+  siteTokenSha256,
 } from "@/lib/tensor-cloud";
+import type { AppHosts } from "@/lib/tensor-app-hosts";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -857,6 +859,11 @@ export type TensorCloudDeployment = {
   /** When the owner's plan stopped including this app, and when they were warned it will go. */
   paused_at?: string | null;
   pause_warned_at?: string | null;
+  /** While its app is being moved to a shared machine, and what it left on Fly (lib/tensor-site-move.ts). */
+  moving_since?: string | null;
+  moved_at?: string | null;
+  moved_from_machine_id?: string | null;
+  moved_from_volume_id?: string | null;
 };
 
 export function deploymentJson(deployment: TensorCloudDeployment) {
@@ -948,12 +955,20 @@ export async function countSiteMachines(admin: Admin, userId: string, exceptTask
   return count ?? 0;
 }
 
-type SitesFly = Pick<FlyMachines, "create" | "createSiteVolume" | "destroy" | "destroyVolume" | "get" | "update">;
+type SitesFly = Pick<FlyMachines, "create" | "createSiteVolume" | "destroy" | "destroyVolume" | "get" | "update"> & { hosts?: AppHosts | null };
+type SitesRemover = Pick<FlyMachines, "destroy" | "destroyVolume"> & { hosts?: Pick<AppHosts, "remove"> | null };
+
+/** A deployment on a shared machine (lib/tensor-app-hosts.ts), which is never destroyed for one app. */
+const onSharedMachine = (machineId: string | null | undefined): machineId is string => typeof machineId === "string" && machineId.startsWith("z37");
+/** Stands in for a disk of its own: an app's disk on a shared machine comes and goes with its place there. */
+const SHARED_DISK = "agent37-disk";
 
 /**
  * The machine a project's app is published to, made the first time it is needed. A machine that
  * is on record but that Fly no longer has (it was removed by hand, or its host was lost) is made
  * again on the disk it had, so the app's data survives it.
+ *
+ * An app that has no machine is given a place on a shared one, where Agent37 is set up.
  */
 export async function ensureSiteMachine(
   admin: Admin,
@@ -963,6 +978,12 @@ export async function ensureSiteMachine(
   /** The size of disk the owner's plan gives an app. Only used when the disk is first made. */
   volumeGb: number,
 ): Promise<{ ok: true; machineId: string } | { ok: false; error: string }> {
+  const app = { taskId: deployment.task_id, tokenSha256: siteTokenSha256(config.sandboxTokenSecret, deployment.task_id), diskGb: volumeGb };
+  if (onSharedMachine(deployment.machine_id)) {
+    if (!fly.hosts) return { ok: false, error: "This app is on Agent37, which is not set up here." };
+    const kept = await fly.hosts.keep(deployment.machine_id, app);
+    return kept.ok ? { ok: true, machineId: deployment.machine_id } : { ok: false, error: kept.error };
+  }
   if (deployment.machine_id) {
     const found = await fly.get(deployment.machine_id);
     if (found.ok) {
@@ -979,6 +1000,22 @@ export async function ensureSiteMachine(
     }
     // Anything but "there is no such machine" is Fly being unreachable: not a reason to make another.
     if (found.status !== 404) return { ok: false, error: found.error };
+  }
+  if (fly.hosts) {
+    const placed = await fly.hosts.place(app);
+    if (!placed.ok) return { ok: false, error: placed.error };
+    const { error } = await admin
+      .from(DEPLOYMENTS)
+      .update({
+        machine_id: placed.value,
+        volume_id: SHARED_DISK,
+        updated_at: new Date().toISOString(),
+        // A disk whose machine is gone from Fly is kept a week, as one that moved is, then removed.
+        ...(deployment.volume_id ? { moved_from_volume_id: deployment.volume_id, moved_at: new Date().toISOString() } : {}),
+      })
+      .eq("task_id", deployment.task_id);
+    if (error) throw error;
+    return { ok: true, machineId: placed.value };
   }
 
   let volumeId = deployment.volume_id;
@@ -1303,9 +1340,27 @@ export async function accountsWithApps(admin: Admin): Promise<string[]> {
  */
 export async function destroySiteMachine(
   admin: Admin,
-  fly: Pick<FlyMachines, "destroy" | "destroyVolume">,
+  fly: SitesRemover,
   deployment: Pick<TensorCloudDeployment, "task_id" | "machine_id" | "volume_id">,
 ): Promise<boolean> {
+  if (onSharedMachine(deployment.machine_id)) {
+    const removed = fly.hosts ? await fly.hosts.remove(deployment.machine_id, deployment.task_id) : { ok: false as const, status: 0, error: "Agent37 is not set up here." };
+    if (!removed.ok) {
+      console.error(`[Tensor Cloud] Removing the app of task ${deployment.task_id} from ${deployment.machine_id} failed (${removed.status}): ${removed.error}`);
+      return false;
+    }
+    // What it left on Fly when it moved, if that is still kept, goes with it: nothing else remembers it.
+    const { data } = await admin.from(DEPLOYMENTS).select("task_id, moved_from_machine_id, moved_from_volume_id").eq("task_id", deployment.task_id).maybeSingle();
+    if (data) {
+      const { removeLeftOnFly } = await import("@/lib/tensor-site-move");
+      if (!(await removeLeftOnFly(fly, data as Pick<TensorCloudDeployment, "task_id" | "moved_from_machine_id" | "moved_from_volume_id">))) return false;
+    }
+    await admin
+      .from(DEPLOYMENTS)
+      .update({ machine_id: null, volume_id: null, moved_from_machine_id: null, moved_from_volume_id: null })
+      .eq("task_id", deployment.task_id);
+    return true;
+  }
   let gone = true;
   if (deployment.machine_id) {
     const destroyed = await fly.destroy(deployment.machine_id);
@@ -1351,7 +1406,7 @@ const PUBLISH_IN_PROGRESS_MS = 20 * 60_000;
  */
 export async function releaseUnpublishedSiteMachines(
   admin: Admin,
-  fly: Pick<FlyMachines, "destroy" | "destroyVolume">,
+  fly: SitesRemover,
   userId: string,
   exceptTaskId: string,
 ): Promise<number> {
@@ -1433,7 +1488,7 @@ export async function destroyTask(
   fly: Pick<FlyMachines, "destroy" | "destroyVolume">,
   task: TensorCloudTask,
   /** Fly for the sites app: a project published as an app has a machine there too. */
-  sites?: Pick<FlyMachines, "destroy" | "destroyVolume">,
+  sites?: SitesRemover,
 ): Promise<void> {
   await updateTask(admin, task.id, { status: "deleted" });
   await deleteChatsOfTask(admin, task.id);

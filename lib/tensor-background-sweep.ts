@@ -61,6 +61,13 @@ export function startBackgroundSweep(): void {
         if (moved && !("skipped" in moved && moved.skipped)) console.info("[Tensor Move] Swept", moved);
       })
       .catch((error: unknown) => console.error("[Tensor Move] Sweep failed", error));
+    // Published apps on a Fly machine each moved to shared ones, one at a time (lib/tensor-site-move.ts).
+    void import("@/lib/tensor-site-move")
+      .then(({ moveSites }) => moveSites(admin, cloud))
+      .then((moved) => {
+        if (moved && !("skipped" in moved && moved.skipped)) console.info("[Tensor Site Move] Swept", moved);
+      })
+      .catch((error: unknown) => console.error("[Tensor Site Move] Sweep failed", error));
     // Tensor texting first: in the morning, or after a quiet while (lib/tensor-check-ins.ts).
     try {
       const checked = await runDueCheckIns(admin);

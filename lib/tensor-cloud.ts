@@ -1,3 +1,4 @@
+import { AppHosts } from "@/lib/tensor-app-hosts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 
 /**
@@ -226,9 +227,10 @@ export function signDeployTicket(
      * "env": hand a published app's machine the project's environment variables. "plan": bring a
      * published app in line with its owner's plan as it is now (its limits, or `paused`). "access":
      * who may see the project's site, anyone or whoever has its password. "quality": Quality's
-     * feedback toolbar on the project's pages, or not (lib/tensor-quality.ts).
+     * feedback toolbar on the project's pages, or not (lib/tensor-quality.ts). "move": the app
+     * now runs on the machine named here (lib/tensor-site-move.ts).
      */
-    action: "publish" | "remove" | "env" | "plan" | "access" | "quality" | "domain";
+    action: "publish" | "remove" | "env" | "plan" | "access" | "quality" | "domain" | "move";
     replaces?: string | null;
     /** An app is published to its own machine, which the ticket names; a static site has none. */
     machineId?: string | null;
@@ -253,7 +255,7 @@ export function signDeployTicket(
       action: input.action,
       ...(input.replaces ? { replaces: input.replaces } : {}),
       ...(input.action === "publish" && input.machineId ? { kind: "app", machine: input.machineId } : {}),
-      ...(input.action === "env" && input.machineId ? { kind: "app", machine: input.machineId } : {}),
+      ...((input.action === "env" || input.action === "move") && input.machineId ? { kind: "app", machine: input.machineId } : {}),
       ...(input.action === "plan" && input.paused ? { paused: true } : {}),
       ...(input.action === "publish" && input.badge === false ? { badge: false } : {}),
       ...(input.action === "domain" ? { domains: input.domains ?? [] } : {}),
@@ -907,18 +909,20 @@ const HOUR = 3600;
  * it needs a larger plan. Data is the account's: its sites and its apps share one monthly amount.
  *
  * The three smaller plans are each held under a dollar a month at the very most, with every
- * allowance used up. Worked from Fly's prices in Johannesburg, taken as: disk $0.15 per GB, the
- * stopped machine's image about $0.10, the smallest machine about $0.0044 an hour while it runs
- * (about $3.20 a month if it never slept), data sent $0.12 per GB.
+ * allowance used up. Apps share machines on Agent37 (APP_HOST in lib/tensor-app-hosts.ts): one
+ * that never slept is $11.32 a month and its 20 GB disk $1.60, so $0.92 for each of the 14 apps
+ * on a full one, whatever they do. What they send leaves from Europe, $0.02 per GB.
  *
- *   starter  1 app   1 GB disk   50 h each   1 GB sent     0.25 + 0.22 + 0.12 = $0.59
- *   builder  1 app   1 GB disk   80 h each   2 GB sent     0.25 + 0.35 + 0.24 = $0.84
- *   pro      1 app   1 GB disk  100 h each   2.5 GB sent   0.25 + 0.44 + 0.30 = $0.99
- *   max      3 apps  2 GB disk  200 h each   15 GB sent    3 x (0.40 + 0.88) + 1.80 = $5.64
- *   ultra    5 apps  2 GB disk  always on    50 GB sent    5 x (0.40 + 3.20) + 6.00 = $24.00
+ *   starter  1 app    1 GB sent     0.92 + 0.02 = $0.94
+ *   builder  1 app    2 GB sent     0.92 + 0.04 = $0.96
+ *   pro      1 app    2.5 GB sent   0.92 + 0.05 = $0.97
+ *   max      3 apps   15 GB sent    2.77 + 0.30 = $3.07 (the disk of 2 GB apps fills a machine at 8: $5.15)
+ *   ultra    5 apps   50 GB sent    4.61 + 1.00 = $5.61 (likewise at most $9.08)
  *
- * The rule, and the working, are the Tensor repo's cloud/PRICING.md. If Fly's prices or the
- * region change, these are the numbers to work out again.
+ * A machine that is not full is dearer for each app on it, and one nobody visits sleeps.
+ *
+ * The rule, and the working, are the Tensor repo's cloud/PRICING.md. If those prices or
+ * the machine change, these are the numbers to work out again.
  */
 const SITE_ALLOWANCES: Record<string, { apps: number; site: SiteAllowance }> = {
   starter: { apps: 1, site: { volumeGb: 1, monthlyBytes: 1 * GB, monthlyAwakeSeconds: 50 * HOUR, uploadBytes: 40 * MB, appBytes: 150 * MB } },
@@ -1220,6 +1224,11 @@ export class FlyMachines {
     return this.#call("POST", `/machines/${encodeURIComponent(machineId)}/stop`);
   }
 
+  /** Runs a shell script on a running machine, as root. Given to the shell as its input, so nothing in it is on a command line. */
+  exec(machineId: string, script: string, timeoutSeconds = 25): Promise<FlyResult<{ exit_code?: number; stdout?: string; stderr?: string }>> {
+    return this.#call("POST", `/machines/${encodeURIComponent(machineId)}/exec`, { cmd: "sh", stdin: script, timeout: timeoutSeconds });
+  }
+
   /** Resolves once the machine reports the state, or fails after Fly's own wait limit. */
   waitFor(machineId: string, state: "started" | "stopped"): Promise<FlyResult<unknown>> {
     return this.#call(
@@ -1234,7 +1243,20 @@ export class FlyMachines {
   }
 }
 
-/** Fly's Machines API for the app that holds published apps' machines. */
-export function sitesFly(config: TensorCloudConfig, fetcher: typeof fetch = fetch): FlyMachines {
-  return new FlyMachines(config, fetcher, { app: config.sitesApp, token: config.sitesFlyApiToken });
+/**
+ * Where published apps run: shared machines on Agent37 (lib/tensor-app-hosts.ts), and Fly's
+ * Machines API for the ones still on a machine of their own there.
+ */
+export class SiteMachines extends FlyMachines {
+  /** Null where Agent37 is not set up: a new app then gets a Fly machine of its own, as before. */
+  readonly hosts: AppHosts | null;
+
+  constructor(config: TensorCloudConfig, fetcher: typeof fetch = fetch) {
+    super(config, fetcher, { app: config.sitesApp, token: config.sitesFlyApiToken });
+    this.hosts = config.agent37 ? new AppHosts(config, fetcher) : null;
+  }
+}
+
+export function sitesFly(config: TensorCloudConfig, fetcher: typeof fetch = fetch): SiteMachines {
+  return new SiteMachines(config, fetcher);
 }

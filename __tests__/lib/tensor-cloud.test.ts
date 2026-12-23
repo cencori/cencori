@@ -1,4 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
+import { APP_HOST } from "@/lib/tensor-app-hosts";
 import { describe, expect, it } from "vitest";
 import {
   FlyMachines,
@@ -400,15 +401,18 @@ describe("tensorCloudAccess", () => {
   });
 
   it("keeps the most a smaller plan's app can cost under a dollar a month", () => {
-    // Fly in Johannesburg, as taken in lib/tensor-cloud.ts: disk and image, the machine by the
-    // hour, data by the gigabyte.
+    // Agent37's shared machine when it is full and never sleeps, and data sent from Europe, as
+    // taken in lib/tensor-cloud.ts.
+    const place = (APP_HOST.monthlyUsd + APP_HOST.diskGb * APP_HOST.diskUsdPerGb) / APP_HOST.apps;
     const most = (plan: string) => {
       const { backendApps, site } = tensorCloudAccess(plan);
-      // Each app's disk, image and running time; then what the account sends, sites and apps together.
-      const each = site!.volumeGb * 0.15 + 0.1 + (site!.monthlyAwakeSeconds / 3600) * 0.0044;
-      return backendApps * each + (site!.monthlyBytes / 1024 ** 3) * 0.12;
+      return backendApps * place + (site!.monthlyBytes / 1024 ** 3) * 0.02;
     };
-    for (const plan of ["starter", "builder", "pro"]) expect(most(plan)).toBeLessThanOrEqual(1);
+    for (const plan of ["starter", "builder", "pro"]) {
+      expect(most(plan)).toBeLessThanOrEqual(1);
+      // A machine full of them has the disk it promises them.
+      expect(tensorCloudAccess(plan).site!.volumeGb * APP_HOST.apps).toBeLessThanOrEqual(APP_HOST.promisedGb);
+    }
     expect(most("starter")).toBeLessThan(most("builder"));
     expect(most("builder")).toBeLessThan(most("pro"));
   });

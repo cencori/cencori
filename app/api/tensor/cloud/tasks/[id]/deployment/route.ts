@@ -3,6 +3,7 @@ import { canManage } from "@/lib/tensor-teams";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateProjectRequest } from "@/lib/tensor-cloud-project-auth";
 import { refreshQualityAfterPublish } from "@/lib/tensor-quality";
+import { isSiteMoving } from "@/lib/tensor-site-move";
 import {
   gatewayHttpUrl,
   normalizeSiteName,
@@ -164,8 +165,11 @@ export async function POST(request: NextRequest, context: Context) {
 
     const asApp = body.kind === "app";
     const before = await readDeployment(session.admin, task.id);
+    if (isSiteMoving(before)) {
+      return json({ error: "This app is being moved to a faster machine. Try again in a few minutes.", code: "moving" }, 409);
+    }
     if (asApp) {
-      if (!config.sitesImage) {
+      if (!config.sitesImage && !config.agent37) {
         return json(
           { error: "Projects that run a server of their own cannot be published yet.", code: "apps_unavailable" },
           503,
@@ -293,6 +297,9 @@ export async function DELETE(request: NextRequest, context: Context) {
     if (!canManage(role)) return json({ error: "Only the team's owner or an admin can unpublish this project." }, 403);
     const deployment = await readDeployment(session.admin, task.id);
     if (!deployment) return json({ removed: true, remove: null });
+    if (isSiteMoving(deployment)) {
+      return json({ error: "This app is being moved to a faster machine. Try again in a few minutes.", code: "moving" }, 409);
+    }
     // An app's machine and disk go first. If they cannot be destroyed the project stays
     // published: letting the name go would leave a machine running that nothing remembers.
     if ((deployment.machine_id || deployment.volume_id) && !(await destroySiteMachine(session.admin, sitesFly(config), deployment))) {
