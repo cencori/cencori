@@ -138,15 +138,19 @@ export function checkInDue(lastAt: string | null | undefined, now: Date, timeZon
 export type CheckInContext = {
   /**
    * "opened": they opened the chat on a new day; "morning" and "later": Tensor texts first,
-   * unprompted; "follow_up": a moment it set itself, or something that happened (`about`).
+   * unprompted; "learn": it shows them one thing it can do (`lesson`); "follow_up": a moment it set itself, or something that happened (`about`).
    */
-  mode: "opened" | "morning" | "later" | "follow_up";
+  mode: "opened" | "morning" | "learn" | "later" | "follow_up";
   /** What they have already used Tensor for (lib/tensor-check-ins.ts exploredLines). */
   explored: string[];
   /** The last times Tensor spoke first, newest first, and whether they answered. */
   recent: Array<{ at: string; kind?: string; text: string; answeredInMinutes?: number | null }>;
   /** Its open loops with them: what it will come back to, and when (lines). */
   openLoops?: string;
+  /** The one thing to show them, for "learn" (lib/tensor-capabilities.ts nextLesson). */
+  lesson?: { what: string; plan: boolean } | null;
+  /** Nothing has been said in this conversation yet: they have only used ordinary chats. */
+  firstHere?: boolean;
   /** When they usually write (lib/tensor-check-ins.ts rhythmLine). */
   rhythm?: string;
   /** For a follow-up: what it set itself to come back about; for an event, what happened. */
@@ -170,13 +174,19 @@ export function dailyCheckInNote(known: Known, now: Date, timeZone: string, cont
     moment =
       `it is the moment you set yourself to come back to them (${time} where they are)${context.about?.setAt ? `, set on ${context.about.setAt.slice(0, 10)}` : ""}. What you meant to come back about:\n${context.about?.text ?? ""}\n` +
       `Bring it up naturally, as someone who remembered. If the conversation since shows it is settled or no longer matters, there is nothing to say.`;
+  } else if (context.mode === "learn" && context.lesson) {
+    moment =
+      `it is later in their day (${time} where they are) and you are showing them one thing you can do that, as far as you can see, they have not tried, so they get more out of you while they are busy elsewhere. The one thing:\n${context.lesson.what}\n` +
+      `Tie it to something real of theirs: look at what they have been working on (search_chats, read_chat, their apps) and say what you would do for them with it, concretely, on that. Only this one thing, in plain words a person who has never heard of it understands. End by offering to do it or set it up now; one word from them is enough. ` +
+      (context.lesson.plan ? `It comes with a paid plan: when you do not know that they have one, say so in a few words. ` : "") +
+      `If the conversation stopped on something of theirs left unfinished, a line on that comes first.`;
   } else if (context.mode === "later") {
     moment =
       `it has gone quiet for a few hours (${time} where they are) and you are coming back in, unasked, the way a friend who works for them would: not a new hello, more "also, …" or "by the way, …". ` +
       `If the conversation stopped on something unfinished (something they said yes to, a question left open, work you were doing for them), follow that up first. Otherwise bring up one thing, not several.`;
   } else if (context.mode === "morning") {
     moment =
-      `it is the start of their day (${time} where they are) and they have not opened your chat yet: you are texting them first. A short hello fitting the morning${name}, then one or two things you could do for them today. ` +
+      `it is a new day (${time} where they are) and they have not written to you yet today: you are texting them first. A short hello fitting the hour${name}, then one or two things you could do for them today, taken from what they are really working on (their latest chats and projects: search_chats, read_chat), named, so they can just say yes. ` +
       `If their calendar is connected, you may read today's events first (use_app, reading only): something worth a word before it (prep, when to leave) or after it (how it went) is a follow_up_later at that time, not something to list now.`;
   } else {
     moment = `they just opened your chat, the first time today (${time} where they are). Check in first: a short hello fitting the time of day${name}, then one or two things you could do for them today.`;
@@ -192,15 +202,19 @@ export function dailyCheckInNote(known: Known, now: Date, timeZone: string, cont
       `Do not bring up the same idea again, even reworded. Learn from how they landed: more of the kind they answered, less of what they let pass.\n`
     : "";
   const loops = context.openLoops ? `What you already plan to come back to them about (do not jump ahead of these; you may mention one if it fits now):\n${context.openLoops}\n` : "";
-  const skip = unasked
+  // The daily texts always go; the rest only when worth it.
+  const skip = unasked && context.mode !== "morning" && context.mode !== "learn"
     ? `If nothing is worth their attention right now (it would be filler, a repeat, or they are clearly busy), answer with exactly SKIP and nothing else: nothing is sent, and that is often right. `
     : "";
   return (
     `[Tensor's note, not written by them: ${moment}${latest}${context.rhythm ? ` ${context.rhythm}` : ""}\n` +
-    (context.mode === "follow_up" ? "" : used +
+    (context.mode === "follow_up" ? "" : context.mode === "learn" ? used + "\n" : used +
       `Or something they have not tried that fits what you know of them (the whole list of what you can do is in your instructions), or simply something human that fits the hour: whether they have eaten, a break, the day ahead, how the thing they were worried about went.\n`) +
     said +
     loops +
+    (unasked && context.firstHere
+      ? `This is the first thing said in this conversation. They know you from the ordinary chats they have with you; this one (the Units page on the web) is where you text them. Say in a few words that you will look in on them here, and that they can tell you to stop.\n`
+      : "") +
     skip +
     `Say it in your own words, never the same way twice. Make it about them, specific, never a sales pitch or a list of features. You may look things up to make it specific (connected_apps, search_chats, read_chat, and use_app only to read); call nothing that does anything for them, except follow_up_later. Offer, do not start: they say yes. ` +
     `Short texts, one idea each, no headings, no sign-off; it does not have to end in a question. Light enough that hearing from you is welcome. Do not mention this note.]`

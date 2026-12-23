@@ -1,0 +1,53 @@
+import { createHmac } from "crypto";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+const { quietReason, readJudgement, readMailEvent, verifyMailSignature } = await import("@/lib/tensor-mail-alerts");
+
+const event = (data: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    id: "evt",
+    type: "composio.trigger.message",
+    metadata: { trigger_slug: "GMAIL_NEW_GMAIL_MESSAGE", trigger_id: "ti_1", connected_account_id: "ca_1", user_id: "u" },
+    data: { id: "m1", thread_id: "t1", sender: "Ada <ada@client.co>", to: "me@x.co", subject: "Contract", message_text: "<p>Can you <b>sign</b> by Friday?</p>", label_ids: ["INBOX", "UNREAD"], message_timestamp: "2026-12-23T10:00:00Z", ...data },
+  });
+const now = Date.parse("2026-12-23T10:02:00Z");
+const quiet = (data: Record<string, unknown>) => quietReason(readMailEvent(event(data))!, now);
+
+describe("the signature", () => {
+  const raw = event();
+  const timestamp = String(now / 1000);
+  const signature = `v1,${createHmac("sha256", "s3cret").update(`msg_1.${timestamp}.${raw}`).digest("base64")}`;
+  it("takes only what was signed, lately", () => {
+    expect(verifyMailSignature("s3cret", { id: "msg_1", timestamp, signature }, raw, now)).toBe(true);
+    expect(verifyMailSignature("other", { id: "msg_1", timestamp, signature }, raw, now)).toBe(false);
+    expect(verifyMailSignature("s3cret", { id: "msg_1", timestamp, signature }, `${raw} `, now)).toBe(false);
+    expect(verifyMailSignature("s3cret", { id: "msg_1", timestamp, signature }, raw, now + 10 * 60_000)).toBe(false);
+    expect(verifyMailSignature("s3cret", { id: "msg_1", timestamp, signature: null }, raw, now)).toBe(false);
+  });
+});
+
+describe("an email", () => {
+  it("is read from the event as plain text, its sender whole", () => {
+    expect(readMailEvent(event())).toMatchObject({ accountId: "ca_1", id: "m1", threadId: "t1", from: "Ada <ada@client.co>", text: "Can you sign by Friday?" });
+    expect(readMailEvent("{}")).toBeNull();
+    expect(readMailEvent("no")).toBeNull();
+  });
+  it("is passed over, unread, when it is promotions, social, spam, theirs, a sign-in or old", () => {
+    for (const label of ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "SPAM", "SENT"]) expect(quiet({ label_ids: ["INBOX", label] })).toBe(label.toLowerCase());
+    for (const subject of ["Your verification code", "123456 is your Acme code", "Sign-in link for Notion", "New sign-in to your account", "Reset your password", "Confirm your email", "Your security code is 4821"]) expect(quiet({ subject })).toBe("sign-in");
+    expect(quiet({ message_timestamp: "2026-12-20T10:00:00Z" })).toBe("old");
+  });
+  it("is read when it could matter", () => {
+    for (const subject of ["Contract", "Your payment failed", "Interview on Tuesday", "Code review for the launch", "Meeting moved to 3pm", "Your new device has shipped", "Interview confirmation link", "Security code review findings"]) expect(quiet({ subject })).toBeNull();
+  });
+});
+
+describe("the judgement", () => {
+  it("is a clear yes or it is no", () => {
+    expect(readJudgement('<think>{"tell": false}</think>```json\n{"tell": true, "gist": "Ada wants it signed by Friday."}\n```')).toEqual({ tell: true, gist: "Ada wants it signed by Friday." });
+    expect(readJudgement('{"tell": "yes"}')).toBeNull();
+    expect(readJudgement("sure")).toBeNull();
+  });
+});

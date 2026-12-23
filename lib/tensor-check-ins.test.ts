@@ -24,13 +24,25 @@ describe("when Tensor texts first", () => {
     expect(decide(base)).toEqual({ kind: "later" });
   });
 
+  it("shows them something it can do once a day, from noon", () => {
+    expect(decide({ ...base, lesson: true })).toEqual({ kind: "learn" });
+    expect(decide({ ...base, lesson: true, now: at("2026-12-18T10:30:00Z"), lastAt: "2026-12-18T07:00:00Z", theirLastAt: "2026-12-18T07:00:00Z" })).toMatchObject({ why: "later today", next: at("2026-12-18T11:00:00Z") });
+    expect(decide({ ...base, lesson: true, now: at("2026-12-18T17:30:00Z"), lastAt: "2026-12-18T14:01:00Z", checkIns: [{ at: "2026-12-18T14:01:00Z", kind: "learn" }] })).toMatchObject({ why: "waiting for them" });
+  });
+
+  it("shows it even when the morning text is still unanswered", () => {
+    const morning = { ...base, lesson: true, now: at("2026-12-19T12:00:00Z"), lastAt: "2026-12-19T08:05:00Z", checkIns: [{ at: "2026-12-19T08:05:00Z", kind: "morning" }] };
+    expect(decide(morning)).toEqual({ kind: "learn" });
+  });
+
   it("waits until it has been quiet long enough", () => {
     const verdict = decide({ ...base, lastAt: "2026-12-18T12:30:00Z", theirLastAt: "2026-12-18T12:30:00Z" });
     expect(verdict).toEqual({ next: at("2026-12-18T15:30:00Z"), why: "not quiet long enough" });
   });
 
-  it("checks in in the morning when nothing has been said today", () => {
+  it("checks in in the morning when they have said nothing today, even if an email was told already", () => {
     expect(decide({ ...base, now: at("2026-12-19T08:05:00Z") })).toEqual({ kind: "morning" });
+    expect(decide({ ...base, now: at("2026-12-19T09:00:00Z"), lastAt: "2026-12-19T08:05:00Z", checkIns: [{ at: "2026-12-19T08:05:00Z", kind: "event" }] })).toEqual({ kind: "morning" });
   });
 
   it("stays quiet at night, and when off", () => {
@@ -39,19 +51,15 @@ describe("when Tensor texts first", () => {
     expect(decide({ ...base, oneChat: false })).toMatchObject({ why: "not on one chat" });
   });
 
-  it("leaves alone someone who has not written in a week", () => {
-    expect(decide({ ...base, theirLastAt: "2026-12-10T10:00:00Z", lastAt: "2026-12-10T10:00:00Z" })).toMatchObject({ why: "not active" });
-  });
-
-  it("does not text again the same day when the last one went unanswered", () => {
-    const verdict = decide({ ...base, now: at("2026-12-18T19:00:00Z"), lastAt: "2026-12-18T14:00:00Z", checkIns: [{ at: "2026-12-18T14:00:00Z", kind: "later" }] });
-    expect(verdict).toMatchObject({ why: "waiting for them" });
-  });
-
-  it("tries once more the next morning, then waits for them", () => {
-    const once = { ...base, now: at("2026-12-19T08:05:00Z"), lastAt: "2026-12-18T14:00:00Z", checkIns: [{ at: "2026-12-18T14:00:00Z", kind: "later" }] };
-    expect(decide(once)).toEqual({ kind: "morning" });
-    expect(decide({ ...once, now: at("2026-12-20T08:05:00Z"), lastAt: "2026-12-19T08:06:00Z", checkIns: [{ at: "2026-12-19T08:06:00Z", kind: "later" }, { at: "2026-12-18T14:00:00Z", kind: "later" }] })).toMatchObject({ why: "waiting for them" });
+  it("comes every morning for a week of silence, then once a week, then not at all", () => {
+    const ignored = (day: string) => ({ at: `${day}T08:05:00Z`, kind: "morning" });
+    const week = { ...base, lesson: true, lastAt: "2026-12-21T08:05:00Z", checkIns: [ignored("2026-12-21"), ignored("2026-12-20"), ignored("2026-12-19")] };
+    expect(decide({ ...week, now: at("2026-12-22T08:05:00Z") })).toEqual({ kind: "morning" });
+    // Days of silence: the morning only.
+    expect(decide({ ...week, now: at("2026-12-21T13:00:00Z") })).toMatchObject({ why: "waiting for them" });
+    expect(decide({ ...week, now: at("2026-12-26T08:05:00Z") })).toMatchObject({ why: "once a week now" });
+    expect(decide({ ...week, now: at("2026-12-28T08:05:00Z") })).toEqual({ kind: "morning" });
+    expect(decide({ ...week, now: at("2027-01-30T08:05:00Z") })).toMatchObject({ why: "not active" });
   });
 
   it("speaks first at most twice a day", () => {
@@ -139,6 +147,14 @@ describe("follow-ups and events", () => {
     const ignored = ["2026-12-18T11:00:00Z", "2026-12-18T10:30:00Z", "2026-12-18T10:00:00Z"].map((one) => ({ at: one, kind: "follow_up" }));
     expect(decideFollowUp({ ...base, checkIns: ignored })).toMatchObject({ go: false, why: "waiting for them" });
   });
+  it("tells what happened whether or not the last ones were answered", () => {
+    const ignored = ["2026-12-18T11:00:00Z", "2026-12-18T10:30:00Z", "2026-12-18T10:00:00Z", "2026-12-18T09:30:00Z"].map((one) => ({ at: one, kind: "event" }));
+    expect(decideFollowUp({ ...base, checkIns: ignored, event: true })).toEqual({ go: true });
+    const many = [...ignored, ...ignored];
+    expect(decideFollowUp({ ...base, checkIns: many, event: true })).toMatchObject({ go: false, why: "enough today" });
+    // Emails told and daily texts ignored never cost them a reminder it promised.
+    expect(decideFollowUp({ ...base, checkIns: [...many, { at: "2026-12-18T09:10:00Z", kind: "morning" }] })).toEqual({ go: true });
+  });
   it("reads a time on their clock", () => {
     expect(readLocalTime("2026-12-19 13:30", LAGOS)?.toISOString()).toBe("2026-12-19T12:30:00.000Z");
     expect(readLocalTime("tomorrow at 1", LAGOS)).toBeNull();
@@ -173,6 +189,13 @@ describe("the note for a follow-up or an event", () => {
     expect(note).toContain("(no reply): Want me to sort your inbox?");
     expect(note).toContain("(answered in 12 min): Lunch from Chowdeck?");
     expect(note).toContain("prep for the call");
+  });
+  it("the daily texts always go, and the second one is about the one thing", () => {
+    expect(dailyCheckInNote(known, now, LAGOS, { mode: "morning", explored: [], recent: [] })).not.toContain("SKIP");
+    const note = dailyCheckInNote(known, now, LAGOS, { mode: "learn", explored: [], recent: [], lesson: { what: "Make spreadsheets.", plan: false } });
+    expect(note).toContain("Make spreadsheets.");
+    expect(note).not.toContain("SKIP");
+    expect(note).not.toContain("paid plan");
   });
   it("never says SKIP when they opened the chat themselves", () => {
     expect(dailyCheckInNote(known, now, LAGOS)).not.toContain("SKIP");

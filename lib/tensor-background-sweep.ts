@@ -68,6 +68,10 @@ export function startBackgroundSweep(): void {
         if (moved && !("skipped" in moved && moved.skipped)) console.info("[Tensor Site Move] Swept", moved);
       })
       .catch((error: unknown) => console.error("[Tensor Site Move] Sweep failed", error));
+    // Gmail watched for the people who connected it, so important mail is told as it comes (lib/tensor-mail-alerts.ts).
+    void import("@/lib/tensor-mail-alerts")
+      .then(({ syncMailWatches }) => syncMailWatches(admin))
+      .catch((error: unknown) => console.error("[Tensor Mail] Sweep failed", error));
     // Tensor texting first: in the morning, or after a quiet while (lib/tensor-check-ins.ts).
     try {
       const checked = await runDueCheckIns(admin);

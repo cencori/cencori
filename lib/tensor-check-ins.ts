@@ -7,11 +7,13 @@ import { dayWhere } from "@/lib/tensor-one-chat";
 /*
  * Tensor texts first (database/brimble/9360_tensor_check_ins.sql). In their one chat Tensor does not
  * only answer, it comes in, the way a friend who works for them would:
- * - in the morning, and after a few quiet hours ("also, …"), unprompted (decide());
+ * - every day, in the morning, with something it could do for them that day; and once more later,
+ *   showing them one thing it can do that they have not tried (nextLesson in
+ *   lib/tensor-capabilities.ts), or picking up what was left open (decide());
  * - at a moment it set itself (follow_up_later): something they left open, the hour before a
  *   meeting it saw on their calendar, after payday; these are its list of open loops;
  * - when something happens they would want to hear about (queueEvent): someone leaving a comment
- *   on their published site.
+ *   on their published site, an important email (lib/tensor-mail-alerts.ts).
  * What it says is its own each time and about them (dailyCheckInNote in lib/tensor-one-chat.ts):
  * what they have already used is never offered as new (explored()), no idea is said twice, it sees
  * which of its texts they answered and which they ignored (recentCheckIns()), and it may answer SKIP
@@ -19,20 +21,30 @@ import { dayWhere } from "@/lib/tensor-one-chat";
  *
  * Kept welcome: only in their own waking hours (rhythm(), from when they really write), unprompted
  * at most PER_DAY a day and never sooner than QUIET_MS after the last message, follow-ups and events
- * at most EVENTS_PER_DAY, and once two go unanswered it waits for them. Someone who has not written
- * in ACTIVE_DAYS is left alone. They can turn it all off by telling Tensor (profile.check_ins).
+ * at most FOLLOW_UPS_PER_DAY and EVENTS_PER_DAY. The morning text comes every day whether or not the last was answered; the
+ * second one stops after a couple of days of silence. Someone who has not written, in any chat, in
+ * ACTIVE_DAYS hears once a week, and after LAPSED_DAYS not at all. They can turn it all off by
+ * telling Tensor (profile.check_ins).
  *
  * When to look in next is kept on their profile (next_check_in_at), set QUIET_MS after each message
  * of theirs and moved on by the server that takes it; a follow-up is taken by marking it done. So a
- * moment is only ever taken by one server.
+ * moment is only ever taken by one server. One that failed is tried again soon (RETRY_MS).
  */
 
 const QUIET_MS = 3 * 60 * 60_000;
 const PER_DAY = 2;
-const EVENTS_PER_DAY = 4;
+const FOLLOW_UPS_PER_DAY = 4;
+const EVENTS_PER_DAY = 8;
 const UNANSWERED_MAX = 2;
 const ACTIVE_DAYS = 7;
-const PER_SWEEP = 5;
+const LAPSED_DAYS = 35;
+const PER_SWEEP = 10;
+/** The second text of the day comes from this hour on, on their clock. */
+const LEARN_FROM = 12;
+const DAY_MS = 24 * 60 * 60_000;
+/** A text that failed is tried again after this, a few times. */
+const RETRY_MS = 20 * 60_000;
+const RETRIES = 3;
 /** A follow-up or event waits while they are mid-conversation: their last message this recent. */
 const BUSY_MS = 5 * 60_000;
 /** WhatsApp lets a business write freely only within a day of the person's last message there. */
@@ -40,7 +52,7 @@ const WHATSAPP_WINDOW_MS = 24 * 60 * 60_000 - 10 * 60_000;
 /** A reply this soon after Tensor spoke first answers it. */
 const ANSWERED_WITHIN_MS = 12 * 60 * 60_000;
 
-export type CheckInKind = "morning" | "later" | "follow_up";
+export type CheckInKind = "morning" | "learn" | "later" | "follow_up";
 
 /* ---------------------------------------------------------------------------
    Their rhythm
@@ -114,30 +126,40 @@ export function decide(input: {
   oneChat: boolean;
   /** The conversation's last message, theirs or Tensor's. */
   lastAt: string | null;
-  /** Their own last message. */
+  /** Their own last message, in any of their chats. */
   theirLastAt: string | null;
   /** When Tensor spoke first lately, newest first. */
   checkIns: Spoke[];
   rhythm?: Rhythm;
-}): { kind: "morning" | "later" } | { next: Date; why: string } {
+  /** Whether there is something Tensor can do left to show them. */
+  lesson?: boolean;
+}): { kind: "morning" | "learn" | "later" } | { next: Date; why: string } {
   const { now, timeZone } = input;
   const rhythm = input.rhythm ?? USUAL;
   const morning = nextMorning(now, timeZone, rhythm.wake);
   if (input.off) return { next: morning, why: "off" };
   if (!input.oneChat) return { next: morning, why: "not on one chat" };
   if (!awake(now, timeZone, rhythm)) return { next: morning, why: "asleep" };
-  if (!input.theirLastAt || now.getTime() - Date.parse(input.theirLastAt) > ACTIVE_DAYS * 24 * 60 * 60_000) return { next: morning, why: "not active" };
+  if (!input.theirLastAt) return { next: morning, why: "not active" };
+  const silentMs = now.getTime() - Date.parse(input.theirLastAt);
+  if (silentMs > LAPSED_DAYS * DAY_MS) return { next: morning, why: "not active" };
   const today = dayWhere(now, timeZone);
-  const unanswered = input.checkIns.filter((one) => Date.parse(one.at) > Date.parse(input.theirLastAt!));
-  if (unanswered.length >= UNANSWERED_MAX) return { next: morning, why: "waiting for them" };
-  // One unanswered: the next may only be another day's morning.
-  if (unanswered.length && dayWhere(new Date(unanswered[0]!.at), timeZone) >= today) return { next: morning, why: "waiting for them" };
-  const unprompted = input.checkIns.filter((one) => one.kind !== "follow_up" && dayWhere(new Date(one.at), timeZone) === today);
-  if (unprompted.length >= PER_DAY) return { next: morning, why: "enough today" };
-  if (!input.lastAt || dayWhere(new Date(input.lastAt), timeZone) < today) return { kind: "morning" };
-  if (unanswered.length) return { next: morning, why: "waiting for them" };
-  const quietUntil = Date.parse(input.lastAt) + QUIET_MS;
+  // Follow-ups and events are apart: an email told this morning does not stand in for the morning text.
+  const unprompted = input.checkIns.filter((one) => one.kind !== "follow_up" && one.kind !== "event");
+  if (silentMs > ACTIVE_DAYS * DAY_MS && unprompted.some((one) => now.getTime() - Date.parse(one.at) < 6.5 * DAY_MS)) return { next: morning, why: "once a week now" };
+  const saidToday = unprompted.filter((one) => dayWhere(new Date(one.at), timeZone) === today);
+  if (saidToday.length >= PER_DAY) return { next: morning, why: "enough today" };
+  if (!saidToday.length && dayWhere(new Date(input.theirLastAt), timeZone) < today) {
+    if (input.lastAt && now.getTime() - Date.parse(input.lastAt) < BUSY_MS) return { next: new Date(now.getTime() + BUSY_MS * 2), why: "just spoke" };
+    return { kind: "morning" };
+  }
+  const quietUntil = Date.parse(input.lastAt ?? input.theirLastAt) + QUIET_MS;
   if (quietUntil > now.getTime()) return { next: new Date(quietUntil), why: "not quiet long enough" };
+  const unanswered = unprompted.filter((one) => Date.parse(one.at) > Date.parse(input.theirLastAt!));
+  if (input.lesson && unanswered.length <= UNANSWERED_MAX && silentMs <= ACTIVE_DAYS * DAY_MS && !saidToday.some((one) => one.kind === "learn")) {
+    return hourWhere(now, timeZone) >= LEARN_FROM ? { kind: "learn" } : { next: nextMorning(now, timeZone, LEARN_FROM), why: "later today" };
+  }
+  if (unanswered.length) return { next: morning, why: "waiting for them" };
   return { kind: "later" };
 }
 
@@ -151,6 +173,8 @@ export function decideFollowUp(input: {
   theirLastAt: string | null;
   checkIns: Spoke[];
   rhythm?: Rhythm;
+  /** Something that happened, not a moment it set: told whether or not the last ones were answered. */
+  event?: boolean;
 }): { go: true } | { go: false; next: Date | null; why: string } {
   const { now, timeZone } = input;
   const rhythm = input.rhythm ?? USUAL;
@@ -162,10 +186,12 @@ export function decideFollowUp(input: {
   }
   if (input.lastAt && now.getTime() - Date.parse(input.lastAt) < BUSY_MS) return { go: false, next: new Date(now.getTime() + BUSY_MS * 2), why: "mid-conversation" };
   const today = dayWhere(now, timeZone);
-  const prompted = input.checkIns.filter((one) => one.kind === "follow_up" && dayWhere(new Date(one.at), timeZone) === today);
-  if (prompted.length >= EVENTS_PER_DAY) return { go: false, next: nextMorning(now, timeZone, rhythm.wake), why: "enough today" };
-  const unanswered = input.theirLastAt ? input.checkIns.filter((one) => Date.parse(one.at) > Date.parse(input.theirLastAt!)) : input.checkIns;
-  if (unanswered.length >= UNANSWERED_MAX + 1) return { go: false, next: null, why: "waiting for them" };
+  const kind = input.event ? "event" : "follow_up";
+  const prompted = input.checkIns.filter((one) => one.kind === kind && dayWhere(new Date(one.at), timeZone) === today);
+  if (prompted.length >= (input.event ? EVENTS_PER_DAY : FOLLOW_UPS_PER_DAY)) return { go: false, next: nextMorning(now, timeZone, rhythm.wake), why: "enough today" };
+  // Only its own follow-ups: daily texts and emails told go unanswered often, and must not cost them a reminder.
+  const unanswered = input.checkIns.filter((one) => one.kind === "follow_up" && (!input.theirLastAt || Date.parse(one.at) > Date.parse(input.theirLastAt)));
+  if (!input.event && unanswered.length >= UNANSWERED_MAX + 1) return { go: false, next: null, why: "waiting for them" };
   return { go: true };
 }
 
@@ -225,8 +251,8 @@ export function exploredLines(rows: TraceRow[]): string[] {
     });
 }
 
-/** What they have explored with Tensor (the last four months), for the note. */
-export async function explored(admin: SupabaseClient, userId: string): Promise<string[]> {
+/** What Tensor did in their chats (the last four months). */
+async function traces(admin: SupabaseClient, userId: string): Promise<TraceRow[]> {
   const { data: chats } = await admin.from("tensor_chats").select("id").eq("user_id", userId).order("updated_at", { ascending: false }).limit(100);
   const ids = ((chats ?? []) as Array<{ id: string }>).map((chat) => chat.id);
   if (!ids.length) return [];
@@ -237,7 +263,35 @@ export async function explored(admin: SupabaseClient, userId: string): Promise<s
     .gte("created_at", new Date(Date.now() - 120 * 24 * 60 * 60_000).toISOString())
     .order("created_at", { ascending: false })
     .limit(400);
-  return exploredLines((data ?? []) as TraceRow[]);
+  return (data ?? []) as TraceRow[];
+}
+
+/** What they have explored with Tensor, for the note. */
+export async function explored(admin: SupabaseClient, userId: string): Promise<string[]> {
+  return exploredLines(await traces(admin, userId));
+}
+
+/** The next thing Tensor can do to show them (nextLesson), or null when there is none for now. */
+export async function lessonFor(admin: SupabaseClient, userId: string): Promise<{ topic: string; what: string; plan: boolean } | null> {
+  const [{ nextLesson }, rows, taught, projects, connections, whatsapp] = await Promise.all([
+    import("@/lib/tensor-capabilities"),
+    traces(admin, userId),
+    admin.from("tensor_lessons").select("topic, taught_at").eq("user_id", userId),
+    // Done outside these chats: projects made on their own page, apps connected in settings, WhatsApp linked there.
+    admin.from("tensor_cloud_tasks").select("id").eq("user_id", userId).not("project_name", "is", null).limit(1),
+    admin.from("tool_connections").select("id").eq("owner_type", "user").eq("external_user_id", userId).eq("status", "active").limit(1),
+    admin.from("tensor_whatsapp_links").select("user_id").eq("user_id", userId).limit(1),
+  ]);
+  // Unknown what they were shown: better none than the same one every day.
+  if (taught.error) {
+    console.error("[Tensor Check-in] Reading what they were shown failed", taught.error.message);
+    return null;
+  }
+  const used = rows.flatMap((row) => (row.parts ?? []).flatMap((part) => (part.type === "action" && part.status !== "failed" && part.name ? [part.name] : [])));
+  if (projects.data?.length) used.push("work_on_computer");
+  if (connections.data?.length) used.push("connect_app");
+  if (whatsapp.data?.length) used.push("link_whatsapp");
+  return nextLesson(used, (taught.data ?? []) as Array<{ topic: string; taught_at: string }>);
 }
 
 export type SaidFirst = { at: string; kind: string; text: string; answeredInMinutes: number | null };
@@ -284,11 +338,11 @@ export async function recentCheckIns(admin: SupabaseClient, userId: string, chat
 }
 
 /** Their waking hours, from their messages these two months. */
-export async function rhythm(admin: SupabaseClient, chatId: string, timeZone: string): Promise<Rhythm> {
+export async function rhythm(admin: SupabaseClient, userId: string, timeZone: string): Promise<Rhythm> {
   const { data } = await admin
     .from("tensor_chat_messages")
     .select("created_at")
-    .eq("chat_id", chatId)
+    .eq("user_id", userId)
     .eq("role", "user")
     .gte("created_at", new Date(Date.now() - 60 * 24 * 60 * 60_000).toISOString())
     .order("created_at", { ascending: false })
@@ -297,14 +351,18 @@ export async function rhythm(admin: SupabaseClient, chatId: string, timeZone: st
 }
 
 /** Keeps that Tensor spoke first, so the next one knows. Best effort. */
-export async function keepCheckIn(admin: SupabaseClient, input: { userId: string; chatId: string; messageId: string; kind: CheckInKind | "opened" }): Promise<void> {
+export async function keepCheckIn(admin: SupabaseClient, input: { userId: string; chatId: string; messageId: string; kind: CheckInKind | "event" | "opened"; topic?: string | null }): Promise<void> {
   const { error } = await admin.from("tensor_check_ins").insert({ user_id: input.userId, chat_id: input.chatId, message_id: input.messageId, kind: input.kind });
   if (error) console.error("[Tensor Check-in] Keeping one failed", error.message);
+  if (!input.topic) return;
+  const { error: notTaught } = await admin.from("tensor_lessons").upsert({ user_id: input.userId, topic: input.topic, taught_at: new Date().toISOString() });
+  if (notTaught) console.error("[Tensor Check-in] Keeping what they were shown failed", notTaught.message);
 }
 
-/** After a message of theirs in their one chat: look again once it has been quiet a while. */
+/** After a message of theirs, in any chat: look again once it has been quiet a while. */
 export async function lookAgainLater(admin: SupabaseClient, userId: string, now = new Date()): Promise<void> {
-  const { error } = await admin.from("user_profiles").update({ next_check_in_at: new Date(now.getTime() + QUIET_MS).toISOString() }).eq("id", userId);
+  // Someone with no profile kept yet gets one here, or they would never be looked in on.
+  const { error } = await admin.from("user_profiles").upsert({ id: userId, next_check_in_at: new Date(now.getTime() + QUIET_MS).toISOString() }, { onConflict: "id" });
   if (error) console.error("[Tensor Check-in] Planning failed", error.message);
 }
 
@@ -373,10 +431,10 @@ export async function cancelFollowUp(admin: SupabaseClient, userId: string, id: 
  * Something happened they would want to hear about: Tensor tells them in their one chat, soon (in
  * their waking hours). Events with the same key that are still waiting are told together.
  */
-export async function queueEvent(admin: SupabaseClient, input: { userId: string; key: string; about: string }): Promise<void> {
-  const { data: profile } = await admin.from("user_profiles").select("home_chat_id").eq("id", input.userId).maybeSingle();
-  const chatId = (profile as { home_chat_id: string | null } | null)?.home_chat_id;
-  if (!chatId) return;
+export async function queueEvent(admin: SupabaseClient, input: { userId: string; key: string; about: string; now?: boolean }): Promise<void> {
+  const { homeChat, oneChatFor } = await import("@/lib/tensor-one-chat");
+  if (!(await oneChatFor(input.userId))) return;
+  const chatId = await homeChat(admin, input.userId);
   const about = input.about.trim().slice(0, 1200);
   const { data: waiting } = await admin.from(FOLLOW_UPS).select("id, about").eq("user_id", input.userId).eq("key", input.key).eq("status", "pending").maybeSingle();
   if (waiting) {
@@ -384,7 +442,7 @@ export async function queueEvent(admin: SupabaseClient, input: { userId: string;
     await admin.from(FOLLOW_UPS).update({ about: joined }).eq("id", (waiting as { id: string }).id);
     return;
   }
-  const { error } = await admin.from(FOLLOW_UPS).insert({ user_id: input.userId, chat_id: chatId, due_at: new Date(Date.now() + 60_000).toISOString(), about, kind: "event", key: input.key });
+  const { error } = await admin.from(FOLLOW_UPS).insert({ user_id: input.userId, chat_id: chatId, due_at: new Date(Date.now() + (input.now ? 0 : 60_000)).toISOString(), about, kind: "event", key: input.key });
   // Another server queued the same key a moment ago: it says this too.
   if (error && error.code !== "23505") console.error("[Tensor Check-in] Queueing an event failed", error.message);
 }
@@ -398,36 +456,40 @@ export async function readFollowUp(admin: SupabaseClient, id: string): Promise<F
    The sweep
    --------------------------------------------------------------------------- */
 
-type Due = { id: string; next_check_in_at: string; home_chat_id: string; check_ins_off: boolean | null };
+type Due = { id: string; next_check_in_at: string; home_chat_id: string | null; check_ins_off: boolean | null };
 
-type Situation = { timeZone: string; oneChat: boolean; lastAt: string | null; theirLastAt: string | null; checkIns: Spoke[]; rhythm: Rhythm; off: boolean };
+type Situation = { timeZone: string; oneChat: boolean; lastAt: string | null; theirLastAt: string | null; checkIns: Spoke[]; rhythm: Rhythm; off: boolean; lesson: boolean };
 
-async function lastMessageAt(admin: SupabaseClient, chatId: string, role?: "user"): Promise<string | null> {
-  let query = admin.from("tensor_chat_messages").select("created_at").eq("chat_id", chatId);
-  if (role) query = query.eq("role", role);
+/** The last message in a chat, whoever wrote it; or the last they wrote, in any of their chats. */
+async function lastMessageAt(admin: SupabaseClient, where: { chatId: string } | { theirs: string }): Promise<string | null> {
+  const messages = admin.from("tensor_chat_messages").select("created_at");
+  const query = "chatId" in where ? messages.eq("chat_id", where.chatId) : messages.eq("user_id", where.theirs).eq("role", "user");
   const { data } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
   return ((data as { created_at: string } | null)?.created_at as string | undefined) ?? null;
 }
 
-async function situation(admin: SupabaseClient, userId: string, chatId: string): Promise<Situation> {
+async function situation(admin: SupabaseClient, userId: string, chatId: string | null): Promise<Situation> {
   const [{ readUserTimeZone }, { oneChatFor }] = await Promise.all([import("@/lib/tensor-schedules"), import("@/lib/tensor-one-chat")]);
   const timeZone = await readUserTimeZone(admin, userId);
-  const [oneChat, lastAt, theirLastAt, checkIns, theirRhythm, profile] = await Promise.all([
+  const [oneChat, lastHere, theirLastAt, checkIns, theirRhythm, profile, lesson] = await Promise.all([
     oneChatFor(userId),
-    lastMessageAt(admin, chatId),
-    lastMessageAt(admin, chatId, "user"),
-    admin.from("tensor_check_ins").select("created_at, kind").eq("user_id", userId).order("created_at", { ascending: false }).limit(10),
-    rhythm(admin, chatId, timeZone),
+    chatId ? lastMessageAt(admin, { chatId }) : null,
+    lastMessageAt(admin, { theirs: userId }),
+    admin.from("tensor_check_ins").select("created_at, kind").eq("user_id", userId).order("created_at", { ascending: false }).limit(40),
+    rhythm(admin, userId, timeZone),
     admin.from("user_profiles").select("check_ins_off").eq("id", userId).maybeSingle(),
+    lessonFor(admin, userId).catch(() => null),
   ]);
   return {
     timeZone,
     oneChat,
-    lastAt,
+    // Writing in another chat is being about too: the quiet counts from there.
+    lastAt: [lastHere, theirLastAt].filter((at): at is string => Boolean(at)).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null,
     theirLastAt,
     checkIns: ((checkIns.data ?? []) as Array<{ created_at: string; kind: string }>).map((one) => ({ at: one.created_at, kind: one.kind })),
     rhythm: theirRhythm,
     off: (profile.data as { check_ins_off: boolean | null } | null)?.check_ins_off === true,
+    lesson: lesson !== null,
   };
 }
 
@@ -453,7 +515,6 @@ export async function runDueCheckIns(admin: SupabaseClient, now = new Date()): P
     .from("user_profiles")
     .select("id, next_check_in_at, home_chat_id, check_ins_off")
     .lte("next_check_in_at", now.toISOString())
-    .not("home_chat_id", "is", null)
     .order("next_check_in_at", { ascending: true })
     .limit(PER_SWEEP);
   if (error) throw error;
@@ -469,7 +530,7 @@ export async function runDueCheckIns(admin: SupabaseClient, now = new Date()): P
 
 async function tellFollowUp(admin: SupabaseClient, row: FollowUp, now: Date): Promise<boolean> {
   const seen = await situation(admin, row.user_id, row.chat_id);
-  const verdict = decideFollowUp({ now, ...seen });
+  const verdict = decideFollowUp({ now, ...seen, event: row.kind === "event" });
   if (!verdict.go) {
     // Later, or dropped when it can never be told (off, or waiting on them).
     const patch = verdict.next ? { due_at: verdict.next.toISOString() } : { status: "skipped", done_at: now.toISOString() };
@@ -497,18 +558,41 @@ async function lookIn(admin: SupabaseClient, row: Due, now: Date): Promise<boole
     .maybeSingle();
   if (!claimed || !("kind" in verdict)) return false;
   // Not waited for: a turn takes a while, and the sweep goes on meanwhile.
-  void textFirst(admin, row.id, row.home_chat_id, verdict.kind).catch((failure) => console.error("[Tensor Check-in] Failed", { user: row.id, error: String(failure) }));
+  const kind = verdict.kind;
+  void import("@/lib/tensor-one-chat")
+    .then(({ homeChat }) => homeChat(admin, row.id))
+    .then((chatId) => textFirst(admin, row.id, chatId, kind, undefined, next.toISOString()))
+    .catch((failure) => console.error("[Tensor Check-in] Failed", { user: row.id, error: String(failure) }));
   return true;
 }
 
-async function textFirst(admin: SupabaseClient, userId: string, chatId: string, kind: CheckInKind, followUp?: string): Promise<void> {
+async function textFirst(admin: SupabaseClient, userId: string, chatId: string, kind: CheckInKind, followUp?: string, plannedNext?: string): Promise<void> {
   const said = await runCheckInTurn(userId, chatId, kind, followUp);
   console.info("[Tensor Check-in] Ran", { user: userId, kind, ok: said.ok, skipped: said.ok && !said.text.trim(), error: said.ok ? null : said.error });
+  await tryAgainSoon(admin, { userId, followUp, plannedNext, failed: !said.ok });
   if (said.ok && said.text.trim() && (await toWhatsApp(admin, userId, chatId, said.text)) && said.messageId) {
     // Shown in the app as sent on WhatsApp too.
     const { markMessageVia } = await import("@/lib/tensor-chats");
     await markMessageVia(admin, said.messageId, "whatsapp").catch((failure: unknown) => console.error("[Tensor Check-in] Marking WhatsApp failed", String(failure)));
   }
+}
+
+/** How many times in a row each person's text, or follow-up, has failed on this server. */
+const failures = new Map<string, number>();
+
+/** One that failed goes again in a while, up to RETRIES times, rather than being lost for the day. */
+async function tryAgainSoon(admin: SupabaseClient, input: { userId: string; followUp?: string; plannedNext?: string; failed: boolean }): Promise<void> {
+  const key = input.followUp ?? input.userId;
+  if (!input.failed) return void failures.delete(key);
+  const count = (failures.get(key) ?? 0) + 1;
+  if (count > RETRIES) return void failures.delete(key);
+  failures.set(key, count);
+  const at = new Date(Date.now() + RETRY_MS).toISOString();
+  const { error } = input.followUp
+    ? await admin.from(FOLLOW_UPS).update({ status: "pending", due_at: at, done_at: null }).eq("id", input.followUp).eq("status", "done")
+    // Only while nothing moved it meanwhile (they wrote, say).
+    : await admin.from("user_profiles").update({ next_check_in_at: at }).eq("id", input.userId).eq("next_check_in_at", input.plannedNext ?? "");
+  if (error) console.error("[Tensor Check-in] Planning another try failed", error.message);
 }
 
 /** Tensor's turn, through their one chat's own route, as them; read to its end. Empty text: it chose to say nothing. */

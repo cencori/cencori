@@ -17,6 +17,8 @@
 import { safeOutboundFetch } from '@/lib/security/outbound-url';
 
 const COMPOSIO_API = 'https://backend.composio.dev/api/v3';
+/** Triggers and webhooks: only the newer version says how an account is watched. */
+const COMPOSIO_API_31 = 'https://backend.composio.dev/api/v3.1';
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export class ComposioError extends Error {
@@ -29,10 +31,10 @@ export function composioConfigured(): boolean {
     return !!process.env.COMPOSIO_API_KEY;
 }
 
-async function composio<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function composio<T>(method: string, path: string, body?: unknown, base = COMPOSIO_API): Promise<T> {
     const key = process.env.COMPOSIO_API_KEY;
     if (!key) throw new ComposioError('Store connections aren\'t set up on this server (COMPOSIO_API_KEY).', 503);
-    const response = await safeOutboundFetch(`${COMPOSIO_API}${path}`, {
+    const response = await safeOutboundFetch(`${base}${path}`, {
         method,
         headers: { 'x-api-key': key, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
@@ -561,4 +563,67 @@ export async function executeOwnerTool(opts: {
         version: opts.version || 'latest',
     });
     return { ok: result.successful !== false && !result.error, data: result.data ?? null, error: result.error ?? null };
+}
+
+// ── New mail, told as it comes ────────────────────────────────────────────
+
+interface WebhookSubscription {
+    id: string;
+    webhook_url: string;
+    version: string;
+    enabled_events: string[];
+    secret: string;
+}
+
+const TRIGGER_EVENT = 'composio.trigger.message';
+let webhook: { url: string; secret: string; until: number } | null = null;
+
+/**
+ * Where Composio sends our project's events, and the secret it signs them with. Made the first time
+ * with `url`; one that exists is never changed (watchGmail sends its own events to `url` anyway).
+ */
+export async function composioWebhook(url: string): Promise<{ url: string; secret: string }> {
+    if (webhook && webhook.until > Date.now()) return webhook;
+    const read = async () => (await composio<{ items?: WebhookSubscription[] }>('GET', '/webhook_subscriptions', undefined, COMPOSIO_API_31)).items?.[0] ?? null;
+    let found = await read();
+    if (!found) {
+        try {
+            found = await composio<WebhookSubscription>('POST', '/webhook_subscriptions', { webhook_url: url, enabled_events: [TRIGGER_EVENT], version: 'V3' }, COMPOSIO_API_31);
+        } catch (error) {
+            // Another server made it a moment ago.
+            found = await read();
+            if (!found) throw error;
+        }
+    }
+    if (found.version !== 'V3' || !found.enabled_events.includes(TRIGGER_EVENT)) throw new ComposioError('Composio\'s webhook is set up for something else (it needs V3 and trigger messages).', 409);
+    webhook = { url: found.webhook_url, secret: found.secret, until: Date.now() + 10 * 60_000 };
+    return webhook;
+}
+
+/** Watches an owner's Gmail for new mail in the inbox, its events sent to `url`. Safe to repeat. */
+export async function watchGmail(owner: ConnectionOwner, accountId: string, url: string): Promise<{ triggerId: string; everyMinutes: number | null }> {
+    const hook = await composioWebhook(url);
+    const ask = (minutes?: number) =>
+        composio<{ trigger_id: string; polling_interval: number | null }>('POST', '/trigger_instances/GMAIL_NEW_GMAIL_MESSAGE/upsert', {
+            user_id: ownerUser(owner),
+            connected_account_id: accountId,
+            trigger_config: { userId: 'me', labelIds: 'INBOX' },
+            ...(minutes ? { polling_interval: minutes } : {}),
+            ...(hook.url === url ? {} : { egress_url: url }),
+        }, COMPOSIO_API_31);
+    // As often as it may; the provider's own pace when it refuses that.
+    const made = await ask(2).catch((error: unknown) => {
+        if (error instanceof ComposioError && error.status >= 400 && error.status < 500 && /interval/i.test(error.message)) return ask();
+        throw error;
+    });
+    return { triggerId: made.trigger_id, everyMinutes: made.polling_interval ?? null };
+}
+
+/** Stops watching. One already gone is fine. */
+export async function stopWatching(triggerId: string): Promise<void> {
+    try {
+        await composio('DELETE', `/trigger_instances/manage/${encodeURIComponent(triggerId)}`, undefined, COMPOSIO_API_31);
+    } catch (error) {
+        if (!(error instanceof ComposioError && error.status === 404)) throw error;
+    }
 }

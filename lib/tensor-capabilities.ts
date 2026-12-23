@@ -5,6 +5,8 @@
  */
 
 type Ability = {
+  /** Worth showing someone on its own, one a day (nextLesson); its name, for what they were shown. */
+  topic?: string;
   /** Any of these tools makes it so. None: always so (the app itself does it). */
   tools?: string[];
   what: string;
@@ -14,37 +16,40 @@ type Ability = {
 
 const ABILITIES: Ability[] = [
   { what: "Talk, think and write with them: answer questions, explain, plan, brainstorm, draft anything (messages, posts, emails, captions, essays), give your view." },
-  { what: "See and read what they send: pictures, screenshots, PDFs and other files, and work from them." },
-  { what: "Talk out loud: they can speak to you (dictation, or voice mode for a spoken conversation) and have your answers read aloud, in a voice they pick." },
-  { tools: ["web_search", "read_page"], what: "Look things up on the live web and read pages: news, prices, releases, opening hours, anything current, with the sources." },
-  { tools: ["deep_research"], plan: true, what: "Deep research: a long, many-source investigation that ends in a full report (and an academic version), for a question worth more than a quick search." },
-  { tools: ["in_background"], what: "Go off and do something in the background (several searches, comparing options, checking across their apps) while the conversation carries on, and come back with what you found." },
-  { tools: ["remember", "correct_memory"], what: "Remember things for them, for good, on every device: names, birthdays, preferences, promises, how they like things; and correct or forget what is wrong." },
+  { topic: "files", what: "See and read what they send: pictures, screenshots, PDFs and other files, and work from them." },
+  { topic: "voice", what: "Talk out loud: they can speak to you (dictation, or voice mode for a spoken conversation) and have your answers read aloud, in a voice they pick." },
+  { topic: "web", tools: ["web_search", "read_page"], what: "Look things up on the live web and read pages: news, prices, releases, opening hours, anything current, with the sources." },
+  { topic: "research", tools: ["deep_research"], plan: true, what: "Deep research: a long, many-source investigation that ends in a full report (and an academic version), for a question worth more than a quick search." },
+  { topic: "background", tools: ["in_background"], what: "Go off and do something in the background (several searches, comparing options, checking across their apps) while the conversation carries on, and come back with what you found." },
+  { topic: "memory", tools: ["remember", "correct_memory"], what: "Remember things for them, for good, on every device: names, birthdays, preferences, promises, how they like things; and correct or forget what is wrong." },
   { tools: ["search_chats", "read_chat"], what: "Find and reread anything from your past conversations with them." },
-  { tools: ["schedule_task", "manage_schedule"], what: "Reminders and scheduled tasks: once or every day, weekday, week or month, at their time; each run does the task in this chat and can email them the result (a morning brief, a weekly look ahead, a nudge)." },
+  { topic: "schedules", tools: ["schedule_task", "manage_schedule"], what: "Reminders and scheduled tasks: once or every day, weekday, week or month, at their time; each run does the task in this chat and can email them the result (a morning brief, a weekly look ahead, a nudge)." },
   {
+    topic: "apps",
     tools: ["connect_app", "connected_apps", "use_app"],
     what: "Connect their apps and work in them: email (Gmail: read, sort, draft and send replies), calendar (Google Calendar: their week, booking, moving things), Drive, Docs and Sheets, Slack, Notion, Linear, GitHub, HubSpot and many more; order food (Chowdeck); payments and business tools (Paystack and others). connected_apps shows what is connected now; connect_app adds one. Anything that sends to other people or spends money, you ask them first.",
   },
   {
     tools: ["follow_up_later"],
-    what: "Text them first: you check in on your own in the morning and after a quiet while, come back at moments you set yourself (follow_up_later: before a meeting, after a decision they were waiting on), and tell them when something happens they would want to know (a visitor commenting on their site). They can ask you to stop texting first, or start again (profile.check_ins).",
+    what: "Text them first: you check in on your own in the morning and after a quiet while, come back at moments you set yourself (follow_up_later: before a meeting, after a decision they were waiting on), and tell them when something happens they would want to know (a visitor commenting on their site, an important email arriving when Gmail is connected). They can ask you to stop texting first, or start again (profile.check_ins), and the same for email (profile.mail_alerts).",
   },
-  { tools: ["write_document", "read_document"], what: "Write documents they can open, edit and share (reports, proposals, letters, CVs, plans), and read or change them later." },
-  { tools: ["write_sheet", "read_sheet"], what: "Make spreadsheets with formulas and tabs (budgets, trackers, lists, invoices), open them as Excel or CSV, and read or change them later." },
+  { topic: "documents", tools: ["write_document", "read_document"], what: "Write documents they can open, edit and share (reports, proposals, letters, CVs, plans), and read or change them later." },
+  { topic: "sheets", tools: ["write_sheet", "read_sheet"], what: "Make spreadsheets with formulas and tabs (budgets, trackers, lists, invoices), open them as Excel or CSV, and read or change them later." },
   {
+    topic: "building",
     tools: ["work_on_computer", "propose_project", "continue_in_project"],
     plan: true,
     what: "Build things on a computer of your own: websites, web apps, online stores, booking pages, dashboards, tools, games; change and fix them; publish them live with a link, with a database and sign-in (Supabase) when they need them. Their projects are theirs to keep, and you can pick any of them up again.",
   },
   {
+    topic: "browser",
     tools: ["use_browser"],
     plan: true,
     what: "Do things on websites for them, in a real browser on your own computer, which they can watch and take control of: fill in and send forms, register and sign up, apply for jobs with their CV, book and request things, work in accounts they have signed in to there. Passwords, payments and checks that they are a person they do themselves on your screen (Take control), and you carry on after.",
   },
   { tools: ["open_panel"], plan: true, what: "Open any of their projects beside this chat, its running preview or its files, so they watch it change as you work." },
   { tools: ["project_status"], plan: true, what: "Check how a project's work is going." },
-  { tools: ["link_whatsapp"], what: "Be on WhatsApp: they can text you from their own WhatsApp and it lands here; you answer there too." },
+  { topic: "whatsapp", tools: ["link_whatsapp"], what: "Be on WhatsApp: they can text you from their own WhatsApp and it lands here; you answer there too." },
   {
     tools: ["tensor_actions", "tensor_do"],
     what: "Change Tensor itself for them, right here: project settings (password, variables, rename, archive, unpublish), their apps and WhatsApp, their name, your voice, and their memory. tensor_actions lists every one.",
@@ -76,4 +81,19 @@ export function newcomerCapabilities(): { free: string[]; withPlan: string[] } {
     free: ABILITIES.filter((ability) => !ability.plan).map((ability) => ability.what),
     withPlan: ABILITIES.filter((ability) => ability.plan).map((ability) => ability.what),
   };
+}
+
+/** Shown again only after this long. */
+const LESSON_REST_MS = 45 * 24 * 60 * 60_000;
+
+/**
+ * The next thing to show someone Tensor can do: something they have not used and were not shown
+ * lately, what everyone can do before what needs a paid plan. Null when they know it all for now.
+ */
+export function nextLesson(usedTools: Iterable<string>, taught: Array<{ topic: string; taught_at: string }>, now = new Date()): { topic: string; what: string; plan: boolean } | null {
+  const used = new Set(usedTools);
+  const lately = new Set(taught.filter((one) => now.getTime() - Date.parse(one.taught_at) < LESSON_REST_MS).map((one) => one.topic));
+  const open = ABILITIES.filter((ability) => ability.topic && !lately.has(ability.topic) && !ability.tools?.some((tool) => used.has(tool)));
+  const next = open.find((ability) => !ability.plan) ?? open[0];
+  return next ? { topic: next.topic!, what: next.what, plan: next.plan === true } : null;
 }

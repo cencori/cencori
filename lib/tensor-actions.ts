@@ -636,6 +636,19 @@ const ACTIONS: Action[] = [
     },
   },
   {
+    name: "profile.mail_alerts",
+    area: "profile",
+    description:
+      "Turn telling them about new email on or off. When their Gmail is connected, you look at each new email and text them only about the ones that matter (never promotions, social, newsletters or sign-in emails). Turn it off when they ask you to stop, on again when they want it back.",
+    params: { on: { type: "boolean", description: "On (true) or off (false)." } },
+    required: ["on"],
+    run: async (context, input) => {
+      const { setMailAlerts } = await import("@/lib/tensor-mail-alerts");
+      if (!(await setMailAlerts(context.admin, context.userId, input.on === true))) throw new ActionError("That could not be saved just now.");
+      return { email_alerts: input.on === true ? "on" : "off" };
+    },
+  },
+  {
     name: "profile.name",
     area: "profile",
     description: "Save the name they go by (their first name, and last name if they gave it), when they tell you or change it.",

@@ -961,8 +961,8 @@ export async function POST(request: NextRequest, context: Context) {
   if (greeting && !chatBot && !home) return json({ error: "A bot says hello first only in its own conversation." }, 403);
   // Kept for times set where no browser says it: a project's chats.
   if (toldTimeZone && !scheduledRun) waitUntil(keepUserTimeZone(admin, user.id, timeZone));
-  // A message of theirs in their one chat: Tensor looks in again once it has been quiet a while (lib/tensor-check-ins.ts).
-  if (home && (!serverRun || channelRun) && !greeting) waitUntil(import("@/lib/tensor-check-ins").then(({ lookAgainLater }) => lookAgainLater(admin, user.id)));
+  // A message of theirs, in any chat: Tensor looks in again once it has been quiet a while (lib/tensor-check-ins.ts).
+  if ((!serverRun || channelRun) && !greeting) waitUntil(import("@/lib/tensor-check-ins").then(({ lookAgainLater }) => lookAgainLater(admin, user.id)));
   if (checkInRun && !home) return json({ error: "That chat does not exist." }, 404);
   // Run here with nobody's browser to say it (texting first, WhatsApp): their clock as it last said.
   if ((checkInRun || channelRun) && !toldTimeZone) timeZone = await readUserTimeZone(admin, user.id);
@@ -1072,6 +1072,8 @@ export async function POST(request: NextRequest, context: Context) {
   let holdingCheckIn = false;
   let checkInSince = "";
   let checkInAbout = "";
+  /** What this check-in shows them Tensor can do, kept once it is said. */
+  let lessonTopic: string | null = null;
   try {
     [history, projects, traces, schedules] = await Promise.all([
       readPlainMessages(admin, chat.id),
@@ -1089,10 +1091,13 @@ export async function POST(request: NextRequest, context: Context) {
       greeting &&
       home &&
       oneChat !== null &&
-      history.length > 0 &&
-      (checkInRun?.kind === "later"
+      // Someone who has only used ordinary chats hears from Tensor here first.
+      (history.length > 0 || Boolean(checkInRun)) &&
+      (!history.length
+        ? true
+        : checkInRun?.kind === "later" || checkInRun?.kind === "learn"
         ? Date.now() - Date.parse(history.at(-1)!.created_at) > 2 * 60 * 60_000
-        : checkInRun?.kind === "follow_up"
+        : checkInRun?.kind === "follow_up" || checkInRun?.kind === "morning"
           ? Date.now() - Date.parse(history.at(-1)!.created_at) > 3 * 60_000
           : oneChat.checkInDue(history.at(-1)?.created_at, new Date(), timeZone));
     checkingIn = checkIn;
@@ -1107,13 +1112,15 @@ export async function POST(request: NextRequest, context: Context) {
         // What they have used it for and what it said lately, so it builds on them and never repeats.
         // Which of its texts they answered, its open loops, and when they are usually about, too.
         const lookIn = await import("@/lib/tensor-check-ins");
-        const [explored, recent, loops, rhythm, followUp] = await Promise.all([
+        const [explored, recent, loops, rhythm, followUp, lesson] = await Promise.all([
           lookIn.explored(admin, user.id).catch(() => []),
           lookIn.recentCheckIns(admin, user.id, chat.id).catch(() => []),
           lookIn.pendingFollowUps(admin, user.id).catch(() => []),
-          lookIn.rhythm(admin, chat.id, timeZone).catch(() => null),
+          lookIn.rhythm(admin, user.id, timeZone).catch(() => null),
           checkInRun?.kind === "follow_up" ? lookIn.readFollowUp(admin, checkInRun.followUp!).catch(() => null) : Promise.resolve(null),
+          checkInRun?.kind === "learn" ? lookIn.lessonFor(admin, user.id) : Promise.resolve(null),
         ]);
+        lessonTopic = lesson?.topic ?? null;
         if (checkInRun?.kind === "follow_up" && (!followUp || followUp.user_id !== user.id || followUp.chat_id !== chat.id)) {
           await finish();
           return json({ error: "That follow-up is not here." }, 404);
@@ -1129,7 +1136,10 @@ export async function POST(request: NextRequest, context: Context) {
         checkInSince = new Date().toISOString();
         checkInAbout = followUp?.about ?? "";
         text = oneChat.dailyCheckInNote(known, new Date(), timeZone, {
-          mode: checkInRun?.kind ?? "opened",
+          // Nothing left to show them: an ordinary word later in the day.
+          mode: checkInRun?.kind === "learn" && !lesson ? "later" : (checkInRun?.kind ?? "opened"),
+          lesson,
+          firstHere: !history.length,
           explored,
           recent,
           openLoops: lookIn.followUpLines(loops, timeZone),
@@ -2412,7 +2422,7 @@ export async function POST(request: NextRequest, context: Context) {
           if (checkingIn && status === "complete" && answer.trim()) {
             waitUntil(
               import("@/lib/tensor-check-ins").then(({ keepCheckIn }) =>
-                keepCheckIn(admin, { userId: user.id, chatId: chat.id, messageId: message.id, kind: checkInRun?.kind ?? "opened" }),
+                keepCheckIn(admin, { userId: user.id, chatId: chat.id, messageId: message.id, kind: eventTurn ? "event" : (checkInRun?.kind ?? "opened"), topic: lessonTopic }),
               ),
             );
           }

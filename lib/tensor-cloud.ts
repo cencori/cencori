@@ -828,7 +828,7 @@ export const CHECK_IN_TOKEN_PREFIX = "tci_";
 const CHECK_IN_TOKEN_AUDIENCE = "tensor-check-in";
 const CHECK_IN_TOKEN_TTL_SECONDS = 10 * 60;
 
-export type CheckInTokenClaims = { userId: string; chatId: string; kind: "morning" | "later" | "follow_up"; followUp?: string };
+export type CheckInTokenClaims = { userId: string; chatId: string; kind: "morning" | "learn" | "later" | "follow_up"; followUp?: string };
 
 /**
  * What Tensor texting first runs as (lib/tensor-check-ins.ts): the person, in their one chat, Tensor
@@ -846,7 +846,7 @@ export function verifyCheckInToken(authorization: string | null, secret: string,
   if (!claims || claims.aud !== CHECK_IN_TOKEN_AUDIENCE) return null;
   const { sub, chat, kind, follow_up: followUp, exp } = claims;
   if (typeof sub !== "string" || !sub || typeof chat !== "string" || !chat) return null;
-  if (kind !== "morning" && kind !== "later" && !(kind === "follow_up" && typeof followUp === "string" && followUp)) return null;
+  if (kind !== "morning" && kind !== "learn" && kind !== "later" && !(kind === "follow_up" && typeof followUp === "string" && followUp)) return null;
   if (typeof exp !== "number" || !Number.isFinite(exp) || exp <= now) return null;
   return kind === "follow_up" ? { userId: sub, chatId: chat, kind, followUp: followUp as string } : { userId: sub, chatId: chat, kind };
 }
