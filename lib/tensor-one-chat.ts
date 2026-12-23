@@ -117,7 +117,7 @@ export function homeGreetingNote(known: Known, today: Date, waiting = false): st
   if (!known.returning) {
     return (
       `[Tensor's note, not written by them: ${moment}${waiting ? "This" : "They just arrived and this"} is the first time you are meeting them. This is your one conversation with them that never ends (on the web it is the Units page; they can also start separate chats with you there): talking, their apps, research, and building (their projects open beside it). ` +
-      `Speak first, as a person meeting someone: a warm, short hello in your own words, that you are ${me}, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet; when they tell you, save it with save_their_name"}. Keep it to a text or two, nothing about features.${naming} Do not mention this note.]`
+      `Speak first, as a person meeting someone, in one short text (two at most, about twenty words in all): hello, that you are ${me}, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet; when they tell you, save it with save_their_name"}. Never explain what this conversation is or what you can do.${naming} Do not mention this note.]`
     );
   }
   const latest = known.latest
@@ -125,8 +125,8 @@ export function homeGreetingNote(known: Known, today: Date, waiting = false): st
     : "";
   return (
     `[Tensor's note, not written by them: ${moment}They have used Tensor before, in separate chats and projects. Those are all still there, and they can go on starting separate chats. This is something beside them: your one conversation with them that never ends (on the web it is the Units page), for talking, their apps, research, and their projects, which open beside it. You are the same Tensor and you still know them: what you remember about them, their projects, and their past conversations (you can read those).${latest} ` +
-    `Speak first: welcome them back${known.name ? ` by name (${known.name})` : ""}, in your own words, and say in a line what this conversation is: still you, always here to text, knowing what you know of them. ` +
-    `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Two or three short texts at most.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with save_their_name."} Do not call any tool for the hello itself, and do not mention this note.]`
+    `Speak first, the way a friend texts, in one short text (two at most, about twenty words in all): hello again${known.name ? `, by name (${known.name})` : ""}, in your own words. ` +
+    `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Never explain what this conversation is, how it works, or that you remember them.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with save_their_name."} Do not call any tool for the hello itself, and do not mention this note.]`
   );
 }
 
@@ -221,7 +221,7 @@ export function dailyCheckInNote(known: Known, now: Date, timeZone: string, cont
     said +
     loops +
     (unasked && context.firstHere
-      ? `This is the first thing said in this conversation, so introduce it before anything else, briefly: that you are ${known.tensorName ?? "Tensor"}, the same one they know from the ordinary chats they have with you, and that this one (the Units page on the web) is where you text them. Say in a few words that you will look in on them here, and that they can tell you to stop.${known.name ? "" : " You do not know their name: ask it, and when they tell you, save it with save_their_name."}${namingNote(known)}\n`
+      ? `This is the first thing said in this conversation, so introduce it before anything else, in one short line: that you are ${known.tensorName ?? "Tensor"}, the same one they know from the ordinary chats they have with you, and that this one (the Units page on the web) is where you text them. Say in a few words that you will look in on them here, and that they can tell you to stop.${known.name ? "" : " You do not know their name: ask it, and when they tell you, save it with save_their_name."}${namingNote(known)}\n`
       : "") +
     skip +
     `Say it in your own words, never the same way twice. Make it about them, specific, never a sales pitch or a list of features. You may look things up to make it specific (connected_apps, search_chats, read_chat, and use_app only to read); call nothing that does anything for them, except follow_up_later. Offer, do not start: they say yes. ` +

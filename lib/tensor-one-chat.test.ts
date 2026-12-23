@@ -26,7 +26,7 @@ describe("the one chat's hello", () => {
 
   it("welcomes someone back by name with their latest project", () => {
     const note = homeGreetingNote({ name: "Bola", returning: true, latest: { name: "Porfolio", updatedAt: "2026-12-14T10:00:00Z" }, tensorName: null }, today);
-    expect(note).toContain("welcome them back by name (Bola)");
+    expect(note).toContain("hello again, by name (Bola)");
     expect(note).toContain('"Porfolio"');
     expect(note).not.toContain("ask their name");
   });

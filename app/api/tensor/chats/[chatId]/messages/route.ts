@@ -1513,19 +1513,29 @@ export async function POST(request: NextRequest, context: Context) {
       // The head of each round's words is held until it is clear it is not a note in square
       // brackets the model wrote itself (it is told not to): that is Tensor's to write, never shown.
       let head: string | null = null;
+      /** Asked whether it really promised to come back: "SKIP" (it did not) is never shown. */
+      let maySkip = false;
+      /** A break owed before its next words, written only if there are any. */
+      let owesBreak = false;
+      const put = (text: string) => {
+        emit(owesBreak ? `\n\n${text}` : text);
+        owesBreak = false;
+      };
       const write = (raw: string) => {
-        if (head === null) return emit(raw);
+        if (head === null) return put(raw);
         head += raw;
         const start = head.trimStart();
+        if (maySkip && /^\W*(s(k(ip?)?)?)?\W*$/i.test(start)) return;
         if (start === "" || (start.startsWith("[") && !start.includes("]") && start.length < 600)) return;
         const text = stripActionNote(head);
         head = null;
-        if (text) emit(text);
+        if (text) put(text);
       };
       const flushHead = () => {
-        const text = head ? stripActionNote(head) : "";
+        const text = head && !(maySkip && /^\W*skip\W*$/i.test(head)) ? stripActionNote(head) : "";
         head = null;
-        if (text.trim()) emit(text);
+        maySkip = false;
+        if (text.trim()) put(text);
       };
       let status: "complete" | "stopped" | "failed" = "complete";
       let failure: { code: string; error: string } | null = null;
@@ -1754,9 +1764,10 @@ export async function POST(request: NextRequest, context: Context) {
             conversation.push({
               role: "user",
               content:
-                "[Tensor's note, not written by them: you just said you would come back to them, but this answer is about to end and nothing keeps running after it, so nothing would ever come back. Do the work now, with your tools, in this answer (or start it with work_on_computer if it is long work on a project, use_browser if it is something to do on a website), then tell them what you found. If you cannot, say so plainly. Do not mention this note.]",
+                "[Tensor's note, not written by them: your last words may promise to come back to them, but this answer is about to end and nothing keeps running after it. If you promised nothing real (a joke, a way of speaking), or it is already set up, answer with exactly SKIP and nothing else. Otherwise do the work now, with your tools, in this answer (or start it with work_on_computer if it is long work on a project, use_browser if it is something to do on a website), then tell them what you found. If you cannot, say so plainly. Do not mention this note.]",
             });
-            if (said && !said.endsWith("\n")) write("\n\n");
+            maySkip = true;
+            owesBreak = Boolean(said) && !said.endsWith("\n");
             continue;
           }
           if (calls.length === 0 || wrapping) break;
