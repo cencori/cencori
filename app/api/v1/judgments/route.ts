@@ -14,6 +14,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { waitUntil } from '@vercel/functions';
 import { gateEndUser } from '@/lib/end-user-billing';
 import {
     validateGatewayRequest,
@@ -23,6 +24,7 @@ import {
     incrementUsage,
 } from '@/lib/gateway-middleware';
 import { assertApiKeyModelAccess } from '@/lib/gateway/model-access';
+import { GatewayPerformanceTracker, buildServerTiming } from '@/lib/gateway/performance';
 import { ModelAccessDeniedError } from '@/lib/providers/errors';
 import {
     DEFAULT_JUDGMENT_MODEL,
@@ -83,7 +85,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-    const validation = await validateGatewayRequest(req);
+    const performance = new GatewayPerformanceTracker();
+    const validation = await performance.timed('auth', validateGatewayRequest(req, performance));
     if (!validation.success) {
         return validation.response;
     }
@@ -166,7 +169,7 @@ export async function POST(req: NextRequest) {
         // Resolve the vendor key (project BYOK first, managed fallback) and
         // confirm pricing BEFORE the billable upstream call, so a missing key
         // or pricing row fails closed instead of judging unbilled.
-        const resolved = await adapter.resolveKey(ctx.supabase, ctx.projectId, ctx.organizationId);
+        const resolved = await performance.timed('key', adapter.resolveKey(ctx.supabase, ctx.projectId, ctx.organizationId));
         if (!resolved) {
             await logGatewayRequest(ctx, {
                 endpoint: 'v1/judgments',
@@ -185,38 +188,43 @@ export async function POST(req: NextRequest) {
             );
         }
         // Pricing confirmed pre-call so an unpriced model fails closed.
-        await adapter.price(model, 0);
+        await performance.timed('price', adapter.price(model, 0));
 
-        const result = await adapter.evaluate(resolved.key, judged);
-        // Upstream may resolve aliases (jev-latest → jev-1.13.0): bill the id
-        // that answered, falling back to the requested id for pricing.
-        let costUsd = 0;
-        try {
-            costUsd = await adapter.price(result.model, result.usage.input_tokens);
-        } catch {
-            costUsd = await adapter.price(model, result.usage.input_tokens);
-        }
-        const cencoriCharge = resolved.usesByok ? 0 : withUsageMarkup(costUsd);
+        const result = await performance.timed('provider', adapter.evaluate(resolved.key, judged));
+        // The log and the charge are several database writes in a row; the caller
+        // gets the answer first, as on the chat route.
+        waitUntil((async () => {
+            // Upstream may resolve aliases (jev-latest → jev-1.13.0): bill the id
+            // that answered, falling back to the requested id for pricing.
+            let costUsd = 0;
+            try {
+                costUsd = await adapter.price(result.model, result.usage.input_tokens);
+            } catch {
+                costUsd = await adapter.price(model, result.usage.input_tokens);
+            }
+            const cencoriCharge = resolved.usesByok ? 0 : withUsageMarkup(costUsd);
 
-        await logGatewayRequest(ctx, {
-            endpoint: 'v1/judgments',
-            model: result.model,
-            provider,
-            status: 'success',
-            promptTokens: result.usage.input_tokens,
-            completionTokens: result.usage.output_tokens,
-            totalTokens: result.usage.input_tokens + result.usage.output_tokens,
-            costUsd: cencoriCharge,
-            providerCostUsd: costUsd,
-            cencoriChargeUsd: cencoriCharge,
-            markupPercentage: 0,
-            metadata: { uses_byok: resolved.usesByok, requested_model: model },
-            requestPayload: { model, questions: Object.keys(judged.questions) },
-            responsePayload: { model: result.model, usage: result.usage },
-        });
-        await incrementUsage(ctx, cencoriCharge);
+            // Logged first: the charge goes on the bill under the logged call's model.
+            await logGatewayRequest(ctx, {
+                endpoint: 'v1/judgments',
+                model: result.model,
+                provider,
+                status: 'success',
+                promptTokens: result.usage.input_tokens,
+                completionTokens: result.usage.output_tokens,
+                totalTokens: result.usage.input_tokens + result.usage.output_tokens,
+                costUsd: cencoriCharge,
+                providerCostUsd: costUsd,
+                cencoriChargeUsd: cencoriCharge,
+                markupPercentage: 0,
+                metadata: { uses_byok: resolved.usesByok, requested_model: model },
+                requestPayload: { model, questions: Object.keys(judged.questions) },
+                responsePayload: { model: result.model, usage: result.usage },
+            });
+            await incrementUsage(ctx, cencoriCharge);
+        })().catch((error) => console.error(`[Judgments] logging or billing failed for ${ctx.requestId}:`, error)));
 
-        return addGatewayHeaders(
+        const response = addGatewayHeaders(
             NextResponse.json({
                 object: 'judgment',
                 model: result.model,
@@ -229,6 +237,11 @@ export async function POST(req: NextRequest) {
             }),
             { requestId: ctx.requestId },
         );
+        const serverTiming = buildServerTiming(
+            Object.entries(performance.breakdown().spans).map(([name, durMs]) => ({ name, durMs })),
+        );
+        if (serverTiming) response.headers.set('Server-Timing', serverTiming);
+        return response;
     } catch (error) {
         if (error instanceof JudgmentRequestError) {
             return addGatewayHeaders(

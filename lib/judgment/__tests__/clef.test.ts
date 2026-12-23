@@ -4,12 +4,18 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 const mocks = vi.hoisted(() => ({
     safeFetch: vi.fn(),
     resolveKeyRow: vi.fn(),
+    getCachedKey: vi.fn(),
+    setCachedKey: vi.fn(),
     decrypt: vi.fn(),
     pricingFromDB: vi.fn(),
 }));
 
 vi.mock('@/lib/security/outbound-url', () => ({ safeProviderFetch: mocks.safeFetch }));
 vi.mock('@/lib/providers/byok-store', () => ({ resolveProviderKeyRow: mocks.resolveKeyRow }));
+vi.mock('@/lib/config-cache', () => ({
+    getCachedProviderConfig: mocks.getCachedKey,
+    setCachedProviderConfig: mocks.setCachedKey,
+}));
 vi.mock('@/lib/encryption', () => ({ decryptApiKey: mocks.decrypt }));
 vi.mock('@/lib/providers/pricing', () => ({ getPricingFromDB: mocks.pricingFromDB }));
 

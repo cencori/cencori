@@ -102,7 +102,7 @@ describe('POST /v1/judgments', () => {
         expect(body.usage).toEqual({ input_tokens: 100, output_tokens: 5 });
         expect(body.uses_byok).toBeUndefined();
         // Input-token cost plus the 5% usage markup charged; BYOK would be zero.
-        expect(mocks.incrementUsage).toHaveBeenCalledWith(ctx, expect.closeTo(0.0000042 * 1.05, 15));
+        await vi.waitFor(() => expect(mocks.incrementUsage).toHaveBeenCalledWith(ctx, expect.closeTo(0.0000042 * 1.05, 15)));
         expect(mocks.logGatewayRequest).toHaveBeenCalledWith(ctx, expect.objectContaining({
             endpoint: 'v1/judgments',
             provider: 'typesafe',
@@ -122,7 +122,22 @@ describe('POST /v1/judgments', () => {
         const res = await POST(req(validBody));
         const body = await res.json();
         expect(body.uses_byok).toBe(true);
-        expect(mocks.incrementUsage).toHaveBeenCalledWith(ctx, 0);
+        await vi.waitFor(() => expect(mocks.incrementUsage).toHaveBeenCalledWith(ctx, 0));
+    });
+
+    it('answers before the log and the charge are written, and still charges after', async () => {
+        mocks.resolveKey.mockResolvedValue({ key: 'managed', usesByok: false });
+        mocks.price.mockResolvedValue(0.0000042);
+        mocks.evaluate.mockResolvedValue({ model: 'jev-1.13.0', answers: {}, usage: { input_tokens: 100, output_tokens: 5 } });
+        let finishLog = () => {};
+        mocks.logGatewayRequest.mockReturnValueOnce(new Promise<void>((resolve) => { finishLog = resolve; }));
+
+        const res = await POST(req(validBody));
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Server-Timing')).toMatch(/provider;dur=\d+/);
+        expect(mocks.incrementUsage).not.toHaveBeenCalled();
+        finishLog();
+        await vi.waitFor(() => expect(mocks.incrementUsage).toHaveBeenCalledTimes(1));
     });
 
     it('400s on invalid questions without touching upstream', async () => {

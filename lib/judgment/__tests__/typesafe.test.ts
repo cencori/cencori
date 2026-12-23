@@ -4,12 +4,18 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 const mocks = vi.hoisted(() => ({
     safeFetch: vi.fn(),
     resolveKeyRow: vi.fn(),
+    getCachedKey: vi.fn(),
+    setCachedKey: vi.fn(),
     decrypt: vi.fn(),
     pricingFromDB: vi.fn(),
 }));
 
 vi.mock('@/lib/security/outbound-url', () => ({ safeProviderFetch: mocks.safeFetch }));
 vi.mock('@/lib/providers/byok-store', () => ({ resolveProviderKeyRow: mocks.resolveKeyRow }));
+vi.mock('@/lib/config-cache', () => ({
+    getCachedProviderConfig: mocks.getCachedKey,
+    setCachedProviderConfig: mocks.setCachedKey,
+}));
 vi.mock('@/lib/encryption', () => ({ decryptApiKey: mocks.decrypt }));
 vi.mock('@/lib/providers/pricing', () => ({ getPricingFromDB: mocks.pricingFromDB }));
 
@@ -92,6 +98,16 @@ describe('resolveJudgmentKey', () => {
         await expect(resolveJudgmentKey(supabase, 'proj', 'org')).resolves.toEqual({ key: 'byok-key', usesByok: true });
         expect(mocks.resolveKeyRow).toHaveBeenCalledWith(expect.anything(), { projectId: 'proj', provider: 'typesafe' });
         expect(mocks.decrypt).toHaveBeenCalledWith('enc', 'org');
+    });
+
+    it('reuses the cached key lookup, including "no key"', async () => {
+        process.env.TYPESAFE_API_KEY = 'managed-key';
+        mocks.getCachedKey.mockResolvedValueOnce({ row: null });
+        await expect(resolveJudgmentKey(supabase, 'proj', 'org')).resolves.toEqual({ key: 'managed-key', usesByok: false });
+        mocks.getCachedKey.mockResolvedValueOnce({ row: { encrypted_key: 'enc', is_active: true } });
+        mocks.decrypt.mockReturnValue('byok-key');
+        await expect(resolveJudgmentKey(supabase, 'proj', 'org')).resolves.toEqual({ key: 'byok-key', usesByok: true });
+        expect(mocks.resolveKeyRow).not.toHaveBeenCalled();
     });
 
     it('falls back to the managed key, then to null', async () => {

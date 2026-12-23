@@ -15,6 +15,7 @@
 import { safeProviderFetch } from '@/lib/security/outbound-url';
 import { decryptApiKey } from '@/lib/encryption';
 import { resolveProviderKeyRow } from '@/lib/providers/byok-store';
+import { getCachedProviderConfig, setCachedProviderConfig } from '@/lib/config-cache';
 import { getPricingFromDB } from '@/lib/providers/pricing';
 import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
@@ -164,6 +165,30 @@ export function isJudgmentCatalogModel(model: string): boolean {
 // TYPESAFE_API_KEY as fallback. Never throws: absence is a 402/503 at the
 // route, with a message telling the caller where a key goes.
 
+/**
+ * The project's own key for a vendor, or null. Shares chat's provider key cache
+ * (misses included), which every key change clears, so a judgment doesn't wait
+ * on the key tables each time.
+ */
+export async function resolveProjectJudgmentKey(
+    supabase: Admin,
+    projectId: string,
+    organizationId: string,
+    provider: string,
+): Promise<string | null> {
+    try {
+        const cached = await getCachedProviderConfig(projectId, provider);
+        let row = cached?.row ?? null;
+        if (!cached) {
+            row = (await resolveProviderKeyRow(supabase as never, { projectId, provider }))?.row ?? null;
+            void setCachedProviderConfig(projectId, provider, row);
+        }
+        return row?.is_active ? decryptApiKey(row.encrypted_key, organizationId) : null;
+    } catch {
+        return null;
+    }
+}
+
 export async function resolveJudgmentKey(
     supabase: Admin,
     projectId: string,
@@ -171,20 +196,8 @@ export async function resolveJudgmentKey(
     provider: string = JUDGMENT_PROVIDER,
     managedEnvVar: string = TYPESAFE_MANAGED_ENV_VAR,
 ): Promise<{ key: string; usesByok: boolean } | null> {
-    try {
-        const resolved = await resolveProviderKeyRow(supabase as never, {
-            projectId,
-            provider,
-        });
-        if (resolved?.row) {
-            return {
-                key: decryptApiKey(resolved.row.encrypted_key, organizationId),
-                usesByok: true,
-            };
-        }
-    } catch {
-        // Fall through to managed.
-    }
+    const own = await resolveProjectJudgmentKey(supabase, projectId, organizationId, provider);
+    if (own) return { key: own, usesByok: true };
     const managed = process.env[managedEnvVar]?.trim();
     if (managed) return { key: managed, usesByok: false };
     return null;

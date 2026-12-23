@@ -20,8 +20,6 @@
  */
 
 import { safeProviderFetch } from '@/lib/security/outbound-url';
-import { decryptApiKey } from '@/lib/encryption';
-import { resolveProviderKeyRow } from '@/lib/providers/byok-store';
 import { getPricingFromDB } from '@/lib/providers/pricing';
 import {
     DEFAULT_JUDGMENT_MODEL,
@@ -30,6 +28,7 @@ import {
     isRecord,
     JudgmentRequestError,
     JudgmentUpstreamError,
+    resolveProjectJudgmentKey,
     type JudgmentRequest,
 } from './typesafe';
 
@@ -89,20 +88,8 @@ export async function resolveClefKey(
     projectId: string,
     organizationId: string,
 ): Promise<{ key: string; usesByok: boolean } | null> {
-    try {
-        const resolved = await resolveProviderKeyRow(supabase as never, {
-            projectId,
-            provider: CLEF_PROVIDER,
-        });
-        if (resolved?.row) {
-            return {
-                key: decryptApiKey(resolved.row.encrypted_key, organizationId),
-                usesByok: true,
-            };
-        }
-    } catch {
-        // Fall through to managed.
-    }
+    const own = await resolveProjectJudgmentKey(supabase, projectId, organizationId, CLEF_PROVIDER);
+    if (own) return { key: own, usesByok: true };
     const apiToken = process.env[CLEF_MANAGED_TOKEN_ENV_VAR]?.trim();
     const accountId = process.env[CLEF_MANAGED_ACCOUNT_ENV_VAR]?.trim();
     if (apiToken && accountId) return { key: `${accountId}:${apiToken}`, usesByok: false };
