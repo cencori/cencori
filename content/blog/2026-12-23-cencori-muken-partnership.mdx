@@ -1,0 +1,96 @@
+---
+title: "Cencori partners with Muken"
+slug: "cencori-muken-partnership"
+date: "2026-12-23"
+excerpt: "Cencori is partnering with Muken to help businesses make faster decisions with AI. Grayson, Muken's decision model, is live today: send it a payment, a message or a ticket and get back probabilities your product can act on."
+coverImage: "/newsroom/images/covers/cencori-muken-light.jpg"
+coverVideo: "/newsroom/videos/cencori-muken-light.mp4"
+authors: []
+tags: ["Product", "Partnership", "Muken", "Grayson", "Judgment API", "Fintech"]
+category: "company"
+published: true
+---
+Cencori is partnering with **[Muken](https://muken.ai)** to help businesses make faster decisions with AI. Muken's decision model, **Grayson**, is live on Cencori today, and more of Muken's models are on the way.
+
+A lot of the work inside a business is small decisions. Is this payment fraud? Which team should handle this ticket? Is this customer about to leave? Each one is quick for a person, until there are thousands a day.
+
+Chat models can answer those questions, but they answer in sentences, and your code has to work out what the sentence meant. Grayson doesn't write anything. You send it what happened and the questions you want answered, and it gives you a probability for each answer.
+
+## A transfer at 2:41am
+
+Here's a made-up transfer: ₦480,000 at 2:41am, from a two-day-old account, on a device first seen four minutes earlier, to someone the customer has never paid.
+
+```typescript
+import { Cencori } from 'cencori';
+
+const cencori = new Cencori({ apiKey: process.env.CENCORI_API_KEY });
+
+const result = await cencori.judgment.judge({
+  model: 'grayson-1',
+  state: {
+    amount: 'NGN 480,000',
+    time: '02:41',
+    device: 'new, first seen 4 minutes ago',
+    account_age_days: 2,
+    beneficiary: 'first transfer to this person',
+    usual_transfer: 'NGN 12,000',
+  },
+  questions: {
+    fraud: {
+      type: 'noul', // a yes/no question
+      instructions: 'Is this transfer likely to be fraud?',
+    },
+    risk: {
+      type: 'score',
+      instructions: 'How risky is this transfer?',
+      criteria: ['low', 'medium', 'high'],
+    },
+    next_step: {
+      type: 'choice',
+      instructions: 'What should happen next?',
+      criteria: {
+        approve: 'Nothing unusual, let it through',
+        verify: 'Ask the customer to confirm it',
+        fraud_team: 'Hold it for the fraud team',
+      },
+    },
+  },
+});
+```
+
+We ran it, then asked the same questions about an ordinary transfer: ₦8,500 at lunchtime, from a phone the customer has used for 14 months, to someone they've paid nine times.
+
+| Question | 2:41am transfer | Lunchtime transfer |
+|---|---|---|
+| Likely to be fraud? | 97% | 0.1% |
+| Risk | High | Low |
+| Next step | Fraud team (80%) | Approve (98%) |
+
+The probabilities are the useful part. You decide where the lines are: let the clear ones through, ask the customer to confirm the ones in the middle, and send the rest to a person.
+
+## More than fraud
+
+You write the questions, so the same model works anywhere you'd sort, check or score something:
+
+- **Support.** Which team should take this ticket, does it need a reply today, and is the customer threatening to leave?
+- **Risk and compliance.** Does this payment need a manual review, and which team should do it?
+- **Trust and safety.** Is this message a scam, and how serious is it?
+- **Operations.** Is this request complete, or is something missing?
+
+You can ask up to 128 questions in one request, about plain text or JSON.
+
+## What it costs
+
+You pay for what you send, and the answers are free. Grayson is **$0.0175 per million input tokens** until January 31, 2027, and $0.035 after that. At the launch price, a million checks the size of the transfer above cost a little over $2.
+
+## Test it on your own data
+
+Two examples don't prove a model works for your business. Before you rely on Grayson, run it on past cases where you already know the answer, and compare. Start by having it flag things for your team, and automate only the decisions it gets right consistently.
+
+If you run a fintech and want to test Grayson on past transactions, email [hello@cencori.com](mailto:hello@cencori.com) and we'll help you set it up.
+
+## Get started
+
+- **Call it:** use `grayson-1` with the [Judgment API](/docs/api/judgments) and your Cencori API key.
+- **Already have a Muken key?** Add it in your project's settings, and Cencori won't charge you for those calls.
+- **More about Muken:** [muken.ai](https://muken.ai).
