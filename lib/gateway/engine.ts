@@ -1143,13 +1143,20 @@ export async function runGatewayEngine(
                  *
                  * Held to the end, as before, while placeholders stand in for redacted values:
                  * swapping them back needs the whole text, and a raw placeholder must not reach
-                 * the client. Chat wires have never carried the trace while streaming.
+                 * the client. Chat wires do not carry the trace, but for Tensor's own chats (only its
+                 * calls have a model policy), which show it while the person waits.
                  */
-                const streamsReasoning = isResponsesWire && effectiveTokenMap.size === 0;
+                const chatReasoning = !isResponsesWire && !isCencoriWire && Boolean(gatewayCtx.tensorModelPolicy);
+                const streamsReasoning = (isResponsesWire || chatReasoning) && effectiveTokenMap.size === 0;
                 let reasoningItemId: string | null = null;
                 let reasoningClosed = false;
                 const streamReasoning = (delta: string) => {
                     if (!streamsReasoning || reasoningClosed || !delta) return;
+                    if (chatReasoning) {
+                        params.performance?.markClientFirstByte();
+                        sse(chatChunk(lastMeta?.actualModel ?? resolved.model, { reasoning_content: delta }, null));
+                        return;
+                    }
                     if (!reasoningItemId) {
                         reasoningItemId = generateId('rsn');
                         send(buildResponsesStreamChunk({

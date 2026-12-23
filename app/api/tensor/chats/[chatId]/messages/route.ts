@@ -799,7 +799,7 @@ export async function DELETE(request: NextRequest, context: Context) {
 export async function POST(request: NextRequest, context: Context) {
   // How long each part of an answer takes, logged once it ends: no words, only milliseconds.
   const began = Date.now();
-  const timing: { reads?: number; context?: number; ready?: number; firstText?: number; rounds: number[] } = { rounds: [] };
+  const timing: { reads?: number; context?: number; ready?: number; firstThought?: number; firstText?: number; rounds: number[] } = { rounds: [] };
   const authorization = request.headers.get("authorization");
   // A scheduled task's turn (lib/tensor-schedules.ts), run inside this server as the person who set it up.
   const cloudConfig = authorization?.startsWith("Bearer tsr_") || authorization?.startsWith("Bearer tch_") || authorization?.startsWith("Bearer tgp_") || authorization?.startsWith("Bearer tbg_") || authorization?.startsWith("Bearer tci_") ? readTensorCloudConfig() : null;
@@ -812,6 +812,10 @@ export async function POST(request: NextRequest, context: Context) {
   const backgroundRun = cloudConfig && !scheduledRun && !channelRun && !groupRun ? verifyBackgroundToken(authorization, cloudConfig.taskTokenSecret) : null;
   // Tensor texting first (lib/tensor-check-ins.ts): in their one chat, as them, in the morning or after a quiet while.
   const checkInRun = cloudConfig && !scheduledRun && !channelRun && !groupRun && !backgroundRun ? verifyCheckInToken(authorization, cloudConfig.taskTokenSecret) : null;
+  /** Their one chat's hello, written before they first open it (lib/tensor-check-ins.ts helloWaiting). */
+  const helloRun = checkInRun?.kind === "hello";
+  /** Which of its texts this is, when Tensor texts first. */
+  const textKind = checkInRun && checkInRun.kind !== "hello" ? checkInRun.kind : null;
   const serverRun = scheduledRun ?? channelRun ?? groupRun ?? backgroundRun ?? checkInRun;
   const session = serverRun
     ? { admin: createAdminClient(), user: { id: serverRun.userId } }
@@ -1089,6 +1093,7 @@ export async function POST(request: NextRequest, context: Context) {
     // Or, texting first after a quiet while: only while it is still quiet (they may have just written).
     const checkIn =
       greeting &&
+      !helloRun &&
       home &&
       oneChat !== null &&
       // Someone who has only used ordinary chats hears from Tensor here first.
@@ -1101,7 +1106,7 @@ export async function POST(request: NextRequest, context: Context) {
           ? Date.now() - Date.parse(history.at(-1)!.created_at) > 3 * 60_000
           : oneChat.checkInDue(history.at(-1)?.created_at, new Date(), timeZone));
     checkingIn = checkIn;
-    if ((greeting && history.length > 0 && !checkIn) || (checkInRun && !checkIn)) {
+    if ((greeting && history.length > 0 && !checkIn) || (textKind && !checkIn)) {
       await finish();
       return json({ error: "This conversation has already started.", code: "started" }, 409);
     }
@@ -1137,7 +1142,7 @@ export async function POST(request: NextRequest, context: Context) {
         checkInAbout = followUp?.about ?? "";
         text = oneChat.dailyCheckInNote(known, new Date(), timeZone, {
           // Nothing left to show them: an ordinary word later in the day.
-          mode: checkInRun?.kind === "learn" && !lesson ? "later" : (checkInRun?.kind ?? "opened"),
+          mode: checkInRun?.kind === "learn" && !lesson ? "later" : (textKind ?? "opened"),
           lesson,
           firstHere: !history.length,
           explored,
@@ -1146,7 +1151,20 @@ export async function POST(request: NextRequest, context: Context) {
           rhythm: rhythm ? lookIn.rhythmLine(rhythm) : "",
           ...(followUp ? { about: { kind: followUp.kind, text: followUp.about, setAt: followUp.created_at } } : {}),
         });
-      } else text = oneChat.homeGreetingNote(known, new Date());
+      } else {
+        // One hello: the page opening while it is being written waits for that one.
+        const lookIn = await import("@/lib/tensor-check-ins");
+        const claimed = await lookIn.claimCheckIn(admin, user.id);
+        if (claimed) holdingCheckIn = true;
+        // Looked at again now that it is ours: one may have been said since the chat was read.
+        if (!claimed || !(await lookIn.isEmptyChat(admin, chat.id))) {
+          if (claimed) await lookIn.releaseCheckIn(admin, user.id);
+          await finish();
+          return json({ error: "This conversation has already started.", code: "started" }, 409);
+        }
+        checkInSince = new Date().toISOString();
+        text = oneChat.homeGreetingNote(known, new Date(), helloRun);
+      }
     }
     if (followIds.length) {
       // Their messages are kept already, where they sent them.
@@ -1649,6 +1667,10 @@ export async function POST(request: NextRequest, context: Context) {
                 const shown = maybe ? piece.slice(0, piece.length - maybe) : piece;
                 said += shown;
                 write(shown);
+              } else if (event.kind === "thought") {
+                // Shown as it comes while they wait, and kept nowhere. Only in a chat they are reading.
+                if (timing.firstThought === undefined) timing.firstThought = Date.now() - began;
+                if (!serverRun && !greeting) send({ type: "thinking", text: event.text });
               } else if (event.kind === "cut") {
                 cut = true;
               } else {
@@ -2422,7 +2444,7 @@ export async function POST(request: NextRequest, context: Context) {
           if (checkingIn && status === "complete" && answer.trim()) {
             waitUntil(
               import("@/lib/tensor-check-ins").then(({ keepCheckIn }) =>
-                keepCheckIn(admin, { userId: user.id, chatId: chat.id, messageId: message.id, kind: eventTurn ? "event" : (checkInRun?.kind ?? "opened"), topic: lessonTopic }),
+                keepCheckIn(admin, { userId: user.id, chatId: chat.id, messageId: message.id, kind: eventTurn ? "event" : (textKind ?? "opened"), topic: lessonTopic }),
               ),
             );
           }
@@ -2449,8 +2471,9 @@ export async function POST(request: NextRequest, context: Context) {
               (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: chatBot.id, botName: chatBot.kind === "tensor" ? "Tensor" : chatBot.name, chatId: chat.id, text: noDashes(answer) }),
             );
           }
-          // Their one chat texting first, or doing what they scheduled: their phone is told, under the name they gave it.
-          if (!chatBot && home && (checkInRun || scheduledRun) && status === "complete" && answer.trim()) {
+          // Their one chat texting first, or doing what they scheduled: their phone is told, under the
+          // name they gave it. Not the hello: they are in the app, and it waits for them there.
+          if (!chatBot && home && (textKind || scheduledRun) && status === "complete" && answer.trim()) {
             waitUntil(
               (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: tensorName ?? "Tensor", chatId: chat.id, text: noDashes(answer) }),
             );

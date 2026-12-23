@@ -23,7 +23,7 @@ describe("a turn run inside the server", () => {
   });
 
   it("lets a check-in make its model call, as the person it is for", async () => {
-    for (const kind of ["morning", "learn", "later"] as const) {
+    for (const kind of ["hello", "morning", "learn", "later"] as const) {
       const pass = `Bearer ${cloud.signCheckInToken({ userId: "u", chatId: "c", kind }, SECRET)}`;
       expect(cloud.verifyCheckInToken(pass, SECRET)).toEqual({ userId: "u", chatId: "c", kind });
       expect(await authenticateTensorInferenceRequest(pass)).toMatchObject({ user: { id: "u" } });

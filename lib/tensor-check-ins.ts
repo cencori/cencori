@@ -577,6 +577,31 @@ async function textFirst(admin: SupabaseClient, userId: string, chatId: string, 
   }
 }
 
+/** When each person's hello was last tried on this server: one that fails is not tried on every page they open. */
+const helloTried = new Map<string, number>();
+const HELLO_AGAIN_MS = 10 * 60_000;
+
+/** Whether nothing has been said in this chat yet. */
+export async function isEmptyChat(admin: SupabaseClient, chatId: string): Promise<boolean> {
+  const { data, error } = await admin.from("tensor_chat_messages").select("id").eq("chat_id", chatId).limit(1).maybeSingle();
+  return !error && !data;
+}
+
+/**
+ * Tensor's hello, written while they are still looking around, so it is waiting when they first open
+ * their one chat. Nothing when something has been said there, or they asked not to be texted first.
+ */
+export async function helloWaiting(admin: SupabaseClient, userId: string, chatId: string, now = Date.now()): Promise<void> {
+  if (now - (helloTried.get(userId) ?? 0) < HELLO_AGAIN_MS || !(await isEmptyChat(admin, chatId))) return;
+  const { data } = await admin.from("user_profiles").select("check_ins_off").eq("id", userId).maybeSingle();
+  if ((data as { check_ins_off: boolean | null } | null)?.check_ins_off === true) return;
+  // Looked at again: two pages may have asked at once.
+  if (now - (helloTried.get(userId) ?? 0) < HELLO_AGAIN_MS) return;
+  helloTried.set(userId, now);
+  const said = await runCheckInTurn(userId, chatId, "hello");
+  console.info("[Tensor Check-in] Hello", { user: userId, ok: said.ok, error: said.ok ? null : said.error });
+}
+
 /** How many times in a row each person's text, or follow-up, has failed on this server. */
 const failures = new Map<string, number>();
 
@@ -596,7 +621,7 @@ async function tryAgainSoon(admin: SupabaseClient, input: { userId: string; foll
 }
 
 /** Tensor's turn, through their one chat's own route, as them; read to its end. Empty text: it chose to say nothing. */
-async function runCheckInTurn(userId: string, chatId: string, kind: CheckInKind, followUp?: string): Promise<{ ok: true; text: string; messageId?: string } | { ok: false; error: string }> {
+async function runCheckInTurn(userId: string, chatId: string, kind: CheckInKind | "hello", followUp?: string): Promise<{ ok: true; text: string; messageId?: string } | { ok: false; error: string }> {
   const [{ readTensorCloudConfig, signCheckInToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("next/server"),

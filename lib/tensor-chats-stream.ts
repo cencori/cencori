@@ -21,7 +21,7 @@ export async function* readStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   seen?: StreamSeen,
-): AsyncGenerator<{ kind: "text"; text: string } | { kind: "call"; call: ToolCall } | { kind: "cut" }> {
+): AsyncGenerator<{ kind: "text"; text: string } | { kind: "thought"; text: string } | { kind: "call"; call: ToolCall } | { kind: "cut" }> {
   const reader = body.getReader();
   // Stopping cancels the stream itself, so the model stops generating, not only the reading.
   const stop = () => void reader.cancel().catch(() => {});
@@ -51,6 +51,8 @@ export async function* readStream(
             finish_reason?: string | null;
             delta?: {
               content?: unknown;
+              /** What the model is thinking before it speaks (lib/gateway/engine.ts, for Tensor's chats). */
+              reasoning_content?: unknown;
               tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
             };
           }[];
@@ -76,6 +78,7 @@ export async function* readStream(
         }
         if (parsed.choices?.[0]?.finish_reason === "length") cut = true;
         const delta = parsed.choices?.[0]?.delta;
+        if (typeof delta?.reasoning_content === "string" && delta.reasoning_content) yield { kind: "thought", text: delta.reasoning_content };
         if (typeof delta?.content === "string" && delta.content) yield { kind: "text", text: delta.content };
         for (const piece of delta?.tool_calls ?? []) {
           const index = piece.index ?? calls.size;

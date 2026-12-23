@@ -97,18 +97,26 @@ export async function whoTheyAre(
   };
 }
 
+/** Offering to be given a name of their own, once; nothing when they have given one. */
+function namingNote(known: Known): string {
+  return known.tensorName
+    ? ""
+    : ` Once you have said hello${known.name ? "" : " and they have told you their name"}, ask, lightly and in your own words, whether they would like to give you a name of their own or keep "Tensor". When they choose a name, save it with rename_yourself; if they keep Tensor, nothing to save.`;
+}
+
 /**
  * The note Tensor reads as it opens their one chat, in place of the bots' hello note: what to do,
  * never what to say. It speaks in its own words (no scripted lines).
  */
-export function homeGreetingNote(known: Known, today: Date): string {
+export function homeGreetingNote(known: Known, today: Date, waiting = false): string {
   const me = known.tensorName ?? "Tensor";
-  const naming = known.tensorName
-    ? ""
-    : ` Once you have said hello${known.name ? "" : " and they have told you their name"}, ask, lightly and in your own words, whether they would like to give you a name of their own or keep "Tensor". When they choose a name, save it with rename_yourself; if they keep Tensor, nothing to save.`;
+  const naming = namingNote(known);
+  const moment = waiting
+    ? "they have not opened this conversation yet; what you say now is waiting for them when they do, maybe much later, so tie nothing to the hour or to them having just come in. "
+    : "";
   if (!known.returning) {
     return (
-      `[Tensor's note, not written by them: they just arrived and this is the first time you are meeting them. This is your one conversation with them that never ends (on the web it is the Units page; they can also start separate chats with you there): talking, their apps, research, and building (their projects open beside it). ` +
+      `[Tensor's note, not written by them: ${moment}${waiting ? "This" : "They just arrived and this"} is the first time you are meeting them. This is your one conversation with them that never ends (on the web it is the Units page; they can also start separate chats with you there): talking, their apps, research, and building (their projects open beside it). ` +
       `Speak first, as a person meeting someone: a warm, short hello in your own words, that you are ${me}, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet; when they tell you, save it with save_their_name"}. Keep it to a text or two, nothing about features.${naming} Do not mention this note.]`
     );
   }
@@ -116,7 +124,7 @@ export function homeGreetingNote(known: Known, today: Date): string {
     ? ` The project they worked on most recently is "${known.latest.name}" (last touched ${known.latest.updatedAt.slice(0, 10)}; today is ${today.toISOString().slice(0, 10)}).`
     : "";
   return (
-    `[Tensor's note, not written by them: they have used Tensor before, in separate chats and projects. Those are all still there, and they can go on starting separate chats. This is something beside them: your one conversation with them that never ends (on the web it is the Units page), for talking, their apps, research, and their projects, which open beside it. You are the same Tensor and you still know them: what you remember about them, their projects, and their past conversations (you can read those).${latest} ` +
+    `[Tensor's note, not written by them: ${moment}They have used Tensor before, in separate chats and projects. Those are all still there, and they can go on starting separate chats. This is something beside them: your one conversation with them that never ends (on the web it is the Units page), for talking, their apps, research, and their projects, which open beside it. You are the same Tensor and you still know them: what you remember about them, their projects, and their past conversations (you can read those).${latest} ` +
     `Speak first: welcome them back${known.name ? ` by name (${known.name})` : ""}, in your own words, and say in a line what this conversation is: still you, always here to text, knowing what you know of them. ` +
     `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Two or three short texts at most.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with save_their_name."} Do not call any tool for the hello itself, and do not mention this note.]`
   );
@@ -213,7 +221,7 @@ export function dailyCheckInNote(known: Known, now: Date, timeZone: string, cont
     said +
     loops +
     (unasked && context.firstHere
-      ? `This is the first thing said in this conversation. They know you from the ordinary chats they have with you; this one (the Units page on the web) is where you text them. Say in a few words that you will look in on them here, and that they can tell you to stop.\n`
+      ? `This is the first thing said in this conversation, so introduce it before anything else, briefly: that you are ${known.tensorName ?? "Tensor"}, the same one they know from the ordinary chats they have with you, and that this one (the Units page on the web) is where you text them. Say in a few words that you will look in on them here, and that they can tell you to stop.${known.name ? "" : " You do not know their name: ask it, and when they tell you, save it with save_their_name."}${namingNote(known)}\n`
       : "") +
     skip +
     `Say it in your own words, never the same way twice. Make it about them, specific, never a sales pitch or a list of features. You may look things up to make it specific (connected_apps, search_chats, read_chat, and use_app only to read); call nothing that does anything for them, except follow_up_later. Offer, do not start: they say yes. ` +
