@@ -149,6 +149,18 @@ export function run(client: Client, command: string, options: { full?: boolean; 
   );
 }
 
+/**
+ * Whether a Fly machine shut itself down because its repository could not be cloned: git's exit
+ * code, from the clone its startup makes while there is no project on its disk (entrypoint.sh in the
+ * Tensor repo). Nothing to carry, and it never will start. The old machine is still kept a week.
+ */
+export function neverCloned(machine: { state: string; events?: unknown }): boolean {
+  if (machine.state !== "stopped" || !Array.isArray(machine.events)) return false;
+  const events = machine.events as { type?: string; timestamp?: number; request?: { exit_event?: { exit_code?: number; requested_stop?: boolean } } }[];
+  const last = events.filter((event) => event.type === "exit").sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))[0];
+  return last?.request?.exit_event?.exit_code === 128 && last.request.exit_event.requested_stop !== true;
+}
+
 export type MoveResult = { ok: true; machineId: string; bytes: number; ms: number } | { ok: false; error: string; skipped?: boolean };
 
 /**
@@ -189,6 +201,34 @@ export function renewComputerNow(admin: Admin, config: TensorCloudConfig, taskId
     })
     .catch((failure: unknown) => console.error("[Tensor Move] Renewing a computer failed", failure))
     .finally(() => renewing.delete(taskId));
+}
+
+/** Carries a computer's files to another and checks they all arrived. Says how many bytes went. */
+async function carry(from: Client, to: Client, log: (step: string, extra?: Record<string, unknown>) => void): Promise<number> {
+  // Packed there, carried in pieces, unpacked here.
+  const packed = await run(from, PACK_SCRIPT, { timeoutMs: 900_000 });
+  const pack = packed.exitCode === 0 ? readPacked(packed.stdout) : null;
+  if (!pack) throw new Error(`Its files could not be packed: ${(packed.stderr || packed.stdout).slice(-300)}`);
+  if (pack.bytes > MOST_BYTES) throw new Error(`Its files are ${Math.round(pack.bytes / 1e6)} MB packed, more than a move carries.`);
+  log("packed", { bytes: pack.bytes, pieces: pack.pieces.length });
+  const staged = await run(to, `rm -rf ${STAGE}; mkdir -p ${STAGE}`, { full: true });
+  if (staged.exitCode !== 0) throw new Error(`The new computer could not take the files: ${staged.stderr.slice(-300)}`);
+  for (const piece of pack.pieces) {
+    const read = await from.request<{ dataBase64: string }>("fs/readFile", { path: `${STAGE}/${piece}` }, 300_000);
+    await to.request("fs/writeFile", { path: `${STAGE}/${piece}`, dataBase64: read.dataBase64 }, 300_000);
+  }
+  log("carried");
+  const unpacked = await run(to, unpackScript(pack.sha256), { full: true, timeoutMs: 900_000 });
+  if (unpacked.exitCode !== 0) throw new Error(`Its files could not be unpacked: ${(unpacked.stderr || unpacked.stdout).slice(-300)}`);
+
+  // Everything there: the same last commit, and as many files.
+  const [there, here] = await Promise.all([run(from, COUNT_SCRIPT), run(to, COUNT_SCRIPT)]);
+  if (there.stdout.trim() !== here.stdout.trim()) {
+    throw new Error(`The files did not all arrive: ${there.stdout.trim().replace(/\n/g, " / ")} there, ${here.stdout.trim().replace(/\n/g, " / ")} here.`);
+  }
+  void run(from, `rm -rf ${STAGE}`).catch(() => undefined);
+  log("checked", { files: here.stdout.trim().replace(/\n/g, " / ") });
+  return pack.bytes;
 }
 
 async function move(admin: Admin, config: TensorCloudConfig, taskId: string, renew: boolean): Promise<MoveResult> {
@@ -238,32 +278,18 @@ async function move(admin: Admin, config: TensorCloudConfig, taskId: string, ren
       if (!started.ok) throw new Error(`The old machine could not be started (${started.status}): ${started.error}`);
       oldWasStarted = true;
     }
-    [from, to] = await Promise.all([reach(config, task, oldMachine), reach(config, task, made)]);
-    log("reached");
+    const [old, fresh] = await Promise.allSettled([reach(config, task, oldMachine), reach(config, task, made)]);
+    if (old.status === "fulfilled") from = old.value;
+    if (fresh.status === "fulfilled") to = fresh.value;
+    if (fresh.status === "rejected") throw fresh.reason;
+    if (old.status === "rejected") {
+      // One that never got its repository holds nothing: the project starts empty on the new one.
+      const now = task.repository_url ? await fly.get(oldMachine) : null;
+      if (!now?.ok || !neverCloned(now.value)) throw old.reason;
+      log("empty", { reason: "its repository was never cloned" });
+    } else log("reached");
 
-    // Packed there, carried in pieces, unpacked here.
-    const packed = await run(from, PACK_SCRIPT, { timeoutMs: 900_000 });
-    const pack = packed.exitCode === 0 ? readPacked(packed.stdout) : null;
-    if (!pack) throw new Error(`Its files could not be packed: ${(packed.stderr || packed.stdout).slice(-300)}`);
-    if (pack.bytes > MOST_BYTES) throw new Error(`Its files are ${Math.round(pack.bytes / 1e6)} MB packed, more than a move carries.`);
-    log("packed", { bytes: pack.bytes, pieces: pack.pieces.length });
-    const staged = await run(to, `rm -rf ${STAGE}; mkdir -p ${STAGE}`, { full: true });
-    if (staged.exitCode !== 0) throw new Error(`The new computer could not take the files: ${staged.stderr.slice(-300)}`);
-    for (const piece of pack.pieces) {
-      const read = await from.request<{ dataBase64: string }>("fs/readFile", { path: `${STAGE}/${piece}` }, 300_000);
-      await to.request("fs/writeFile", { path: `${STAGE}/${piece}`, dataBase64: read.dataBase64 }, 300_000);
-    }
-    log("carried");
-    const unpacked = await run(to, unpackScript(pack.sha256), { full: true, timeoutMs: 900_000 });
-    if (unpacked.exitCode !== 0) throw new Error(`Its files could not be unpacked: ${(unpacked.stderr || unpacked.stdout).slice(-300)}`);
-
-    // Everything there: the same last commit, and as many files.
-    const [there, here] = await Promise.all([run(from, COUNT_SCRIPT), run(to, COUNT_SCRIPT)]);
-    if (there.stdout.trim() !== here.stdout.trim()) {
-      throw new Error(`The files did not all arrive: ${there.stdout.trim().replace(/\n/g, " / ")} there, ${here.stdout.trim().replace(/\n/g, " / ")} here.`);
-    }
-    void run(from, `rm -rf ${STAGE}`).catch(() => undefined);
-    log("checked", { files: here.stdout.trim().replace(/\n/g, " / ") });
+    const bytes = from && to ? await carry(from, to, log) : 0;
 
     // The project points at its new computer, unless something else changed its machine meanwhile.
     const { data: switched, error: switchError } = await admin
@@ -284,15 +310,15 @@ async function move(admin: Admin, config: TensorCloudConfig, taskId: string, ren
     if (switchError || !switched) throw new Error(`The project could not be pointed at its new computer: ${switchError?.message ?? "it changed meanwhile"}`);
     made = null;
     const moved = created.value.id;
-    from.close();
-    to.close();
+    from?.close();
+    to?.close();
     from = to = null;
     // The Fly machine goes back to sleep, kept a week; the new one sleeps too if nobody had it open.
     const stopped = await fly.stop(oldMachine);
     if (!stopped.ok) console.error(`[Tensor Move] Stopping the old machine ${oldMachine} failed (${stopped.status}): ${stopped.error}`);
     if ((switched as { status: string }).status !== "ready") await agent37.stop(moved).catch(() => undefined);
     log("moved", { machine: moved });
-    return { ok: true, machineId: moved, bytes: pack.bytes, ms: Date.now() - startedAt };
+    return { ok: true, machineId: moved, bytes, ms: Date.now() - startedAt };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error("[Tensor Move] Failed; the computer stays where it was", { task: task.id, renew, error: message });

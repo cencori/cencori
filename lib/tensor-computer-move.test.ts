@@ -2,13 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { isMoving, movesWanted, readPacked, unpackScript, PACK_SCRIPT, COUNT_SCRIPT } = await import("@/lib/tensor-computer-move");
+const { isMoving, movesWanted, neverCloned, readPacked, unpackScript, PACK_SCRIPT, COUNT_SCRIPT } = await import("@/lib/tensor-computer-move");
 
 describe("moving computers to Agent37", () => {
   it("moves none unless told, all, or the projects named", () => {
     expect(movesWanted({})).toEqual([]);
     expect(movesWanted({ TENSOR_MOVE_TO_AGENT37: "all" })).toBe("all");
     expect(movesWanted({ TENSOR_MOVE_TO_AGENT37: " a, b ,," })).toEqual(["a", "b"]);
+  });
+
+  it("takes a computer for empty only when its repository was never cloned", () => {
+    const exit = (exit_code: number, timestamp: number, requested_stop?: boolean) => ({ type: "exit", timestamp, request: { exit_event: { exit_code, requested_stop } } });
+    // As Fly tells it: the clone failed, and the machine stopped itself.
+    expect(neverCloned({ state: "stopped", events: [exit(128, 2), { type: "start", timestamp: 1 }] })).toBe(true);
+    expect(neverCloned({ state: "stopped", events: [exit(128, 1), exit(0, 2)] })).toBe(false);
+    expect(neverCloned({ state: "stopped", events: [exit(128, 2, true)] })).toBe(false);
+    expect(neverCloned({ state: "started", events: [exit(128, 2)] })).toBe(false);
+    expect(neverCloned({ state: "stopped" })).toBe(false);
   });
 
   it("holds opening a project only while its move is under way", () => {
