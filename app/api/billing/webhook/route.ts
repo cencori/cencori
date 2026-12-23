@@ -212,6 +212,13 @@ async function handleCollectionSucceeded(
     return;
   }
 
+  // Money for a Tensor account's balance, which renews its plan: product-less too.
+  if (data.metadata?.purchase_type === 'tensor_balance') {
+    const { handleBalanceTopup } = await import('@/lib/tensor-renewals');
+    await handleBalanceTopup(data, supabase);
+    return;
+  }
+
   const productId = data.product_cart?.[0]?.product_id;
   if (!productId) {
     if (data.metadata?.purchase_type === 'credits_topup') {
@@ -654,7 +661,8 @@ export async function POST(req: NextRequest) {
       case 'collection.succeeded': {
         // A usage bill charged to a saved card (lib/billing/usage-bills.ts).
         const { handleUsageBillCollection } = await import('@/lib/billing/usage-bills');
-        if (!(await handleUsageBillCollection(event.data, true, supabase))) {
+        const { handleRenewalCollection } = await import('@/lib/tensor-renewals');
+        if (!(await handleUsageBillCollection(event.data, true, supabase)) && !(await handleRenewalCollection(event.data, true, supabase))) {
           await handleCollectionSucceeded(event.data, supabase);
         }
         await recordCollectionPayment(event.data, supabase);
@@ -662,7 +670,8 @@ export async function POST(req: NextRequest) {
       }
       case 'collection.failed': {
         const { handleUsageBillCollection } = await import('@/lib/billing/usage-bills');
-        if (!(await handleUsageBillCollection(event.data, false, supabase))) {
+        const { handleRenewalCollection } = await import('@/lib/tensor-renewals');
+        if (!(await handleUsageBillCollection(event.data, false, supabase)) && !(await handleRenewalCollection(event.data, false, supabase))) {
           await handleCollectionFailed(event.data);
         }
         break;
@@ -684,7 +693,10 @@ export async function POST(req: NextRequest) {
       case 'payment_method.saved': {
         // A card saved at checkout (a setup checkout, Pro, a naira pass): keep billing_accounts in step.
         const { handlePaymentMethodSaved } = await import('@/lib/billing/saved-cards');
-        await handlePaymentMethodSaved(event.data, supabase);
+        if (!(await handlePaymentMethodSaved(event.data, supabase))) {
+          const { handleTensorCardSaved } = await import('@/lib/tensor-renewals');
+          await handleTensorCardSaved(event.data, supabase);
+        }
         break;
       }
     }

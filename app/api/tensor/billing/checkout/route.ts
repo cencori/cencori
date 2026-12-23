@@ -173,7 +173,16 @@ export async function POST(request: NextRequest) {
         },
       };
     }
-    const result = await createCheckoutSession(checkout);
+    // They were told a card is kept and renews the plan: it is kept on the account's own customer.
+    let result;
+    if (input.saveCard && !subscriptionProductId) {
+      const { createSavingCheckout, ensureTensorCustomer, recordConsent } = await import("@/lib/tensor-renewals");
+      const customerId = await ensureTensorCustomer(session.admin, account, { userId: session.user.id, email: session.user.email, name });
+      await recordConsent(session.admin, account.id, currency);
+      result = await createSavingCheckout({ ...checkout, customer: { customer_id: customerId } });
+    } else {
+      result = await createCheckoutSession(checkout);
+    }
     const providerCheckoutId = result.checkout_id;
     const checkoutUrl = result.checkout_url;
 

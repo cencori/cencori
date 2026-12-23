@@ -99,7 +99,7 @@ export function isPaidPlan(value: unknown): value is TensorPaidPlanCode {
  */
 export function parseTensorCheckoutInput(
   value: unknown,
-): { plan: TensorPaidPlanCode; currency?: TensorCurrency; returnUrl?: string } | null {
+): { plan: TensorPaidPlanCode; currency?: TensorCurrency; returnUrl?: string; saveCard?: boolean } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const body = value as Record<string, unknown>;
   const plan = body.plan ?? body.pack;
@@ -107,7 +107,9 @@ export function parseTensorCheckoutInput(
   const asked = typeof body.currency === "string" ? body.currency.toUpperCase() : null;
   const currency = asked === "NGN" || asked === "USD" ? asked : undefined;
   const returnUrl = tensorCheckoutReturnUrl(body.return_url);
-  return { plan, ...(currency ? { currency } : {}), ...(returnUrl ? { returnUrl } : {}) };
+  // Only a page that says a card is kept, and renews the plan, asks for that.
+  const saveCard = body.save_card === true;
+  return { plan, ...(currency ? { currency } : {}), ...(returnUrl ? { returnUrl } : {}), ...(saveCard ? { saveCard } : {}) };
 }
 
 /** The Tensor website's billing page, where a checkout started there comes back to. */
@@ -449,6 +451,16 @@ export async function getTensorBillingSnapshot(admin: Admin, userId: string) {
     console.error("[Tensor Billing] Account token usage failed", tokenError);
   }
   const tokens = readAccountTokens(tokenTotals);
+  // What pays for the next month when no subscription does: their balance, or a card they let us keep.
+  const subscribed = Boolean(subscription && subscription.status === "active" && !subscription.cancelAtPeriodEnd);
+  const renewal = onTrial || subscribed
+    ? null
+    : await import("@/lib/tensor-renewals")
+        .then(({ readRenewal }) => readRenewal(admin, account.id, plan, account.entitlement_ends_at))
+        .catch((error) => {
+          console.error("[Tensor Billing] Renewal lookup failed", error);
+          return null;
+        });
 
   return {
     plan: {
@@ -459,7 +471,7 @@ export async function getTensorBillingSnapshot(admin: Admin, userId: string) {
       // When the paid month ends. With a subscription that renews this is the next charge; with
       // none it is the day the plan stops unless it is paid for again.
       endsAt: onTrial ? null : account.entitlement_ends_at,
-      renews: Boolean(subscription && subscription.status === "active" && !subscription.cancelAtPeriodEnd),
+      renews: subscribed || Boolean(renewal?.by),
       // When the allowance resets: the plan's next week, or the trial's next month. The name is the
       // one released builds read.
       renewsAt: resetsAt,
@@ -476,6 +488,16 @@ export async function getTensorBillingSnapshot(admin: Admin, userId: string) {
             },
     },
     subscription,
+    ...(renewal
+      ? {
+          renewal: {
+            on: renewal.row?.auto_renew === true,
+            by: renewal.by?.by ?? null,
+            card: renewal.row?.payment_method_id ? { brand: renewal.row.card_brand, last4: renewal.row.card_last4 } : null,
+            balance: { ngnMinor: renewal.balance.NGN, usdMinor: renewal.balance.USD },
+          },
+        }
+      : {}),
     refill,
     credits,
     usage: {

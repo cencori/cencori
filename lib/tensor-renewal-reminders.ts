@@ -1,15 +1,17 @@
 import "server-only";
 
-import { adminUsers } from "@/lib/auth/admin-users";
-import { escapeHtml, sendEmail } from "@/lib/email/sendbyte";
+import { sendTensorBillingEmail } from "@/lib/tensor-billing-email";
+import { queueEvent } from "@/lib/tensor-check-ins";
+import { payUrl } from "@/lib/tensor-renewals";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 
 /**
  * Renewal reminders for a Tensor month that will not renew by itself.
  *
- * A plan paid for by card renews, and needs no reminding. One paid for in naira is a single
- * month: it ends unless it is paid for again, so its owner is emailed three days before, the day
- * before, and once when it has ended. Each goes once for a given end date, claimed in the
+ * A subscription renews, and so does a plan with a card kept for it or enough in its balance
+ * (lib/tensor-renewals.ts): neither needs reminding. Any other is a single month that ends unless
+ * it is paid for again, so its owner is emailed three days before, the day before, and once when
+ * it has ended, and Tensor tells them before it does. Each goes once for a given end date, claimed in the
  * database before it is sent, so the hourly job can run as often or as late as it likes.
  */
 
@@ -19,9 +21,10 @@ export type RenewalReminder = "ends_3" | "ends_1" | "ended";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ORDER: RenewalReminder[] = ["ends_3", "ends_1", "ended"];
+/** Said wherever a payment link is: a card used there is kept (openCheckout on the website). */
+const CARD_KEPT = "If you pay by card, we keep it to renew your plan each month; you can turn that off in Billing.";
 /** A month that ended longer ago than this is past reminding. */
 const ENDED_REMIND_DAYS = 2;
-const PLANS_URL = "https://www.tensorade.app/pricing";
 
 /** The reminder a month ending at `endsAt` has reached, if any. */
 export function renewalReminderDue(endsAt: string | null, now = Date.now()): RenewalReminder | null {
@@ -61,6 +64,8 @@ export function renewalReminderText(
 export async function sendTensorRenewalReminders(
   db: Admin,
   now = Date.now(),
+  /** Accounts that renew by themselves (runRenewals), told of it there. */
+  handled: ReadonlySet<string> = new Set(),
 ): Promise<{ sent: number }> {
   const from = new Date(now - ENDED_REMIND_DAYS * DAY_MS).toISOString();
   const to = new Date(now + 3 * DAY_MS).toISOString();
@@ -97,7 +102,7 @@ export async function sendTensorRenewalReminders(
     plan_code: string;
     entitlement_ends_at: string | null;
   }>) {
-    if (renewing.has(account.id)) continue;
+    if (renewing.has(account.id) || handled.has(account.id)) continue;
     const kind = renewalReminderDue(account.entitlement_ends_at, now);
     if (!kind) continue;
     try {
@@ -108,20 +113,17 @@ export async function sendTensorRenewalReminders(
       });
       if (claimError || claimed !== true) continue;
 
-      const email = (await adminUsers.getUserById(account.user_id)).data.user?.email;
-      if (!email) continue;
       const text = renewalReminderText(kind, names.get(account.plan_code) ?? "paid");
-      const delivered = await sendEmail({
-        to: [email],
-        subject: text.title,
-        html: `<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f4f4f5;margin:0;padding:32px 16px">
-<div style="max-width:520px;margin:0 auto;background:#fff;border-radius:8px;padding:28px">
-<p style="margin:0 0 4px;font-size:13px;color:#71717a">Tensor</p>
-<h1 style="margin:0 0 12px;font-size:18px;font-weight:600;color:#18181b">${escapeHtml(text.title)}</h1>
-<p style="margin:0 0 20px;font-size:14px;line-height:22px;color:#3f3f46">${escapeHtml(text.body)}</p>
-<a href="${PLANS_URL}" style="display:inline-block;background:#18181b;color:#fff;text-decoration:none;font-size:14px;font-weight:600;padding:10px 20px;border-radius:999px">${kind === "ended" ? "Choose a plan" : "Renew now"}</a>
-</div></body></html>`,
-      });
+      const url = payUrl(account.plan_code);
+      const delivered = await sendTensorBillingEmail(account.user_id, { ...text, body: `${text.body} ${CARD_KEPT}`, button: { label: kind === "ended" ? "Choose a plan" : "Pay for another month", url } });
+      // And from Tensor itself, in its own words: in their chat, and on WhatsApp when it can.
+      if (kind !== "ended") {
+        await queueEvent(db as never, {
+          userId: account.user_id,
+          key: "plan-ending",
+          about: `Their Tensor ${names.get(account.plan_code) ?? "paid"} plan ends ${kind === "ends_1" ? "tomorrow" : "in 3 days"} and nothing is set to renew it. Another month is added to the end, so they lose no days. They pay here, by card, transfer or OPay (give them the whole link): ${url} . In Billing they can also pay for several months ahead, so it renews by itself. A card they use is kept to renew the plan each month, unless they turn that off in Billing: say so. One short text, no pressure.`,
+        }).catch((cause) => console.error("[Tensor Billing] Telling them in chat failed", cause instanceof Error ? cause.message : cause));
+      }
       if (delivered) sent++;
     } catch (cause) {
       console.error("[Tensor Billing] Renewal reminder failed", cause instanceof Error ? cause.message : cause);

@@ -438,6 +438,8 @@ export interface BachsOffSessionPayment {
  */
 export async function chargeSavedCard(input: {
   customer: string;
+  /** Which of their cards; left out, their default. */
+  payment_method?: string;
   amount: string;
   currency: 'USD' | 'NGN';
   description: string;
