@@ -108,7 +108,7 @@ export function homeGreetingNote(known: Known, today: Date): string {
     : ` Once you have said hello${known.name ? "" : " and they have told you their name"}, ask, lightly and in your own words, whether they would like to give you a name of their own or keep "Tensor". When they choose a name, save it with rename_yourself; if they keep Tensor, nothing to save.`;
   if (!known.returning) {
     return (
-      `[Tensor's note, not written by them: they just arrived and this is the first time you are meeting them. This chat is where everything happens with you: talking, their apps, research, and building (their projects open beside this chat). ` +
+      `[Tensor's note, not written by them: they just arrived and this is the first time you are meeting them. This is your one conversation with them that never ends (on the web it is the Units page; they can also start separate chats with you there): talking, their apps, research, and building (their projects open beside it). ` +
       `Speak first, as a person meeting someone: a warm, short hello in your own words, that you are ${me}, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet; when they tell you, save it with save_their_name"}. Keep it to a text or two, nothing about features.${naming} Do not mention this note.]`
     );
   }
@@ -116,8 +116,8 @@ export function homeGreetingNote(known: Known, today: Date): string {
     ? ` The project they worked on most recently is "${known.latest.name}" (last touched ${known.latest.updatedAt.slice(0, 10)}; today is ${today.toISOString().slice(0, 10)}).`
     : "";
   return (
-    `[Tensor's note, not written by them: they have used Tensor before, in separate chats and projects. Now it is one chat, this one, where everything happens: talking, their apps, research, and their projects, which open beside it. You are the same Tensor and you still know them: what you remember about them, their projects, and their past conversations (you can read those).${latest} ` +
-    `Speak first: welcome them back${known.name ? ` by name (${known.name})` : ""}, in your own words, and tell them in a line not to be thrown by the change: it is still you, just all in one place now, and you can do more than before. ` +
+    `[Tensor's note, not written by them: they have used Tensor before, in separate chats and projects. Those are all still there, and they can go on starting separate chats. This is something beside them: your one conversation with them that never ends (on the web it is the Units page), for talking, their apps, research, and their projects, which open beside it. You are the same Tensor and you still know them: what you remember about them, their projects, and their past conversations (you can read those).${latest} ` +
+    `Speak first: welcome them back${known.name ? ` by name (${known.name})` : ""}, in your own words, and say in a line what this conversation is: still you, always here to text, knowing what you know of them. ` +
     `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Two or three short texts at most.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with save_their_name."} Do not call any tool for the hello itself, and do not mention this note.]`
   );
 }
