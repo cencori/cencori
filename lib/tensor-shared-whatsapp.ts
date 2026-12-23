@@ -399,12 +399,66 @@ async function answerOne(
       .then(({ sendReaction }) => sendReaction(channel, token, from, message.id, emoji))
       .catch((error: unknown) => console.error("[Tensor WhatsApp] Reacting failed", error instanceof Error ? error.message : error));
   };
+  // The answer as a person texts it: each bubble as it is written. "typing…" shows only
+  // while it is writing, not while it is off doing something, as with a person.
+  const { inTexts } = await import("@/lib/tensor-texts");
+  const answering = (name: string | null) => {
+    let problem = "";
+    let writing = true;
+    const typing = () => void (writing && send.markReadAndTyping(channel, token, message.id).catch(() => {}));
+    // WhatsApp drops "typing…" after about 25 seconds.
+    const still = setInterval(typing, 20_000);
+    const texts = inTexts(async (one, first) => {
+      await send.sendText(channel, token, from, first && name ? `*${name}*\n${one}` : one, first ? message.id : undefined);
+      typing();
+    });
+    return {
+      live: {
+        add(piece: string) {
+          if (!writing) {
+            writing = true;
+            typing();
+          }
+          texts.add(piece);
+        },
+        pause() {
+          writing = false;
+          texts.pause();
+        },
+        failed: (why: string) => void (problem = why),
+      },
+      /** The rest of it sent; one that failed says so rather than leaving them waiting. */
+      async finish(answer: string | null, reacted: boolean) {
+        writing = false;
+        clearInterval(still);
+        const sent = await texts.end();
+        if (problem) await send.sendText(channel, token, from, problem, sent ? undefined : message.id);
+        else if (!sent && answer?.trim()) {
+          const whole = inTexts((one, first) => send.sendText(channel, token, from, first && name ? `*${name}*\n${one}` : one, first ? message.id : undefined));
+          whole.add(answer);
+          await whole.end();
+        } else if (!sent && !reacted) console.warn("[Tensor WhatsApp] An answer had nothing to send");
+      },
+    };
+  };
+  let reacted = false;
+  const reacting = (emoji: string) => {
+    reacted = true;
+    react(emoji);
+  };
   // Classic Tensor (not on the bots layout): a plain chat of theirs, or one of their projects. It is
   // the dashboard they are on that decides, not whether they could switch to the bots one.
   const [{ botsPreviewFor }, { readDashboard }] = await Promise.all([import("@/lib/tensor-bots"), import("@/lib/tensor-dashboards")]);
   if (!(await botsPreviewFor(userId)) || (await readDashboard(admin, userId)) === "classic") {
-    const answer = await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text, react);
-    if (answer?.trim()) await send.sendText(channel, token, from, answer, message.id);
+    await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text, async (name, run) => {
+      const to = answering(name);
+      let answer: string | null = null;
+      try {
+        answer = await run(to.live, reacting);
+      } finally {
+        await to.finish(answer, reacted);
+      }
+    });
     return;
   }
 
@@ -421,11 +475,14 @@ async function answerOne(
     .eq("phone", from);
 
   const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
-  const answer = await answerOnChannel(admin, bot, asked.rest || text, react);
-  if (!answer?.trim()) return;
   // Another bot than Tensor (they asked it with "@Name") answers under its name; Tensor needs none.
-  const named = bots.length > 1 && bot.kind !== "tensor" ? `*${bot.name}*\n${answer}` : answer;
-  await send.sendText(channel, token, from, named, message.id);
+  const to = answering(bots.length > 1 && bot.kind !== "tensor" ? bot.name : null);
+  let answer: string | null = null;
+  try {
+    answer = await answerOnChannel(admin, bot, asked.rest || text, reacting, to.live);
+  } finally {
+    await to.finish(answer, reacted);
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -502,14 +559,18 @@ async function projectChatFor(admin: Admin, taskId: string): Promise<string | nu
 const FROM_WHATSAPP =
   "[Tensor's note, not written by them: this came from them on WhatsApp, and your answer goes back there: write it as a WhatsApp text (short, plain text, no tables or headings, links written out in full). Do not mention this note.]";
 
+/** Where an answer goes as it is written (lib/tensor-bot-channels.ts). */
+type Live = NonNullable<Parameters<typeof import("@/lib/tensor-bot-channels").answerOnChannel>[4]>;
+
 /** A classic account's message on Tensor's number: answered in their chat or in a project's, and kept there. */
 async function answerClassic(
   admin: Admin,
   from: string,
   link: { userId: string; chatId: string | null; taskId: string | null },
   text: string,
-  onReaction?: (emoji: string) => void,
-): Promise<string | null> {
+  /** Sends what `run` answers, under a name when it needs one: as it is written, when it can be. */
+  reply: (name: string | null, run: (live: Live, onReaction: (emoji: string) => void) => Promise<string | null>) => Promise<void>,
+): Promise<void> {
   const projects = await classicProjects(admin, link.userId);
   const asked = addressedClassic(text, projects);
   // "@Shop" alone switches to Shop and says hello there.
@@ -521,29 +582,35 @@ async function answerClassic(
     const cloudChatId = await projectChatFor(admin, project.id);
     if (cloudChatId) {
       await admin.from("tensor_whatsapp_links").update({ task_id: project.id, last_message_at: new Date().toISOString() }).eq("phone", from);
-      const { runInProjectChat } = await import("@/lib/tensor-schedules");
-      const result = await runInProjectChat(admin, {
-        userId: link.userId,
-        taskId: project.id,
-        cloudChatId,
-        prompt: `${FROM_WHATSAPP}\n\n${words}`,
-        busyWaitMs: 3 * 60_000,
+      return reply(project.name, async (live) => {
+        // Off working in the project: not typing.
+        live.pause();
+        const { runInProjectChat } = await import("@/lib/tensor-schedules");
+        const result = await runInProjectChat(admin, {
+          userId: link.userId,
+          taskId: project.id,
+          cloudChatId,
+          prompt: `${FROM_WHATSAPP}\n\n${words}`,
+          busyWaitMs: 3 * 60_000,
+        });
+        if (!result.ok) {
+          console.warn("[Tensor WhatsApp] Answering in a project failed", { task: project.id, error: result.error });
+          live.failed(`${project.name} could not answer just now. Try again in a little while.`);
+          return null;
+        }
+        const { toWhatsApp } = await import("@/lib/tensor-business-owner");
+        return toWhatsApp(result.message.content).slice(0, 3500);
       });
-      if (!result.ok) {
-        console.warn("[Tensor WhatsApp] Answering in a project failed", { task: project.id, error: result.error });
-        return `${project.name} could not answer just now. Try again in a little while.`;
-      }
-      const { toWhatsApp } = await import("@/lib/tensor-business-owner");
-      return `*${project.name}*\n${toWhatsApp(result.message.content).slice(0, 3500)}`;
     }
     // A project nobody has talked to yet has no conversation to carry on: their chat answers instead.
-    if (asked.to === project) return `${project.name} has no chat yet. Open it in Tensor once, then text it here.`;
+    if (asked.to === project) return reply(null, async () => `${project.name} has no chat yet. Open it in Tensor once, then text it here.`);
   }
 
   const chatId = await classicChat(admin, link.userId, link.chatId);
-  if (!chatId) return null;
+  if (!chatId) return;
   await admin.from("tensor_whatsapp_links").update({ chat_id: chatId, task_id: null, last_message_at: new Date().toISOString() }).eq("phone", from);
   const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
-  const answer = await answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words, onReaction);
-  return answer && projects.length && (asked.to === "tensor" || link.taskId) ? `*Tensor*\n${answer}` : answer;
+  await reply(projects.length && (asked.to === "tensor" || link.taskId) ? "Tensor" : null, (live, onReaction) =>
+    answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words, onReaction, live),
+  );
 }

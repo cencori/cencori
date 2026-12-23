@@ -699,13 +699,16 @@ async function toWhatsApp(admin: SupabaseClient, userId: string, chatId: string,
     accessTokenEncrypted: null,
     metadata: { kind: "whatsapp_channel", phone_number_id: live.phoneNumberId, enabled: true },
   } as unknown as Parameters<typeof whatsapp.sendText>[0];
-  return whatsapp
-    .sendText(channel, token, link.phone, text)
-    .then(() => true)
-    .catch((failure: unknown) => {
-      console.error("[Tensor Check-in] WhatsApp failed", String(failure));
-      return false;
-    });
+  // Each bubble a message of its own, as in the app.
+  const { inTexts } = await import("@/lib/tensor-texts");
+  let went = false;
+  const texts = inTexts(async (one) => {
+    await whatsapp.sendText(channel, token, link.phone, one);
+    went = true;
+  });
+  texts.add(text);
+  await texts.end();
+  return went;
 }
 
 /* ---------------------------------------------------------------------------

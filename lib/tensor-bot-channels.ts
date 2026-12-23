@@ -31,6 +31,8 @@ export async function answerOnChannel(
   text: string,
   /** Tensor reacted to their message: the same reaction there (WhatsApp's own). */
   onReaction?: (emoji: string) => void,
+  /** The answer as it is written (`pause`: it has gone to do something), and why there is none. */
+  live?: { add: (text: string) => void; pause: () => void; failed: (why: string) => void },
 ): Promise<string | null> {
   const [{ readTensorCloudConfig, signChannelToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
@@ -49,7 +51,11 @@ export async function answerOnChannel(
     }),
     { params: Promise.resolve({ chatId }) },
   );
-  if (!response.ok || !response.body) return null;
+  if (!response.ok || !response.body) {
+    const refused = (await response.json().catch(() => null)) as { error?: string } | null;
+    if (refused?.error) live?.failed(refused.error);
+    return null;
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffered = "";
@@ -64,8 +70,11 @@ export async function answerOnChannel(
       buffered = buffered.slice(newline + 1);
       if (!line) continue;
       try {
-        const event = JSON.parse(line) as { type?: string; message?: { content?: string } | null; emoji?: string; by?: string };
+        const event = JSON.parse(line) as { type?: string; message?: { content?: string } | null; emoji?: string; by?: string; text?: string; error?: string };
         if (event.type === "done" && typeof event.message?.content === "string") answer = event.message.content;
+        if (event.type === "delta" && typeof event.text === "string") live?.add(event.text);
+        if (event.type === "action") live?.pause();
+        if (event.type === "error" && typeof event.error === "string") live?.failed(event.error);
         if (event.type === "reaction" && event.by === "tensor" && typeof event.emoji === "string") onReaction?.(event.emoji);
       } catch {
         // Not a line of the stream's.
