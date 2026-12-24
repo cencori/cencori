@@ -19,7 +19,9 @@ export async function hostedOn(admin: ReturnType<typeof createAdminClient>, proj
  * token it makes model calls with). With it, the agent can do some of what the owner can do with
  * the project's settings, so that someone can ask Tensor to "make it live" and have it done. It
  * acts only for the project the credential is for, and only in the ways a route lets it
- * (`agentMethods`): it may publish and push, but not unpublish, delete, or connect a repository.
+ * (`agentMethods`): it may publish and push, but not unpublish or delete. Connecting a repository,
+ * when they ask for it, is a tool of the conversation (lib/tensor-project-tools.ts), which knows who
+ * is asking; this credential alone does not.
  *
  * Returns null for no one, "forbidden" for the agent asking for something it may not do.
  */

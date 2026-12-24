@@ -2,12 +2,24 @@ import { type NextRequest, NextResponse } from "next/server";
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { createServerClient } from "@/lib/supabaseServer";
-import { type GithubState, readTensorCloudConfig, verifyGithubState } from "@/lib/tensor-cloud";
-import { exchangeGithubCode, githubViewer, readGithubApp, saveGithubAccount } from "@/lib/tensor-cloud-github";
+import { type GithubState, readTensorCloudConfig, signGithubState, type TensorCloudConfig, verifyGithubState } from "@/lib/tensor-cloud";
+import { exchangeGithubCode, type GithubApp, githubViewer, listInstalledOwners, readGithubApp, saveGithubAccount } from "@/lib/tensor-cloud-github";
 
 /** Where GitHub returns a person who signed in for Tensor. Registered on the GitHub App. */
 export const TENSOR_GITHUB_CALLBACK_URL =
   process.env.TENSOR_CLOUD_GITHUB_CALLBACK_URL?.trim() || "https://cencori.com/api/tensor/cloud/github/callback";
+
+/** Where a person signs in with GitHub for Tensor, and where they choose the repositories it reaches. */
+export function githubSignInUrls(app: GithubApp, config: TensorCloudConfig, state: GithubState): { authorizeUrl: string; installUrl: string } {
+  const signed = signGithubState(state, config.taskTokenSecret);
+  const authorize = new URL("https://github.com/login/oauth/authorize");
+  authorize.searchParams.set("client_id", app.clientId);
+  authorize.searchParams.set("redirect_uri", TENSOR_GITHUB_CALLBACK_URL);
+  authorize.searchParams.set("state", signed);
+  const install = new URL(`https://github.com/apps/${app.slug}/installations/new`);
+  install.searchParams.set("state", signed);
+  return { authorizeUrl: authorize.toString(), installUrl: install.toString() };
+}
 
 /** The state GitHub came back with, when it is one this app signed for a Tensor sign-in. */
 export function tensorGithubState(request: NextRequest): GithubState | null {
@@ -53,6 +65,14 @@ export async function finishTensorGithubSignIn(request: NextRequest, state: Gith
     if (!viewer) return back("failed");
 
     await saveGithubAccount(createAdminClient(), config, state.userId, viewer, tokens);
+    // Signed in, but the app is on none of their accounts, so there is nothing it can push to:
+    // straight on to choosing repositories, in the same visit. Not when they are back from there
+    // already (an organization's owner may still have to approve it), or it would go round.
+    const fromInstalling = request.nextUrl.searchParams.has("installation_id") || request.nextUrl.searchParams.has("setup_action");
+    if (!fromInstalling) {
+      const owners = await listInstalledOwners(tokens.accessToken);
+      if (owners && owners.length === 0) return NextResponse.redirect(githubSignInUrls(app, config, state).installUrl);
+    }
     return back("connected");
   } catch (error) {
     console.error("[Tensor Cloud] Finishing a GitHub sign-in failed", error);

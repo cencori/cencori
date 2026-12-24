@@ -61,10 +61,9 @@ export async function projectForRepository(
   if (!account?.token) return { ok: false, error: "Connect GitHub first: install Tensor's app on the repositories to work on.", code: "github_signin" };
 
   const listed = (await github.listPushableRepositories(account.token)) ?? [];
-  const wanted = "id" in which ? null : which.name.trim().toLowerCase().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
   const matches = "id" in which
     ? listed.filter((repo) => repo.id === which.id)
-    : listed.filter((repo) => repo.fullName.toLowerCase() === wanted || repo.fullName.split("/")[1]!.toLowerCase() === wanted);
+    : repositoriesNamed(listed, which.name);
   if (matches.length > 1) return { ok: false, error: `More than one repository is called that: ${matches.map((repo) => repo.fullName).join(", ")}. Say which.` };
   const repo = matches[0];
   if (!repo) return { ok: false, error: "No repository by that name that Tensor's GitHub app can reach. Install the app on it first." };
@@ -117,13 +116,98 @@ export async function projectForRepository(
   return { ok: true, projectId: made.task.id, name, made: true };
 }
 
+/** Repositories called this: "owner/name" (or its address), or just the name. */
+export function repositoriesNamed<T extends { fullName: string }>(listed: T[], name: string): T[] {
+  const wanted = name.trim().toLowerCase().replace(/^(https?:\/\/)?(www\.)?github\.com\//, "").replace(/\/$/, "").replace(/\.git$/, "");
+  return listed.filter((repo) => repo.fullName.toLowerCase() === wanted || repo.fullName.split("/")[1]!.toLowerCase() === wanted);
+}
+
+/* ---------------------------------------------------------------------------
+   Which repository a project pushes to
+   --------------------------------------------------------------------------- */
+
+/** What stands between a project and pushing, that the person puts right on a card in the chat. */
+export type GithubNeed = "signin" | "repository" | "access";
+
+type Refused = { ok: false; error: string; code: string; status: number };
+
+/**
+ * Connects a project to one of its owner's repositories, for the person asking: from the project's
+ * settings, or by Tensor when they ask it to in the chat. The same checks either way: they are the
+ * owner or an admin, the plan includes it, and GitHub says now that the owner may push there.
+ */
+export async function linkRepository(
+  admin: Admin,
+  viewerId: string,
+  taskId: string,
+  which: { id: number } | { name: string },
+  /** `replace`: whether it may take the place of a different repository already connected. */
+  options: { branch?: unknown; replace?: boolean } = {},
+): Promise<{ ok: true; connection: import("@/lib/tensor-cloud-github").GitConnection } | Refused> {
+  const refuse = (status: number, code: string, error: string): Refused => ({ ok: false, status, code, error });
+  const [{ readTensorCloudConfig }, github, tasks, { canManage }] = await Promise.all([
+    import("@/lib/tensor-cloud"),
+    import("@/lib/tensor-cloud-github"),
+    import("@/lib/tensor-cloud-tasks"),
+    import("@/lib/tensor-teams"),
+  ]);
+  const config = readTensorCloudConfig();
+  const app = github.readGithubApp();
+  if (!config || !app) return refuse(503, "no_github", "GitHub is not available yet.");
+  const found = await tasks.readTaskWithRole(admin, viewerId, taskId);
+  const task = found?.task;
+  if (!task || !task.project_name) return refuse(404, "no_project", "That project does not exist.");
+  if (!canManage(found.role)) return refuse(403, "not_allowed", "Only the team's owner or an admin can connect this project to GitHub.");
+  const access = await tasks.readCloudAccess(admin, task.user_id);
+  if (!access.tasks) return refuse(402, "plan_required", "Pushing to GitHub is part of Tensor's paid plans. Choose a plan to continue.");
+  const account = await github.readGithubAccount(admin, config, app, task.user_id);
+  if (!account?.token) return refuse(401, "github_signin", "Sign in with GitHub again to continue.");
+
+  let id = "id" in which ? which.id : 0;
+  if ("name" in which) {
+    const listed = await github.listPushableRepositories(account.token);
+    if (!listed) return refuse(503, "github_unreachable", "GitHub could not be asked just now. Try again shortly.");
+    const matches = repositoriesNamed(listed, which.name);
+    if (matches.length > 1) return refuse(409, "ambiguous", `More than one repository is called that: ${matches.map((repo) => repo.fullName).join(", ")}. Say which.`);
+    if (!matches[0]) return refuse(403, "github_no_access", `Tensor's GitHub app cannot push to a repository called ${which.name.slice(0, 140)}. It may not be one it was given, or not one they can write to.`);
+    id = matches[0].id;
+  }
+  const repo = await github.pushableRepository(account.token, id);
+  if (!repo) return refuse(403, "github_no_access", "You can't push to that repository through Tensor's GitHub app. Check that the app is still installed on it and that you have write access.");
+  if (repo.private && !access.privateRepositories) {
+    return refuse(402, "plan_required", "Private repositories are part of the Pro plan and up. Choose a public repository, or a larger plan.");
+  }
+  const branch = options.branch === undefined || options.branch === null || options.branch === "" ? repo.defaultBranch : github.normalizeBranch(options.branch);
+  if (!branch) return refuse(400, "bad_branch", "That is not a branch name git accepts.");
+  if (!options.replace) {
+    const now = await github.readGitConnection(admin, task.id);
+    if (now && Number(now.repository_id) !== repo.id) return refuse(409, "already_connected", `This project already pushes to ${now.repository}.`);
+    // Asked for again as it is: nothing to change, and when it was last pushed is kept.
+    if (now && now.branch === branch) return { ok: true, connection: now };
+  }
+  return { ok: true, connection: await github.saveGitConnection(admin, task, repo, branch) };
+}
+
+/** What git signs in with for one repository, for the hour: to push where they may, else to read. */
+export async function repositoryPassword(admin: Admin, userId: string, fullName: string): Promise<string | null> {
+  const [{ readTensorCloudConfig }, github] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-github")]);
+  const config = readTensorCloudConfig();
+  const app = github.readGithubApp();
+  if (!config || !app) return null;
+  const account = await github.readGithubAccount(admin, config, app, userId);
+  if (!account?.token) return null;
+  const found = await github.namedRepository(account.token, fullName);
+  if (!found) return null;
+  return (await github.mintPushToken(found.repo, app, { contents: found.push ? "write" : "read" }))?.token ?? null;
+}
+
 /* ---------------------------------------------------------------------------
    From inside a project: pushing a branch and opening a pull request
    --------------------------------------------------------------------------- */
 
 type Connected =
   | { ok: true; repo: import("@/lib/tensor-cloud-github").GithubRepository; branch: string; app: import("@/lib/tensor-cloud-github").GithubApp; person: { name: string; email: string } }
-  | { ok: false; error: string };
+  | { ok: false; error: string; need?: GithubNeed };
 
 /** The repository a project is connected to, checked with its owner's GitHub as it is now. */
 async function connectedRepository(admin: Admin, taskId: string): Promise<Connected> {
@@ -132,12 +216,12 @@ async function connectedRepository(admin: Admin, taskId: string): Promise<Connec
   const app = github.readGithubApp();
   if (!config || !app) return { ok: false, error: "GitHub is not available here yet." };
   const connection = await github.readGitConnection(admin, taskId);
-  if (!connection) return { ok: false, error: "This project is not connected to a GitHub repository. They can connect one in the project's settings (Git)." };
+  if (!connection) return { ok: false, error: "This project has no GitHub repository yet.", need: "repository" };
   const account = await github.readGithubAccount(admin, config, app, connection.user_id);
-  if (!account?.token) return { ok: false, error: "Their GitHub sign-in has run out: they sign in with GitHub again in the project's settings (Git)." };
+  if (!account?.token) return { ok: false, error: "Their GitHub sign-in has run out: they sign in with GitHub again.", need: "signin" };
   // Asked again every time: access given on GitHub can be taken away there.
   const repo = await github.pushableRepository(account.token, Number(connection.repository_id));
-  if (!repo) return { ok: false, error: "Tensor's GitHub app can no longer push to that repository. They check the app is still installed on it." };
+  if (!repo) return { ok: false, error: "Tensor's GitHub app can no longer push to that repository. It may have been taken off it.", need: "access" };
   return { ok: true, repo, branch: connection.branch, app, person: { name: account.login, email: `${account.githubUserId}+${account.login}@users.noreply.github.com` } };
 }
 

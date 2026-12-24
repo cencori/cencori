@@ -451,7 +451,13 @@ const ACTIONS: Action[] = [
         // sign-in replaces the address's query with its own.
         body: { connector: found.slug, site: "https://tensorade.app", path: context.chatId ? `/connected/chat/c/${context.chatId}` : "/connected/chat" },
       });
-      if (!started.authorize_url) return { app: found.name, connected: true };
+      if (!started.authorize_url) {
+        return {
+          app: found.name,
+          connected: true,
+          ...(found.slug === "github" ? { note: "GitHub is connected already. A repository Tensor cannot reach is added on GitHub, from GitHub's page in Connections." } : {}),
+        };
+      }
       return { app: found.name, link: started.authorize_url, logo: found.logo_url ?? undefined, note: "Their app shows this as a card with a Connect button under your message; it is connected once they have signed in." };
     },
   },

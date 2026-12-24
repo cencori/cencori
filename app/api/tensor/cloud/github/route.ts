@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { readTensorCloudConfig, signGithubState, tensorSiteOrigin, tensorSitePath } from "@/lib/tensor-cloud";
+import { readTensorCloudConfig, tensorSiteOrigin, tensorSitePath } from "@/lib/tensor-cloud";
 import { forgetGithubAccount, listInstalledOwners,
   listPushableRepositories, readGithubAccount, readGithubApp } from "@/lib/tensor-cloud-github";
-import { TENSOR_GITHUB_CALLBACK_URL } from "@/lib/tensor-cloud-github-callback";
+import { githubSignInUrls } from "@/lib/tensor-cloud-github-callback";
 
 // A person's GitHub, for Tensor in the cloud.
 //
@@ -26,17 +26,7 @@ export async function GET(request: NextRequest) {
     if (!config || !app) return json({ error: "GitHub is not available yet." }, 503);
 
     const site = tensorSiteOrigin(request.nextUrl.searchParams.get("site")) ?? "https://tensorade.app";
-    const state = signGithubState(
-      { userId: session.user.id, site, path: tensorSitePath(request.nextUrl.searchParams.get("path")) },
-      config.taskTokenSecret,
-    );
-    const authorize = new URL("https://github.com/login/oauth/authorize");
-    authorize.searchParams.set("client_id", app.clientId);
-    authorize.searchParams.set("redirect_uri", TENSOR_GITHUB_CALLBACK_URL);
-    authorize.searchParams.set("state", state);
-    // Where the app is put on an account, or its choice of repositories is changed.
-    const install = new URL(`https://github.com/apps/${app.slug}/installations/new`);
-    install.searchParams.set("state", state);
+    const urls = githubSignInUrls(app, config, { userId: session.user.id, site, path: tensorSitePath(request.nextUrl.searchParams.get("path")) });
 
     const account = await readGithubAccount(session.admin, config, app, session.user.id);
     const [repositories, owners] = account?.token
@@ -47,8 +37,7 @@ export async function GET(request: NextRequest) {
       repositories,
       // Where a new repository can go: the accounts the app is installed on.
       owners,
-      authorizeUrl: authorize.toString(),
-      installUrl: install.toString(),
+      ...urls,
     });
   } catch (error) {
     console.error("[Tensor Cloud] Reading GitHub failed", error);

@@ -266,6 +266,16 @@ export async function pushableRepository(token: string, repositoryId: number, fe
   return repository(found.value);
 }
 
+/**
+ * One repository by name ("owner/name"), as this person can reach it now, and whether they may push
+ * to it. Null when they cannot see it.
+ */
+export async function namedRepository(token: string, fullName: string, fetcher: typeof fetch = fetch): Promise<{ repo: GithubRepository; push: boolean } | null> {
+  if (!/^(?!\.{1,2}\/)[A-Za-z0-9._-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/.test(fullName)) return null;
+  const found = await github<RawRepository>(token, `/repos/${fullName}`, fetcher);
+  return found.ok ? { repo: repository(found.value), push: Boolean(found.value.permissions?.push && !found.value.archived) } : null;
+}
+
 /** A repository name GitHub accepts: letters, numbers, hyphens, underscores and periods. */
 export function repositoryName(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -348,6 +358,21 @@ export async function forgetGithubAccount(admin: Admin, userId: string): Promise
   if (connections.error) throw connections.error;
   const { error } = await admin.from(ACCOUNTS).delete().eq("user_id", userId);
   if (error) throw error;
+}
+
+/** Whether a person's sign-in still stands, from what is on record alone: GitHub is not asked. */
+export async function githubSignInOnRecord(admin: Admin, config: TensorCloudConfig, app: GithubApp, userId: string): Promise<{ stands: boolean; since: string } | null> {
+  const { data, error } = await admin.from(ACCOUNTS).select("sealed, updated_at").eq("user_id", userId).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const row = data as { sealed: string; updated_at: string };
+  const tokens = openGithubTokens(row.sealed, config.taskTokenSecret, userId);
+  const now = Math.floor(Date.now() / 1000);
+  const stands =
+    tokens !== null &&
+    (tokens.clientId ?? process.env.GITHUB_APP_CLIENT_ID?.trim()) === app.clientId &&
+    (!tokens.accessExpiresAt || tokens.accessExpiresAt - 60 > now || Boolean(tokens.refreshToken && (!tokens.refreshExpiresAt || tokens.refreshExpiresAt > now)));
+  return { stands, since: row.updated_at };
 }
 
 /**

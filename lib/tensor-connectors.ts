@@ -62,14 +62,25 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
     for (const row of (connectors ?? []) as Array<{ slug: string; name: string; logo_url: string | null }>) catalog.set(row.slug, row);
   }
   const { customOf } = await import("@/lib/tensor-custom-mcp");
-  return rows.map((row) => {
+  // GitHub is Tensor's own app (lib/tensor-github-app-connection.ts), listed as the others are.
+  const { githubAppListed, GITHUB_APP_CONNECTION } = await import("@/lib/tensor-github-app-connection");
+  const github = await githubAppListed(admin, userId).catch((error: unknown) => {
+    console.error("[Tensor Connectors] Reading GitHub failed", error);
+    return null;
+  });
+  const listed: TensorConnection[] = github
+    ? [{ id: GITHUB_APP_CONNECTION, connector: "github", name: "GitHub", logo_url: catalog.get("github")?.logo_url ?? null, status: github.status, created_at: github.since, custom: null }]
+    : [];
+  return [...listed, ...rows.map((row): TensorConnection => {
     const custom = customOf(row.metadata);
     const url = remoteStateOf(row.metadata)?.url ?? "";
     const count = Number((row.tool_snapshot as { count?: unknown } | null)?.count);
     return {
       id: row.id as string,
       connector: row.connector_slug as string,
-      name: custom?.name ?? catalog.get(row.connector_slug as string)?.name ?? (row.connector_slug as string),
+      // GitHub connected the way it was before Tensor's own app: still works where it did, and is
+      // named apart, so that it is never taken for the one projects push through.
+      name: custom?.name ?? (row.connector_slug === "github" ? "GitHub (earlier connection)" : catalog.get(row.connector_slug as string)?.name ?? (row.connector_slug as string)),
       logo_url: custom ? null : catalog.get(row.connector_slug as string)?.logo_url ?? null,
       status: row.status as string,
       created_at: row.created_at as string,
@@ -77,7 +88,7 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
         ? { url, host: URL.canParse(url) ? new URL(url).host : "", auth: custom.auth, tools: Number.isFinite(count) ? count : null, error: (row.last_error as string | null) ?? null }
         : null,
     };
-  });
+  })];
 }
 
 /**
@@ -86,6 +97,14 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
  * closes itself (the desktop app's browser has nowhere to go back to).
  */
 export async function startTensorConnection(admin: Admin, userId: string, slug: string, returnUrl: string | null): Promise<{ connectionId: string; authorizeUrl: string | null; status: string }> {
+  // GitHub is connected once, as Tensor's own app, wherever they connect it from.
+  if (slug === "github") {
+    const { startGithubApp, GITHUB_APP_CONNECTION } = await import("@/lib/tensor-github-app-connection");
+    const back = returnUrl ? new URL(returnUrl) : new URL("https://tensorade.app/connected/chat");
+    const started = await startGithubApp(admin, userId, { site: back.origin, path: `${back.pathname}${back.search}` });
+    if (!started) throw new TensorConnectorError("GitHub is not available yet.", 503);
+    return { connectionId: GITHUB_APP_CONNECTION, authorizeUrl: started.connected ? null : started.url, status: started.connected ? "active" : "pending" };
+  }
   const { projectId, organizationId } = await homeOf(admin);
   const { data: connector } = await admin.from("connectors")
     .select("id, slug, name, status, composio_toolkit, composio_auth, composio_scheme, mcp_url").eq("slug", slug).maybeSingle();
@@ -181,6 +200,12 @@ export async function connectTensorWithKeys(admin: Admin, userId: string, slug: 
 
 /** Removes the user's connection, and the account at the app with it. */
 export async function removeTensorConnection(admin: Admin, userId: string, connectionId: string): Promise<boolean> {
+  const { GITHUB_APP_CONNECTION } = await import("@/lib/tensor-github-app-connection");
+  if (connectionId === GITHUB_APP_CONNECTION) {
+    const { forgetGithubAccount } = await import("@/lib/tensor-cloud-github");
+    await forgetGithubAccount(admin, userId);
+    return true;
+  }
   const projectId = await projectOf(admin);
   const { data: row } = await admin.from("tool_connections").select("id, metadata")
     .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).eq("id", connectionId).maybeSingle();
@@ -253,7 +278,11 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
       return null;
     }
   }));
-  return [...served, ...servedRemote].filter((connection): connection is ServedConnection => connection !== null);
+  // GitHub through Tensor's own app, unless an earlier connection to it is still there: that one
+  // can do more, and a bot is not shown two GitHubs.
+  const { githubAppConnection } = await import("@/lib/tensor-github-app-connection");
+  const github = served.some((one) => one?.slug === "github") ? null : await githubAppConnection(admin, userId, projectId).catch(() => null);
+  return [...served, ...servedRemote, github].filter((connection): connection is ServedConnection => connection !== null);
 }
 
 /**
@@ -309,6 +338,13 @@ export async function runTensorTool(
     return { ok: false, error: reason === "turn_not_reserved"
       ? "Connected apps can only be used during a task."
       : "You have used your plan's allowance for now. Tell the person; they can add credits to keep going." };
+  }
+  // GitHub, through Tensor's own app: nothing charged either.
+  const { GITHUB_APP_CONNECTION, runGithubAction } = await import("@/lib/tensor-github-app-connection");
+  if (tool.connection.id === GITHUB_APP_CONNECTION) {
+    const done = await runGithubAction(admin, userId, tool.operation, args);
+    if (done.ok) return done;
+    return { ok: false, error: done.signedOut ? signedOutNote("GitHub") : done.error };
   }
   // An app with its own MCP server: called there, and nothing charged (it costs Tensor nothing).
   if (tool.connection.remote) {

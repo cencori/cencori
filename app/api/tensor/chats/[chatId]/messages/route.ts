@@ -2866,7 +2866,7 @@ async function githubNames(admin: Parameters<typeof readPlainMessages>[0], userI
   const { githubRepositories } = await import("@/lib/tensor-github-work");
   const found = await githubRepositories(admin, userId).catch(() => null);
   if (!found) return {};
-  if (!found.connected) return { github: "GitHub is not connected: they install Tensor's GitHub app on their repositories (from a project's settings or the panel's project list) to work on them here." };
+  if (!found.connected) return { github: "GitHub is not connected. Connect it for them here (GitHub, by name, as any app): a card to connect it shows under your message." };
   return { github_repositories: found.repositories.slice(0, 40).map((repo) => repo.fullName) };
 }
 

@@ -1,0 +1,202 @@
+import "server-only";
+
+import type { ConnectorOperation } from "@/lib/embedded/connector-ops";
+import type { ServedConnection } from "@/lib/connectors/mcp-endpoint";
+import type { createAdminClient } from "@/lib/supabaseAdmin";
+
+type Admin = ReturnType<typeof createAdminClient>;
+
+/*
+ * One GitHub for a person: Tensor's own GitHub App (lib/tensor-cloud-github.ts), connected once.
+ * It is what projects push through and what git on a bot's computer signs in with; here it is also
+ * one of their connected apps, so it is listed, connected and disconnected as the others are, and
+ * a bot can work with issues and pull requests through it in a conversation.
+ *
+ * What it can do is what GitHub lets this person do, on the repositories they gave the app.
+ */
+
+/** Its id among a person's connections. Not a row of tool_connections: there is one per person. */
+export const GITHUB_APP_CONNECTION = "github-app";
+
+/**
+ * GitHub as one of their connections, or null when they have not connected it. Read from what is on
+ * record, never renewing the sign-in: a renewal works once, and a page asks for its lists side by side.
+ */
+export async function githubAppListed(admin: Admin, userId: string): Promise<{ status: "active" | "expired"; since: string } | null> {
+  const [{ readTensorCloudConfig }, github] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-github")]);
+  const config = readTensorCloudConfig();
+  const app = github.readGithubApp();
+  if (!config || !app) return null;
+  const kept = await github.githubSignInOnRecord(admin, config, app, userId);
+  return kept && { status: kept.stands ? "active" : "expired", since: kept.since };
+}
+
+async function accountToken(admin: Admin, userId: string): Promise<string | null> {
+  const [{ readTensorCloudConfig }, github] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-github")]);
+  const config = readTensorCloudConfig();
+  const app = github.readGithubApp();
+  if (!config || !app) return null;
+  return (await github.readGithubAccount(admin, config, app, userId))?.token ?? null;
+}
+
+/**
+ * Where to connect GitHub, coming back to a page of Tensor's site. `connected`: they are signed in
+ * and the app is on at least one account of theirs, so there is nothing to do.
+ */
+export async function startGithubApp(
+  admin: Admin,
+  userId: string,
+  back: { site: string; path: string },
+): Promise<{ connected: true } | { connected: false; url: string } | null> {
+  const [{ readTensorCloudConfig }, github] = await Promise.all([import("@/lib/tensor-cloud"), import("@/lib/tensor-cloud-github")]);
+  const config = readTensorCloudConfig();
+  const app = github.readGithubApp();
+  if (!config || !app) return null;
+  const { githubSignInUrls } = await import("@/lib/tensor-cloud-github-callback");
+  const urls = githubSignInUrls(app, config, { userId, ...back });
+  const token = await accountToken(admin, userId);
+  if (!token) return { connected: false, url: urls.authorizeUrl };
+  const owners = await github.listInstalledOwners(token);
+  // GitHub not answering is not "installed nowhere": the sign-in stands.
+  return owners && owners.length === 0 ? { connected: false, url: urls.installUrl } : { connected: true };
+}
+
+/* ---------------------------------------------------------------------------
+   What a bot can do with it
+   --------------------------------------------------------------------------- */
+
+const text = (description: string) => ({ type: "string", description });
+const count = (description: string) => ({ type: "integer", description });
+const REPOSITORY = { owner: text("Whose repository: the part before the slash."), repo: text("The repository's name: the part after the slash.") };
+const PAGE = { page: count("Which page; 1 when left out."), per_page: count("How many; 30 when left out, 100 at most.") };
+const STATE = { type: "string", enum: ["open", "closed", "all"], description: "open when left out." };
+
+function operation(
+  method: ConnectorOperation["method"],
+  name: string,
+  path: string,
+  description: string,
+  properties: Record<string, unknown> = {},
+  required: string[] = [],
+): ConnectorOperation {
+  const pathParams = [...path.matchAll(/\{(\w+)\}/g)].map((match) => match[1]!);
+  return {
+    name,
+    method,
+    path,
+    description,
+    pathParams,
+    parameters: {
+      type: "object",
+      properties: { ...(pathParams.includes("repo") ? REPOSITORY : {}), ...properties },
+      required: [...pathParams, ...required],
+      additionalProperties: false,
+    },
+  };
+}
+
+const NUMBER = { number: count("Its number.") };
+const LABELS = { type: "array", items: { type: "string" }, description: "Labels, by name." };
+const ASSIGNEES = { type: "array", items: { type: "string" }, description: "Who it is assigned to, by GitHub username." };
+
+/** GitHub's own REST API, the parts people ask a bot for. Nothing here deletes or merges. */
+export const GITHUB_OPERATIONS: ConnectorOperation[] = [
+  operation("GET", "list_repositories", "/user/installations/repositories", "The repositories Tensor can reach, newest change first."),
+  operation("GET", "list_issues", "/repos/{owner}/{repo}/issues", "A repository's issues (pull requests are among them, marked pull_request).", {
+    state: STATE,
+    labels: text("Only with these labels, separated by commas."),
+    assignee: text("Only assigned to this GitHub username."),
+    ...PAGE,
+  }),
+  operation("GET", "get_issue", "/repos/{owner}/{repo}/issues/{number}", "One issue, whole.", NUMBER),
+  operation("GET", "list_issue_comments", "/repos/{owner}/{repo}/issues/{number}/comments", "The comments on an issue or a pull request.", { ...NUMBER, ...PAGE }),
+  operation("POST", "create_issue", "/repos/{owner}/{repo}/issues", "Open an issue.", { title: text("Its title."), body: text("What it says, in Markdown."), labels: LABELS, assignees: ASSIGNEES }, ["title"]),
+  operation(
+    "PATCH",
+    "update_issue",
+    "/repos/{owner}/{repo}/issues/{number}",
+    "Change an issue: its title, text, labels or people, or close or reopen it.",
+    { ...NUMBER, title: text("A new title."), body: text("New text, in place of the old."), state: { type: "string", enum: ["open", "closed"] }, labels: LABELS, assignees: ASSIGNEES },
+  ),
+  operation("POST", "comment_on_issue", "/repos/{owner}/{repo}/issues/{number}/comments", "Comment on an issue or a pull request.", { ...NUMBER, body: text("The comment, in Markdown.") }, ["body"]),
+  operation("GET", "list_pull_requests", "/repos/{owner}/{repo}/pulls", "A repository's pull requests.", { state: STATE, ...PAGE }),
+  operation("GET", "get_pull_request", "/repos/{owner}/{repo}/pulls/{number}", "One pull request, whole.", NUMBER),
+  operation("GET", "list_pull_request_files", "/repos/{owner}/{repo}/pulls/{number}/files", "The files a pull request changes, with the changes.", { ...NUMBER, ...PAGE }),
+  operation("GET", "list_commits", "/repos/{owner}/{repo}/commits", "A repository's commits, newest first.", { sha: text("The branch; the default one when left out."), ...PAGE }),
+];
+
+/** GitHub, served to their bots beside their other apps; null when it is not connected. */
+export async function githubAppConnection(admin: Admin, userId: string, projectId: string): Promise<ServedConnection | null> {
+  if ((await githubAppListed(admin, userId))?.status !== "active") return null;
+  return {
+    id: GITHUB_APP_CONNECTION,
+    slug: "github",
+    name: "GitHub",
+    owner: { projectId, externalUserId: userId },
+    state: { toolkit: "github", account_id: null },
+    version: null,
+    operations: GITHUB_OPERATIONS,
+  };
+}
+
+/** The request an action makes: its address filled in, the rest in the query or the body. Null when something is missing. */
+export function githubRequest(action: ConnectorOperation, args: Record<string, unknown>): { path: string; body: Record<string, unknown> | null } | { missing: string } {
+  const allowed = Object.keys((action.parameters as { properties: Record<string, unknown> }).properties);
+  const required = (action.parameters as { required: string[] }).required;
+  for (const name of required) {
+    const value = args[name];
+    if (value === undefined || value === null || String(value).trim() === "") return { missing: name };
+  }
+  // Each part of the address is one plain part: never a way to another address.
+  for (const name of action.pathParams) {
+    const value = String(args[name]).trim();
+    if (!(name === "number" ? /^\d{1,10}$/ : /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/).test(value)) return { missing: name };
+  }
+  const path = action.path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(String(args[name]).trim()));
+  const rest = Object.fromEntries(allowed.filter((name) => !action.pathParams.includes(name) && args[name] !== undefined && args[name] !== null).map((name) => [name, args[name]]));
+  if (action.method !== "GET") return { path, body: rest };
+  const query = new URLSearchParams(Object.entries(rest).map(([name, value]) => [name, String(value)]));
+  return { path: query.size ? `${path}?${query}` : path, body: null };
+}
+
+/** Does one of them, as the person. */
+export async function runGithubAction(
+  admin: Admin,
+  userId: string,
+  action: ConnectorOperation,
+  args: Record<string, unknown>,
+  fetcher: typeof fetch = fetch,
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string; signedOut?: boolean }> {
+  const token = await accountToken(admin, userId);
+  if (!token) return { ok: false, error: "GitHub has signed them out.", signedOut: true };
+  if (action.name === "list_repositories") {
+    const { listPushableRepositories } = await import("@/lib/tensor-cloud-github");
+    const listed = await listPushableRepositories(token, fetcher);
+    return listed ? { ok: true, data: listed } : { ok: false, error: "GitHub did not answer. Try again shortly." };
+  }
+  const request = githubRequest(action, args);
+  if ("missing" in request) return { ok: false, error: `${action.name} needs ${request.missing}.` };
+  try {
+    const response = await fetcher(`https://api.github.com${request.path}`, {
+      method: action.method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        ...(request.body ? { "content-type": "application/json" } : {}),
+      },
+      ...(request.body ? { body: JSON.stringify(request.body) } : {}),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const answer = (await response.json().catch(() => null)) as unknown;
+    if (response.ok) return { ok: true, data: answer };
+    if (response.status === 401) return { ok: false, error: "GitHub has signed them out.", signedOut: true };
+    const said = (answer as { message?: unknown } | null)?.message;
+    if (response.status === 403 || response.status === 404) {
+      return { ok: false, error: `GitHub did not allow that${typeof said === "string" ? ` (${said.slice(0, 200)})` : ""}. Tensor's GitHub app may not be on that repository, or may not be allowed to do this there.` };
+    }
+    return { ok: false, error: `GitHub did not do that: ${typeof said === "string" ? said.slice(0, 300) : `it answered ${response.status}`}.` };
+  } catch {
+    return { ok: false, error: "GitHub could not be reached. Try again shortly." };
+  }
+}

@@ -7,14 +7,13 @@ import {
   deleteGitConnection,
   mintPushToken,
   tensorCommitter,
-  normalizeBranch,
   notePush,
   pushableRepository,
   readGitConnection,
   readGithubAccount,
   readGithubApp,
-  saveGitConnection,
 } from "@/lib/tensor-cloud-github";
+import { linkRepository } from "@/lib/tensor-github-work";
 import { readCloudAccess, readTaskWithRole } from "@/lib/tensor-cloud-tasks";
 import { canManage } from "@/lib/tensor-teams";
 
@@ -35,7 +34,7 @@ function json(body: unknown, status = 200) {
 
 const SIGN_IN = { error: "Sign in with GitHub again to continue.", code: "github_signin" } as const;
 const NO_ACCESS = {
-  error: "You can no longer push to that repository through the Cencori app on GitHub. Check that the app is still installed on it and that you have write access.",
+  error: "You can no longer push to that repository through Tensor's GitHub app. Check that the app is still installed on it and that you have write access.",
   code: "github_no_access",
 } as const;
 
@@ -75,8 +74,7 @@ export async function PUT(request: NextRequest, context: Context) {
   try {
     const opened = await open(request, context);
     if ("refused" in opened) return opened.refused;
-    const { session, config, app, task, role } = opened;
-    if (!canManage(role)) return json({ error: "Only the team's owner or an admin can connect this project to GitHub." }, 403);
+    const { session, task } = opened;
 
     let body: Record<string, unknown>;
     try {
@@ -87,21 +85,10 @@ export async function PUT(request: NextRequest, context: Context) {
     const repositoryId = Number(body.repositoryId);
     if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0) return json({ error: "Choose a repository." }, 400);
 
-    const access = await readCloudAccess(session.admin, task.user_id);
-    if (!access.tasks) {
-      return json({ error: "Pushing to GitHub is part of Tensor's paid plans. Choose a plan to continue.", code: "plan_required" }, 402);
-    }
-    const account = await readGithubAccount(session.admin, config, app, task.user_id);
-    if (!account?.token) return json(SIGN_IN, 401);
-    const repo = await pushableRepository(account.token, repositoryId);
-    if (!repo) return json(NO_ACCESS, 403);
-    if (repo.private && !access.privateRepositories) {
-      return json({ error: "Private repositories are part of the Pro plan and up. Choose a public repository, or a larger plan.", code: "plan_required" }, 402);
-    }
-    const branch = body.branch === undefined || body.branch === null || body.branch === "" ? repo.defaultBranch : normalizeBranch(body.branch);
-    if (!branch) return json({ error: "That is not a branch name git accepts." }, 400);
-
-    return json({ connection: connectionJson(await saveGitConnection(session.admin, task, repo, branch)) });
+    // Chosen by the person, from their list: it takes the place of whatever was there.
+    const linked = await linkRepository(session.admin, session.user.id, task.id, { id: repositoryId }, { branch: body.branch, replace: true });
+    if (!linked.ok) return json({ error: linked.error, code: linked.code }, linked.status);
+    return json({ connection: connectionJson(linked.connection) });
   } catch (error) {
     console.error("[Tensor Cloud] Connecting a repository failed", error);
     return json({ error: "Tensor could not connect that repository. Try again shortly." }, 503);
@@ -127,7 +114,7 @@ export async function POST(request: NextRequest, context: Context) {
     if ("refused" in opened) return opened.refused;
     const { session, config, app, task } = opened;
     const connection = await readGitConnection(session.admin, task.id);
-    if (!connection) return json({ error: "This project is not connected to a repository." }, 404);
+    if (!connection) return json({ error: "This project has no GitHub repository yet.", code: "not_connected" }, 404);
 
     const access = await readCloudAccess(session.admin, task.user_id);
     if (!access.tasks || (connection.private && !access.privateRepositories)) {
