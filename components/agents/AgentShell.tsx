@@ -142,6 +142,11 @@ function ShellBody({ children }: { children: ReactNode }) {
             {/* Phones: the preview takes the page's place (below), so it starts
                 right under the profile bar instead of floating over the page. */}
             <div className={cn("no-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain", testOpen && "max-lg:hidden")}>
+                {!data.can_manage && (
+                    <div role="status" className="border-b border-border/40 bg-muted/50 px-6 py-3 text-xs leading-5 text-muted-foreground">
+                        <span className="font-medium text-foreground">View only.</span> You can look around this agent. Only owners and admins can test, change or publish it.
+                    </div>
+                )}
                 {!data.studio_ready && (
                     <div role="status" className="border-b border-border/40 bg-muted/50 px-6 py-3 text-xs leading-5 text-muted-foreground">
                         This database is missing the version-test migration. You can browse agents, but creating, testing, and publishing are paused until it is applied.

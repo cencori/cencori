@@ -17,11 +17,12 @@ type Step = { id: string; title: string; detail: string; done: boolean; action: 
  * the overview until every step is done.
  */
 export function AgentSetupChecklist() {
-    const { projectId, agent, version } = useAgentWorkspace();
+    const { projectId, agent, version, canManage } = useAgentWorkspace();
     const basePath = `${useAgentsBasePath()}/${encodeURIComponent(agent.id)}`;
     const { setMode, openPanel } = useWidgetPreview();
     const template = version?.config_json.template;
-    const enabled = isBusinessTemplate(template);
+    // Every step is a change, so there's nothing here for someone who can only look.
+    const enabled = canManage && isBusinessTemplate(template);
 
     const api = `/api/projects/${projectId}/embedded-agents/${agent.id}`;
     const knowledge = useQuery({

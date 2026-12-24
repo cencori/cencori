@@ -20,6 +20,9 @@ import type { UnifiedMessage } from '@/lib/providers/base';
 /** Room for a full answer in Preview; 500 cut lists of results off mid-sentence. */
 const TEST_MAX_TOKENS = 2_048;
 
+/** Actions that only read what's there. Any member can look at agents; owners and admins change them. */
+const READ_ACTIONS = new Set(['integrations_list', 'apps_catalog', 'app_tools']);
+
 type Admin = ReturnType<typeof createAdminClient>;
 type Context = { params: Promise<{ projectId: string }> };
 
@@ -197,11 +200,11 @@ export async function POST(request: Request, ctx: Context) {
     const db = createAdminClient();
     try {
         const { canManage, tier } = accessRole(access);
-        if (!canManage) return fail('Only project admins can manage agents and customer installations.', 403);
-        const [schema, body] = await Promise.all([
-            checkVersionTestFields(db),
-            request.json().catch(() => null) as Promise<Record<string, unknown> | null>,
-        ]);
+        const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+        if (!canManage && !(typeof body?.action === 'string' && READ_ACTIONS.has(body.action))) {
+            return fail('Only owners and admins can change agents. You can look around, but not test, save or publish.', 403);
+        }
+        const schema = await checkVersionTestFields(db);
         if (!schema.ok) {
             return fail(schema.missing ? 'Agent editing is unavailable because this database is missing the version test migration.' : 'Could not verify agent editing readiness. Try again.', schema.missing ? 503 : 502);
         }

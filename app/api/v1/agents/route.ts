@@ -46,6 +46,8 @@ async function verifyJwtProjectAccess(
     adminClient: ReturnType<typeof createAdminClient>,
     projectId: string,
     userId: string,
+    /** Reading is open to any member; changing agents is for owners and admins, as in the console. */
+    need: 'read' | 'manage',
 ): Promise<NextResponse | null> {
     const { data: project, error: projectError } = await adminClient
         .from('projects')
@@ -64,7 +66,7 @@ async function verifyJwtProjectAccess(
 
     const { data: membership, error: membershipError } = await adminClient
         .from('organization_members')
-        .select('id')
+        .select('role')
         .eq('organization_id', project.organization_id)
         .eq('user_id', userId)
         .maybeSingle();
@@ -74,6 +76,9 @@ async function verifyJwtProjectAccess(
         return respondError(500, 'Failed to verify project access', 'access_check_failed');
     }
     if (!membership) return respondError(403, 'Unauthorized for this project', 'forbidden');
+    if (need === 'manage' && !['owner', 'admin'].includes(membership.role as string)) {
+        return respondError(403, 'Only owners and admins can change agents', 'forbidden');
+    }
     return null;
 }
 
@@ -118,7 +123,7 @@ export async function POST(req: NextRequest) {
         if (authenticatedUserId) {
             if (!body.project_id) return respondError(400, 'project_id is required for JWT-authenticated requests', 'missing_project_id');
             projectId = body.project_id;
-            const accessError = await verifyJwtProjectAccess(adminClient, projectId, authenticatedUserId);
+            const accessError = await verifyJwtProjectAccess(adminClient, projectId, authenticatedUserId, 'manage');
             if (accessError) return accessError;
         }
 
@@ -251,7 +256,7 @@ export async function GET(req: NextRequest) {
             projectId = searchParams.get('project_id');
             if (!projectId) return respondError(400, 'project_id query param is required for JWT-authenticated requests', 'missing_project_id');
 
-            const accessError = await verifyJwtProjectAccess(adminClient, projectId, user.id);
+            const accessError = await verifyJwtProjectAccess(adminClient, projectId, user.id, 'read');
             if (accessError) return accessError;
         }
 

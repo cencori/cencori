@@ -88,7 +88,7 @@ export function AgentsList({ projectId }: { projectId: string }) {
                                         </p>
                                         <div className="mt-4 flex items-center justify-between gap-3">
                                             <span className="inline-flex h-7 items-center rounded-md bg-muted px-3 text-xs font-medium transition-colors group-hover:bg-muted-foreground/20">
-                                                Configure
+                                                {data?.can_manage ? "Configure" : "View"}
                                             </span>
                                             <span className="font-mono text-[11px] text-muted-foreground">
                                                 {version ? `v${version}` : "No version"} · {customers} {customers === 1 ? "customer" : "customers"}

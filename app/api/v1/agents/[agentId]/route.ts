@@ -33,7 +33,8 @@ async function resolveProjectForAgent(
     adminClient: ReturnType<typeof createAdminClient>,
     agentId: string,
     userId: string | null,
-    gatewayCtx: GatewayContext | null
+    gatewayCtx: GatewayContext | null,
+    need: 'read' | 'manage',
 ): Promise<{ projectId: string; orgId: string } | NextResponse> {
     const { data: agent, error } = await adminClient
         .from('agents')
@@ -68,11 +69,15 @@ async function resolveProjectForAgent(
         if (!hasAccess) {
             const { data: member } = await adminClient
                 .from('organization_members')
-                .select('id')
+                .select('role')
                 .eq('organization_id', orgId)
                 .eq('user_id', userId)
                 .single();
             hasAccess = !!member;
+            // Reading is open to any member; changing agents is for owners and admins, as in the console.
+            if (member && need === 'manage' && !['owner', 'admin'].includes(member.role as string)) {
+                return respondError(403, 'Only owners and admins can change agents', 'forbidden');
+            }
         }
 
         if (!hasAccess) return respondError(403, 'Unauthorized for this agent', 'forbidden');
@@ -115,7 +120,7 @@ export async function GET(
             userId = user.id;
         }
 
-        const access = await resolveProjectForAgent(adminClient, agentId, userId, gatewayCtx);
+        const access = await resolveProjectForAgent(adminClient, agentId, userId, gatewayCtx, 'read');
         if (access instanceof NextResponse) return access;
 
         const { data: agent, error } = await adminClient
@@ -184,7 +189,7 @@ export async function PATCH(
             userId = user.id;
         }
 
-        const access = await resolveProjectForAgent(adminClient, agentId, userId, gatewayCtx);
+        const access = await resolveProjectForAgent(adminClient, agentId, userId, gatewayCtx, 'manage');
         if (access instanceof NextResponse) return access;
 
         const body = await req.json() as {
@@ -360,7 +365,7 @@ export async function DELETE(
             userId = user.id;
         }
 
-        const access = await resolveProjectForAgent(adminClient, agentId, userId, gatewayCtx);
+        const access = await resolveProjectForAgent(adminClient, agentId, userId, gatewayCtx, 'manage');
         if (access instanceof NextResponse) return access;
 
         const { error: deleteError } = await adminClient

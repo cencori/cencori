@@ -73,6 +73,17 @@ export default function NewAgentPage({ params }: { params: Promise<{ orgSlug: st
 
     const template = STARTING_POINTS.find((point) => point.id === start);
 
+    // Reached by its link: the agents list doesn't offer this to members.
+    if (data && !data.can_manage) {
+        return (
+            <main className="flex min-h-[calc(100dvh-8rem)] flex-col items-center justify-center px-6 text-center">
+                <p className="text-sm font-medium">Only owners and admins can create agents</p>
+                <p className="mt-1 text-xs text-muted-foreground">You can still open the project&apos;s agents and look around.</p>
+                <Button asChild size="sm" className="mt-4 h-7 text-xs"><Link href={basePath}>View agents</Link></Button>
+            </main>
+        );
+    }
+
     return (
         <main className="relative flex min-h-[calc(100dvh-8rem)] flex-col px-0 pb-10 pt-0 sm:px-6 sm:pt-6">
             <Link href={basePath} aria-label="Close" className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full border border-border/50 text-muted-foreground hover:bg-muted hover:text-foreground sm:right-6">

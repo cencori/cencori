@@ -219,7 +219,7 @@ function Notice({ children, action }: { children: ReactNode; action?: ReactNode 
 
 /** What visitors get: the real widget frame, running the published version. */
 export function WidgetPreview() {
-    const { agent } = useAgentWorkspace();
+    const { agent, canManage } = useAgentWorkspace();
     const basePath = useAgentsBasePath();
     const { draftAppearance } = useWidgetPreview();
     const published = !!agent.stable_version_id;
@@ -258,6 +258,7 @@ export function WidgetPreview() {
     if (query.isError || !query.data) return <Notice>{query.error instanceof Error ? query.error.message : "Could not load the widget."}</Notice>;
     if (!query.data.ready) return <Notice>{query.data.message}</Notice>;
     if (!widget || !src || !appearance) {
+        if (!canManage) return <Notice>This agent isn&apos;t on a website yet. An owner or admin can set that up.</Notice>;
         return (
             <Notice action={<Button asChild size="sm" className="h-7 text-xs"><Link href={websiteHref}>Set up website widget</Link></Button>}>
                 Put this agent on your website, then try it here exactly as visitors will.

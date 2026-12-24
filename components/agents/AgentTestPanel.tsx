@@ -28,7 +28,8 @@ const MODES: Array<{ value: TestPanelMode; label: string }> = [
  * runs the real website widget, which serves the published version.
  */
 export function AgentTestPanel({ onClose }: { onClose: () => void }) {
-    const { test, busy, canManage, simpleVersion, dirty, form, version } = useAgentWorkspace();
+    const { data, test, busy, canManage, simpleVersion, dirty, form, version } = useAgentWorkspace();
+    const viewOnly = !data.can_manage;
     const { mode, setMode } = useWidgetPreview();
     const composerRef = useRef<HTMLTextAreaElement>(null);
     const threadRef = useRef<HTMLDivElement>(null);
@@ -110,8 +111,8 @@ export function AgentTestPanel({ onClose }: { onClose: () => void }) {
                         {test.messages.length === 0 && !testing && (
                             <div className="my-auto flex flex-col items-center px-4 text-center">
                                 <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl bg-muted/70 text-foreground"><HugeiconsIcon icon={TestTube01Icon} className="h-5 w-5" /></span>
-                                <h3 className="text-sm font-medium">Try this agent</h3>
-                                <p className="mt-1 max-w-[30ch] text-xs leading-5 text-muted-foreground">A private test. No customer data or connected apps are used.</p>
+                                <h3 className="text-sm font-medium">{viewOnly ? "Preview is for owners and admins" : "Try this agent"}</h3>
+                                <p className="mt-1 max-w-[30ch] text-xs leading-5 text-muted-foreground">{viewOnly ? "Ask one of them to test a change, or to make you an admin in Teams." : "A private test. No customer data or connected apps are used."}</p>
                             </div>
                         )}
                         {test.messages.map((message) => message.role === "user" ? (
@@ -159,16 +160,16 @@ export function AgentTestPanel({ onClose }: { onClose: () => void }) {
                     </div>
                     <div className="shrink-0 px-3 pb-3">
                         {dirty && <p className="mb-2 px-1 text-[11px] leading-4 text-muted-foreground">Unsaved changes are saved before the test runs.</p>}
-                        {!form.model && <p className="mb-2 px-1 text-[11px] leading-4 text-muted-foreground">Choose a model to start testing.</p>}
+                        {!viewOnly && !form.model && <p className="mb-2 px-1 text-[11px] leading-4 text-muted-foreground">Choose a model to start testing.</p>}
                         <div className="rounded-[22px] border border-border/25 bg-muted/60 p-2.5">
                             <textarea
                                 ref={composerRef}
                                 value={test.input}
                                 onChange={(event) => { test.setInput(event.target.value); resize(); }}
                                 onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } }}
-                                placeholder="Ask this agent to do something its customers would ask..."
+                                placeholder={viewOnly ? "You can view this agent, not test it" : "Ask this agent to do something its customers would ask..."}
                                 rows={2}
-                                disabled={testing}
+                                disabled={testing || viewOnly}
                                 className="max-h-40 min-h-[44px] w-full resize-none bg-transparent px-2 py-1.5 text-sm leading-5 outline-none placeholder:text-muted-foreground/60"
                             />
                             <div className="flex justify-end px-1">
