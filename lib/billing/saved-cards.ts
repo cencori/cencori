@@ -80,6 +80,30 @@ export async function syncSavedCards(organizationId: string, customerId: string,
     return usableCards(methods).map((pm) => toSavedCard(pm));
 }
 
+/** The default card as last recorded, for when Bachs can't be read. The full list lives only there. */
+export async function recordedCards(organizationId: string, db: AdminClient = createAdminClient()): Promise<SavedCard[]> {
+    const { data, error } = await db
+        .from('billing_accounts')
+        .select('bachs_customer_id, default_payment_method_id, card_brand, card_last4, card_exp_month, card_exp_year, card_currency, card_saved_at')
+        .eq('organization_id', organizationId)
+        .maybeSingle();
+    if (error) throw new Error(`Could not read the recorded card: ${error.message}`);
+    if (!data?.default_payment_method_id) return [];
+    return [toSavedCard({
+        id: data.default_payment_method_id,
+        customer_id: data.bachs_customer_id ?? '',
+        type: 'card',
+        card_brand: data.card_brand,
+        card_last4: data.card_last4,
+        card_exp_month: data.card_exp_month,
+        card_exp_year: data.card_exp_year,
+        currency: data.card_currency,
+        status: 'active',
+        is_default: true,
+        created_at: data.card_saved_at ?? '',
+    })];
+}
+
 export async function makeDefaultCard(organizationId: string, customerId: string, paymentMethodId: string, db: AdminClient = createAdminClient()): Promise<SavedCard[]> {
     await setDefaultPaymentMethod(customerId, paymentMethodId);
     const cards = await syncSavedCards(organizationId, customerId, db);

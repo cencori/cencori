@@ -2,8 +2,9 @@
 
 import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CreditCard, Loader2, Trash2 } from "lucide-react";
+import { AlertCircle, CreditCard, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SavedCard } from "@/lib/billing/saved-cards";
 import { DEMO_CARDS } from "@/lib/billing/demo-data";
 
@@ -75,6 +76,17 @@ export function BillingPortal({
 
     const cards = data?.cards ?? [];
     const canManage = data?.canManage ?? false;
+    // If the cards didn't load, still offer to add one; the server checks who may.
+    const canAdd = canManage || isError;
+    const addButton = (
+        <Button
+            className="h-7 shrink-0 rounded-md px-3 text-[11px] font-medium shadow-none"
+            disabled={busy !== null}
+            onClick={() => void run("add", () => request("POST"))}
+        >
+            {busy === "add" ? "Opening…" : cards.length > 0 ? "Add card" : "Add a card"}
+        </Button>
+    );
 
     /** Demo: act on the sample cards in the browser; nothing reaches Bachs. */
     function demoAction(method: "POST" | "PATCH" | "DELETE", paymentMethodId?: string): CardsResponse {
@@ -170,25 +182,33 @@ export function BillingPortal({
                         ))}
                     </ul>
                 ) : (
-                    <div className="flex items-start gap-3 bg-muted/50 px-5 py-6">
+                    <div className="flex items-center gap-3 bg-muted/50 px-4 py-4 sm:px-5">
                         <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/40 bg-background">
                             <CreditCard className="size-3.5 text-muted-foreground" aria-hidden="true" />
                         </span>
-                        <div>
-                            <div className="text-xs font-medium">
-                                {isLoading ? "Loading cards…" : isError ? "Couldn't load your cards" : "No saved card"}
-                            </div>
-                            <div className="mt-1 text-[11px] leading-5 text-muted-foreground">
-                                Cards are saved securely by our payment partner. Add one here, or it's saved when you subscribe to Pro.
-                            </div>
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <p className="text-xs font-medium">
+                                {isLoading ? "Loading cards…" : canAdd ? "Add a card" : "No saved card"}
+                            </p>
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <button type="button" aria-label="About saved cards" className="text-muted-foreground transition-colors hover:text-foreground">
+                                        <AlertCircle className="size-3.5" />
+                                    </button>
+                                </TooltipTrigger>
+                                <TooltipContent className="max-w-[17rem] text-[11px] leading-4">
+                                    Cards are saved securely by our payment partner. Add one here, or it&apos;s saved when you subscribe to Pro.
+                                </TooltipContent>
+                            </Tooltip>
                         </div>
+                        {canAdd && addButton}
                     </div>
                 )}
 
                 {notice && <p className="border-t border-border/30 px-5 py-2 text-[11px] text-muted-foreground">{notice}</p>}
                 {error && <p role="alert" className="border-t border-border/30 px-5 py-2 text-[11px] text-red-500">{error}</p>}
 
-                {(canManage || hasAccount) && (
+                {((canManage && cards.length > 0) || hasAccount) && (
                     <div className="flex flex-wrap justify-end gap-2 border-t border-border/30 px-4 py-3 sm:px-5">
                         {hasAccount && (
                             <Button
@@ -200,15 +220,7 @@ export function BillingPortal({
                                 {opening ? "Opening…" : "Subscription and receipts"}
                             </Button>
                         )}
-                        {canManage && (
-                            <Button
-                                className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none"
-                                disabled={busy !== null}
-                                onClick={() => void run("add", () => request("POST"))}
-                            >
-                                {busy === "add" ? "Opening…" : "Add card"}
-                            </Button>
-                        )}
+                        {canManage && cards.length > 0 && addButton}
                     </div>
                 )}
             </div>

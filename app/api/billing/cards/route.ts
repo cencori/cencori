@@ -15,7 +15,7 @@ import { createServerClient } from "@/lib/supabaseServer";
 import { resolveConsoleBaseUrl } from "@/lib/auth-redirect";
 import { resolvePublicOrigin } from "@/lib/public-origin";
 import { ensureBachsCustomer } from "@/lib/billing/bachs-plans";
-import { makeDefaultCard, removeCard, startCardSetup, syncSavedCards } from "@/lib/billing/saved-cards";
+import { makeDefaultCard, recordedCards, removeCard, startCardSetup, syncSavedCards } from "@/lib/billing/saved-cards";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
 const ok = (body: unknown) => NextResponse.json(body, { headers: { "Cache-Control": "no-store" } });
@@ -65,8 +65,14 @@ export async function GET(req: NextRequest) {
     const cards = await syncSavedCards(auth.org.id, auth.org.bachs_customer_id, auth.admin);
     return ok({ cards, canManage: auth.canManage });
   } catch (error) {
+    // Bachs couldn't be read: show the card we have on record, and still let them add one.
     console.error("[Cards] Could not list cards:", error);
-    return fail("Could not load your cards. Try again shortly.", 502);
+    try {
+      return ok({ cards: await recordedCards(auth.org.id, auth.admin), canManage: auth.canManage });
+    } catch (recordError) {
+      console.error("[Cards] Could not read the recorded card:", recordError);
+      return fail("Could not load your cards. Try again shortly.", 502);
+    }
   }
 }
 
