@@ -423,6 +423,7 @@ export default function BillingPage({ params }: PageProps) {
                     <BillingPortal
                         demo={demo}
                         orgId={org.id}
+                        orgSlug={orgSlug}
                         hasAccount={Boolean(org.bachs_customer_id)}
                         opening={openingPortal}
                         onOpen={() => void openBillingPortal()}

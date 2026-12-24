@@ -2,11 +2,9 @@
 
 import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { getPostpaidState, setPostpaid, type PostpaidState } from "@/app/(app)/[orgSlug]/~/billing/actions";
@@ -22,12 +20,14 @@ function dateLabel(iso: string): string {
     return new Date(iso).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
-function statusFor(state: PostpaidState): { label: string; tone: string; bar: string } {
-    if (!state.enabled && state.autoOnAt) return { label: `On from ${dateLabel(state.autoOnAt).replace(/, \d{4}$/, "")}`, tone: "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400", bar: "bg-foreground/60" };
-    if (!state.enabled) return { label: "Off", tone: "border-border/50 bg-muted/40 text-muted-foreground", bar: "bg-foreground/60" };
-    if (state.paused) return { label: "Paused", tone: "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400", bar: "bg-red-500" };
-    if (state.outstandingUsd > 0) return { label: "Payment due", tone: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400", bar: "bg-amber-500" };
-    return { label: "On", tone: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400", bar: "bg-emerald-500" };
+/** The one line under the saved cards: what happens to usage beyond the credits. */
+export function postpaidLine(state: PostpaidState, card = "this card"): { text: string; action: "on" | "off" | "keep_off" | null; tone?: string } | null {
+    if (state.paused) return { text: "A bill has been unpaid for 7 days, so usage beyond your credits is paused. Add another card to pay it and resume.", action: null, tone: "text-red-500" };
+    if (state.outstandingUsd > 0) return { text: `${money(state.outstandingUsd)} couldn't be charged yet. We retry automatically; adding a card charges it straight away.`, action: state.eligible && state.enabled ? "off" : null, tone: "text-amber-600 dark:text-amber-400" };
+    if (!state.eligible) return null;
+    if (state.enabled) return { text: `Usage beyond your credits is charged to ${card} on your renewal date.`, action: "off" };
+    if (state.autoOnAt) return { text: `From ${dateLabel(state.autoOnAt).replace(/, \d{4}$/, "")}, usage beyond your credits is charged to ${card} on your renewal date.`, action: "keep_off" };
+    return { text: "Paid usage stops when your credits run out.", action: "on" };
 }
 
 /**
@@ -35,8 +35,9 @@ function statusFor(state: PostpaidState): { label: string; tone: string; bar: st
  * charged to the default card on the renewal day (or early at 80% of the
  * credit limit). On by default on Pro with a saved card, from the platform
  * price start; turning it off is remembered (database/brimble/8900_postpaid_default.sql).
+ * Shown as one line under the saved cards, with the switch beside it.
  */
-export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; demo?: boolean }) {
+export function BillingAfterwardsLine({ orgSlug, card, demo = false }: { orgSlug: string; card?: string; demo?: boolean }) {
     const queryClient = useQueryClient();
     const key = ["postpaid", orgSlug, demo];
     const { data: state } = useQuery({
@@ -50,11 +51,8 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
     const [saving, setSaving] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
 
-    if (!state) return null;
-
-    const owed = state.unbilledUsd + state.outstandingUsd;
-    const percent = state.creditLimitUsd > 0 ? (owed / state.creditLimitUsd) * 100 : 0;
-    const status = statusFor(state);
+    const line = state ? postpaidLine(state, card) : null;
+    if (!state || !line) return null;
 
     function open(kind: "on" | "off" | "keep_off") {
         setError(null);
@@ -93,91 +91,13 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
     }
 
     return (
-        <section className="grid gap-6 border-t border-border/30 py-9 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-12">
-            <div>
-                <h2 className="text-sm font-medium">Billing afterwards</h2>
-                <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-                    Keep working when credits run out. Usage is billed to your card on your renewal date.
-                </p>
-            </div>
-
-            <div className="min-w-0 overflow-hidden rounded-lg border border-border/40 bg-muted/20">
-                <div className="flex items-center justify-between gap-4 border-b border-border/30 bg-muted/50 px-4 py-3">
-                    <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium">Credit limit</p>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <button type="button" aria-label="About the credit limit" className="text-muted-foreground transition-colors hover:text-foreground">
-                                    <AlertCircle className="size-3.5" />
-                                </button>
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-[17rem] text-[11px] leading-4">
-                                How much usage can wait for the bill. $50 to start, $250 after your first paid bill, $1,000 after three months paid on time. At 80% we bill early.
-                            </TooltipContent>
-                        </Tooltip>
-                        <span className={cn("rounded border px-1.5 py-px text-[10px]", status.tone)}>{status.label}</span>
-                    </div>
-                    {state.canEdit && state.eligible && (
-                        state.enabled ? (
-                            <Button variant="outline" onClick={() => open("off")} className="h-7 shrink-0 rounded-md px-3 text-[11px] font-medium shadow-none">
-                                Turn off
-                            </Button>
-                        ) : state.autoOnAt ? (
-                            <div className="flex shrink-0 items-center gap-2">
-                                <Button variant="outline" onClick={() => open("keep_off")} className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none">
-                                    Keep it off
-                                </Button>
-                                <Button onClick={() => open("on")} className="h-7 rounded-md px-3 text-[11px] font-medium shadow-none">
-                                    Turn on now
-                                </Button>
-                            </div>
-                        ) : (
-                            <Button onClick={() => open("on")} className="h-7 shrink-0 rounded-md px-3 text-[11px] font-medium shadow-none">
-                                Turn on
-                            </Button>
-                        )
-                    )}
-                </div>
-
-                <div className="px-4 py-4">
-                    {state.enabled ? (
-                        <div>
-                            <div className="flex items-end justify-between gap-4">
-                                <div className="font-mono tabular-nums">
-                                    <span className="text-2xl">{money(owed)}</span>
-                                    <span className="text-sm text-muted-foreground"> / {money(state.creditLimitUsd)}</span>
-                                </div>
-                                <span className="text-xs tabular-nums text-muted-foreground">{Math.min(999, Math.round(percent))}%</span>
-                            </div>
-                            <div className="relative mt-3 h-2 rounded-full bg-muted">
-                                <div className={cn("h-full rounded-full transition-[width]", status.bar)} style={{ width: `${Math.min(100, percent)}%` }} />
-                                <span aria-hidden="true" className="absolute -top-0.5 h-3 w-px bg-foreground/30" style={{ left: "80%" }} />
-                            </div>
-                            <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
-                                {state.paused
-                                    ? "A bill has been unpaid for 7 days, so usage beyond your credits is paused. Pay it with another card to resume."
-                                    : state.outstandingUsd > 0
-                                        ? `${money(state.outstandingUsd)} couldn't be charged yet. We retry automatically; adding a card charges it straight away.`
-                                        : `${money(state.unbilledUsd)} unbilled. Included usage goes first, then credits, then this. Bills under $5 roll into the next period.`}
-                            </p>
-                        </div>
-                    ) : (
-                        <p className="text-[11px] leading-5 text-muted-foreground">
-                            {state.reason === "plan_required"
-                                ? "Part of Pro. On other plans, paid usage comes from prepaid credits."
-                                : state.reason === "card_required"
-                                    ? state.optedOut
-                                        ? "Save a card above to turn it on. Until then, paid usage comes from prepaid credits."
-                                        : "Save a card above and it turns on by itself. Until then, paid usage comes from prepaid credits."
-                                    : state.autoOnAt
-                                        ? `Turns on by itself on ${dateLabel(state.autoOnAt)}, so paid usage keeps going when your credits run out and is billed to your card. Keep it off if you'd rather stop at zero.`
-                                        : state.canEdit
-                                        ? "Off. Paid usage stops when your credits run out. Turn it on to keep going and pay afterwards, with a card fee added by our payment processor."
-                                        : "Off. Only owners and admins can turn it on."}
-                        </p>
-                    )}
-                </div>
-            </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/30 px-4 py-3 text-[11px] leading-5 sm:px-5">
+            <p className={line.tone ?? "text-muted-foreground"}>{line.text}</p>
+            {state.canEdit && line.action && (
+                <button type="button" onClick={() => open(line.action!)} className="font-medium text-foreground underline-offset-2 hover:underline">
+                    {line.action === "on" ? "Turn on" : line.action === "keep_off" ? "Keep it off" : "Turn off"}
+                </button>
+            )}
 
             <Dialog open={dialog !== null} onOpenChange={(o) => { if (!saving && !o) setDialog(null); }}>
                 <DialogContent className="gap-0 overflow-hidden rounded-lg border-border/60 bg-background p-0 sm:max-w-[26rem]">
@@ -248,6 +168,6 @@ export function BillingAfterwards({ orgSlug, demo = false }: { orgSlug: string; 
                     </div>
                 </DialogContent>
             </Dialog>
-        </section>
+        </div>
     );
 }

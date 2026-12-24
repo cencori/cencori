@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CreditCard, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { BillingAfterwardsLine } from "@/components/dashboard/billing/BillingAfterwardsLine";
 import type { SavedCard } from "@/lib/billing/saved-cards";
 import { DEMO_CARDS } from "@/lib/billing/demo-data";
 
@@ -40,6 +41,7 @@ function brandName(brand: string | null): string {
  */
 export function BillingPortal({
     orgId,
+    orgSlug,
     hasAccount,
     opening,
     onOpen,
@@ -47,6 +49,7 @@ export function BillingPortal({
 }: {
     demo?: boolean;
     orgId: string;
+    orgSlug: string;
     hasAccount: boolean;
     opening: boolean;
     onOpen: () => void;
@@ -68,11 +71,15 @@ export function BillingPortal({
         const outcome = params.get("card");
         if (outcome !== "saved" && outcome !== "cancelled") return;
         setNotice(outcome === "saved" ? "Card saved." : "Adding the card was cancelled.");
-        if (outcome === "saved") void queryClient.invalidateQueries({ queryKey: ["savedCards", orgId, demo] });
+        if (outcome === "saved") {
+            // The cards first: reading them is what records the new one, which the line below depends on.
+            void queryClient.invalidateQueries({ queryKey: ["savedCards", orgId, demo] })
+                .then(() => queryClient.invalidateQueries({ queryKey: ["postpaid", orgSlug] }));
+        }
         params.delete("card");
         const rest = params.toString();
         window.history.replaceState({}, "", `${window.location.pathname}${rest ? `?${rest}` : ""}`);
-    }, [orgId, queryClient]);
+    }, [orgId, orgSlug, demo, queryClient]);
 
     const cards = data?.cards ?? [];
     const canManage = data?.canManage ?? false;
@@ -115,6 +122,7 @@ export function BillingPortal({
                 return;
             }
             queryClient.setQueryData(key, result);
+            if (!demo) void queryClient.invalidateQueries({ queryKey: ["postpaid", orgSlug] });
         } catch (err) {
             setError(err instanceof Error ? err.message : "Something went wrong");
         } finally {
@@ -204,6 +212,8 @@ export function BillingPortal({
                         {canAdd && addButton}
                     </div>
                 )}
+
+                <BillingAfterwardsLine orgSlug={orgSlug} card={cards.length > 1 ? "your default card" : "this card"} demo={demo} />
 
                 {notice && <p className="border-t border-border/30 px-5 py-2 text-[11px] text-muted-foreground">{notice}</p>}
                 {error && <p role="alert" className="border-t border-border/30 px-5 py-2 text-[11px] text-red-500">{error}</p>}
