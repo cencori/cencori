@@ -16,6 +16,8 @@ import { Copy, Check, AlertCircle, X } from "lucide-react";
 import { toast } from "@/components/ui/toast";
 import { useEnvironment } from "@/lib/contexts/EnvironmentContext";
 import { Badge } from "@/components/ui/badge";
+import { ApiKeysNeedAdmin } from "@/components/api-keys/ApiKeysNeedAdmin";
+import { useApiKeyAccess } from "@/components/api-keys/useApiKeyAccess";
 
 interface GenerateKeyDialogProps {
     projectId: string;
@@ -33,6 +35,7 @@ export function GenerateKeyDialog({
     defaultKeyType = 'secret',
 }: GenerateKeyDialogProps) {
     const { environment } = useEnvironment();
+    const { blocked, managers } = useApiKeyAccess(projectId, open);
     const [keyName, setKeyName] = useState("");
     const [keyType, setKeyType] = useState<'secret' | 'publishable'>(defaultKeyType);
     const [domainInput, setDomainInput] = useState("");
@@ -126,7 +129,15 @@ export function GenerateKeyDialog({
     return (
         <Dialog open={open} onOpenChange={handleClose}>
             <DialogContent className="sm:max-w-[420px] p-0 border-0 bg-muted">
-                {!generatedKey ? (
+                {blocked ? (
+                    <div className="space-y-3 p-4">
+                        <DialogHeader>
+                            <DialogTitle className="text-sm font-medium">Create API key</DialogTitle>
+                            <DialogDescription className="sr-only">Who can create an API key for this project</DialogDescription>
+                        </DialogHeader>
+                        <ApiKeysNeedAdmin managers={managers} />
+                    </div>
+                ) : !generatedKey ? (
                     <>
                         <DialogHeader className="px-4 pt-4 pb-0">
                             <DialogTitle className="text-sm font-medium">
@@ -200,7 +211,7 @@ export function GenerateKeyDialog({
                                         <div className="space-y-1">
                                             <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">Keep this key secret</p>
                                             <ul className="text-[10px] text-amber-600/80 dark:text-amber-400/80 space-y-0.5 list-disc list-inside">
-                                                <li>Don't use in browser or commit to source control</li>
+                                                <li>Don&apos;t use in browser or commit to source control</li>
                                                 <li>If leaked, revoke and create a new key</li>
                                             </ul>
                                         </div>

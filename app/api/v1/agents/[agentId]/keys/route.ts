@@ -2,6 +2,7 @@ import { getAuthUser } from "@/lib/auth/get-auth-user";
 import crypto from 'crypto';
 import { createClient } from "@/lib/data/supabase-js";
 import { NextRequest, NextResponse } from 'next/server';
+import { requireApiKeyManager } from '@/lib/api-key-access';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { handleCorsPreFlight } from '@/lib/gateway-middleware';
 import { extractCencoriApiKeyFromHeaders } from '@/lib/api-keys';
@@ -33,7 +34,7 @@ export async function POST(
         if (providedApiKey) {
             return respondError(
                 403,
-                'Creating credentials requires an authenticated organization owner session',
+                'Creating credentials requires a signed-in owner or admin session',
                 'dashboard_auth_required',
             );
         } else {
@@ -48,15 +49,17 @@ export async function POST(
 
             const { data: agent } = await adminClient
                 .from('agents')
-                .select('id, project_id, projects!inner(organization_id, organizations!inner(owner_id))')
+                .select('id, project_id')
                 .eq('id', agentId)
                 .single();
 
             if (!agent) return respondError(404, 'Agent not found', 'agent_not_found');
 
-            const nested = agent.projects as unknown as { organization_id: string; organizations: { owner_id: string } };
-            if (nested.organizations.owner_id !== userId) {
-                return respondError(403, 'Only organization owners can create agent keys', 'forbidden');
+            const allowed = await requireApiKeyManager(agent.project_id, user.id);
+            if (!allowed.ok) {
+                return allowed.status === 404
+                    ? respondError(404, 'Agent not found', 'agent_not_found')
+                    : respondError(403, allowed.error, 'forbidden');
             }
             projectId = agent.project_id;
         }

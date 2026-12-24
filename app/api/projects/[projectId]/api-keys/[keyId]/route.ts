@@ -1,6 +1,8 @@
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabaseServer";
+import { requireApiKeyManager } from "@/lib/api-key-access";
+import { createAdminClient } from "@/lib/supabaseAdmin";
 import { trackEvent } from "@/lib/track-event";
 import { writeAuditLog } from "@/lib/audit-log";
 
@@ -16,25 +18,13 @@ export async function PATCH(
         if (userError || !user) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
-        const { data: project, error: projectError } = await supabase
-            .from("projects")
-            .select(`
-        id,
-        organization_id,
-        organizations!inner(owner_id)
-      `)
-            .eq("id", projectId)
-            .single();
-
-        if (projectError || !project) {
-            return NextResponse.json({ error: "Project not found" }, { status: 404 });
+        const allowed = await requireApiKeyManager(projectId, user.id);
+        if (!allowed.ok) {
+            return NextResponse.json({ error: allowed.error, code: allowed.code }, { status: allowed.status });
         }
-
-        const orgOwner = (project.organizations as { owner_id?: string })?.owner_id;
-        if (!orgOwner || orgOwner !== user.id) {
-            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
-        const { data: revokedKey, error: revokeError } = await supabase
+        const { organizationId } = allowed.access;
+        const db = createAdminClient();
+        const { data: revokedKey, error: revokeError } = await db
             .from("api_keys")
             .update({ revoked_at: new Date().toISOString() })
             .eq("id", keyId)
@@ -51,7 +41,7 @@ export async function PATCH(
         trackEvent({ event_type: 'api_key.revoked', product: 'gateway', user_id: user.id, project_id: projectId, metadata: { key_id: keyId } });
 
         writeAuditLog({
-            organizationId: project.organization_id,
+            organizationId,
             projectId,
             category: 'api_key',
             action: 'revoked',
@@ -87,26 +77,14 @@ export async function DELETE(
         if (userError || !user) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
-        const { data: project, error: projectError } = await supabase
-            .from("projects")
-            .select(`
-        id,
-        organization_id,
-        organizations!inner(owner_id)
-      `)
-            .eq("id", projectId)
-            .single();
-
-        if (projectError || !project) {
-            return NextResponse.json({ error: "Project not found" }, { status: 404 });
+        const allowed = await requireApiKeyManager(projectId, user.id);
+        if (!allowed.ok) {
+            return NextResponse.json({ error: allowed.error, code: allowed.code }, { status: allowed.status });
         }
+        const { organizationId } = allowed.access;
+        const db = createAdminClient();
 
-        const orgOwner = (project.organizations as { owner_id?: string })?.owner_id;
-        if (!orgOwner || orgOwner !== user.id) {
-            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
-
-        const { error: deleteError } = await supabase
+        const { error: deleteError } = await db
             .from("api_keys")
             .delete()
             .eq("id", keyId)
@@ -121,7 +99,7 @@ export async function DELETE(
         trackEvent({ event_type: 'api_key.deleted', product: 'gateway', user_id: user.id, project_id: projectId, metadata: { key_id: keyId } });
 
         writeAuditLog({
-            organizationId: project.organization_id,
+            organizationId,
             projectId,
             category: 'api_key',
             action: 'deleted',

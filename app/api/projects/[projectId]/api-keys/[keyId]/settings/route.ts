@@ -1,12 +1,14 @@
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabaseServer";
+import { requireApiKeyManager } from "@/lib/api-key-access";
+import { createAdminClient } from "@/lib/supabaseAdmin";
 import { trackEvent } from "@/lib/track-event";
 import { writeAuditLog } from "@/lib/audit-log";
 
 /**
  * Rename an API key and/or limit which models it may call.
- * Same rules as revoking: org owners only, active keys only, audit-logged.
+ * Same rules as revoking: owners and admins only, active keys only, audit-logged.
  * Body: { name?: string; allowed_models?: string[] | null } — null clears
  * the restriction (all models allowed).
  */
@@ -53,26 +55,14 @@ export async function PATCH(
             return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
         }
 
-        const { data: project, error: projectError } = await supabase
-            .from("projects")
-            .select(`
-        id,
-        organization_id,
-        organizations!inner(owner_id)
-      `)
-            .eq("id", projectId)
-            .single();
-
-        if (projectError || !project) {
-            return NextResponse.json({ error: "Project not found" }, { status: 404 });
+        const allowed = await requireApiKeyManager(projectId, user.id);
+        if (!allowed.ok) {
+            return NextResponse.json({ error: allowed.error, code: allowed.code }, { status: allowed.status });
         }
+        const { organizationId } = allowed.access;
+        const db = createAdminClient();
 
-        const orgOwner = (project.organizations as { owner_id?: string })?.owner_id;
-        if (!orgOwner || orgOwner !== user.id) {
-            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
-
-        const { data: updatedKey, error: updateError } = await supabase
+        const { data: updatedKey, error: updateError } = await db
             .from("api_keys")
             .update(update)
             .eq("id", keyId)
@@ -89,7 +79,7 @@ export async function PATCH(
         trackEvent({ event_type: "api_key.updated", product: "gateway", user_id: user.id, project_id: projectId, metadata: { key_id: keyId, fields: Object.keys(update) } });
 
         writeAuditLog({
-            organizationId: project.organization_id,
+            organizationId,
             projectId,
             category: "api_key",
             action: "updated",

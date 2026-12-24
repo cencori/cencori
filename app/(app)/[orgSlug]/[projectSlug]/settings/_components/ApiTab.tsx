@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SettingsPageLabel } from "./SettingsPageLabel";
 import { type ApiKeyData } from "./types";
+import { ApiKeysNeedAdmin } from "@/components/api-keys/ApiKeysNeedAdmin";
+import { useApiKeyAccess } from "@/components/api-keys/useApiKeyAccess";
 import type { ProjectSettingsState } from "./useProjectSettings";
 
 export function ApiTab({ page }: { page: ProjectSettingsState }) {
@@ -23,7 +25,21 @@ export function ApiTab({ page }: { page: ProjectSettingsState }) {
     setRevokeTarget,
     secretKeys,
     formatRelativeDate,
+    project,
   } = page;
+  const { blocked, managers } = useApiKeyAccess(project?.id);
+
+  if (blocked) {
+    return (
+      <TabsContent value="api" className={settingsTabClass}>
+        <SettingsPageLabel
+          title="API"
+          description="Create and manage credentials used to access this project."
+        />
+        <ApiKeysNeedAdmin managers={managers} />
+      </TabsContent>
+    );
+  }
 
   return (
     <TabsContent value="api" className={settingsTabClass}>

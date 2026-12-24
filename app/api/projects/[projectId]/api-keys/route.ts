@@ -1,9 +1,18 @@
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@/lib/supabaseServer";
+import { requireApiKeyManager } from "@/lib/api-key-access";
+import { createAdminClient } from "@/lib/supabaseAdmin";
 import crypto from "crypto";
 import { trackEvent } from "@/lib/track-event";
 import { writeAuditLog } from "@/lib/audit-log";
+
+/** The stored hash is for checking requests; it never leaves the server. */
+function withoutHash(key: Record<string, unknown>) {
+    const rest = { ...key };
+    delete rest.key_hash;
+    return rest;
+}
 
 export async function GET(
     request: NextRequest,
@@ -17,28 +26,15 @@ export async function GET(
         if (userError || !user) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
-        const { data: project, error: projectError } = await supabase
-            .from("projects")
-            .select(`
-        id,
-        organization_id,
-        organizations!inner(owner_id)
-      `)
-            .eq("id", projectId)
-            .single();
-
-        if (projectError || !project) {
-            return NextResponse.json({ error: "Project not found" }, { status: 404 });
+        const allowed = await requireApiKeyManager(projectId, user.id);
+        if (!allowed.ok) {
+            return NextResponse.json({ error: allowed.error, code: allowed.code }, { status: allowed.status });
         }
-
-        const orgOwner = (project.organizations as { owner_id?: string })?.owner_id;
-        if (!orgOwner || orgOwner !== user.id) {
-            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
+        const db = createAdminClient();
         const { searchParams } = new URL(request.url);
         const environment = searchParams.get("environment") || "production";
 
-        const { data: apiKeys, error: keysError } = await supabase
+        const { data: apiKeys, error: keysError } = await db
             .from("api_keys")
             .select("*")
             .eq("project_id", projectId)
@@ -51,7 +47,7 @@ export async function GET(
             return NextResponse.json({ error: "Failed to fetch API keys" }, { status: 500 });
         }
 
-        return NextResponse.json({ apiKeys });
+        return NextResponse.json({ apiKeys: (apiKeys ?? []).map(withoutHash) });
     } catch (error) {
         console.error("Error in GET /api/projects/[projectId]/api-keys:", error);
         return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -100,25 +96,12 @@ export async function POST(
             }
         }
 
-        const { data: project, error: projectError } = await supabase
-            .from("projects")
-            .select(`
-        id,
-        organization_id,
-        organizations!inner(owner_id)
-      `)
-            .eq("id", projectId)
-            .single();
-
-        if (projectError || !project) {
-            return NextResponse.json({ error: "Project not found or access denied" }, { status: 404 });
+        const allowed = await requireApiKeyManager(projectId, user.id);
+        if (!allowed.ok) {
+            return NextResponse.json({ error: allowed.error, code: allowed.code }, { status: allowed.status });
         }
-
-        const ownerId = (project.organizations as { owner_id?: string })?.owner_id;
-
-        if (ownerId !== user.id) {
-            return NextResponse.json({ error: "Only organization owners can create API keys" }, { status: 403 });
-        }
+        const { organizationId } = allowed.access;
+        const db = createAdminClient();
 
         const typePrefix = key_type === 'publishable' ? 'cpk' : 'csk';
         const envSuffix = environment === "test" ? "_test" : "";
@@ -132,7 +115,7 @@ export async function POST(
 
         const prefixDisplayLength = prefix.length + 4;
 
-        const { data: newKey, error: createError } = await supabase
+        const { data: newKey, error: createError } = await db
             .from("api_keys")
             .insert({
                 project_id: projectId,
@@ -152,10 +135,10 @@ export async function POST(
             return NextResponse.json({ error: "Failed to create API key" }, { status: 500 });
         }
 
-        trackEvent({ event_type: 'api_key.generated', product: 'gateway', user_id: user.id, project_id: projectId, organization_id: project.organization_id, metadata: { environment, key_type, key_name: name.trim() } });
+        trackEvent({ event_type: 'api_key.generated', product: 'gateway', user_id: user.id, project_id: projectId, organization_id: organizationId, metadata: { environment, key_type, key_name: name.trim() } });
 
         writeAuditLog({
-            organizationId: project.organization_id,
+            organizationId,
             projectId,
             category: 'api_key',
             action: 'created',
@@ -171,7 +154,7 @@ export async function POST(
 
         return NextResponse.json({
             apiKey: {
-                ...newKey,
+                ...withoutHash(newKey),
                 full_key: apiKey
             }
         }, { status: 201 });

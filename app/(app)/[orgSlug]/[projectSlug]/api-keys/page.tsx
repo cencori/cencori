@@ -7,6 +7,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Badge } from "@/components/ui/badge";
 import { Key, Plus, Copy, Check, MoreVertical, Trash2, Globe, Lock } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ApiKeysNeedAdmin } from "@/components/api-keys/ApiKeysNeedAdmin";
+import { useApiKeyAccess } from "@/components/api-keys/useApiKeyAccess";
 import { GenerateKeyDialog } from "@/components/api-keys/GenerateKeyDialog";
 import { useEnvironment } from "@/lib/contexts/EnvironmentContext";
 import { maskApiKey } from "@/lib/api-keys";
@@ -59,6 +61,8 @@ export default function ApiKeysPage({
 
     // Get projectId with caching
     const { data: projectId, isLoading: projectLoading } = useProjectId(orgSlug, projectSlug);
+
+    const { blocked, managers } = useApiKeyAccess(projectId ?? undefined);
 
     // Fetch API keys with React Query - DATA IS CACHED!
     const { data: apiKeys = [], isLoading: keysLoading } = useQuery({
@@ -117,6 +121,18 @@ export default function ApiKeysPage({
     };
 
     const loading = projectLoading || keysLoading;
+
+    if (blocked) {
+        return (
+            <div className="w-full max-w-5xl mx-auto px-0 sm:px-6 pt-0 pb-8 sm:pt-8">
+                <div className="mb-8">
+                    <h1 className="text-base font-medium">API Keys</h1>
+                    <p className="text-xs text-muted-foreground mt-1">Manage API keys for authenticating requests to your project.</p>
+                </div>
+                <ApiKeysNeedAdmin managers={managers} />
+            </div>
+        );
+    }
 
     if (loading) {
         return (
