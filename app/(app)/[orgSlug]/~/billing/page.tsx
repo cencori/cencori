@@ -271,16 +271,6 @@ export default function BillingPage({ params }: PageProps) {
                 : { label: 'Current Plan', onAction: undefined };
 
     // Mapping for project budget format
-    const formattedProjects = projects.map(p => ({
-        id: p.id,
-        slug: p.slug,
-        name: p.name,
-        monthlyBudget: p.monthly_budget,
-        spendCap: p.spend_cap,
-        enforceSpendCap: p.enforce_spend_cap,
-        currentSpend: 0
-    }));
-
     // Mapping for credits format
     const formattedTransactions = transactions.map((t) => ({
         id: t.id,
@@ -445,7 +435,7 @@ export default function BillingPage({ params }: PageProps) {
                     }}
                 />
 
-                <CostControl orgSlug={orgSlug} projects={formattedProjects} demo={demo} />
+                <CostControl orgSlug={orgSlug} demo={demo} />
 
                 <div data-copilot-spot="invoices">
                     <InvoiceHistory invoices={invoices} />
