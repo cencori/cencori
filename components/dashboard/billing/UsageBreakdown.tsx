@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { UsageBreakdownSkeleton } from "@/components/dashboard/billing/BillingSkeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getCurrentPeriodSpend } from "@/app/(app)/[orgSlug]/~/billing/actions";
 import { demoPeriodSpend } from "@/lib/billing/demo-data";
@@ -41,7 +42,7 @@ const VIEWS: ReadonlyArray<readonly [View, string]> = [["service", "By service"]
  * endpoint, project or API key. Refreshes every minute while open.
  */
 export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: string; orgId: string; demo?: boolean }) {
-    const { data: spend } = useQuery({
+    const { data: spend, isLoading } = useQuery({
         queryKey: ["periodSpend", orgSlug, demo],
         queryFn: () => (demo ? demoPeriodSpend() : getCurrentPeriodSpend(orgSlug)),
         staleTime: 30 * 1000,
@@ -57,6 +58,7 @@ export function UsageBreakdown({ orgSlug, orgId, demo = false }: { orgSlug: stri
         if (firstCategory) setOpen((prev) => (prev.size ? prev : new Set([firstCategory])));
     }, [firstCategory]);
 
+    if (isLoading) return <UsageBreakdownSkeleton />;
     if (!spend) return null;
 
     const toggle = (key: string) => setOpen((prev) => {

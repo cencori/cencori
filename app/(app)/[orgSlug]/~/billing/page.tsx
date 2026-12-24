@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, use } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Skeleton } from "@/components/ui/skeleton";
+import { BillingSkeleton } from "@/components/dashboard/billing/BillingSkeleton";
 import { Button } from "@/components/ui/button";
 import { supabase } from '@/lib/supabaseClient';
 import { useSearchParams } from 'next/navigation';
@@ -330,13 +330,7 @@ export default function BillingPage({ params }: PageProps) {
             </AnimatePresence>
 
             {isLoading ? (
-                <div className="space-y-6 text-current/[0.1]">
-                    <Skeleton className="h-72 rounded-[18px] bg-current/5" />
-                    <Skeleton className="h-72 rounded-[18px] bg-current/5" />
-                    <Skeleton className="h-56 rounded-[18px] bg-current/5" />
-                    <Skeleton className="h-64 rounded-[18px] bg-current/5" />
-                    <Skeleton className="h-80 rounded-[18px] bg-current/5" />
-                </div>
+                <BillingSkeleton />
             ) : error || !org ? (
                 <div className="flex flex-col items-center justify-center min-h-[60vh] space-y-4">
                     <div className="p-4 rounded-xl border border-destructive/20 bg-destructive/[0.03] text-destructive/60">

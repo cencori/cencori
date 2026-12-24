@@ -3,6 +3,7 @@
 import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { SpendingCapSkeleton } from "@/components/dashboard/billing/BillingSkeleton";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -41,7 +42,7 @@ export function OrgSpendingCap({ orgSlug, demo = false }: { orgSlug: string; dem
     const [saving, setSaving] = React.useState(false);
     const [error, setError] = React.useState<string | null>(null);
 
-    if (isLoading) return null;
+    if (isLoading) return <SpendingCapSkeleton />;
     // Say so rather than leave the section empty (also before database/brimble/8500 has run).
     if (!state) {
         return (
