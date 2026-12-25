@@ -72,6 +72,10 @@ export function startBackgroundSweep(): void {
     void import("@/lib/tensor-mail-alerts")
       .then(({ syncMailWatches }) => syncMailWatches(admin))
       .catch((error: unknown) => console.error("[Tensor Mail] Sweep failed", error));
+    // Mailboxes that send no word of new mail, for the people who asked to be told (lib/tensor-mail-polls.ts).
+    void import("@/lib/tensor-mail-polls")
+      .then(({ pollMail }) => pollMail(admin))
+      .catch((error: unknown) => console.error("[Tensor Mail] Looking for new mail failed", error));
     // Tensor texting first: in the morning, or after a quiet while (lib/tensor-check-ins.ts).
     try {
       const checked = await runDueCheckIns(admin);

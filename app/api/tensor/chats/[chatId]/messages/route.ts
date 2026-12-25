@@ -729,6 +729,23 @@ const ADAPT_TOOL = {
     },
   },
 } as const;
+/** How they hear of new email, as they ask (lib/tensor-mail-alerts.ts setMailWish). */
+const WATCH_EMAIL_TOOL = {
+  type: "function",
+  function: {
+    name: "watch_email",
+    description:
+      "Set how you tell them about new email as it comes in, whenever they say how they want it: when=every (each new email), important (only what matters), or off (not as it comes). which: anything more they said, in their words (\"only from clients\", \"read me the whole thing\", \"not newsletters\", \"only on weekdays\"). It replaces what was set, so write all of it again. Spam, promotions, social mail and sign-in codes never come. Email at set times (a morning rundown) is not this: use schedule_task, and manage_schedule to stop one. Never say it is set unless this succeeded.",
+    parameters: {
+      type: "object",
+      properties: {
+        when: { type: "string", enum: ["every", "important", "off"] },
+        which: { type: "string", description: "Which ones and how, in their words. Empty when they said nothing more." },
+      },
+      required: ["when"],
+    },
+  },
+} as const;
 /**
  * Its open loops in their one chat (lib/tensor-check-ins.ts): a moment it sets itself to come back
  * to them about something, and then texts first. Listed in its instructions so it can cancel them.
@@ -749,7 +766,7 @@ const FOLLOW_UP_TOOL = {
     },
   },
 } as const;
-const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, ADAPT_TOOL, HOME_PANEL_TOOL, FOLLOW_UP_TOOL];
+const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, ADAPT_TOOL, WATCH_EMAIL_TOOL, HOME_PANEL_TOOL, FOLLOW_UP_TOOL];
 /**
  * A reaction on their message, the way a person reacts in a chat (9370, lib/tensor-chats.ts). It
  * shows on their message; it can be the whole answer when nothing needs saying.
@@ -1286,7 +1303,7 @@ export async function POST(request: NextRequest, context: Context) {
   // How it is with them in their one chat: what it has learned of how to be, and, while they are new
   // to each other, what they are still finding out.
   const theirTexts = history.filter((one) => one.role === "user").length;
-  const [manner, meeting] =
+  const [manner, meeting, mailLine] =
     home && oneChat && !schedule && !firstHello
       ? await Promise.all([
           oneChat.mannerFor(admin, user.id).catch(() => null),
@@ -1296,8 +1313,9 @@ export async function POST(request: NextRequest, context: Context) {
                 .then((known) => oneChat.gettingToKnowNote(known, history.find((one) => one.role === "assistant" && one.content)?.content ?? null, theirTexts + 1))
                 .catch(() => "")
             : Promise.resolve(""),
+          import("@/lib/tensor-mail-alerts").then(({ mailWishLine }) => mailWishLine(admin, user.id)).catch(() => ""),
         ])
-      : [null, ""];
+      : [null, "", ""];
   const justMet = Boolean(meeting) && text.length < 160 && !images.length && !pictures.length && !files.length;
   const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary, whatsAppHere] = await Promise.all([
     firstHello ? Promise.resolve({ context: "", ids: [] as string[] }) : promptContext(admin, {
@@ -1478,6 +1496,7 @@ export async function POST(request: NextRequest, context: Context) {
     (home && !schedule
       ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
       : "") +
+    (mailLine ? `\n\n${mailLine}` : "") +
     channelLines +
     beatenLine +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
@@ -2408,6 +2427,14 @@ export async function POST(request: NextRequest, context: Context) {
                   : { type: "action", name: action.name, input: { when: action.input.when ?? "" }, status: "failed", error: set.error };
                 result = set.ok ? { set: true, id: set.id, note: "Kept. No need to mention it unless it helps them to know." } : { error: set.error };
               }
+            } else if (action.name === "watch_email") {
+              const { setMailWish } = await import("@/lib/tensor-mail-alerts");
+              const when = action.input.when === "every" || action.input.when === "off" ? action.input.when : "important";
+              const set = await setMailWish(admin, user.id, when, action.input.which ?? "").catch(() => false);
+              step = set ? { type: "action", name: action.name, input: { when }, status: "done" } : { type: "action", name: action.name, input: { when }, status: "failed", error: "That could not be set just now." };
+              result = set
+                ? { set: when, note: when === "off" ? "You no longer tell them of email as it comes." : "It starts with the next new email, not what is already there. It needs their Gmail or Zoho Mail connected: if you do not know that one is, check with connected_apps and offer to connect it. Say what will happen in a line." }
+                : { error: "That could not be set just now." };
             } else if (action.name === "adapt_to_them") {
               const { keepManner } = await import("@/lib/tensor-one-chat");
               const written = await keepManner(admin, user.id, action.input.manner);
@@ -2727,6 +2754,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return job ? { name: "work_on_computer", input: { job, project: text("project", 120), new_project: text("new_project", 60) } } : null;
   }
   if (call.function.name === "rename_yourself") return { name: "rename_yourself", input: { name: text("name", 40) } };
+  if (call.function.name === "watch_email") return { name: "watch_email", input: { when: text("when", 12), which: text("which", 800) } };
   if (call.function.name === "adapt_to_them") return { name: "adapt_to_them", input: { manner: text("manner", 1200) } };
   if (call.function.name === "react") {
     const emoji = asReaction(text("emoji", 16));

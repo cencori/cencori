@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { quietReason, readJudgement, readMailEvent, verifyMailSignature } = await import("@/lib/tensor-mail-alerts");
+const { quietReason, readJudgement, readMailEvent, verifyMailSignature, wishLine } = await import("@/lib/tensor-mail-alerts");
 
 const event = (data: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -49,5 +49,23 @@ describe("the judgement", () => {
     expect(readJudgement('<think>{"tell": false}</think>```json\n{"tell": true, "gist": "Ada wants it signed by Friday."}\n```')).toEqual({ tell: true, gist: "Ada wants it signed by Friday." });
     expect(readJudgement('{"tell": "yes"}')).toBeNull();
     expect(readJudgement("sure")).toBeNull();
+  });
+});
+
+describe("what they asked for", () => {
+  it("reaches the model that sorts, in their words", () => {
+    expect(wishLine({ mode: "important", wish: null })).toBe("");
+    expect(wishLine({ mode: "important", wish: "only from clients" })).toContain("only from clients");
+    expect(wishLine({ mode: "every", wish: null })).toContain("every new email");
+  });
+
+  it("is told soon, past the usual limits and with texting first off, but not at night", async () => {
+    const { decideFollowUp } = await import("@/lib/tensor-check-ins");
+    const noon = new Date("2026-12-23T12:00:00Z");
+    const told = Array.from({ length: 20 }, (_, index) => ({ at: new Date(noon.getTime() - (index + 5) * 60_000).toISOString(), kind: "event" }));
+    const seen = { now: noon, timeZone: "UTC", off: true, oneChat: true, lastAt: new Date(noon.getTime() - 2 * 60_000).toISOString(), theirLastAt: null, checkIns: told as never, event: true };
+    expect(decideFollowUp({ ...seen, asked: true })).toEqual({ go: true });
+    expect(decideFollowUp(seen).go).toBe(false);
+    expect(decideFollowUp({ ...seen, asked: true, now: new Date("2026-12-23T03:00:00Z") })).toMatchObject({ go: false, why: "asleep" });
   });
 });

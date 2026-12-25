@@ -35,6 +35,9 @@ const QUIET_MS = 3 * 60 * 60_000;
 const PER_DAY = 2;
 const FOLLOW_UPS_PER_DAY = 4;
 const EVENTS_PER_DAY = 8;
+/** Email they asked to be told of as it comes. */
+const ASKED_PER_DAY = 60;
+const ASKED_BUSY_MS = 60_000;
 const UNANSWERED_MAX = 2;
 const ACTIVE_DAYS = 7;
 const LAPSED_DAYS = 35;
@@ -173,20 +176,22 @@ export function decideFollowUp(input: {
   rhythm?: Rhythm;
   /** Something that happened, not a moment it set: told whether or not the last ones were answered. */
   event?: boolean;
+  /** Something they asked to be told of as it happens (their email): told soon, however many, even with texting first off. */
+  asked?: boolean;
 }): { go: true } | { go: false; next: Date | null; why: string } {
   const { now, timeZone } = input;
   const rhythm = input.rhythm ?? USUAL;
-  if (input.off) return { go: false, next: null, why: "off" };
+  if (input.off && !input.asked) return { go: false, next: null, why: "off" };
   if (!input.oneChat) return { go: false, next: null, why: "not on one chat" };
   // A moment Tensor chose: a little either side of their usual day is fine, not the middle of the night.
   if (!awake(now, timeZone, { ...rhythm, wake: Math.max(7, rhythm.wake - 1), sleep: Math.min(24, rhythm.sleep + 1) })) {
     return { go: false, next: nextMorning(now, timeZone, rhythm.wake), why: "asleep" };
   }
-  if (input.lastAt && now.getTime() - Date.parse(input.lastAt) < BUSY_MS) return { go: false, next: new Date(now.getTime() + BUSY_MS * 2), why: "mid-conversation" };
+  if (input.lastAt && now.getTime() - Date.parse(input.lastAt) < (input.asked ? ASKED_BUSY_MS : BUSY_MS)) return { go: false, next: new Date(now.getTime() + (input.asked ? ASKED_BUSY_MS : BUSY_MS * 2)), why: "mid-conversation" };
   const today = dayWhere(now, timeZone);
   const kind = input.event ? "event" : "follow_up";
   const prompted = input.checkIns.filter((one) => one.kind === kind && dayWhere(new Date(one.at), timeZone) === today);
-  if (prompted.length >= (input.event ? EVENTS_PER_DAY : FOLLOW_UPS_PER_DAY)) return { go: false, next: nextMorning(now, timeZone, rhythm.wake), why: "enough today" };
+  if (prompted.length >= (input.asked ? ASKED_PER_DAY : input.event ? EVENTS_PER_DAY : FOLLOW_UPS_PER_DAY)) return { go: false, next: nextMorning(now, timeZone, rhythm.wake), why: "enough today" };
   // Only its own follow-ups: daily texts and emails told go unanswered often, and must not cost them a reminder.
   const unanswered = input.checkIns.filter((one) => one.kind === "follow_up" && (!input.theirLastAt || Date.parse(one.at) > Date.parse(input.theirLastAt)));
   if (!input.event && unanswered.length >= UNANSWERED_MAX + 1) return { go: false, next: null, why: "waiting for them" };
@@ -372,7 +377,7 @@ const FOLLOW_UPS = "tensor_follow_ups";
 /** How many open loops it keeps for someone at once. */
 const MAX_PENDING = 20;
 
-export type FollowUp = { id: string; user_id: string; chat_id: string; due_at: string; about: string; kind: "follow_up" | "event"; status: string; created_at: string };
+export type FollowUp = { key?: string | null; id: string; user_id: string; chat_id: string; due_at: string; about: string; kind: "follow_up" | "event"; status: string; created_at: string };
 
 /** Its open loops with them: what it will come back to, and when. */
 export async function pendingFollowUps(admin: SupabaseClient, userId: string): Promise<FollowUp[]> {
@@ -528,7 +533,8 @@ export async function runDueCheckIns(admin: SupabaseClient, now = new Date()): P
 
 async function tellFollowUp(admin: SupabaseClient, row: FollowUp, now: Date): Promise<boolean> {
   const seen = await situation(admin, row.user_id, row.chat_id);
-  const verdict = decideFollowUp({ now, ...seen, event: row.kind === "event" });
+  const asked = row.key === "mail" && Boolean(await import("@/lib/tensor-mail-alerts").then(({ readMailWish }) => readMailWish(admin, row.user_id)).catch(() => null));
+  const verdict = decideFollowUp({ now, ...seen, event: row.kind === "event", asked });
   if (!verdict.go) {
     // Later, or dropped when it can never be told (off, or waiting on them).
     const patch = verdict.next ? { due_at: verdict.next.toISOString() } : { status: "skipped", done_at: now.toISOString() };

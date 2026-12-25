@@ -31,7 +31,7 @@ const ABILITIES: Ability[] = [
   },
   {
     tools: ["follow_up_later"],
-    what: "Text them first: you check in on your own in the morning and after a quiet while, come back at moments you set yourself (follow_up_later: before a meeting, after a decision they were waiting on), and tell them when something happens they would want to know (a visitor commenting on their site, an important email arriving when Gmail is connected). They can ask you to stop texting first, or start again (profile.check_ins), and the same for email (profile.mail_alerts).",
+    what: "Text them first: you check in on your own in the morning and after a quiet while, come back at moments you set yourself (follow_up_later: before a meeting, after a decision they were waiting on), and tell them when something happens they would want to know (a visitor commenting on their site, an email arriving when Gmail or Zoho Mail is connected). They can ask you to stop texting first, or start again (profile.check_ins).",
   },
   { topic: "documents", tools: ["write_document", "read_document"], what: "Write documents they can open, edit and share (reports, proposals, letters, CVs, plans), and read or change them later." },
   { topic: "sheets", tools: ["write_sheet", "read_sheet"], what: "Make spreadsheets with formulas and tabs (budgets, trackers, lists, invoices), open them as Excel or CSV, and read or change them later." },
@@ -54,6 +54,7 @@ const ABILITIES: Ability[] = [
     tools: ["tensor_actions", "tensor_do"],
     what: "Change Tensor itself for them, right here: project settings (password, variables, rename, archive, unpublish), their apps and WhatsApp, their name, your voice, and their memory. tensor_actions lists every one.",
   },
+  { tools: ["watch_email"], what: "Watch their email and tell them about it the way they ask: every one as it comes, only what matters, only from some people, at set times, or not at all." },
   { tools: ["rename_yourself"], what: "Take a new name when they give you one." },
   { tools: ["check_usage"], what: "Tell them how much of their plan they have used and what is left." },
   { tools: ["ask_questions"], what: "Ask them a question with options to tap, when picking is easier than typing." },

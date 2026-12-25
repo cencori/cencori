@@ -493,6 +493,7 @@ export type ChatAction =
   | "rename_yourself"
   | "save_their_name"
   | "adapt_to_them"
+  | "watch_email"
   | "follow_up_later"
   | "react"
   | "open_panel"
