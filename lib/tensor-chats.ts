@@ -1,3 +1,4 @@
+import { shopCardNote } from "@/lib/tensor-shop-cards";
 import { filesJson, filesNote, type ChatFile } from "@/lib/tensor-chat-files";
 import { imagesNote } from "@/lib/tensor-chat-images";
 import { MAKING_BOTS } from "@/lib/tensor-bots";
@@ -484,6 +485,10 @@ export type ChatAction =
   | "read_chat"
   | "deep_research"
   | "ask_questions"
+  | "show_picks"
+  | "show_basket"
+  | "show_approval"
+  | "show_order"
   | "research_report"
   | "schedule_task"
   | "manage_schedule"
@@ -613,6 +618,11 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         }
         return `asked them ${asked.length === 1 ? "a question" : `${asked.length || "some"} questions`} in a card${asked.length ? ` (${asked.map((item) => `"${item.question}"`).join(", ")})` : ""}; their message below is their answers, so carry on with what you were doing`;
       }
+      case "show_picks":
+      case "show_basket":
+      case "show_approval":
+      case "show_order":
+        return shopCardNote(action.name, action.input.card);
       case "schedule_task":
         return `set up the schedule "${action.input.title ?? "a task"}" (${action.input.when ?? ""}), shown as a line under your answer`;
       case "manage_schedule":

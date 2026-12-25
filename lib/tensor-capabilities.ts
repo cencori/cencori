@@ -58,6 +58,7 @@ const ABILITIES: Ability[] = [
   { tools: ["choose_model"], what: "Switch the model you answer them with, on plans that include choosing (Max and Ultra)." },
   { tools: ["rename_yourself"], what: "Take a new name when they give you one." },
   { tools: ["check_usage"], what: "Tell them how much of their plan they have used and what is left." },
+  { tools: ["show_picks", "show_basket", "show_approval", "show_order"], what: "Order food and shopping for them from start to finish, in cards: photos to choose from, a basket they can change, a price they approve by holding a button, and the order on a map. You follow the order yourself and text them when it sets off and when the rider is there." },
   { tools: ["ask_questions"], what: "Ask them a question with options to tap, when picking is easier than typing." },
 ];
 

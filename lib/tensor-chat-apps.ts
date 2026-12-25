@@ -143,6 +143,30 @@ export function resultText(data: unknown): string {
   return text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}… (cut short: ask for fewer, or narrower)` : text;
 }
 
+/** The names of an answer's fields, never what they hold: for working out a shape nobody documents. */
+export function fieldNames(data: unknown): string[] {
+  const names = new Set<string>();
+  const walk = (value: unknown, path: string, depth: number) => {
+    if (names.size >= 60 || depth > 5 || value === null || typeof value !== "object") return;
+    if (Array.isArray(value)) return walk(value[0], `${path}[]`, depth + 1);
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = path ? `${path}.${key}` : key;
+      names.add(name.slice(0, 100));
+      walk(item, name, depth + 1);
+    }
+  };
+  let value = data;
+  if (typeof data === "string") {
+    try {
+      value = JSON.parse(data);
+    } catch {
+      return [];
+    }
+  }
+  walk(value, "", 0);
+  return [...names];
+}
+
 /** Something an app answered with, by the IDs another action needs to reach it, and what it is. */
 export type FoundItem = { label: string | null; ids: Record<string, string> };
 

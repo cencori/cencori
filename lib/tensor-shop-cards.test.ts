@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { readApproval, readBasket, readPicks, readShopCards, ShopEvidence, shopCardNote } from "./tensor-shop-cards";
+
+function shop(...answers: unknown[]): ShopEvidence {
+  const evidence = new ShopEvidence();
+  for (const answer of answers) evidence.add(answer);
+  return evidence;
+}
+
+describe("cards from a shop", () => {
+  it("are only for apps that say they draw them", () => {
+    expect(readShopCards(undefined)).toEqual([]);
+    expect(readShopCards(["show_basket", "anything"])).toEqual(["show_basket"]);
+  });
+
+  it("shows what the shop gave, and leaves off a photo or id it did not", () => {
+    const evidence = shop({ items: [{ id: "dish_1", name: "Jollof", price: 4500, photo: "https://cdn.shop.com/a.jpg?w=1&h=2" }] });
+    const pick = { name: " Jollof  and beef ", place: "Mama Ronke’s", price: 4500, image: "https://cdn.shop.com/a.jpg?w=1&h=2", id: "dish_1" };
+    expect(readPicks({ picks: [pick] }, evidence)).toEqual({ currency: "NGN", picks: [{ ...pick, name: "Jollof and beef" }] });
+    expect(readPicks({ picks: [{ ...pick, image: "https://elsewhere.com/b.jpg", id: "dish_9" }] }, evidence)).toEqual({
+      currency: "NGN",
+      picks: [{ name: "Jollof and beef", place: "Mama Ronke’s", price: 4500 }],
+    });
+  });
+
+  it("reads prices in kobo, with commas, and inside an answer's text", () => {
+    for (const answer of [{ amount: 450000 }, "Jollof is ₦4,500", { text: JSON.stringify({ price: "4500.00" }) }]) {
+      expect(readPicks({ picks: [{ name: "Jollof", price: 4500 }] }, shop(answer))).not.toHaveProperty("error");
+    }
+  });
+
+  it("refuses a price the shop never gave", () => {
+    expect(readPicks({ picks: [{ name: "Jollof", price: 4400 }] }, shop({ price: 4500 }))).toHaveProperty("error");
+    expect(readPicks({ picks: [{ name: "Jollof", price: 4500 }] }, shop())).toHaveProperty("error");
+    expect(readBasket({ place: "Buka", items: [{ name: "Jollof", quantity: 1, price: 4400 }] }, shop({ price: 4500 }))).toHaveProperty("error");
+  });
+
+  it("adds the basket up itself unless the shop said the total", () => {
+    const items = [{ name: "Jollof", quantity: 1, price: 4500 }, { name: "Moin moin", quantity: 2, price: 900 }];
+    const cart = { lines: [{ price: 4500 }, { total: 1800 }] };
+    expect(readBasket({ place: "Buka", items, total: 9999 }, shop(cart))).toMatchObject({ total: 6300 });
+    expect(readBasket({ place: "Buka", items, total: 6500 }, shop(cart, { subtotal: 6500 }))).toMatchObject({ total: 6500 });
+  });
+
+  it("asks for a yes only to the quote that is waiting for it", () => {
+    const evidence = shop({ data: { checkout_id: "co_1", expires_at: "2026-12-25T18:05:00Z", quote: { amounts: { items: 630000, delivery: 120000, payable: 750000 } } } }, { data: { checkout_id: "co_2", quote: { payable: 990000 } } }, { wallet: { balance: 1824000 }, cards: [{ label: "Visa •••• 4821" }] });
+    const now = Date.parse("2026-12-25T18:01:00Z");
+    const asked = { app: "Chowdeck", place: "Mama Ronke’s", total: 7500, lines: [{ label: "Food", amount: 6300 }, { label: "Delivery", amount: 1200 }], to: "Home, Yaba", ways: [{ label: "Wallet", detail: "₦18,240", chosen: true }, { label: "Card", detail: "ends 4821" }, { label: "Card", detail: "ends 9999" }], expires_at: "2026-12-25T18:05:00Z" };
+    expect(readApproval(asked, evidence, evidence.about("co_1"), now)).toEqual({
+      app: "Chowdeck", place: "Mama Ronke’s", currency: "NGN", total: 7500, lines: asked.lines, to: "Home, Yaba", expiresAt: "2026-12-25T18:05:00.000Z",
+      ways: [{ label: "Wallet", detail: "₦18,240", chosen: true }, { label: "Card", detail: "ends 4821", chosen: false }, { label: "Card", chosen: false }],
+    });
+    // Nothing waiting, another checkout's price, a price of its own, or a quote that ran out.
+    expect(readApproval(asked, evidence, null, now)).toHaveProperty("error");
+    expect(readApproval(asked, evidence, evidence.about("co_2"), now)).toHaveProperty("error");
+    expect(readApproval(asked, evidence, evidence.about("co_9"), now)).toHaveProperty("error");
+    expect(readApproval({ ...asked, total: 7000 }, evidence, evidence.about("co_1"), now)).toHaveProperty("error");
+    expect(readApproval(asked, evidence, evidence.about("co_1"), now + 10 * 60_000)).toHaveProperty("error");
+  });
+
+  it("tells the next turn what was shown, in order", () => {
+    const raw = JSON.stringify({ currency: "NGN", picks: [{ name: "Jollof", place: "Buka", price: 4500, id: "a1" }, { name: "Fried rice" }] });
+    expect(shopCardNote("show_picks", raw)).toContain("1. Jollof, Buka, NGN 4500 (id a1); 2. Fried rice");
+    expect(shopCardNote("show_basket", "not json")).toContain("basket");
+  });
+});

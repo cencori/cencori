@@ -147,6 +147,11 @@ describe("follow-ups and events", () => {
     const ignored = ["2026-12-18T11:00:00Z", "2026-12-18T10:30:00Z", "2026-12-18T10:00:00Z"].map((one) => ({ at: one, kind: "follow_up" }));
     expect(decideFollowUp({ ...base, checkIns: ignored })).toMatchObject({ go: false, why: "waiting for them" });
   });
+  it("never holds back food that is at the door", () => {
+    const late = { ...base, event: true, urgent: true, off: true, now: at("2026-12-18T23:30:00Z"), lastAt: "2026-12-18T23:29:50Z" };
+    expect(decideFollowUp(late)).toEqual({ go: true });
+    expect(decideFollowUp({ ...late, oneChat: false })).toMatchObject({ go: false });
+  });
   it("tells what happened whether or not the last ones were answered", () => {
     const ignored = ["2026-12-18T11:00:00Z", "2026-12-18T10:30:00Z", "2026-12-18T10:00:00Z", "2026-12-18T09:30:00Z"].map((one) => ({ at: one, kind: "event" }));
     expect(decideFollowUp({ ...base, checkIns: ignored, event: true })).toEqual({ go: true });

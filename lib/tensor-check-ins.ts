@@ -178,11 +178,14 @@ export function decideFollowUp(input: {
   event?: boolean;
   /** Something they asked to be told of as it happens (their email): told soon, however many, even with texting first off. */
   asked?: boolean;
+  /** It cannot wait: food they ordered is at the door, whatever the hour or whatever else was said today. */
+  urgent?: boolean;
 }): { go: true } | { go: false; next: Date | null; why: string } {
   const { now, timeZone } = input;
   const rhythm = input.rhythm ?? USUAL;
-  if (input.off && !input.asked) return { go: false, next: null, why: "off" };
+  if (input.off && !input.asked && !input.urgent) return { go: false, next: null, why: "off" };
   if (!input.oneChat) return { go: false, next: null, why: "not on one chat" };
+  if (input.urgent) return { go: true };
   // A moment Tensor chose: a little either side of their usual day is fine, not the middle of the night.
   if (!awake(now, timeZone, { ...rhythm, wake: Math.max(7, rhythm.wake - 1), sleep: Math.min(24, rhythm.sleep + 1) })) {
     return { go: false, next: nextMorning(now, timeZone, rhythm.wake), why: "asleep" };
@@ -434,14 +437,14 @@ export async function cancelFollowUp(admin: SupabaseClient, userId: string, id: 
  * Something happened they would want to hear about: Tensor tells them in their one chat, soon (in
  * their waking hours). Events with the same key that are still waiting are told together.
  */
-export async function queueEvent(admin: SupabaseClient, input: { userId: string; key: string; about: string; now?: boolean }): Promise<void> {
+export async function queueEvent(admin: SupabaseClient, input: { userId: string; key: string; about: string; now?: boolean; /** What still waits under this key is out of date: this stands in its place. */ replace?: boolean }): Promise<void> {
   const { homeChat, oneChatFor } = await import("@/lib/tensor-one-chat");
   if (!(await oneChatFor(input.userId))) return;
   const chatId = await homeChat(admin, input.userId);
   const about = input.about.trim().slice(0, 1200);
   const { data: waiting } = await admin.from(FOLLOW_UPS).select("id, about").eq("user_id", input.userId).eq("key", input.key).eq("status", "pending").maybeSingle();
   if (waiting) {
-    const joined = `${(waiting as { about: string }).about}\n${about}`.slice(-3000);
+    const joined = input.replace ? about : `${(waiting as { about: string }).about}\n${about}`.slice(-3000);
     await admin.from(FOLLOW_UPS).update({ about: joined }).eq("id", (waiting as { id: string }).id);
     return;
   }
@@ -534,7 +537,7 @@ export async function runDueCheckIns(admin: SupabaseClient, now = new Date()): P
 async function tellFollowUp(admin: SupabaseClient, row: FollowUp, now: Date): Promise<boolean> {
   const seen = await situation(admin, row.user_id, row.chat_id);
   const asked = row.key === "mail" && Boolean(await import("@/lib/tensor-mail-alerts").then(({ readMailWish }) => readMailWish(admin, row.user_id)).catch(() => null));
-  const verdict = decideFollowUp({ now, ...seen, event: row.kind === "event", asked });
+  const verdict = decideFollowUp({ now, ...seen, event: row.kind === "event", asked, urgent: row.key?.startsWith("order:") });
   if (!verdict.go) {
     // Later, or dropped when it can never be told (off, or waiting on them).
     const patch = verdict.next ? { due_at: verdict.next.toISOString() } : { status: "skipped", done_at: now.toISOString() };

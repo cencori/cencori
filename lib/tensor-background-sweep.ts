@@ -76,6 +76,11 @@ export function startBackgroundSweep(): void {
     void import("@/lib/tensor-mail-polls")
       .then(({ pollMail }) => pollMail(admin))
       .catch((error: unknown) => console.error("[Tensor Mail] Looking for new mail failed", error));
+    // Orders on their way to them, asked after until they are there (lib/tensor-orders.ts). Before the
+    // texting below, so what just happened is told in this same minute.
+    await import("@/lib/tensor-orders")
+      .then(({ sweepOrders }) => Promise.race([sweepOrders(admin), new Promise<void>((done) => setTimeout(done, 20_000).unref?.())]))
+      .catch((error: unknown) => console.error("[Tensor Orders] Sweep failed", error));
     // Tensor texting first: in the morning, or after a quiet while (lib/tensor-check-ins.ts).
     try {
       const checked = await runDueCheckIns(admin);

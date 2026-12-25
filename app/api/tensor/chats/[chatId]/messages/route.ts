@@ -1,5 +1,6 @@
 import { readChatSummary, refreshChatSummary, summaryLine } from "@/lib/tensor-chat-summary";
 import { capabilitiesNote } from "@/lib/tensor-capabilities";
+import { readApproval, readBasket, readPicks, readShopCards, SHOP_CARD_TOOLS, SHOP_CARDS, ShopEvidence, type ShopCard } from "@/lib/tensor-shop-cards";
 import { comesBack } from "@/lib/tensor-allowance";
 import { CHAT_FILES_MAX, readChatFiles } from "@/lib/tensor-chat-files";
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
@@ -885,10 +886,13 @@ export async function POST(request: NextRequest, context: Context) {
   let pictureRefs: unknown[] = [];
   /** What those messages said: what this turn is learned from, not the note about them. */
   let heldTexts: string[] = [];
+  /** The shop cards their app can draw (lib/tensor-shop-cards.ts); none, and Tensor says it in words. */
+  let shopCards: ShopCard[] = [];
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown };
+    if (!serverRun) shopCards = readShopCards(body.cards);
     if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     if (Array.isArray(body.pictures) && !serverRun) pictureRefs = body.pictures;
     hold = body.hold === true && !serverRun;
@@ -1261,11 +1265,12 @@ export async function POST(request: NextRequest, context: Context) {
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
   /** Every tool this conversation has: what Tensor knows it can do, even in a turn that may use fewer. */
   const allTurnTools = () =>
-    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL>([
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL | (typeof SHOP_CARD_TOOLS)[number]>([
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
       ...(home && !schedule ? NAME_TOOLS : []),
       ...(!schedule && !groupRun ? [CHOOSE_MODEL_TOOL] : []),
+      ...(schedule || groupRun || greeting ? [] : SHOP_CARD_TOOLS.filter((tool) => shopCards.includes(tool.function.name))),
       // A message of theirs to react to, in a conversation that texts (their one chat, a bot's).
       ...((home || chatBot) && reactTarget() ? [REACT_TOOL] : []),
     ]);
@@ -1659,6 +1664,12 @@ export async function POST(request: NextRequest, context: Context) {
       let proposed = false;
       /** Questions were asked: the answer ends there, and the person's answers come next. */
       let asked = false;
+      /** A shop card was shown: the answer ends there too, once it has a line of words. */
+      let carded = false;
+      /** A checkout that waits for their yes, asked for in this answer: what the shop said about it, for the approval card. */
+      let quote: ShopEvidence | null = null;
+      /** What their apps answered in this turn: what a shop card may show. */
+      const evidence = new ShopEvidence();
       let reads = 0;
       let continued = 0;
       /** The academic version was asked for outright and Cencori started it itself. */
@@ -2127,6 +2138,7 @@ export async function POST(request: NextRequest, context: Context) {
                     approved = true;
                   }
                 } else if (connection && tool && asksFirst(tool)) {
+                  if (typeof given.checkout_id === "string") quote = evidence.about(given.checkout_id);
                   sealed = confirms.sealAppPending({
                     connection: connection.id,
                     action: tool.operation.name,
@@ -2153,15 +2165,32 @@ export async function POST(request: NextRequest, context: Context) {
                 // Kept on the message: which app and action, and the IDs it answered with (each with
                 // what it is), never what was sent or read: the next message acts on them directly.
                 const found = ran.ok && !sealed ? apps.foundIds(ran.data) : [];
+                // For an order's map: the places it answered with, and the address an order is for.
+                const orders = await import("@/lib/tensor-orders");
+                const shopping = Boolean(connection && orders.followable(connection.slug));
+                const spots = shopping && ran.ok && !sealed ? orders.foundSpots(tool?.operation.name ?? "", ran.data) : [];
                 const kept = {
                   app: connection?.name ?? action.input.app ?? "",
                   action: tool?.operation.name ?? action.input.action ?? "",
                   ...(found.length ? { found: JSON.stringify(found) } : {}),
+                  ...(spots.length ? { spots: JSON.stringify(spots) } : {}),
+                  ...(shopping && typeof given.address_id === "string" ? { address: given.address_id.slice(0, 100) } : {}),
                   // A confirmation waiting for their yes, kept so their next message can use it.
                   ...(sealed ? { confirm: sealed } : {}),
                 };
                 step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
                 const shown = ran.ok && !sealed ? apps.resultText(ran.data) : "";
+                if (ran.ok && !sealed) evidence.add(ran.data);
+                // An order placed is followed from here, however it is told, in the app or on WhatsApp.
+                let placed: string | null = null;
+                if (ran.ok && approved && connection && tool && orders.placesOrder(connection.slug, tool.operation.name)) {
+                  placed = orders.orderIdIn(ran.data);
+                  if (placed) {
+                    await orders
+                      .followOrder(admin, { userId: user.id, chatId: chat.id, connectionId: connection.id, slug: connection.slug, app: connection.name, orderId: placed, here: parts })
+                      .catch((error: unknown) => console.error("[Tensor Orders] Following failed", error));
+                  } else console.warn("[Tensor Orders] An order was placed and its id was not found", { fields: apps.fieldNames(ran.data) });
+                }
                 // Diagnosis: what was asked and how much came back (field names and sizes, never content).
                 console.info("[Tensor Chats] App call", {
                   chat: chat.id,
@@ -2179,9 +2208,14 @@ export async function POST(request: NextRequest, context: Context) {
                       asks_first: true,
                       confirm: sealed,
                       note: "Not done yet: this one waits for their yes. Tell them plainly what it will do (for an order: what, from where, the total, and how it is paid). When they say yes in their next message, call use_app with only this confirm.",
+                      ...(shopCards.includes("show_approval") && connection && tool && orders.placesOrder(connection.slug, tool.operation.name) ? { show: "They approve it on a card: call show_approval now, in place of telling them the amounts in words." } : {}),
                     }
                   : ran.ok
-                    ? { done: true, result: shown }
+                    ? {
+                        done: true,
+                        result: shown,
+                        ...(placed ? { next: `The order is placed (order_id ${placed}) and you follow it on your own: you will text them when it sets off and when the rider is there.${shopCards.includes("show_order") ? " Show it now with show_order." : ""}` } : {}),
+                      }
                     : { error: ran.error };
               }
             } else if (action.name === "tensor_actions") {
@@ -2320,6 +2354,37 @@ export async function POST(request: NextRequest, context: Context) {
               const usage = await readUsage(admin, user.id);
               step = usage ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: "Usage could not be read." };
               result = usage ?? { error: "Usage could not be read just now." };
+            } else if (action.name === "show_picks" || action.name === "show_basket" || action.name === "show_approval" || action.name === "show_order") {
+              const wanted = JSON.parse(action.input.card) as Record<string, unknown>;
+              let card: object | { error: string };
+              if (carded) card = { error: "You already showed a card in this answer." };
+              else if (action.name === "show_picks") card = readPicks(wanted, evidence);
+              else if (action.name === "show_basket") card = readBasket(wanted, evidence);
+              else if (action.name === "show_approval") card = readApproval(wanted, evidence, quote);
+              else {
+                // Followed since it was paid for; one from before that, from now on.
+                const orderId = String(wanted.order_id ?? "").trim().slice(0, 100);
+                const place = String(wanted.place ?? "").trim().slice(0, 60) || null;
+                const shop = (await import("@/lib/tensor-chat-apps")).findConnection((await connections) ?? [], String(wanted.app ?? ""));
+                const order =
+                  shop && orderId && evidence.has(orderId)
+                    ? await (await import("@/lib/tensor-orders")).followOrder(admin, { userId: user.id, chatId: chat.id, connectionId: shop.id, slug: shop.slug, app: shop.name, orderId, place, here: parts }).catch((error: unknown) => {
+                        console.error("[Tensor Orders] Following failed", error);
+                        return null;
+                      })
+                    : null;
+                card = order
+                  ? { id: order.id, orderId, app: order.app, ...(order.place ? { place: order.place } : {}) }
+                  : { error: "That order could not be shown. Look it up with use_app first and use its id exactly; if you did, tell them where it is in words." };
+              }
+              if ("error" in card) {
+                step = { type: "action", name: action.name, input: {}, status: "failed", error: "That could not be shown." };
+                result = { error: String(card.error) };
+              } else {
+                carded = true;
+                step = { type: "action", name: action.name, input: { card: JSON.stringify(card) }, status: "done" };
+                result = { shown: "They see the card now, and answer by tapping it or in words, as their next message. If you wrote nothing before it, write one short line now, without the names or prices. Otherwise write nothing more." };
+              }
             } else if (action.name === "ask_questions") {
               if (asked) {
                 step = { type: "action", ...action, status: "failed", error: "Only one set of questions per answer." };
@@ -2533,7 +2598,7 @@ export async function POST(request: NextRequest, context: Context) {
             conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(afterWords(result, said)) });
           }
           // Questions asked: the answer waits for theirs.
-          if (asked) break;
+          if (asked || (carded && answer.trim())) break;
           // Words said before an action run on into the answer that follows it.
           if (said && !said.endsWith("\n")) write("\n\n");
         }
@@ -2549,7 +2614,7 @@ export async function POST(request: NextRequest, context: Context) {
       // Never silent: an answer with no words and nothing shown (only quiet steps: searches, reading
       // apps or documents) says that it could not finish, rather than nothing at all.
       // A reaction alone is an answer.
-      if (status === "complete" && !answer.trim() && !reacted && parts.every((part) => part.type !== "action" || QUIET_STEPS.has(part.name as string))) {
+      if (status === "complete" && !answer.trim() && !reacted && !carded && parts.every((part) => part.type !== "action" || QUIET_STEPS.has(part.name as string) || (SHOP_CARDS as readonly string[]).includes(part.name))) {
         console.warn("[Tensor Chats] An answer ended with no words", { chat: chat.id });
         status = "failed";
         failure = { code: "no_answer", error: `${chatBot?.kind === "bot" ? chatBot.name : "Tensor"} could not finish that. Ask again, or in smaller steps.` };
@@ -2882,6 +2947,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "open_panel") {
     return { name: "open_panel", input: { project: text("project", 100), view: text("view", 10) === "code" ? "code" : "preview" } };
   }
+  if ((SHOP_CARDS as readonly string[]).includes(call.function.name)) return { name: call.function.name as ShopCard, input: { card: JSON.stringify(args) } };
   if (call.function.name === "ask_questions") {
     const questions = readQuestions(args.questions);
     return questions.length ? { name: "ask_questions", input: { questions: JSON.stringify(questions) } } : null;
