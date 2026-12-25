@@ -68,7 +68,7 @@ import {
   type ScheduleRow,
 } from "@/lib/tensor-schedules";
 import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
-import { deviceLine } from "@/lib/tensor-device";
+import { deviceLine, onPhoneApp } from "@/lib/tensor-device";
 import { CHOOSE_MODEL_TOOL, chooseModel, DEFAULT_TENSOR_MODEL, modelFor, modelLine, readChosenModel, tensorModel } from "@/lib/tensor-models";
 
 
@@ -144,7 +144,7 @@ function connectedNote(app: string): string {
 const QUIET_STEPS = new Set(["use_computer", "my_jobs", "use_app", "connected_apps", "read_document", "read_sheet", "web_search", "read_page", "remember", "search_chats", "read_chat", "tensor_actions", "check_usage", "project_status"]);
 
 /** Rounds of answering, then acting, that one message may take. */
-const MAX_ROUNDS = 10;
+const MAX_ROUNDS = 12;
 
 /** What Tensor can do in a plain chat. Each shows in the answer's trace as it happens. */
 const TOOLS = [
@@ -888,11 +888,14 @@ export async function POST(request: NextRequest, context: Context) {
   let heldTexts: string[] = [];
   /** The shop cards their app can draw (lib/tensor-shop-cards.ts); none, and Tensor says it in words. */
   let shopCards: ShopCard[] = [];
+  /** Whether questions asked in a card are seen: phone apps from before it drew nothing. */
+  let seesQuestions = true;
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
     const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown };
     if (!serverRun) shopCards = readShopCards(body.cards);
+    if (!serverRun && onPhoneApp(request.headers)) seesQuestions = Array.isArray(body.cards) && body.cards.includes("ask_questions");
     if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     if (Array.isArray(body.pictures) && !serverRun) pictureRefs = body.pictures;
     hold = body.hold === true && !serverRun;
@@ -1255,11 +1258,11 @@ export async function POST(request: NextRequest, context: Context) {
   const upstreamAbort = new AbortController();
   const origin = new URL(request.url).origin;
   // Work already in the background does not start more of it, nor ask them questions in a card;
-  // nor does WhatsApp, where no card is seen (questions are asked in the text there).
+  // nor does WhatsApp or an older phone app, where no card is seen (questions are asked in the text there).
   const toolsFor = <T extends { function: { name: string } }>(tools: readonly T[]): T[] =>
     backgroundRun
       ? tools.filter((tool) => tool.function.name !== "in_background" && tool.function.name !== "ask_questions")
-      : channelRun
+      : channelRun || !seesQuestions
         ? tools.filter((tool) => tool.function.name !== "ask_questions")
         : [...tools];
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
@@ -2138,8 +2141,12 @@ export async function POST(request: NextRequest, context: Context) {
                     approved = true;
                   }
                 } else if (connection && tool && asksFirst(tool)) {
-                  if (typeof given.checkout_id === "string") quote = evidence.about(given.checkout_id);
-                  sealed = confirms.sealAppPending({
+                  if (typeof given.checkout_id === "string" || typeof given.checkout_id === "number") quote = evidence.about(String(given.checkout_id));
+                  // What it needs is there before they are asked: a yes to something that then fails is worse than none.
+                  const needs = (tool.operation.parameters as { required?: unknown } | undefined)?.required;
+                  const missing = (Array.isArray(needs) ? needs : []).filter((name): name is string => typeof name === "string" && given[name] === undefined);
+                  if (missing.length) refused = `It also needs: ${missing.join(", ")}. Call it again with everything it takes.`;
+                  sealed = refused ? null : confirms.sealAppPending({
                     connection: connection.id,
                     action: tool.operation.name,
                     input: given,
@@ -2147,7 +2154,7 @@ export async function POST(request: NextRequest, context: Context) {
                     after: (await confirms.latestFromThem(admin, chat.id)) ?? "",
                     exp: Date.now() + 30 * 60_000,
                   });
-                  if (!sealed) refused = "That can't be done just now.";
+                  if (!sealed) refused ??= "That can't be done just now.";
                 }
                 // Texting first, nobody asked: it may read their apps, never act in them (lib/tensor-check-ins.ts).
                 if (checkInRun && tool && (approved || tool.operation.method !== "GET")) {
@@ -2202,6 +2209,7 @@ export async function POST(request: NextRequest, context: Context) {
                   rawChars: ran.ok ? JSON.stringify(ran.data ?? null).length : 0,
                   shownChars: shown.length,
                   cut: shown.endsWith("ask for fewer, or narrower)"),
+                  ...(connection && orders.followable(connection.slug) && ran.ok && tool && /cart|checkout|order|payment/.test(tool.operation.name) ? { fields: apps.fieldNames(ran.data).join(" ") } : {}),
                 });
                 result = sealed
                   ? {
@@ -2214,6 +2222,9 @@ export async function POST(request: NextRequest, context: Context) {
                     ? {
                         done: true,
                         result: shown,
+                        ...(!approved && shopCards.includes("show_basket") && connection && tool && orders.changesBasket(connection.slug, tool.operation.name, tool.operation.method)
+                          ? { next: "If their message already said to check out, go on to checking out. Otherwise show them the basket now with show_basket, before anything about delivery or paying: they check out from it, and that is when you look at how to pay." }
+                          : {}),
                         ...(placed ? { next: `The order is placed (order_id ${placed}) and you follow it on your own: you will text them when it sets off and when the rider is there.${shopCards.includes("show_order") ? " Show it now with show_order." : ""}` } : {}),
                       }
                     : { error: ran.error };
@@ -2365,7 +2376,8 @@ export async function POST(request: NextRequest, context: Context) {
                 // Followed since it was paid for; one from before that, from now on.
                 const orderId = String(wanted.order_id ?? "").trim().slice(0, 100);
                 const place = String(wanted.place ?? "").trim().slice(0, 60) || null;
-                const shop = (await import("@/lib/tensor-chat-apps")).findConnection((await connections) ?? [], String(wanted.app ?? ""));
+                const { followable } = await import("@/lib/tensor-orders");
+                const shop = (await import("@/lib/tensor-chat-apps")).findConnection((await connections) ?? [], String(wanted.app ?? "")) ?? (await connections)?.find((one) => followable(one.slug));
                 const order =
                   shop && orderId && evidence.has(orderId)
                     ? await (await import("@/lib/tensor-orders")).followOrder(admin, { userId: user.id, chatId: chat.id, connectionId: shop.id, slug: shop.slug, app: shop.name, orderId, place, here: parts }).catch((error: unknown) => {
@@ -2380,6 +2392,8 @@ export async function POST(request: NextRequest, context: Context) {
               if ("error" in card) {
                 step = { type: "action", name: action.name, input: {}, status: "failed", error: "That could not be shown." };
                 result = { error: String(card.error) };
+                // Diagnosis: why a card was not shown (the rule and field names, never what was in it).
+                console.warn("[Tensor Chats] Card refused", { chat: chat.id, card: action.name, round, why: String(card.error).replace(/"[^"]*"/g, "…").slice(0, 160), fields: Object.keys(wanted) });
               } else {
                 carded = true;
                 step = { type: "action", name: action.name, input: { card: JSON.stringify(card) }, status: "done" };

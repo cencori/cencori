@@ -264,7 +264,7 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
   const servedRemote = await Promise.all(remoteRows.map(async ({ row, remote }): Promise<ServedConnection | null> => {
     try {
       const slug = row.connector_slug as string;
-      const operations = await remoteOperations(admin, row.id as string, organizationId, remote.url);
+      const operations = await remoteOperations(admin, row.id as string, organizationId, remote.url, row.tool_snapshot);
       return {
         id: row.id as string, slug, name: remote.custom?.name ?? names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }),
         // Named by the app for everything that reads a connection's toolkit (a bot's use_app).

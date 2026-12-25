@@ -29,6 +29,11 @@ export function deviceLine(headers: Pick<Headers, "get">): string | null {
   return null;
 }
 
+/** Whether they are in the phone app, which says what it can draw (a website that says nothing draws it all). */
+export function onPhoneApp(headers: Pick<Headers, "get">): boolean {
+  return deviceLine(headers)?.startsWith("in the Tensor app") ?? false;
+}
+
 /** The website: the browser, and what it runs on. Versions are left out: browsers no longer tell the real ones. */
 function webLine(agent: string): string {
   const on = /iPhone|iPod/.test(agent)

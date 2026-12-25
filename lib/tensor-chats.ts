@@ -610,13 +610,13 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
       case "deep_research":
         return `started deep research on "${action.input.question ?? "their question"}" (a research card under your answer shows its progress, and the report will be posted in this chat when it is done)`;
       case "ask_questions": {
-        let asked: { question: string }[] = [];
+        let asked: { question: string; options?: string[] }[] = [];
         try {
-          asked = JSON.parse(action.input.questions ?? "[]") as { question: string }[];
+          asked = JSON.parse(action.input.questions ?? "[]") as { question: string; options?: string[] }[];
         } catch {
           // Unreadable: said without the list.
         }
-        return `asked them ${asked.length === 1 ? "a question" : `${asked.length || "some"} questions`} in a card${asked.length ? ` (${asked.map((item) => `"${item.question}"`).join(", ")})` : ""}; their message below is their answers, so carry on with what you were doing`;
+        return `asked them ${asked.length === 1 ? "a question" : `${asked.length || "some"} questions`} in a card${asked.length ? ` (${asked.map((item) => `"${item.question}"${item.options?.length ? ` to pick from: ${item.options.join(" / ")}` : ""}`).join("; ")})` : ""}; when their message below answers, carry on with what you were doing. When it does not, they may not have seen the card: ask in words, naming the options`;
       }
       case "show_picks":
       case "show_basket":

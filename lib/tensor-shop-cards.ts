@@ -170,7 +170,7 @@ export class ShopEvidence {
   add(data: unknown): void {
     const text = typeof data === "string" ? data : (JSON.stringify(data ?? null) ?? "");
     this.texts.push(text);
-    for (const [found] of text.matchAll(/\d[\d,]*(?:\.\d+)?/g)) this.numbers.add(Number(found.replace(/,/g, "")));
+    for (const [found] of text.matchAll(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g)) this.numbers.add(Number(found.replace(/,/g, "")));
   }
 
   /** Said by a shop, whole or in kobo and cents. */
@@ -193,14 +193,38 @@ export class ShopEvidence {
 
 const words = (value: unknown, max: number): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
 const currencyOf = (value: unknown): string => (typeof value === "string" && /^[A-Za-z]{3}$/.test(value.trim()) ? value.trim().toUpperCase() : "NGN");
-const amountOf = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value < 1e9 ? value : null);
+/** A number as a model may write it: 3900, "3,900" or "₦3,900.00"; null for anything else. */
+const numberOf = (value: unknown): number | null => {
+  const said = typeof value === "string" ? value.replace(/[−–]/g, "-").replace(/[₦$£€,\s]|NGN/gi, "") : value;
+  const number = typeof said === "string" && /^-?\d+(\.\d+)?$/.test(said) ? Number(said) : said;
+  return typeof number === "number" && Number.isFinite(number) && Math.abs(number) < 1e9 ? number : null;
+};
+const amountOf = (value: unknown): number | null => {
+  const number = numberOf(value);
+  return number !== null && number >= 0 ? number : null;
+};
+/** When a quote runs out: only a time that says its zone, and one it could mean; else null. */
+const endOf = (said: string, now: number): number | null => {
+  const at = /T?\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/i.test(said) ? Date.parse(said) : NaN;
+  return Number.isFinite(at) && at < now + 60 * 60_000 ? at : null;
+};
+/** A list, or one written out as JSON text. */
+const listOf = (value: unknown): unknown[] => {
+  if (Array.isArray(value)) return value;
+  try {
+    const read = typeof value === "string" ? (JSON.parse(value) as unknown) : null;
+    return Array.isArray(read) ? read : [];
+  } catch {
+    return [];
+  }
+};
 const rows = (value: unknown, max: number): Record<string, unknown>[] =>
-  (Array.isArray(value) ? value : []).filter((one): one is Record<string, unknown> => Boolean(one) && typeof one === "object" && !Array.isArray(one)).slice(0, max);
+  listOf(value).filter((one): one is Record<string, unknown> => Boolean(one) && typeof one === "object" && !Array.isArray(one)).slice(0, max);
 
 /** A photo or an id is left off when the shop did not give it; a card without one is still true. */
 function given(item: Record<string, unknown>, evidence: ShopEvidence): { image?: string; id?: string } {
   const image = typeof item.image === "string" ? item.image.trim() : "";
-  const id = words(item.id, 100);
+  const id = words(typeof item.id === "number" ? String(item.id) : item.id, 100);
   return {
     ...(/^https:\/\/\S+$/.test(image) && image.length <= 1000 && evidence.has(image) ? { image } : {}),
     ...(id && evidence.has(id) ? { id } : {}),
@@ -227,20 +251,24 @@ export function readApproval(args: Record<string, unknown>, evidence: ShopEviden
   const total = amountOf(args.total);
   if (!app || !place || total === null) return { error: "Say which app and shop it is, and the total." };
   if (!quote.amount(total)) return { error: "That total is not in the quote waiting for their yes. Get the order ready in this answer (prepare_checkout, then the paying action), and use exactly what its quote says they will pay." };
+  // Lines the quote does not say are left out, and what they came to is said as the rest: the
+  // total is the quote's own, so the card always adds up to what they pay.
   const lines: ApprovalCard["lines"] = [];
   for (const line of rows(args.lines, 6)) {
     const label = words(line.label, 40);
-    const amount = typeof line.amount === "number" && Number.isFinite(line.amount) ? line.amount : null;
-    if (!label || amount === null) continue;
-    if (!quote.amount(Math.abs(amount))) return { error: `The amount for "${label}" is not in the quote waiting for their yes. Use exactly what the quote says, or leave that line out.` };
-    lines.push({ label, amount });
+    const amount = numberOf(line.amount);
+    if (label && amount && quote.amount(Math.abs(amount))) lines.push({ label, amount });
   }
+  const rest = Math.round((total - lines.reduce((sum, line) => sum + line.amount, 0)) * 100) / 100;
+  if (lines.length && rest > 0) lines.push({ label: "Other fees", amount: rest });
+  // More than the total: a line said twice (the food and its subtotal). The total stands alone.
+  if (rest < 0) lines.length = 0;
   const to = words(args.to, 80);
   const ways = rows(args.ways, 4).flatMap((way) => wayOf(way, evidence) ?? []);
   const said = words(args.expires_at, 40);
-  const expires = said && quote.has(said) ? Date.parse(said) : NaN;
-  if (Number.isFinite(expires) && expires <= now) return { error: "That quote has run out already. Get the order ready again with use_app, and show the new one." };
-  return { app, place, currency: currencyOf(args.currency), total, lines, ...(to ? { to } : {}), ways, ...(Number.isFinite(expires) ? { expiresAt: new Date(expires).toISOString() } : {}) };
+  const expires = said && quote.has(said) ? endOf(said, now) : null;
+  if (expires !== null && expires <= now) return { error: "That quote has run out already. Get the order ready again with use_app, and show the new one." };
+  return { app, place, currency: currencyOf(args.currency), total, lines, ...(to ? { to } : {}), ways, ...(expires !== null ? { expiresAt: new Date(expires).toISOString() } : {}) };
 }
 
 const unseen = (name: string) =>
@@ -248,34 +276,44 @@ const unseen = (name: string) =>
 
 export function readPicks(args: Record<string, unknown>, evidence: ShopEvidence): PicksCard | { error: string } {
   const picks: Pick[] = [];
+  let unpriced = "";
   for (const item of rows(args.picks, MAX_PICKS)) {
     const name = words(item.name, 80);
     if (!name) continue;
-    const price = amountOf(item.price);
-    if (price !== null && !evidence.amount(price)) return { error: unseen(name) };
+    // A price the shop did not give is left off; the dish and the others still show.
+    const said = amountOf(item.price);
+    const price = said !== null && evidence.amount(said) ? said : null;
+    if (said !== null && price === null) unpriced ||= name;
     const place = words(item.place, 60);
     const note = words(item.note, 80);
     picks.push({ name, ...(place ? { place } : {}), ...(price !== null ? { price } : {}), ...(note ? { note } : {}), ...given(item, evidence) });
   }
+  if (unpriced && !picks.some((pick) => pick.price !== undefined)) return { error: unseen(unpriced) };
   return picks.length ? { currency: currencyOf(args.currency), picks } : { error: "There is nothing to show: give each pick a name." };
 }
 
 export function readBasket(args: Record<string, unknown>, evidence: ShopEvidence): BasketCard | { error: string } {
   const items: BasketItem[] = [];
+  const unpriced: string[] = [];
   for (const item of rows(args.items, MAX_ITEMS)) {
     const name = words(item.name, 80);
-    const quantity = typeof item.quantity === "number" && Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 999 ? item.quantity : null;
+    const count = numberOf(item.quantity ?? 1);
+    const quantity = count !== null && Number.isInteger(count) && count > 0 && count <= 999 ? count : null;
     const price = amountOf(item.price);
     if (!name || quantity === null || price === null) return { error: "Every item needs its name, how many, and the price for one." };
     // A shop may give the price for one, or only what the line comes to.
-    if (!evidence.amount(price) && !evidence.amount(price * quantity)) return { error: unseen(name) };
+    if (!evidence.amount(price) && !evidence.amount(price * quantity)) unpriced.push(name);
     const note = words(item.note, 80);
     items.push({ name, quantity, price, ...(note ? { note } : {}), ...given(item, evidence) });
   }
   const place = words(args.place, 60);
   if (!items.length || !place) return { error: "Say which shop the basket is at, and what is in it." };
+  const sum = items.reduce((so, item) => so + item.price * item.quantity, 0);
+  // One line may only follow from the rest (a take-away pack, a dish with its extras), when they
+  // all come to what the shop said they do.
+  if (unpriced.length > 1 || (unpriced.length === 1 && !(items.length > 1 && evidence.amount(sum)))) return { error: unseen(unpriced[0]) };
   const said = amountOf(args.total);
-  const total = said !== null && evidence.amount(said) ? said : items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const total = said !== null && evidence.amount(said) ? said : sum;
   return { currency: currencyOf(args.currency), place, items, total };
 }
 

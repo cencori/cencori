@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-import { endsOf, foundSpots, moved, newsOf, orderIdIn, placesOrder, readStatus, stateOf } from "./tensor-orders";
+import { endsOf, foundSpots, moved, newsOf, orderIdIn, placesOrder, changesBasket, readStatus, stateOf } from "./tensor-orders";
 import { drawMap, readTile, viewOf } from "./tensor-order-map";
 
 const now = new Date("2026-12-25T18:30:00Z");
@@ -38,10 +38,13 @@ describe("an order's state", () => {
   });
 
   it("knows the action that places one, and finds its id", () => {
+    expect(["create_cart", "update_cart_item", "get_cart", "clear_cart", "prepare_checkout"].filter((action) => changesBasket("chowdeck", action, action.startsWith("get") ? "GET" : "POST"))).toEqual(["create_cart", "update_cart_item"]);
     expect([placesOrder("chowdeck", "confirm_checkout"), placesOrder("chowdeck", "prepare_checkout"), placesOrder("gmail", "confirm_checkout")]).toEqual([true, false, false]);
     expect(orderIdIn({ status: "success", data: { order_id: 8812 } })).toBe("8812");
     expect(orderIdIn({ data: { order: { id: "ord_1" } } })).toBe("ord_1");
     expect(orderIdIn({ data: { checkout_id: "co_1" } })).toBeNull();
+    expect(orderIdIn({ status: "success", data: { id: 991, reference: "CD-1", status: "pending" } })).toBe("991");
+    expect(orderIdIn({ status: "success", data: { id: "x", wallet: { id: "w1" } } })).toBeNull();
   });
 });
 

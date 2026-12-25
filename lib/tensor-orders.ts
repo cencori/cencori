@@ -49,6 +49,11 @@ export function followable(slug: string): boolean {
   return slug in SHOPS;
 }
 
+/** Whether this changes what is in a basket (create_cart, add_to_cart), to be shown to them next. */
+export function changesBasket(slug: string, action: string, method: string): boolean {
+  return Boolean(SHOPS[slug]) && method !== "GET" && /cart|basket/i.test(action) && !/delete|clear|empty|abandon/i.test(action);
+}
+
 /** Whether this action places an order that can be followed. */
 export function placesOrder(slug: string, action: string): boolean {
   return SHOPS[slug]?.pays === action;
@@ -91,6 +96,12 @@ export function orderIdIn(data: unknown): string | null {
   for (const row of objects(data)) {
     const id = plain(row.order_id ?? row.orderId ?? (row.order as Row | undefined)?.id);
     if (id && id.length <= 100 && !/\s/.test(id)) return id;
+  }
+  // Not called an order's: the thing that has an id and a reference or a state of its own.
+  for (const row of objects(data)) {
+    const id = plain(row.id);
+    const state = plain(row.status ?? row.state);
+    if (id && id.length <= 100 && !/\s/.test(id) && (plain(row.reference ?? row.order_reference) || (state && stateOf(state)))) return id;
   }
   return null;
 }

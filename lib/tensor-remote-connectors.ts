@@ -362,22 +362,51 @@ async function isOAuth(admin: Admin, connectionId: string): Promise<boolean> {
   return !!remote && remoteAuthOf(remote) === "oauth";
 }
 
-/** The server's tools for this connection, read live and kept for a few minutes. */
-export async function remoteOperations(admin: Admin, connectionId: string, organizationId: string, url: string): Promise<ConnectorOperation[]> {
+/** How long a listing kept with the connection is still worth starting from. */
+const SNAPSHOT_MS = 7 * 24 * 60 * 60_000;
+const MAX_SNAPSHOT_CHARS = 400_000;
+const listing = new Map<string, Promise<ConnectorOperation[]>>();
+
+/** A listing kept with the connection (tool_snapshot), so a server just started need not ask for it. */
+export function keptOperations(snapshot: unknown, now = Date.now()): ConnectorOperation[] | null {
+  const kept = snapshot as { at?: unknown; operations?: unknown } | null | undefined;
+  const at = Date.parse(String(kept?.at ?? ""));
+  return Array.isArray(kept?.operations) && kept.operations.length && now - at < SNAPSHOT_MS ? (kept.operations as ConnectorOperation[]) : null;
+}
+
+/** Asks the server for its tools, once however many need them, and keeps the answer. */
+function listOperations(admin: Admin, connectionId: string, organizationId: string, url: string): Promise<ConnectorOperation[]> {
+  const under = listing.get(connectionId);
+  if (under) return under;
+  const asked = (async () => {
+    const { discoverMcpTools } = await import("@/lib/embedded/mcp");
+    const { tools } = await withAuth(admin, connectionId, organizationId, (headers) => discoverMcpTools({ url, headers }));
+    const operations = tools.filter((tool) => typeof tool?.name === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(tool.name)).slice(0, MAX_REMOTE_TOOLS).map(remoteOperation);
+    toolCache.set(connectionId, { operations, expiresAt: Date.now() + TOOLS_TTL_MS });
+    // How many there are, for Settings to show, and what they are, for the next server to start from.
+    const kept = JSON.stringify(operations).length <= MAX_SNAPSHOT_CHARS ? { operations } : {};
+    await admin.from("tool_connections").update({ tool_snapshot: { count: operations.length, at: new Date().toISOString(), ...kept } }).eq("id", connectionId).then(() => undefined, () => undefined);
+    return operations;
+  })().finally(() => listing.delete(connectionId));
+  listing.set(connectionId, asked);
+  return asked;
+}
+
+/**
+ * The server's tools for this connection. Some take many seconds to list theirs, so the last
+ * listing answers at once and a fresh one is asked for behind it; only the first is waited for.
+ */
+export async function remoteOperations(admin: Admin, connectionId: string, organizationId: string, url: string, snapshot?: unknown): Promise<ConnectorOperation[]> {
   const cached = toolCache.get(connectionId);
   if (cached && cached.expiresAt > Date.now()) return cached.operations;
-  const { discoverMcpTools } = await import("@/lib/embedded/mcp");
-  const { tools } = await withAuth(admin, connectionId, organizationId, (headers) => discoverMcpTools({ url, headers })).catch((error: unknown) => {
-    // Not reached just now: what it could do a while ago, rather than looking like it is not connected.
-    if (cached && !(error instanceof RemoteSignedOut)) return { tools: null };
-    throw error;
+  const last = cached?.operations ?? keptOperations(snapshot);
+  if (!last) return listOperations(admin, connectionId, organizationId, url);
+  void listOperations(admin, connectionId, organizationId, url).catch((error: unknown) => {
+    // Signed out: not offered again from here. Only not reached: what it could do still stands.
+    if (error instanceof RemoteSignedOut) toolCache.delete(connectionId);
+    else console.warn("[Tensor Connectors] Listing an app's own tools again failed", (error as Error)?.message);
   });
-  if (!tools) return cached!.operations;
-  const operations = tools.filter((tool) => typeof tool?.name === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(tool.name)).slice(0, MAX_REMOTE_TOOLS).map(remoteOperation);
-  toolCache.set(connectionId, { operations, expiresAt: Date.now() + TOOLS_TTL_MS });
-  // How many there are, for Settings to show without asking the server.
-  await admin.from("tool_connections").update({ tool_snapshot: { count: operations.length, at: new Date().toISOString() } }).eq("id", connectionId).then(() => undefined, () => undefined);
-  return operations;
+  return last;
 }
 
 /** Calls one of the server's tools; its text content comes back as the answer. */

@@ -35,6 +35,14 @@ describe("cards from a shop", () => {
     expect(readBasket({ place: "Buka", items: [{ name: "Jollof", quantity: 1, price: 4400 }] }, shop({ price: 4500 }))).toHaveProperty("error");
   });
 
+  it("takes one price the shop left out, when the whole comes to what the shop said", () => {
+    const items = [{ name: "Refuel Max", quantity: 1, price: 3900 }, { name: "Take-away pack", quantity: 1, price: 400 }];
+    expect(readBasket({ place: "Buka", items }, shop({ price: 390000, subtotal: 430000 }))).toMatchObject({ total: 4300 });
+    expect(readBasket({ place: "Buka", items }, shop({ price: 390000 }))).toHaveProperty("error");
+    expect(readBasket({ place: "Buka", items }, shop({ subtotal: 430000 }))).toHaveProperty("error");
+    expect(shop([3900, 400]).amount(400)).toBe(true);
+  });
+
   it("adds the basket up itself unless the shop said the total", () => {
     const items = [{ name: "Jollof", quantity: 1, price: 4500 }, { name: "Moin moin", quantity: 2, price: 900 }];
     const cart = { lines: [{ price: 4500 }, { total: 1800 }] };
@@ -56,6 +64,28 @@ describe("cards from a shop", () => {
     expect(readApproval(asked, evidence, evidence.about("co_9"), now)).toHaveProperty("error");
     expect(readApproval({ ...asked, total: 7000 }, evidence, evidence.about("co_1"), now)).toHaveProperty("error");
     expect(readApproval(asked, evidence, evidence.about("co_1"), now + 10 * 60_000)).toHaveProperty("error");
+  });
+
+  it("reads amounts and lists however the model wrote them", () => {
+    const cart = shop({ id: 77, items: [{ name: "Jollof", unit_price: 390000 }], subtotal: 780000 });
+    expect(readBasket({ place: "Buka", items: JSON.stringify([{ name: "Jollof", quantity: "2", price: "₦3,900.00", id: 77 }]), total: "7,800" }, cart)).toEqual({
+      currency: "NGN", place: "Buka", items: [{ name: "Jollof", quantity: 2, price: 3900, id: "77" }], total: 7800,
+    });
+  });
+
+  it("shows the choices without a price the shop left out", () => {
+    const picks = [{ name: "Jollof", price: 4500 }, { name: "Asun", price: 1 }];
+    expect(readPicks({ picks }, shop({ price: 4500 }))).toEqual({ currency: "NGN", picks: [{ name: "Jollof", price: 4500 }, { name: "Asun" }] });
+  });
+
+  it("always adds up to what they pay, and never counts down to a time it is not sure of", () => {
+    const quote = shop({ checkout_id: 5, expires_at: "2026-12-25 18:05:00", amounts: { items: 430000, delivery: 150000, total: 626500 } });
+    const asked = { app: "Chowdeck", place: "Buka", total: "6,265", expires_at: "2026-12-25 18:05:00", lines: [{ label: "Food", amount: 4300 }, { label: "Delivery", amount: 1500 }, { label: "Service", amount: 460 }] };
+    const now = Date.parse("2026-12-25T18:01:00Z");
+    expect(readApproval(asked, quote, quote.about("5"), now)).toEqual({
+      app: "Chowdeck", place: "Buka", currency: "NGN", total: 6265, ways: [], lines: [{ label: "Food", amount: 4300 }, { label: "Delivery", amount: 1500 }, { label: "Other fees", amount: 465 }],
+    });
+    expect(readApproval({ ...asked, lines: [{ label: "Food", amount: 4300 }, { label: "Subtotal", amount: 4300 }] }, quote, quote.about("5"), now)).toMatchObject({ total: 6265, lines: [] });
   });
 
   it("tells the next turn what was shown, in order", () => {

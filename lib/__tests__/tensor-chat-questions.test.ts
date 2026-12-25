@@ -41,7 +41,7 @@ describe("the note after asking", () => {
       traces,
       false,
     );
-    expect(told[2].content).toContain('asked them a question in a card ("What level?")');
-    expect(told[2].content).toContain("their message below is their answers");
+    expect(told[2].content).toContain('asked them a question in a card ("What level?" to pick from: UG / PG)');
+    expect(told[2].content).toContain("when their message below answers, carry on");
   });
 });
