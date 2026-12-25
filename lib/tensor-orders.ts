@@ -19,9 +19,9 @@ const PER_SWEEP = 40;
 const FOLLOW_MS = 4 * 60 * 60_000;
 const FAILURES_MAX = 12;
 
-/** The shops whose orders can be followed: which action pays, and which says where an order is. */
-const SHOPS: Record<string, { pays: string; status: string }> = {
-  chowdeck: { pays: "confirm_checkout", status: "get_order_status" },
+/** The shops whose orders can be followed: which action pays, which says where an order is and what is in the basket, and whether it counts in kobo. */
+const SHOPS: Record<string, { pays: string; status: string; basket: string; minor: boolean }> = {
+  chowdeck: { pays: "confirm_checkout", status: "get_order_status", basket: "get_cart", minor: true },
 };
 
 export const ORDER_STATES = ["received", "preparing", "on_way", "arrived", "delivered", "cancelled"] as const;
@@ -52,6 +52,16 @@ export function followable(slug: string): boolean {
 /** Whether this changes what is in a basket (create_cart, add_to_cart), to be shown to them next. */
 export function changesBasket(slug: string, action: string, method: string): boolean {
   return Boolean(SHOPS[slug]) && method !== "GET" && /cart|basket/i.test(action) && !/delete|clear|empty|abandon/i.test(action);
+}
+
+/** The shop's own reading of a basket, and how it counts money. */
+export function basketShop(slug: string): { basket: string; minor: boolean } | null {
+  return SHOPS[slug] ?? null;
+}
+
+/** Whether this looks at how to pay, or starts to: not before they have seen the basket. */
+export function looksAtPaying(action: string): boolean {
+  return /payment|checkout|wallet|top_?up/i.test(action);
 }
 
 /** Whether this action places an order that can be followed. */

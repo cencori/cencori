@@ -73,7 +73,7 @@ export const SHOP_CARD_TOOLS = [
     function: {
       name: "show_basket",
       description:
-        "Show their basket at a connected shop as a card: what is in it, how many of each, and what it comes to. Use it instead of listing the basket in words, each time you changed the basket or they ask what is in it. Read it from the shop with use_app first (its cart as it is now) and show all of it. Write one short line before calling it, never the items or prices; then stop. They change how many or check out on the card, or say so, and that comes as their next message: change the shop's cart to match before anything else.",
+        "Show their basket at a connected shop as a card: what is in it, how many of each, and what it comes to. Use it instead of listing the basket in words, each time you changed the basket or they ask what is in it. Read it from the shop with use_app first (its cart as it is now) and show all of it. Write one short line before calling it, never the items or prices; then stop, without looking at how to pay: that is for when they check out. They change how many or check out on the card, or say so, and that comes as their next message: change the shop's cart to match before anything else.",
       parameters: {
         type: "object",
         properties: {
@@ -183,6 +183,28 @@ export class ShopEvidence {
     const only = new ShopEvidence();
     if (id) for (const text of this.texts) if (text.includes(id)) only.add(text);
     return only;
+  }
+
+  /** The name a shop gave with this id: a restaurant's, by the vendor its basket is at. */
+  nameOf(id: string | null): string | null {
+    if (!id) return null;
+    let found: string | null = null;
+    const walk = (value: unknown, depth: number): void => {
+      if (found || !value || typeof value !== "object" || depth > 7) return;
+      const row = value as Record<string, unknown>;
+      const vendor = row.vendor && typeof row.vendor === "object" ? (row.vendor as Record<string, unknown>) : null;
+      if (String(row.vendor_id ?? "") === id && typeof row.vendor_name === "string") found = row.vendor_name;
+      else if (vendor && String(vendor.id ?? "") === id && typeof vendor.name === "string") found = vendor.name;
+      for (const one of Object.values(row)) walk(one, depth + 1);
+    };
+    for (const text of this.texts) {
+      try {
+        walk(JSON.parse(text), 0);
+      } catch {
+        // Words, not data.
+      }
+    }
+    return found;
   }
 
   /** The photo a shop gave with the thing of this id or name (a menu's). */
@@ -355,6 +377,99 @@ const httpsIn = (value: unknown): string | null => {
   return value && typeof value === "object" ? httpsIn((value as Record<string, unknown>).url ?? (value as Record<string, unknown>).src) : null;
 };
 
+type Shown = { id?: string; name: string; place: string; image?: string; note?: string };
+/** What this chat's cards showed so far (`shown`: oldest first), the newest first. */
+function thingsShown(shown: string[]): Shown[] {
+  return [...shown].reverse().flatMap((raw) => {
+    try {
+      const card = JSON.parse(raw) as Partial<PicksCard & BasketCard>;
+      return ([...(card.picks ?? []), ...(card.items ?? [])] as (Pick & BasketItem)[]).map((one) => ({ id: one.id, name: one.name, place: one.place ?? card.place ?? "", image: one.image, note: one.note }));
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** A shop's own basket in its answer, whatever holds it: its lines, what they come to, and whose it is. */
+export type ShopBasket = { lines: Record<string, unknown>[]; total: number | null; vendor: string | null };
+export function basketIn(data: unknown): ShopBasket | null {
+  let level: unknown[] = [data];
+  for (let depth = 0; depth < 6 && level.length; depth += 1) {
+    const next: unknown[] = [];
+    for (let one of level) {
+      if (typeof one === "string" && /^\s*[[{]/.test(one)) {
+        try {
+          one = JSON.parse(one);
+        } catch {
+          continue;
+        }
+      }
+      if (!one || typeof one !== "object") continue;
+      const row = one as Record<string, unknown>;
+      const lines = row.cart_items ?? row.cartItems;
+      if (Array.isArray(lines)) {
+        return {
+          lines: lines.filter((line): line is Record<string, unknown> => Boolean(line) && typeof line === "object"),
+          total: amountOf(row.total_price ?? row.totalPrice ?? row.subtotal),
+          vendor: row.vendor_id === undefined || row.vendor_id === null ? null : String(row.vendor_id),
+        };
+      }
+      next.push(...Object.values(row));
+    }
+    level = next;
+  }
+  return null;
+}
+
+/**
+ * The basket card made from the shop's own basket, without the model: so it always shows, however
+ * the answer goes. `minor`: the shop counts in kobo or cents. The price of a line is the one that
+ * makes them all come to the shop's total; when none does, there is no card to be sure of.
+ */
+export function basketCard(basket: ShopBasket, about: { app: string; minor: boolean; shown: string[]; evidence: ShopEvidence }): BasketCard | null {
+  if (!basket.lines.length || basket.lines.length > MAX_ITEMS) return null;
+  const known = thingsShown(about.shown);
+  const read = basket.lines.map((line) => ({
+    name: words(line.name, 80),
+    quantity: numberOf(line.quantity) ?? 1,
+    id: words(String(line.item_id ?? line.id ?? ""), 100),
+    price: amountOf(line.price_per_quantity ?? line.unit_price ?? line.price),
+    less: amountOf(line.discount_price),
+  }));
+  if (read.some((line) => !line.name || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 999 || line.price === null)) return null;
+  // The price for one; or with its discount as the price now; or that much off it; or the whole line's.
+  const readings: ((line: (typeof read)[number]) => number)[] = [
+    (line) => line.price!,
+    (line) => line.less || line.price!,
+    (line) => line.price! - (line.less ?? 0),
+    (line) => line.price! / line.quantity,
+  ];
+  const sum = (priceOf: (line: (typeof read)[number]) => number) => read.reduce((so, line) => so + priceOf(line) * line.quantity, 0);
+  const priceOf = basket.total === null ? null : readings.find((one) => Math.abs(sum(one) - basket.total!) < 0.5);
+  if (!priceOf || read.some((line) => priceOf(line) < 0)) return null;
+  const unit = about.minor ? 100 : 1;
+  const mine = read.map((line) => known.find((one) => one.id !== undefined && one.id === line.id) ?? known.find((one) => bare(one.name) === bare(line.name)));
+  const place = words(about.evidence.nameOf(basket.vendor) ?? mine.find((one) => one?.place)?.place, 60) || about.app;
+  const card: BasketCard = {
+    currency: "NGN",
+    place,
+    items: read.map((line, at) => ({
+      name: line.name,
+      quantity: line.quantity,
+      price: priceOf(line) / unit,
+      ...(mine[at]?.note ? { note: mine[at].note } : {}),
+      ...(line.id ? { id: line.id } : {}),
+    })),
+    total: basket.total! / unit,
+  };
+  return withPhotos(card, about.shown, about.evidence);
+}
+
+/** Whether their message already says to pay or check out: the basket is not put in the way of it. */
+export function wantsCheckout(text: string): boolean {
+  return /\bcheck(ing)?[\s-]?out\b|\bpay\b|\bplace (the|my|this|that) order\b|\border (it|that|this)\b/i.test(text);
+}
+
 /**
  * A shop's basket often comes without photos (Chowdeck's does), though its menu has them: each
  * thing takes the photo it had among the choices they were shown (`shown`: the cards of this chat,
@@ -362,21 +477,11 @@ const httpsIn = (value: unknown): string | null => {
  */
 export function withPhotos(card: BasketCard, shown: string[], evidence: ShopEvidence): BasketCard {
   if (card.items.every((item) => item.image)) return card;
-  const known: { id?: string; name: string; place: string; image: string }[] = [];
-  for (const raw of [...shown].reverse()) {
-    try {
-      const earlier = JSON.parse(raw) as Partial<PicksCard & BasketCard>;
-      for (const one of [...(earlier.picks ?? []), ...(earlier.items ?? [])] as (Pick & BasketItem)[]) {
-        if (one.image) known.push({ id: one.id, name: bare(one.name), place: bare(one.place ?? earlier.place ?? ""), image: one.image });
-      }
-    } catch {
-      // Not readable: the others are looked at.
-    }
-  }
+  const known = thingsShown(shown).filter((one) => one.image);
   const place = bare(card.place);
   const photoOf = (item: BasketItem) =>
     (item.id && known.find((one) => one.id === item.id)?.image) ||
-    known.find((one) => one.name === bare(item.name) && one.place && (one.place.includes(place) || place.includes(one.place)))?.image ||
+    known.find((one) => bare(one.name) === bare(item.name) && one.place && (bare(one.place).includes(place) || place.includes(bare(one.place))))?.image ||
     evidence.photo(item.id, item.name);
   return {
     ...card,

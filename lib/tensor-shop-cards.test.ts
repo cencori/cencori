@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readApproval, readBasket, readPicks, readShopCards, ShopEvidence, shopCardNote, withPhotos } from "./tensor-shop-cards";
+import { basketCard, basketIn, readApproval, readBasket, readPicks, readShopCards, ShopEvidence, shopCardNote, wantsCheckout, withPhotos } from "./tensor-shop-cards";
 
 function shop(...answers: unknown[]): ShopEvidence {
   const evidence = new ShopEvidence();
@@ -72,6 +72,33 @@ describe("cards from a shop", () => {
     expect(withPhotos(basket, ["not json", picks], shop()).items.map((item) => item.image)).toEqual(["https://c.com/a.jpg", "https://c.com/b.jpg", undefined]);
     const menu = { data: [{ id: 9, name: "Refuel Max Combo", images: [{ url: "https://c.com/m.jpg" }] }, { id: 3, name: "Moin moin", image_url: "https://c.com/n.jpg" }] };
     expect(withPhotos(basket, [], shop(menu)).items.map((item) => item.image)).toEqual(["https://c.com/m.jpg", "https://c.com/n.jpg", undefined]);
+  });
+
+  it("makes the basket card from the shop's own basket, without the model", () => {
+    const cart = (total: number, items: object[]) => ({ status: "success", data: { id: 1, vendor_id: 77, currency: "NGN", total_price: total, cart_items: items } });
+    const combo = { item_id: 9, name: "Refuel Max Combo", quantity: 1, price_per_quantity: 390000, discount_price: null };
+    const pack = { item_id: 4, name: "Take-away pack", quantity: 1, price_per_quantity: 40000, discount_price: 0 };
+    const picks = JSON.stringify({ currency: "NGN", picks: [{ name: "Refuel Max Combo", place: "Chicken Republic - Idi iroko", note: "Jollof, coleslaw", id: "9", image: "https://c.com/a.jpg" }] });
+    const make = (data: unknown, shown = [picks], evidence = shop()) => basketCard(basketIn(data)!, { app: "Chowdeck", minor: true, shown, evidence });
+    const card = { currency: "NGN", place: "Chicken Republic - Idi iroko", total: 4300, items: [{ name: "Refuel Max Combo", quantity: 1, price: 3900, note: "Jollof, coleslaw", id: "9", image: "https://c.com/a.jpg" }, { name: "Take-away pack", quantity: 1, price: 400, id: "4" }] };
+    expect(make(cart(430000, [combo, pack]))).toEqual(card);
+    // As JSON text, and with nothing shown before: the shop's name from its menu, else the app's.
+    expect(make(JSON.stringify(cart(430000, [combo, pack])))).toEqual(card);
+    expect(make(cart(40000, [pack]), [], shop({ vendor: { id: 77, name: "Buka" } }))?.place).toBe("Buka");
+    expect(make(cart(40000, [pack]), [])?.place).toBe("Chowdeck");
+    // More than one, and each way a discount may be meant.
+    expect(make(cart(780000, [{ ...combo, quantity: 2 }]))?.items[0]).toMatchObject({ quantity: 2, price: 3900 });
+    expect(make(cart(300000, [{ ...combo, discount_price: 300000 }]))?.items[0].price).toBe(3000);
+    expect(make(cart(300000, [{ ...combo, discount_price: 90000 }]))?.items[0].price).toBe(3000);
+    // Prices that do not come to the shop's total, an empty basket, and no basket at all.
+    expect(make(cart(999, [combo]))).toBeNull();
+    expect(make(cart(0, []))).toBeNull();
+    expect(basketIn({ data: [{ id: 1, items: [] }] })).toBeNull();
+  });
+
+  it("does not put the basket in the way of checking out", () => {
+    for (const text of ["Check out.", "Make it 2 Jollof, then check out.", "Check out my basket at Buka: 1 Jollof.", "order it"]) expect(wantsCheckout(text)).toBe(true);
+    for (const text of ["This one: Refuel Max Combo, from Chicken Republic - Idi iroko.", "I can’t see the basket.", "add a coke"]) expect(wantsCheckout(text)).toBe(false);
   });
 
   it("reads amounts and lists however the model wrote them", () => {

@@ -1,6 +1,6 @@
 import { readChatSummary, refreshChatSummary, summaryLine } from "@/lib/tensor-chat-summary";
 import { capabilitiesNote } from "@/lib/tensor-capabilities";
-import { readApproval, readBasket, readPicks, readShopCards, SHOP_CARD_TOOLS, SHOP_CARDS, ShopEvidence, withPhotos, type ShopCard } from "@/lib/tensor-shop-cards";
+import { basketCard, basketIn, readApproval, readBasket, readPicks, readShopCards, SHOP_CARD_TOOLS, SHOP_CARDS, ShopEvidence, wantsCheckout, withPhotos, type BasketCard, type ShopCard } from "@/lib/tensor-shop-cards";
 import { comesBack } from "@/lib/tensor-allowance";
 import { CHAT_FILES_MAX, readChatFiles } from "@/lib/tensor-chat-files";
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
@@ -1671,6 +1671,27 @@ export async function POST(request: NextRequest, context: Context) {
       let carded = false;
       /** A checkout that waits for their yes, asked for in this answer: what the shop said about it, for the approval card. */
       let quote: ShopEvidence | null = null;
+      /** Their basket as the shop last gave it, not shown yet: shown under the answer if the model does not. */
+      let owedBasket: BasketCard | null = null;
+      /** An order just placed, not shown yet: the same. */
+      let owedOrder: object | null = null;
+      /** A payment waits for their yes and no card asks for it: the model is held to it once. */
+      let owedApproval = false;
+      let forceNext: string | undefined;
+      /** The cards of this chat so far, oldest first: where a basket's photos and names come from. */
+      const cardsShown = () =>
+        [...traces.values(), parts].flat().flatMap((part) => (part.type === "action" && (part.name === "show_picks" || part.name === "show_basket") && part.input.card ? [part.input.card] : []));
+      /** Whether the answer before this one showed the basket or the price: only reading it again needs no new card. */
+      const basketJustShown = () => {
+        const last = history.findLast((message) => message.role === "assistant");
+        return Boolean(last && traces.get(last.id)?.some((part) => part.type === "action" && (part.name === "show_basket" || part.name === "show_approval") && part.status === "done"));
+      };
+      const showCard = (name: ShopCard, card: object) => {
+        const step: TracePart = { type: "action", name, input: { card: JSON.stringify(card) }, status: "done" };
+        parts.push(step);
+        carded = true;
+        send({ type: "action_done", ...stepEvent(step) });
+      };
       /** What their apps answered in this turn: what a shop card may show. */
       const evidence = new ShopEvidence();
       let reads = 0;
@@ -1764,7 +1785,8 @@ export async function POST(request: NextRequest, context: Context) {
           const calledAt = Date.now();
           watchForThem();
           if (beatenToIt) break;
-          const upstream = await callModel(conversation, !lastRound && !firstHello);
+          const upstream = await callModel(conversation, !lastRound && !firstHello, lastRound ? undefined : forceNext);
+          forceNext = undefined;
           timing.rounds.push(Date.now() - calledAt);
           if (!upstream || !upstream.ok || !upstream.body) {
             status = "failed";
@@ -1892,6 +1914,14 @@ export async function POST(request: NextRequest, context: Context) {
             });
             maySkip = true;
             owesBreak = Boolean(said) && !said.endsWith("\n");
+            continue;
+          }
+          // About to end with a payment waiting for their yes and nothing on screen to say it with.
+          if (calls.length === 0 && owedApproval && !carded && !wrapping && round < MAX_ROUNDS - 2) {
+            owedApproval = false;
+            forceNext = "show_approval";
+            if (said.trim()) conversation.push({ role: "assistant", content: said });
+            conversation.push({ role: "user", content: "[Tensor's note, not written by them: they have no way to say yes yet. Call show_approval now with the amounts of the quote you just got, and write nothing more. Do not mention this note.]" });
             continue;
           }
           if (calls.length === 0 || wrapping) break;
@@ -2157,6 +2187,11 @@ export async function POST(request: NextRequest, context: Context) {
                   if (!sealed) refused ??= "That can't be done just now.";
                 }
                 // Texting first, nobody asked: it may read their apps, never act in them (lib/tensor-check-ins.ts).
+                // Their basket first, then how to pay for it: they check out from it.
+                if (owedBasket && !carded && tool && !approved && (await import("@/lib/tensor-orders")).looksAtPaying(tool.operation.name)) {
+                  refused = "Not yet: they see the basket first, and it is shown under this answer by itself. Write one short line, without the items, prices or paying, and stop. When they check out from it, look at paying then.";
+                  sealed = null;
+                }
                 if (checkInRun && tool && (approved || tool.operation.method !== "GET")) {
                   refused = "Texting first, you only read from their apps. Offer it instead; it is done once they say yes.";
                 }
@@ -2188,14 +2223,47 @@ export async function POST(request: NextRequest, context: Context) {
                 step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
                 const shown = ran.ok && !sealed ? apps.resultText(ran.data) : "";
                 if (ran.ok && !sealed) evidence.add(ran.data);
+                // The basket was built, changed or read: its card is made here from the shop's own
+                // answer, and shown whether or not the model remembers to (after the loop).
+                let basketNext: string | null = null;
+                const basketShop = connection && tool && ran.ok && !sealed && !approved && shopCards.includes("show_basket") ? orders.basketShop(connection.slug) : null;
+                if (basketShop && connection && tool) {
+                  const changed = orders.changesBasket(connection.slug, tool.operation.name, tool.operation.method);
+                  const readIt = tool.operation.name === basketShop.basket;
+                  const said = ran.ok === true ? ran.data : null;
+                  const wanted = !wantsCheckout(text) && (changed || !basketJustShown() || /basket|cart/i.test(text));
+                  let basket = changed || readIt ? basketIn(said) : null;
+                  // A change answered without what is in it now: the shop is asked.
+                  if (changed && !basket) {
+                    const reader = apps.findTool(connection, basketShop.basket);
+                    const again = reader && given.vendor_id !== undefined ? await runTensorTool(admin, user.id, reader, { vendor_id: given.vendor_id }, turnKey).catch(() => null) : null;
+                    if (again?.ok === true) {
+                      evidence.add(again.data);
+                      basket = basketIn(again.data);
+                    }
+                  }
+                  if (changed || basket) {
+                    owedBasket = wanted && basket ? basketCard(basket, { app: connection.name, minor: basketShop.minor, shown: cardsShown(), evidence }) : null;
+                    if (owedBasket) basketNext = "They see this basket as a card under your answer by itself: do not call show_basket. If there is more to change in it, change it; otherwise write one short line, without the items, prices, delivery or paying, and stop. How to pay is looked at once they check out.";
+                    else if (wanted && (!basket || basket.lines.length)) {
+                      basketNext = "Show them the basket now with show_basket, before anything about delivery or paying: they check out from it, and that is when you look at how to pay.";
+                      console.warn("[Tensor Chats] A basket could not be made into a card", { chat: chat.id, action: tool.operation.name, read: Boolean(basket), lines: basket?.lines.length ?? 0, total: basket?.total !== null });
+                    }
+                  }
+                }
+                if (sealed && connection && tool && orders.placesOrder(connection.slug, tool.operation.name) && shopCards.includes("show_approval")) owedApproval = true;
                 // An order placed is followed from here, however it is told, in the app or on WhatsApp.
                 let placed: string | null = null;
                 if (ran.ok && approved && connection && tool && orders.placesOrder(connection.slug, tool.operation.name)) {
                   placed = orders.orderIdIn(ran.data);
                   if (placed) {
-                    await orders
+                    const order = await orders
                       .followOrder(admin, { userId: user.id, chatId: chat.id, connectionId: connection.id, slug: connection.slug, app: connection.name, orderId: placed, here: parts })
-                      .catch((error: unknown) => console.error("[Tensor Orders] Following failed", error));
+                      .catch((error: unknown) => {
+                        console.error("[Tensor Orders] Following failed", error);
+                        return null;
+                      });
+                    if (order && shopCards.includes("show_order")) owedOrder = { id: order.id, orderId: placed, app: order.app, ...(order.place ? { place: order.place } : {}) };
                   } else console.warn("[Tensor Orders] An order was placed and its id was not found", { fields: apps.fieldNames(ran.data) });
                 }
                 // Diagnosis: what was asked and how much came back (field names and sizes, never content).
@@ -2224,9 +2292,7 @@ export async function POST(request: NextRequest, context: Context) {
                     ? {
                         done: true,
                         result: shown,
-                        ...(!approved && shopCards.includes("show_basket") && connection && tool && orders.changesBasket(connection.slug, tool.operation.name, tool.operation.method)
-                          ? { next: "If their message already said to check out, go on to checking out. Otherwise show them the basket now with show_basket, before anything about delivery or paying: they check out from it, and that is when you look at how to pay." }
-                          : {}),
+                        ...(basketNext ? { next: basketNext } : {}),
                         ...(placed ? { next: `The order is placed (order_id ${placed}) and you follow it on your own: you will text them when it sets off and when the rider is there.${shopCards.includes("show_order") ? " Show it now with show_order." : ""}` } : {}),
                       }
                     : { error: ran.error };
@@ -2374,8 +2440,8 @@ export async function POST(request: NextRequest, context: Context) {
               else if (action.name === "show_picks") card = readPicks(wanted, evidence);
               else if (action.name === "show_basket") {
                 const basket = readBasket(wanted, evidence);
-                const shown = [...traces.values()].flat().flatMap((part) => (part.type === "action" && (part.name === "show_picks" || part.name === "show_basket") && part.input.card ? [part.input.card] : []));
-                card = "error" in basket ? basket : withPhotos(basket, shown, evidence);
+                // One it got wrong, with the shop's own at hand: that one is shown.
+                card = "error" in basket ? (owedBasket ?? basket) : withPhotos(basket, cardsShown(), evidence);
               }
               else if (action.name === "show_approval") card = readApproval(wanted, evidence, quote);
               else {
@@ -2631,6 +2697,12 @@ export async function POST(request: NextRequest, context: Context) {
         }
       }
       untrack();
+      // Whatever the model made of it: an order just placed, and a basket built or read, are shown.
+      if (status === "complete" && !carded && !asked && (owedOrder || owedBasket)) {
+        console.info("[Tensor Chats] Card shown for the model", { chat: chat.id, card: owedOrder ? "show_order" : "show_basket" });
+        if (owedOrder) showCard("show_order", owedOrder);
+        else if (owedBasket) showCard("show_basket", owedBasket);
+      }
       // Never silent: an answer with no words and nothing shown (only quiet steps: searches, reading
       // apps or documents) says that it could not finish, rather than nothing at all.
       // A reaction alone is an answer.

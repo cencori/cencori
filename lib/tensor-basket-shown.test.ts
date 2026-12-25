@@ -1,0 +1,148 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+/*
+ * A whole answer, through the route itself, with a model that does the shopping and forgets the
+ * card: they always see the basket without asking for it, and never hear about paying before it.
+ */
+
+const CHAT = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+const USER = "3f2504e0-4f89-41d3-9a0c-0305e82c3302";
+type Part = { type: string; name?: string; status?: string; input?: Record<string, string>; text?: string };
+type Turn = { say?: string; calls?: [string, Record<string, unknown>][] };
+
+let script: Turn[] = [];
+let asked: { messages: { role: string; content: unknown }[]; tool_choice: unknown }[] = [];
+let history: { id: string; role: string; content: string }[] = [];
+let traces = new Map<string, Part[]>();
+const runTensorTool = vi.fn();
+
+vi.mock("server-only", () => ({}));
+vi.mock("@vercel/functions", () => ({ waitUntil: () => undefined }));
+vi.mock("@/lib/tensor-cloud", async (real) => ({ ...(await real<object>()), readTensorCloudConfig: () => ({ taskTokenSecret: "only-for-this-test" }) }));
+vi.mock("@/lib/tensor-orders", async (real) => ({ ...(await real<object>()), followOrder: async (_: unknown, order: { orderId: string; app: string }) => ({ id: "row-1", app: order.app, place: "Chicken Republic" }) }));
+/** A database with nothing in it: every question is answered with no rows. */
+const nothing = (): unknown =>
+  new Proxy(() => undefined, {
+    get: (_, key) => (key === "rpc" ? async () => ({ data: { allowed: true, reservation_id: "r1", plan: "pro", model_policy: "frontier" }, error: null }) : key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null, count: 0 }) : nothing()),
+    apply: () => nothing(),
+  });
+vi.mock("@/lib/supabaseAdmin", () => ({ createAdminClient: nothing }));
+vi.mock("@/lib/tensor-data", async (real) => ({ ...(await real<object>()), authenticateTensorDataRequest: async () => ({ admin: nothing(), user: { id: USER, email: "a@b.c", user_metadata: {} } }) }));
+vi.mock("@/lib/tensor-billing", async (real) => ({ ...(await real<object>()), getTensorBillingSnapshot: async () => ({}) }));
+vi.mock("@/lib/tensor-chats", async (real) => ({
+  ...(await real<object>()),
+  readPlainChat: async () => ({ id: CHAT, user_id: USER, title: "Food", model: null, project_task_id: null, bot_id: null }),
+  readPlainMessages: async () => history,
+  readTraces: async () => traces,
+  addPlainMessage: async (_: unknown, message: object) => ({ id: "m-new", status: "complete", created_at: new Date().toISOString(), ...message }),
+  updatePlainChat: async () => undefined,
+  saveTrace: async () => undefined,
+}));
+vi.mock("@/lib/tensor-connectors", async (real) => ({
+  ...(await real<object>()),
+  signedOutApps: async () => [],
+  servedTensorConnections: async () => [
+    {
+      id: "c1", slug: "chowdeck", name: "Chowdeck", owner: {}, state: { toolkit: "chowdeck", account_id: null }, version: null, remote: { url: "https://x", organizationId: "o" }, asksFirst: ["confirm_checkout"],
+      operations: ["get_cart", "create_cart", "update_cart", "get_payment_options", "prepare_checkout", "confirm_checkout"].map((name) => ({ name, method: name.startsWith("get") ? "GET" : "POST", path: "", pathParams: [], parameters: { type: "object", properties: {} } })),
+    },
+  ],
+  runTensorTool,
+}));
+vi.mock("@/app/api/tensor/inference/v1/[...path]/route", () => ({
+  POST: async (request: Request) => {
+    asked.push(await request.json());
+    const { say, calls } = script.shift() ?? { say: "Anything else?" };
+    const chunks = [
+      ...(say ? [{ choices: [{ delta: { content: say } }] }] : []),
+      ...(calls ?? []).map(([name, args], index) => ({ choices: [{ delta: { tool_calls: [{ index, id: `t${asked.length}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] } }] })),
+      { choices: [{ delta: {}, finish_reason: calls ? "tool_calls" : "stop" }] },
+    ];
+    return new Response(`${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  },
+}));
+const { POST } = await import("@/app/api/tensor/chats/[chatId]/messages/route");
+
+const CART = { status: "success", data: { id: 5, vendor_id: 77, currency: "NGN", total_price: 430000, cart_items: [{ item_id: 9, name: "Refuel Max Combo", quantity: 1, price_per_quantity: 390000, discount_price: null }, { item_id: 4, name: "Take-away pack", quantity: 1, price_per_quantity: 40000, discount_price: null }] } };
+const PICKS: Part = { type: "action", name: "show_picks", status: "done", input: { card: JSON.stringify({ currency: "NGN", picks: [{ name: "Refuel Max Combo", place: "Chicken Republic - Idi iroko", price: 3900, id: "9", image: "https://c.com/a.jpg" }] }) } };
+const use = (action: string, input: object = {}): [string, Record<string, unknown>] => ["use_app", { app: "Chowdeck", action, input }];
+
+async function send(content: string, cards = ["show_picks", "show_basket", "show_approval", "show_order"]) {
+  const response = await POST(
+    new NextRequest(`https://cencori.test/api/tensor/chats/${CHAT}/messages`, { method: "POST", headers: { authorization: "Bearer x", "content-type": "application/json" }, body: JSON.stringify({ content, cards }) }),
+    { params: Promise.resolve({ chatId: CHAT }) },
+  );
+  const body = await response.text();
+  expect(response.status, body).toBe(200);
+  expect(body).toContain('"type":"done"');
+  const lines = body.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Part & { error?: string });
+  const shown = lines.filter((line) => line.type === "action_done" && line.status === "done" && line.name?.startsWith("show_"));
+  return { lines, shown, body, ran: runTensorTool.mock.calls.map((call) => call[3 - 1].name as string) };
+}
+
+describe("the basket, whatever the model does", () => {
+  beforeEach(() => {
+    asked = [];
+    history = [{ id: "u1", role: "user", content: "I'm hungry" }, { id: "a1", role: "assistant", content: "Their menu, in meals." }].map((one) => ({ ...one, chat_id: CHAT, status: "complete", created_at: new Date(Date.now() - 60_000).toISOString() }));
+    traces = new Map([["a1", [{ type: "text", text: "Their menu, in meals." }, PICKS]]]);
+    runTensorTool.mockReset().mockImplementation(async (_admin: unknown, _user: unknown, tool: { name: string }) => (/cart/.test(tool.name) ? { ok: true, data: CART } : { ok: true, data: { status: "success", data: { checkout_id: "co_1" } } }));
+  });
+
+  it("is shown when it was only read and the model went on in words", async () => {
+    script = [{ say: "Checking the basket and your wallet again.", calls: [use("get_cart", { vendor_id: 77 })] }, { calls: [use("get_payment_options")] }, { say: "The wallet can't cover it." }];
+    const { shown, ran, body } = await send("This one: Refuel Max Combo, from Chicken Republic - Idi iroko.");
+    expect(shown.map((one) => one.name), body).toEqual(["show_basket"]);
+    expect(JSON.parse(shown[0]!.input!.card!)).toMatchObject({ place: "Chicken Republic - Idi iroko", total: 4300, items: [{ name: "Refuel Max Combo", price: 3900, image: "https://c.com/a.jpg" }, { name: "Take-away pack", price: 400 }] });
+    // Kept with the answer, so it is there when they come back.
+    expect(body.slice(body.indexOf('"type":"done"'))).toContain("show_basket");
+    // Paying is not looked at before they saw it.
+    expect(ran).toEqual(["get_cart"]);
+  });
+
+  it("is shown when it was built, and asked for when the shop did not say what is in it", async () => {
+    runTensorTool.mockImplementation(async (_admin: unknown, _user: unknown, tool: { name: string }) => ({ ok: true, data: tool.name === "get_cart" ? CART : { status: "success", message: "Cart created" } }));
+    script = [{ calls: [use("create_cart", { vendor_id: 77, items: [] })] }, { say: "Added." }];
+    const { shown, ran } = await send("This one: Refuel Max Combo.");
+    expect(shown.map((one) => one.name)).toEqual(["show_basket"]);
+    expect(ran).toEqual(["create_cart", "get_cart"]);
+  });
+
+  it("is shown once, and as the shop has it when the model gets it wrong", async () => {
+    script = [{ say: "Here.", calls: [use("get_cart", { vendor_id: 77 })] }, { calls: [["show_basket", { place: "Chicken Republic", items: [{ name: "Refuel Max Combo", quantity: 1, price: 123 }] }]] }];
+    const { shown } = await send("I can't see the basket.");
+    expect(shown.map((one) => one.name)).toEqual(["show_basket"]);
+    expect(JSON.parse(shown[0]!.input!.card!).total).toBe(4300);
+  });
+
+  it("does not stand in the way of checking out, and the price to approve is asked for on a card", async () => {
+    runTensorTool.mockImplementation(async (_admin: unknown, _user: unknown, tool: { name: string }) => ({ ok: true, data: tool.name === "get_cart" ? CART : { status: "success", data: { checkout_id: "co_1", quote: { items: 430000, delivery: 150000, total: 580000 } } } }));
+    script = [
+      { say: "One moment.", calls: [use("get_cart", { vendor_id: 77 })] },
+      { calls: [use("prepare_checkout", { cart_id: 5 })] },
+      { calls: [use("confirm_checkout", { checkout_id: "co_1" })] },
+      { say: "It comes to that, shall I pay?" },
+      { calls: [["show_approval", { app: "Chowdeck", place: "Chicken Republic", total: 5800, lines: [{ label: "Food", amount: 4300 }, { label: "Delivery", amount: 1500 }] }]] },
+    ];
+    const { shown, ran, body, lines } = await send("Check out.");
+    expect(ran).toEqual(["get_cart", "prepare_checkout"]);
+    expect(shown.map((one) => one.name), body).toEqual(["show_approval"]);
+    expect(asked.at(-1)!.tool_choice).toEqual({ type: "function", function: { name: "show_approval" } });
+
+    // They hold to pay, it is paid once, and the order shows though the model only says so.
+    const confirm = lines.find((line) => line.type === "action_done" && line.input?.confirm)!.input!.confirm;
+    runTensorTool.mockClear().mockResolvedValue({ ok: true, data: { status: "success", data: { order_id: 8812 } } });
+    script = [{ calls: [["use_app", { confirm }]] }, { say: "Paid. It's on them now." }];
+    const after = await send("Yes, pay ₦5,800 to Chicken Republic.");
+    expect(after.ran).toEqual(["confirm_checkout"]);
+    expect(after.shown.map((one) => [one.name, JSON.parse(one.input!.card!)])).toEqual([["show_order", { id: "row-1", orderId: "8812", app: "Chowdeck", place: "Chicken Republic" }]]);
+  });
+
+  it("stays out of apps that draw no cards, and of an empty basket", async () => {
+    script = [{ calls: [use("get_cart", { vendor_id: 77 })] }, { say: "Two things in it." }];
+    expect((await send("what is in my basket?", [])).shown).toEqual([]);
+    runTensorTool.mockResolvedValue({ ok: true, data: { data: { vendor_id: 77, total_price: 0, cart_items: [] } } });
+    script = [{ calls: [use("update_cart", { vendor_id: 77 })] }, { say: "Emptied." }];
+    expect((await send("Empty my basket at Buka.")).shown).toEqual([]);
+  });
+});
