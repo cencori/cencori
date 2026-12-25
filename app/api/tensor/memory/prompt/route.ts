@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { desktopNote } from "@/lib/tensor-device";
 import { promptContext } from "@/lib/tensor-memory";
 import { memoryCaller, memoryJson, memorySpeaker, text, threadPlace } from "@/lib/tensor-memory-request";
 
@@ -7,7 +8,8 @@ import { memoryCaller, memoryJson, memorySpeaker, text, threadPlace } from "@/li
  * memory hook, before the agent reads it). On a chat's first message, also the most important of
  * what is known about the person and the project, and earlier chats about the same thing.
  *
- * Body: `{ threadId, prompt, first, known }`, `known` being the ids already given in this chat.
+ * Body: `{ threadId, prompt, first, known, device }`, `known` being the ids already given in this
+ * chat, `device` the desktop app's system: its agent is told where it is on a chat's first message.
  * Answers `{ context, ids }`; `context` is empty when there is nothing to say.
  */
 export async function POST(request: NextRequest) {
@@ -21,6 +23,7 @@ export async function POST(request: NextRequest) {
   }
   const prompt = text(body.prompt, 4000);
   if (!prompt) return memoryJson({ context: "", ids: [] });
+  const device = !caller.taskId && body.first === true ? desktopNote(body.device) : "";
   const known = Array.isArray(body.known) ? body.known.filter((id): id is string => typeof id === "string").slice(0, 500) : [];
   try {
     // Who the chat is with: a teammate's chat in a team's project is theirs (memorySpeaker).
@@ -33,9 +36,9 @@ export async function POST(request: NextRequest) {
       known,
       place: threadPlace(caller, body.threadId),
     });
-    return memoryJson(result);
+    return memoryJson({ ...result, context: [device, result.context].filter(Boolean).join("\n\n") });
   } catch (error) {
     console.error("[Tensor Memory] Building a message's context failed", error);
-    return memoryJson({ context: "", ids: [] });
+    return memoryJson({ context: device, ids: [] });
   }
 }

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { markMessageVia } from "@/lib/tensor-chats";
+import { DEVICE_USE } from "@/lib/tensor-device";
 
 /**
  * The channels someone has Tensor on, besides the app: which reach a given conversation, whether
@@ -109,7 +110,7 @@ export type TurnPlace = "app" | "whatsapp" | "first";
  * What Tensor is told about its channels, each turn: where it is being talked to, where its answer
  * goes, and what reaches them where. Facts only; how it says them is its own.
  */
-export function channelsNote(input: { place: TurnPlace; reach: WhatsAppReach | null; clock: (at: Date) => string; phoneTold: boolean; now?: number }): string {
+export function channelsNote(input: { place: TurnPlace; reach: WhatsAppReach | null; clock: (at: Date) => string; phoneTold: boolean; device?: string | null; now?: number }): string {
   const { place, reach } = input;
   const open = isOpen(reach, input.now);
   const lines = [
@@ -117,7 +118,7 @@ export function channelsNote(input: { place: TurnPlace; reach: WhatsAppReach | n
     place === "whatsapp"
       ? "- Now: they are writing on WhatsApp, and this answer goes to them there. It is kept in the Tensor app too."
       : place === "app"
-        ? "- Now: they are writing in the Tensor app (web, phone or desktop), not on WhatsApp. This answer shows in the app only."
+        ? `- Now: they are writing ${input.device ?? "in the Tensor app (web, phone or desktop; which one is not known)"}, not on WhatsApp. This answer shows in the app only, wherever they are signed in.${input.device ? ` ${DEVICE_USE}` : ""}`
         : `- Now: you are speaking first. This goes in the Tensor app${open ? ", and to their WhatsApp too" : ", and not to WhatsApp"}.`,
   ];
   if (!reach) lines.push("- WhatsApp: whether it is linked could not be checked just now. Say so if it matters; do not guess.");

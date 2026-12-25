@@ -66,6 +66,7 @@ import {
   type ScheduleRow,
 } from "@/lib/tensor-schedules";
 import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
+import { deviceLine } from "@/lib/tensor-device";
 
 
 /** The model a plain chat answers with: the one the web's project chats use, open to every plan. */
@@ -1387,6 +1388,8 @@ export async function POST(request: NextRequest, context: Context) {
         reach: whatsAppHere,
         clock: (at) => localTime(at, timeZone),
         phoneTold: Boolean(chatBot || home),
+        // The phone, browser or computer this message came from (lib/tensor-device.ts).
+        device: serverRun ? null : deviceLine(request.headers),
       })}`;
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
