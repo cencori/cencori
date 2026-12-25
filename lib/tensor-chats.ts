@@ -493,6 +493,7 @@ export type ChatAction =
   | "rename_yourself"
   | "save_their_name"
   | "adapt_to_them"
+  | "choose_model"
   | "watch_email"
   | "follow_up_later"
   | "react"
@@ -622,6 +623,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `handed this job to your computer: "${(action.input.job ?? "").slice(0, 200)}" (a card under your answer follows it; its result comes into this conversation when it is done)`;
       case "rename_yourself":
         return action.input.name ? `took the name "${action.input.name}" they gave you (it shows over your face now)` : "went back to the name Tensor";
+      case "choose_model":
+        return `switched the model you answer them with to ${action.input.name ?? "another"}`;
       case "save_their_name":
         return `saved their name, ${action.input.name ?? ""}`;
       case "make_bot":

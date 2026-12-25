@@ -55,6 +55,7 @@ const ABILITIES: Ability[] = [
     what: "Change Tensor itself for them, right here: project settings (password, variables, rename, archive, unpublish), their apps and WhatsApp, their name, your voice, and their memory. tensor_actions lists every one.",
   },
   { tools: ["watch_email"], what: "Watch their email and tell them about it the way they ask: every one as it comes, only what matters, only from some people, at set times, or not at all." },
+  { tools: ["choose_model"], what: "Switch the model you answer them with, on plans that include choosing (Max and Ultra)." },
   { tools: ["rename_yourself"], what: "Take a new name when they give you one." },
   { tools: ["check_usage"], what: "Tell them how much of their plan they have used and what is left." },
   { tools: ["ask_questions"], what: "Ask them a question with options to tap, when picking is easier than typing." },

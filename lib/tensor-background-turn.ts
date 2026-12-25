@@ -114,6 +114,8 @@ export type BackgroundTurnDeps = {
   tendEveryMs?: number;
   /** Run on the machine once the turn has ended, before the connection closes: what it made. */
   collect?: (client: RuntimeClient) => Promise<void>;
+  /** The model the turn runs on; left out, the conversation's own. */
+  model?: string;
   /** Aborted to stop the turn (the person pressed Stop): it is interrupted and followed to its end. */
   stop?: AbortSignal;
 };
@@ -148,7 +150,7 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
   if (!input.resume) {
     // Model calls are served only under an open reservation; one turn at a time per account.
     const key = randomUUID();
-    const reservation = await deps.reserve(key, DEFAULT_MODEL);
+    const reservation = await deps.reserve(key, deps.model ?? DEFAULT_MODEL);
     if (!reservation.allowed) {
       if (reservation.reason === "concurrency_limit") return { error: "Tensor is working on something else for this account.", status: "busy" };
       return failed(
@@ -289,6 +291,7 @@ export async function driveBackgroundTurn(input: BackgroundTurnInput, deps: Back
         // The project's machine is the sandbox, as on the web: it may commit, and reach the network.
         sandboxPolicy: { networkAccess: "enabled", type: "externalSandbox" },
         threadId,
+        ...(deps.model ? { model: deps.model, modelProvider: "cencori" } : {}),
       });
       turnId = started.turn.id;
       if (turnKey) await deps.started?.({ threadId, turnId, turnKey });

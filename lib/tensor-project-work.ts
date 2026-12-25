@@ -227,6 +227,8 @@ async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<
     // Someone working in the project themselves, or another site before this one: this waits its turn for a while.
     busyWaitMs: (web ? 5 : 3) * 60_000,
     startThread: place.fresh,
+    // Work they asked for runs on the model they chose, as the conversation it came from does.
+    model: await (await import("@/lib/tensor-models")).projectModelFor(admin, job.user_id).catch(() => undefined),
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The work broke off." }));
   // Settled already (it ran past the time the card waits): what it says has been said.
   const { data: still } = await admin.from(TABLE).select("status").eq("id", job.id).maybeSingle();

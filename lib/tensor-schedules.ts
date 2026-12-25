@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { DEFAULT_TENSOR_MODEL } from "@/lib/tensor-models";
 import { localDate, safeTimeZone, zoneCity, zonedInstant } from "@/lib/studio/time";
 
 /*
@@ -492,6 +493,8 @@ export async function runInProjectChat(
     busyWaitMs?: number;
     /** Files to put in the project before the turn (paths under its workspace, /data/repo). */
     files?: Array<{ path: string; bytes: ArrayBuffer }>;
+    /** The model it runs on; Maximo unless they are to have the one they chose (lib/tensor-models.ts). */
+    model?: string;
     /** A chat with no conversation yet starts one (a new bot's first turn), kept as the chat's. */
     startThread?: boolean;
   },
@@ -516,6 +519,8 @@ export async function runInProjectChat(
     reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, input.userId, key, model),
     finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, input.userId, key, turnId),
     turnEnded: () => noteTurnEnded(admin, input.taskId),
+    // Said each time: the conversation otherwise stays on whatever it last ran on.
+    model: input.model ?? DEFAULT_TENSOR_MODEL,
     ...(threadId
       ? {}
       : {

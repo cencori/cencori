@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { tensorModel } from "@/lib/tensor-models";
 
 type Admin = SupabaseClient;
 
@@ -14,6 +15,8 @@ export type TensorProfile = {
   tensorAvatar: TensorAvatar | null;
   /** The name they gave Tensor (Tensor 2.0); null is "Tensor". */
   tensorName: string | null;
+  /** The model they chose to be answered with (lib/tensor-models.ts); null is Maximo. */
+  model: string | null;
 };
 
 /**
@@ -91,6 +94,7 @@ export function profileJson(
     voice: (row?.tensor_voice as string | null) ?? null,
     tensorAvatar: readTensorAvatar(row?.tensor_avatar),
     tensorName: cleanTensorName(row?.tensor_name) ?? null,
+    model: tensorModel(row?.tensor_model)?.id ?? null,
   };
 }
 

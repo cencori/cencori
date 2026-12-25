@@ -68,15 +68,11 @@ import {
 } from "@/lib/tensor-schedules";
 import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
 import { deviceLine } from "@/lib/tensor-device";
+import { CHOOSE_MODEL_TOOL, chooseModel, DEFAULT_TENSOR_MODEL, modelFor, modelLine, readChosenModel, tensorModel } from "@/lib/tensor-models";
 
 
-/** The model a plain chat answers with: the one the web's project chats use, open to every plan. */
-const CHAT_MODEL = "maximo-atlas-1.5";
-/**
- * What the web's model picker may choose instead (its Auto is CHAT_MODEL). The plan's model rules
- * are applied by the inference route, as for every call; this only keeps unknown names out.
- */
-const PICKABLE_MODELS = new Set(["deepseek-v4-pro", "glm-5.3-flash", "gpt-6-astra", "claude-opus-5-5"]);
+/** The model a chat answers with unless they chose another (lib/tensor-models.ts), open to every plan. */
+const CHAT_MODEL = DEFAULT_TENSOR_MODEL;
 
 /** How long one answer may go on. */
 const ANSWER_MAX_TOKENS = 8192;
@@ -859,8 +855,10 @@ export async function POST(request: NextRequest, context: Context) {
   let text = "";
   /** Pictures sent with the message (pasted or dropped), as data URLs: seen by the model this turn. */
   let images: string[] = [];
-  /** The model that answers: the one picked, or the chat's own. */
-  let model = CHAT_MODEL;
+  /** The model that answers: the one they chose, or the chat's own. */
+  let model: string = CHAT_MODEL;
+  /** One picked in the composer of a page from before the setting. */
+  let pickedModel: string | null = null;
   /** Their clock, as their browser says (for schedules and the time); Lagos when it does not. */
   let timeZone = safeTimeZone(null);
   let toldTimeZone = false;
@@ -921,7 +919,7 @@ export async function POST(request: NextRequest, context: Context) {
       timeZone = safeTimeZone(body.timeZone);
       toldTimeZone = timeZone === body.timeZone;
     }
-    if (typeof body.model === "string" && PICKABLE_MODELS.has(body.model)) model = body.model;
+    pickedModel = tensorModel(body.model)?.id ?? null;
     // Apps from before pictures were made ready in the composer (and WhatsApp) send them whole.
     const sent = Array.isArray(body.images) ? body.images : [];
     images = sent.filter((image): image is string => typeof image === "string" && IMAGE_DATA_URL.test(image));
@@ -1024,7 +1022,6 @@ export async function POST(request: NextRequest, context: Context) {
     images = [];
     fileRefs = [];
     pictureRefs = [];
-    model = CHAT_MODEL;
   }
 
   // Their files, as kept when each was sent: only this conversation's own, with their words.
@@ -1064,6 +1061,11 @@ export async function POST(request: NextRequest, context: Context) {
     text = heldNote(heldTexts);
   }
 
+  // What they chose to be answered with. What Tensor does by itself (a hello, texting first, a
+  // schedule) stays on Maximo.
+  const chosenModel = scheduledRun || greeting ? null : (pickedModel ?? (await readChosenModel(admin, user.id).catch(() => null)));
+  if (chosenModel) model = chosenModel;
+
   // The turn first: a message that cannot be answered is not kept.
   // The answer's turn. What it may spend is the period's allowance and their credits, nothing
   // else (database/brimble/7800): it goes on until they are spent.
@@ -1078,7 +1080,7 @@ export async function POST(request: NextRequest, context: Context) {
     console.error("[Tensor Chats] Reserving a chat turn failed", reserveError);
     return json({ error: "Tensor could not reserve usage for this message.", code: "usage_unavailable" }, 503);
   }
-  const reserved = reservation as { allowed?: boolean; reason?: string; reset_at?: string | null } | null;
+  const reserved = reservation as { allowed?: boolean; reason?: string; reset_at?: string | null; model_policy?: string; percentage_used?: number } | null;
   if (!reserved?.allowed) {
     const back = comesBack(reserved?.reset_at);
     return json(
@@ -1092,6 +1094,9 @@ export async function POST(request: NextRequest, context: Context) {
       429,
     );
   }
+  // Chosen on a plan that has since ended: Maximo again, until one that includes choosing.
+  const answering = modelFor(chosenModel, reserved.model_policy);
+  model = answering.id;
   const entitlement = gatewayEntitlementFrom(reserved);
   if (entitlement) await setCachedTensorAccess(user.id, entitlement);
 
@@ -1256,10 +1261,11 @@ export async function POST(request: NextRequest, context: Context) {
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
   /** Every tool this conversation has: what Tensor knows it can do, even in a turn that may use fewer. */
   const allTurnTools = () =>
-    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL>([
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL>([
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
       ...(home && !schedule ? NAME_TOOLS : []),
+      ...(!schedule && !groupRun ? [CHOOSE_MODEL_TOOL] : []),
       // A message of theirs to react to, in a conversation that texts (their one chat, a bot's).
       ...((home || chatBot) && reactTarget() ? [REACT_TOOL] : []),
     ]);
@@ -1272,7 +1278,20 @@ export async function POST(request: NextRequest, context: Context) {
   const mayUse = (name: string) => !checkInRun || (eventTurn ? EVENT_TOOLS : TEXTING_FIRST_TOOLS).has(name);
   const turnTools = () => allTurnTools().filter((tool) => mayUse(tool.function.name));
   /** One model call: the conversation so far, with the search tool while searches remain. */
-  const callModel = (messages: ChatMessage[], withTools: boolean, force?: string) =>
+  const callModel = async (messages: ChatMessage[], withTools: boolean, force?: string): Promise<Response | null> => {
+    const pictured = messages.some((one) => Array.isArray(one.content) && one.content.some((part) => part.type === "image_url"));
+    const using = answering.textOnly && pictured ? CHAT_MODEL : model;
+    const response = await callWith(using, messages, withTools, force);
+    if (using === CHAT_MODEL || response?.ok || upstreamAbort.signal.aborted) return response;
+    // The model they chose cannot answer just now: Maximo does, for the rest of this answer, unless
+    // it was their allowance that refused it.
+    const refused = response ? ((await response.clone().json().catch(() => null)) as { code?: unknown } | null) : null;
+    if (response?.status === 402 || (typeof refused?.code === "string" && (ALLOWANCE_SPENT.has(refused.code) || refused.code.startsWith("basecode_")))) return response;
+    console.error("[Tensor Chats] Their chosen model did not answer; Maximo does", { model: using, status: response?.status ?? null, code: refused?.code ?? null });
+    model = CHAT_MODEL;
+    return callWith(CHAT_MODEL, messages, withTools, force);
+  };
+  const callWith = (using: string, messages: ChatMessage[], withTools: boolean, force?: string) =>
     inference(
       new NextRequest(`${origin}/api/tensor/inference/v1/chat/completions`, {
         method: "POST",
@@ -1280,11 +1299,11 @@ export async function POST(request: NextRequest, context: Context) {
         // running beside it (database/brimble/7000_tensor_usage_by_turn.sql).
         headers: { authorization, "content-type": "application/json", [TENSOR_TURN_HEADER]: turnKey },
         body: JSON.stringify({
-          model,
+          model: using,
           stream: true,
-          max_tokens: ANSWER_MAX_TOKENS,
+          max_tokens: Math.min(ANSWER_MAX_TOKENS, tensorModel(using)?.maxTokens ?? ANSWER_MAX_TOKENS),
           // A hello and the first words between them need no long thinking, and waiting is all they see of it.
-          ...(firstHello || justMet ? { reasoning_effort: "low" } : {}),
+          ...((firstHello || justMet) && using === CHAT_MODEL ? { reasoning_effort: "low" } : {}),
           messages,
           ...(withTools ? { tools: turnTools(), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
@@ -1497,6 +1516,7 @@ export async function POST(request: NextRequest, context: Context) {
       ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
       : "") +
     (mailLine ? `\n\n${mailLine}` : "") +
+    (schedule || groupRun || checkInRun ? "" : `\n\n${modelLine(answering, reserved.model_policy, Number(reserved.percentage_used) || 0)}`) +
     channelLines +
     beatenLine +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
@@ -2435,6 +2455,14 @@ export async function POST(request: NextRequest, context: Context) {
               result = set
                 ? { set: when, note: when === "off" ? "You no longer tell them of email as it comes." : "It starts with the next new email, not what is already there. It needs their Gmail or Zoho Mail connected: if you do not know that one is, check with connected_apps and offer to connect it. Say what will happen in a line." }
                 : { error: "That could not be set just now." };
+            } else if (action.name === "choose_model") {
+              const chose = await chooseModel(admin, user.id, action.input.model).catch(() => ({ ok: false as const, error: "That could not be saved just now." }));
+              // The page reads their profile again when it sees the step (input.action).
+              const input = { name: chose.ok ? chose.model.name : "", action: "profile.model" };
+              step = chose.ok ? { type: "action", name: action.name, input, status: "done" } : { type: "action", name: action.name, input, status: "failed", error: chose.error };
+              result = chose.ok
+                ? { set: chose.model.name, note: "It starts with their next message, on the web, their phone and WhatsApp. Say so in a line, with how it uses their allowance beside Maximo when that is more." }
+                : { error: chose.error };
             } else if (action.name === "adapt_to_them") {
               const { keepManner } = await import("@/lib/tensor-one-chat");
               const written = await keepManner(admin, user.id, action.input.manner);
@@ -2755,6 +2783,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "rename_yourself") return { name: "rename_yourself", input: { name: text("name", 40) } };
   if (call.function.name === "watch_email") return { name: "watch_email", input: { when: text("when", 12), which: text("which", 800) } };
+  if (call.function.name === "choose_model") return { name: "choose_model", input: { model: text("model", 60) } };
   if (call.function.name === "adapt_to_them") return { name: "adapt_to_them", input: { manner: text("manner", 1200) } };
   if (call.function.name === "react") {
     const emoji = asReaction(text("emoji", 16));
