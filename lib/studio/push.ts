@@ -17,6 +17,7 @@ type Admin = ReturnType<typeof createAdminClient>;
 export const PUSH_SLUG = "studio_push";
 const DEVICES_MAX = 50;
 const EXPO_SEND_URL = "https://exp.host/--/api/v2/push/send";
+const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
 /** Expo takes at most 100 messages a request. */
 const EXPO_BATCH = 100;
 const TTL_SECONDS = 60 * 60 * 24;
@@ -118,8 +119,15 @@ async function sendWeb(devices: WebPushDevice[], message: PushMessage): Promise<
 }
 
 /** Send to phones through Expo; returns the tokens Expo says are no longer registered. */
-export async function sendExpo(devices: ExpoPushDevice[], message: PushMessage, fetcher: typeof fetch = fetch): Promise<string[]> {
+export async function sendExpo(
+    devices: ExpoPushDevice[],
+    message: PushMessage,
+    fetcher: typeof fetch = fetch,
+    /** Given the ids of what Expo took, to ask later whether it reached the phone (expoReceipts). */
+    onTaken?: (ids: string[]) => void,
+): Promise<string[]> {
     const gone: string[] = [];
+    const taken: string[] = [];
     for (let i = 0; i < devices.length; i += EXPO_BATCH) {
         const batch = devices.slice(i, i + EXPO_BATCH);
         const response = await fetcher(EXPO_SEND_URL, {
@@ -146,14 +154,42 @@ export async function sendExpo(devices: ExpoPushDevice[], message: PushMessage, 
                 ttl: TTL_SECONDS,
             }))),
         }).catch(() => null);
-        if (!response?.ok) continue;
+        if (!response?.ok) {
+            console.error("[Push] Expo did not take a notification", { status: response?.status ?? "unreachable", devices: batch.length });
+            continue;
+        }
         // One ticket per message, in order.
-        const tickets = ((await response.json().catch(() => null)) as { data?: Array<{ status?: string; details?: { error?: string } }> } | null)?.data;
+        const tickets = ((await response.json().catch(() => null)) as { data?: Array<{ status?: string; id?: string; details?: { error?: string } }> } | null)?.data;
         tickets?.forEach((ticket, index) => {
+            if (ticket?.status === "ok" && ticket.id) taken.push(ticket.id);
+            // Its kind only: Expo's own words carry the phone's token.
+            if (ticket?.status === "error") console.error("[Push] Expo refused a notification", { error: ticket.details?.error ?? "unknown" });
             if (ticket?.status === "error" && ticket.details?.error === "DeviceNotRegistered" && batch[index]) gone.push(batch[index].token);
         });
     }
+    if (taken.length) onTaken?.(taken);
     return gone;
+}
+
+/** Whether what Expo took went on to Apple or Google: how many did, and why the rest did not. */
+export async function expoReceipts(ids: string[], fetcher: typeof fetch = fetch): Promise<{ delivered: number; errors: string[] } | null> {
+    const response = await fetcher(EXPO_RECEIPTS_URL, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            ...(process.env.EXPO_ACCESS_TOKEN ? { Authorization: `Bearer ${process.env.EXPO_ACCESS_TOKEN}` } : {}),
+        },
+        body: JSON.stringify({ ids }),
+    }).catch(() => null);
+    if (!response?.ok) return null;
+    const data = ((await response.json().catch(() => null)) as { data?: Record<string, { status?: string; details?: { error?: string } }> } | null)?.data;
+    if (!data) return null;
+    const receipts = Object.values(data);
+    return {
+        delivered: receipts.filter((one) => one.status === "ok").length,
+        errors: receipts.filter((one) => one.status === "error").map((one) => one.details?.error ?? "unknown"),
+    };
 }
 
 /** Tell everyone on the project who turned notifications on. Never throws. */

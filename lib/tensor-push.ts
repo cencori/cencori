@@ -11,6 +11,8 @@ type Admin = { from: (table: string) => any };
 const TABLE = "tensor_push_devices";
 /** What a notification shows of a message: its start. */
 const BODY_CHARS = 160;
+/** How long after sending Expo is asked whether it reached the phone: it knows within moments. */
+const RECEIPTS_AFTER_MS = 30_000;
 
 export type BotPush = { userId: string; botId: string | null; botName: string; chatId: string; text: string };
 
@@ -63,8 +65,8 @@ export async function pushToPerson(admin: Admin, push: BotPush): Promise<void> {
     if (!body) return;
     const { data } = await admin.from(TABLE).select("token, user_id, created_at").eq("user_id", push.userId).limit(20);
     const devices = ((data ?? []) as Array<{ token: string; user_id: string; created_at: string }>).map((row) => ({ kind: "expo" as const, ...row }));
-    if (!devices.length) return;
-    const { sendExpo } = await import("@/lib/studio/push");
+    if (!devices.length) return void console.info("[Tensor Push] No phone to tell", { user: push.userId });
+    const { expoReceipts, sendExpo } = await import("@/lib/studio/push");
     const gone = await sendExpo(devices, {
       title: push.botName,
       body,
@@ -74,6 +76,15 @@ export async function pushToPerson(admin: Admin, push: BotPush): Promise<void> {
       url: push.botId ? `tensor://bot/${push.botId}` : `tensor://chat/${push.chatId}`,
       // One notification per conversation: a newer message replaces the older.
       tag: `chat:${push.chatId}`,
+    }, undefined, (ids) => {
+      // Whether it got there, in the log: a phone that never rings is otherwise silent here too.
+      setTimeout(() => {
+        void expoReceipts(ids).then((told) =>
+          told && !told.errors.length
+            ? console.info("[Tensor Push] Told their phone", { user: push.userId, sent: ids.length, delivered: told.delivered })
+            : console.error("[Tensor Push] Did not reach their phone", { user: push.userId, sent: ids.length, errors: told?.errors ?? ["no receipt"] }),
+        );
+      }, RECEIPTS_AFTER_MS).unref?.();
     });
     if (gone.length) await admin.from(TABLE).delete().in("token", gone);
   } catch (error) {
