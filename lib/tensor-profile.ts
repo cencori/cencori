@@ -110,7 +110,7 @@ export function cleanTensorAvatar(value: unknown): TensorAvatar | null {
   return person && tone && background ? { person, tone, background } : null;
 }
 
-function readTensorAvatar(value: unknown): TensorAvatar | null {
+export function readTensorAvatar(value: unknown): TensorAvatar | null {
   if (typeof value !== "string") return null;
   try {
     return cleanTensorAvatar(JSON.parse(value));

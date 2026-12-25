@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { expoReceipts, sendExpo } from "@/lib/studio/push";
-import { faceUrlFor, pushBody } from "@/lib/tensor-push";
+import { faceUrl, faceUrlFor, pushBody } from "@/lib/tensor-push";
 
 describe("what a notification shows of a message", () => {
   it("is its plain start, one line, without Markdown or quotes", () => {
@@ -16,6 +16,17 @@ describe("what a notification shows of a message", () => {
     );
     expect(faceUrlFor({ id: "b2", kind: "bot", avatar: null })).toBe("https://www.tensorade.app/api/face/avatar?seed=b2");
     expect(faceUrlFor({ id: "t", kind: "tensor", avatar: null })).toBe("https://www.tensorade.app/api/face/avatar?tensor=1");
+  });
+
+  it("sends the one chat's notifications with the face they gave Tensor, or its own", async () => {
+    const admin = (tensor_avatar: unknown) => {
+      const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: { tensor_avatar } }) };
+      return { from: vi.fn(() => query) };
+    };
+    const chosen = admin('{"person":"Robot","tone":"Default","background":"#c4b5f2"}');
+    expect(await faceUrl(chosen, "u", null)).toBe("https://www.tensorade.app/api/face/avatar?person=Robot&tone=Default&bg=%23c4b5f2");
+    expect(chosen.from).toHaveBeenCalledWith("user_profiles");
+    expect(await faceUrl(admin(null), "u", null)).toBe("https://www.tensorade.app/api/face/avatar?tensor=1");
   });
 });
 
