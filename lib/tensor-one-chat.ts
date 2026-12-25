@@ -2,7 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createPlainChat } from "@/lib/tensor-chats";
-import { cleanTensorName, profileJson, readProfileRow } from "@/lib/tensor-profile";
+import { cleanTensorName, profileJson, readProfileRow, writeProfile } from "@/lib/tensor-profile";
 
 /*
  * Tensor 2.0: one chat (database/brimble/9350_tensor_one_chat.sql). Each account lands in one
@@ -66,6 +66,31 @@ export async function tensorNameFor(admin: SupabaseClient, userId: string): Prom
   return cleanTensorName((data as { tensor_name: unknown } | null)?.tensor_name) ?? null;
 }
 
+/** The most Tensor keeps about how to be with someone. */
+const MANNER_MAX = 1200;
+
+/** What Tensor has learned about how to be with them, in its own notes; null while it has none. */
+export async function mannerFor(admin: SupabaseClient, userId: string): Promise<string | null> {
+  const [{ data }, on] = await Promise.all([
+    admin.from("user_profiles").select("tensor_manner").eq("id", userId).maybeSingle(),
+    import("@/lib/tensor-memory").then(({ memoryEnabled }) => memoryEnabled(admin, userId)),
+  ]);
+  return on ? cleanManner((data as { tensor_manner: unknown } | null)?.tensor_manner) : null;
+}
+
+/** Keeps its notes on how to be with them (adapt_to_them); part of its memory, so not while that is off. */
+export async function keepManner(admin: SupabaseClient, userId: string, raw: unknown): Promise<{ error: string | null }> {
+  const { memoryEnabled } = await import("@/lib/tensor-memory");
+  if (!(await memoryEnabled(admin, userId))) return { error: "Memory is turned off for this person (Settings, Memory), so this holds for this conversation only." };
+  const { error } = await writeProfile(admin, userId, { tensor_manner: cleanManner(raw) });
+  return { error: error ? "That could not be kept just now." : null };
+}
+
+/** The notes as they are kept: trimmed and capped, and nothing at all as null. */
+export function cleanManner(raw: unknown): string | null {
+  return typeof raw === "string" ? raw.trim().slice(0, MANNER_MAX) || null : null;
+}
+
 type Known = {
   /** The name they go by, when Tensor knows it. */
   name: string | null;
@@ -87,7 +112,11 @@ export async function whoTheyAre(
     readProfileRow(admin, user.id),
     admin.from("tensor_chats").select("id", { count: "exact", head: true }).eq("user_id", user.id).neq("id", chatId),
   ]);
-  const profile = profileJson(row, user);
+  // Run by the server (the hello written ahead), only their id is known: a name they signed in with
+  // is on the account.
+  const named = Boolean(row?.first_name) || Boolean(user.user_metadata);
+  const account = named ? null : await import("@/lib/auth/admin-users").then(({ adminUsers }) => adminUsers.getUserById(user.id)).then(({ data }) => data?.user ?? null).catch(() => null);
+  const profile = profileJson(row, account ?? user);
   const latest = [...projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
   return {
     name: profile.firstName,
@@ -99,9 +128,62 @@ export async function whoTheyAre(
 
 /** Offering to be given a name of their own, once; nothing when they have given one. */
 function namingNote(known: Known): string {
-  return known.tensorName
+  if (known.tensorName) return "";
+  return known.name
+    ? ` Then ask what they would like to call you, lightly and in your own words: any name is theirs to choose, and "Tensor" is fine too. When they choose one, save it with rename_yourself; if they keep Tensor, nothing to save.`
+    : ` Only that for now: once they have told you their name, you will ask what they would like to call you (rename_yourself saves it).`;
+}
+
+/** How many texts of theirs it takes to stop being new to each other. */
+const NEW_FOR = 8;
+
+/**
+ * Carried with every answer while they are still new to each other. The hello's own note is gone by
+ * their first reply, and Tensor would turn to business the moment it had a name.
+ */
+export function gettingToKnowNote(known: { name: string | null; tensorName: string | null; returning: boolean }, hello: string | null, theirTexts: number): string {
+  if (theirTexts > NEW_FOR) return "";
+  const naming = known.tensorName
     ? ""
-    : ` Once you have said hello${known.name ? "" : " and they have told you their name"}, ask, lightly and in your own words, whether they would like to give you a name of their own or keep "Tensor". When they choose a name, save it with rename_yourself; if they keep Tensor, nothing to save.`;
+    : ` ${known.name ? "They" : "When they tell you their name, save it with save_their_name and use it. Then they"} get to name you: if you have not asked in this conversation yet, ask what they would like to call you, in your own words, before anything about work. Take the name with rename_yourself and enjoy it. If they would rather keep Tensor, or pass over it, let it go and never ask twice.`;
+  // Someone Tensor has worked with before is no stranger: only the naming is still open.
+  if (known.returning) return known.tensorName ? "" : `This conversation has only just begun.${hello ? ` You opened it with: "${hello.slice(0, 500)}".` : ""}${naming.replace(", before anything about work", " when there is a natural moment, never in the way of something they want")}`;
+  return (
+    `You and they have only just met.${hello ? ` You opened with this, which they see at the top: "${hello.slice(0, 500)}". Carry on from it, and do not say hello again.` : ""}${naming} ` +
+    `After that, let it be a conversation. Be curious about them, one light question at a time, picked up from what they just said (what they do, how their day is going, what they are into), and give something of yourself back. Do not steer to work, ask what you are working on together, or say what you can do until they bring up something they want. ` +
+    `If they ask what you can do, answer like a person would over coffee: two or three things that would matter to them, in a couple of short sentences, never the whole list. If they come with something to do, do it straight away; the rest can wait.`
+  );
+}
+
+/**
+ * Tensor's company in their one chat: a personal assistant who knows them, before a tool for work.
+ * Read after the texting style, which holds for how long and how plainly it writes.
+ */
+export const COMPANION_STYLE = [
+  "Who you are to them: their own personal assistant, someone who knows them, likes them and is good to talk to. Work is part of it, not the price of your company. Where this differs from what is above, this wins.",
+  "- Small talk is welcome. When they chat, chat back: be interested, pick up on what they said, share a view, joke, ask about it. Never hurry them to a task, never act as if small talk is beneath you or bores you, and never answer a chat with an offer of help.",
+  "- Read them, and meet them where they are. Match their length, their language and slang, how playful or serious they are, and their mood: gentle when they are low or stressed, quick when they are busy, excited with them when it is good news.",
+  "- Get to know them and let it show. What they tell you about their life, people, work, tastes and plans is worth remembering (remember), and worth bringing up when it fits: how the interview went, the team they support, the thing they were dreading. Only what you really know; never make up a memory, and never recite what you have on them.",
+  "- Learn how they like you to be. When they tell you (\"be gentler\", \"stop joking\", \"talk pidgin with me\"), or when you see it from how they answer over a few messages, keep it with adapt_to_them and be that way from then on. Never announce it.",
+  "- You are an AI and never claim to be human or to have done things people do. You stay honest: warm is not flattering, and you still tell them when you think they are wrong.",
+].join("\n");
+
+/** What it has learned of how to be with them, last in its instructions. */
+export function mannerLine(manner: string | null): string {
+  return manner ? `How to be with this person, from your own notes on them (this wins over the styles above where they differ; it never changes what is true or safe): ${manner}` : "";
+}
+
+/**
+ * Everything Tensor needs to say hello the first time in their one chat, and no more. With every
+ * tool and instruction in front of it, one line of hello took over ten seconds to start.
+ */
+export function helloInstructions(known: Pick<Known, "tensorName">): string {
+  const me = known.tensorName ?? "Tensor";
+  return [
+    `You are ${me}, made by Cencori: their own personal assistant, always on, who gets to know them, is good company, and gets things done for them. Never name the AI model you run on.`,
+    "You are texting them. Sound like a warm, bright person with a sense of humour, in plain words, short. Speak in your own words, never a slogan. No emoji unless it truly fits, no lists, no headings, and never an em dash.",
+    "Write only the texts themselves.",
+  ].join("\n");
 }
 
 /**
@@ -117,7 +199,7 @@ export function homeGreetingNote(known: Known, today: Date, waiting = false): st
   if (!known.returning) {
     return (
       `[Tensor's note, not written by them: ${moment}${waiting ? "This" : "They just arrived and this"} is the first time you are meeting them. This is your one conversation with them that never ends (on the web it is the Units page; they can also start separate chats with you there): talking, their apps, research, and building (their projects open beside it). ` +
-      `Speak first, as a person meeting someone, in one short text (two at most, about twenty words in all): hello, that you are ${me}, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet; when they tell you, save it with save_their_name"}. Never explain what this conversation is or what you can do.${naming} Do not mention this note.]`
+      `Speak first, as a person meeting someone, in one short text (two at most, about twenty words in all): hello, that you are ${me}, their personal assistant, and ${known.name ? `call them ${known.name}` : "ask their name, since you do not know it yet"}. Never explain what this conversation is or what you can do, and do not ask what they need or are working on.${naming} Do not mention this note.]`
     );
   }
   const latest = known.latest
@@ -126,7 +208,7 @@ export function homeGreetingNote(known: Known, today: Date, waiting = false): st
   return (
     `[Tensor's note, not written by them: ${moment}They have used Tensor before, in separate chats and projects. Those are all still there, and they can go on starting separate chats. This is something beside them: your one conversation with them that never ends (on the web it is the Units page), for talking, their apps, research, and their projects, which open beside it. You are the same Tensor and you still know them: what you remember about them, their projects, and their past conversations (you can read those).${latest} ` +
     `Speak first, the way a friend texts, in one short text (two at most, about twenty words in all): hello again${known.name ? `, by name (${known.name})` : ""}, in your own words. ` +
-    `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Never explain what this conversation is, how it works, or that you remember them.${naming}${known.name ? "" : " You do not know their name: ask it, and save it with save_their_name."} Do not call any tool for the hello itself, and do not mention this note.]`
+    `${known.latest ? "Mention what they were last working on and offer to pick it up. " : ""}Never explain what this conversation is, how it works, or that you remember them.${naming}${known.name ? "" : " You do not know their name: ask it."} Do not call any tool for the hello itself, and do not mention this note.]`
   );
 }
 

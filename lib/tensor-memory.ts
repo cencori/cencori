@@ -765,6 +765,8 @@ export async function forgetMemory(admin: Admin, userId: string, id: string): Pr
 
 /** Forgets everything: every fact about the person and their projects, and every kept turn. */
 export async function forgetEverything(admin: Admin, userId: string): Promise<void> {
+  // Its notes on how to be with them too (lib/tensor-one-chat.ts).
+  await admin.from("user_profiles").update({ tensor_manner: null }).eq("id", userId);
   const place = await memoryHome(admin);
   if (place) {
     const keys = await ownKeys(admin, userId);

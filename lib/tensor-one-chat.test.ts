@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { homeGreetingNote } = await import("@/lib/tensor-one-chat");
+const { cleanManner, gettingToKnowNote, helloInstructions, homeGreetingNote, mannerLine } = await import("@/lib/tensor-one-chat");
 const { cleanTensorName } = await import("@/lib/tensor-profile");
 
 const today = new Date("2026-12-16T12:00:00Z");
@@ -18,10 +18,17 @@ describe("Tensor's name", () => {
 });
 
 describe("the one chat's hello", () => {
-  it("asks someone new their name and offers to be renamed", () => {
+  it("asks someone new their name first, and what to be called only once it has it", () => {
     const note = homeGreetingNote({ name: null, returning: false, latest: null, tensorName: null }, today);
     expect(note).toContain("ask their name");
-    expect(note).toContain("rename_yourself");
+    expect(note).toContain("Only that for now");
+    expect(note).toContain("do not ask what they need");
+    expect(homeGreetingNote({ name: "Roy", returning: false, latest: null, tensorName: null }, today)).toContain("ask what they would like to call you");
+  });
+
+  it("is written from short instructions, under the name they gave it", () => {
+    expect(helloInstructions({ tensorName: "Ada" })).toContain("You are Ada");
+    expect(helloInstructions({ tensorName: null }).length).toBeLessThan(1000);
   });
 
   it("welcomes someone back by name with their latest project", () => {
@@ -55,5 +62,35 @@ describe("the one chat's daily check-in", () => {
     expect(note).toContain("Porfolio");
     expect(note).toContain("in your own words");
     expect(note).toContain("Do not mention this note.]");
+  });
+});
+
+describe("getting to know someone", () => {
+  const roy = { name: "Roy", tensorName: null, returning: false };
+
+  it("remembers its own hello, asks to be named, and leaves work for later", () => {
+    const note = gettingToKnowNote(roy, "Hey, I'm Tensor. What's your name?", 1);
+    expect(note).toContain("Hey, I'm Tensor. What's your name?");
+    expect(note).toContain("ask what they would like to call you");
+    expect(note).toContain("Do not steer to work");
+  });
+
+  it("saves a name it does not have yet, and does not ask to be named again once it is", () => {
+    expect(gettingToKnowNote({ ...roy, name: null }, null, 1)).toContain("save_their_name");
+    expect(gettingToKnowNote({ ...roy, tensorName: "Ada" }, null, 2)).not.toContain("rename_yourself");
+  });
+
+  it("is over after a few texts, and never treats someone who knows Tensor as a stranger", () => {
+    expect(gettingToKnowNote(roy, null, 9)).toBe("");
+    expect(gettingToKnowNote({ ...roy, returning: true }, null, 1)).not.toContain("only just met");
+    expect(gettingToKnowNote({ ...roy, returning: true, tensorName: "Ada" }, null, 1)).toBe("");
+  });
+
+  it("keeps its notes on how to be with them trimmed and capped", () => {
+    expect(cleanManner("  Playful, short.  ")).toBe("Playful, short.");
+    expect(cleanManner(" ")).toBeNull();
+    expect(cleanManner("x".repeat(5000))).toHaveLength(1200);
+    expect(mannerLine(null)).toBe("");
+    expect(mannerLine("Playful.")).toContain("Playful.");
   });
 });

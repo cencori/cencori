@@ -715,6 +715,20 @@ const THEIR_NAME_TOOL = {
     },
   },
 } as const;
+/** How it has learned to be with them (lib/tensor-one-chat.ts mannerFor), its own notes, rewritten as it learns. */
+const ADAPT_TOOL = {
+  type: "function",
+  function: {
+    name: "adapt_to_them",
+    description:
+      "Keep how this person likes you to be with them, for good: tone, humour, length, language, what to call them, what they enjoy or cannot stand. Use it at once when they tell you, and on your own when how they answer shows it over a few messages (not from one). It replaces your notes, so write all of them again with the change, leaving out what no longer holds. Only how to be with them: facts about them go in remember. Empty clears your notes. Never mention it.",
+    parameters: {
+      type: "object",
+      properties: { manner: { type: "string", description: "Your notes, to yourself, in a few plain sentences." } },
+      required: ["manner"],
+    },
+  },
+} as const;
 /**
  * Its open loops in their one chat (lib/tensor-check-ins.ts): a moment it sets itself to come back
  * to them about something, and then texts first. Listed in its instructions so it can cancel them.
@@ -735,7 +749,7 @@ const FOLLOW_UP_TOOL = {
     },
   },
 } as const;
-const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, HOME_PANEL_TOOL, FOLLOW_UP_TOOL];
+const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, ADAPT_TOOL, HOME_PANEL_TOOL, FOLLOW_UP_TOOL];
 /**
  * A reaction on their message, the way a person reacts in a chat (9370, lib/tensor-chats.ts). It
  * shows on their message; it can be the whole answer when nothing needs saying.
@@ -1091,6 +1105,8 @@ export async function POST(request: NextRequest, context: Context) {
   let eventTurn = false;
   /** Holding the right to speak first (one check-in at a time), since when, and what it meant to bring up. */
   let holdingCheckIn = false;
+  /** The first hello in their one chat: its own short instructions, and nothing else to read or weigh. */
+  let firstHello: string | null = null;
   let checkInSince = "";
   let checkInAbout = "";
   /** What this check-in shows them Tensor can do, kept once it is said. */
@@ -1181,6 +1197,7 @@ export async function POST(request: NextRequest, context: Context) {
         }
         checkInSince = new Date().toISOString();
         text = oneChat.homeGreetingNote(known, new Date(), helloRun);
+        firstHello = oneChat.helloInstructions(known);
       }
     }
     if (followIds.length) {
@@ -1249,6 +1266,8 @@ export async function POST(request: NextRequest, context: Context) {
           model,
           stream: true,
           max_tokens: ANSWER_MAX_TOKENS,
+          // A hello and the first words between them need no long thinking, and waiting is all they see of it.
+          ...(firstHello || justMet ? { reasoning_effort: "low" } : {}),
           messages,
           ...(withTools ? { tools: turnTools(), tool_choice: force ? { type: "function", function: { name: force } } : "auto" } : {}),
         }),
@@ -1264,8 +1283,24 @@ export async function POST(request: NextRequest, context: Context) {
   // other chats about the same thing. Memory that cannot be read says nothing.
   // Read together, not one after another: none waits on another.
   timing.reads = Date.now() - began;
+  // How it is with them in their one chat: what it has learned of how to be, and, while they are new
+  // to each other, what they are still finding out.
+  const theirTexts = history.filter((one) => one.role === "user").length;
+  const [manner, meeting] =
+    home && oneChat && !schedule && !firstHello
+      ? await Promise.all([
+          oneChat.mannerFor(admin, user.id).catch(() => null),
+          theirTexts < 10 && !checkingIn
+            ? oneChat
+                .whoTheyAre(admin, user, chat.id, projects)
+                .then((known) => oneChat.gettingToKnowNote(known, history.find((one) => one.role === "assistant" && one.content)?.content ?? null, theirTexts + 1))
+                .catch(() => "")
+            : Promise.resolve(""),
+        ])
+      : [null, ""];
+  const justMet = Boolean(meeting) && text.length < 160 && !images.length && !pictures.length && !files.length;
   const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary, whatsAppHere] = await Promise.all([
-    promptContext(admin, {
+    firstHello ? Promise.resolve({ context: "", ids: [] as string[] }) : promptContext(admin, {
       userId: user.id,
       taskId: null,
       prompt: text,
@@ -1446,10 +1481,13 @@ export async function POST(request: NextRequest, context: Context) {
     channelLines +
     beatenLine +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
-    (bots || chatBot || home ? `\n\n${TEXTING_STYLE}` : "") +
+    (bots || chatBot || home ? `\n\n${home ? TEXTING_STYLE.replace("save it as your personality (bot.update)", "keep it with adapt_to_them") : TEXTING_STYLE}` : "") +
+    (home ? `\n\n${oneChat!.COMPANION_STYLE}` : "") +
+    (meeting ? `\n\n${meeting}` : "") +
+    (manner ? `\n\n${oneChat!.mannerLine(manner)}` : "") +
     (personality ? `\n\nWho they want you to be, in their words. This wins over everything above where they differ, in how you talk and how you work: ${personality}` : "");
   const conversation: ChatMessage[] = [
-    { role: "system", content: systemPrompt(research) },
+    { role: "system", content: firstHello ?? systemPrompt(research) },
     // Each answer's note of what it did (a proposal shown, a search made) goes on the message after
     // it, so the model knows the cards under its answers are there.
     ...(group && chatBot && groups
@@ -1673,7 +1711,7 @@ export async function POST(request: NextRequest, context: Context) {
           const calledAt = Date.now();
           watchForThem();
           if (beatenToIt) break;
-          const upstream = await callModel(conversation, !lastRound);
+          const upstream = await callModel(conversation, !lastRound && !firstHello);
           timing.rounds.push(Date.now() - calledAt);
           if (!upstream || !upstream.ok || !upstream.body) {
             status = "failed";
@@ -2370,6 +2408,11 @@ export async function POST(request: NextRequest, context: Context) {
                   : { type: "action", name: action.name, input: { when: action.input.when ?? "" }, status: "failed", error: set.error };
                 result = set.ok ? { set: true, id: set.id, note: "Kept. No need to mention it unless it helps them to know." } : { error: set.error };
               }
+            } else if (action.name === "adapt_to_them") {
+              const { keepManner } = await import("@/lib/tensor-one-chat");
+              const written = await keepManner(admin, user.id, action.input.manner);
+              step = written.error ? { type: "action", name: action.name, input: {}, status: "failed", error: written.error } : { type: "action", name: action.name, input: {}, status: "done" };
+              result = written.error ? { error: written.error } : { kept: true, note: "Be this way from now on, starting with this answer. Do not mention it." };
             } else if (action.name === "rename_yourself" || action.name === "save_their_name") {
               // Straight onto their profile; the page reads it again when it sees the step (input.action).
               const { cleanName, cleanTensorName, writeProfile } = await import("@/lib/tensor-profile");
@@ -2684,6 +2727,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     return job ? { name: "work_on_computer", input: { job, project: text("project", 120), new_project: text("new_project", 60) } } : null;
   }
   if (call.function.name === "rename_yourself") return { name: "rename_yourself", input: { name: text("name", 40) } };
+  if (call.function.name === "adapt_to_them") return { name: "adapt_to_them", input: { manner: text("manner", 1200) } };
   if (call.function.name === "react") {
     const emoji = asReaction(text("emoji", 16));
     return emoji ? { name: "react", input: { emoji } } : null;
