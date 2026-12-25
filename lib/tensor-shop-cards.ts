@@ -185,6 +185,37 @@ export class ShopEvidence {
     return only;
   }
 
+  /** The photo a shop gave with the thing of this id or name (a menu's). */
+  photo(id: string | undefined, name: string): string | null {
+    let named: string | null = null;
+    const walk = (value: unknown, depth: number): string | null => {
+      if (!value || typeof value !== "object" || depth > 9) return null;
+      if (!Array.isArray(value)) {
+        const row = value as Record<string, unknown>;
+        const mine = id !== undefined && [row.id, row.item_id, row.menu_id, row.product_id].some((one) => one !== undefined && one !== null && String(one) === id);
+        if (mine || (!named && typeof row.name === "string" && bare(row.name) === bare(name))) {
+          const image = Object.entries(row).flatMap(([key, one]) => (/image|photo|picture|thumb/i.test(key) ? (httpsIn(one) ?? []) : []))[0];
+          if (image && mine) return image;
+          if (image) named = image;
+        }
+      }
+      for (const one of Object.values(value)) {
+        const image = walk(one, depth + 1);
+        if (image) return image;
+      }
+      return null;
+    };
+    for (const text of this.texts) {
+      try {
+        const image = walk(JSON.parse(text), 0);
+        if (image) return image;
+      } catch {
+        // Words, not data: no photo to find.
+      }
+    }
+    return named;
+  }
+
   /** An address or an id, as it was given. */
   has(value: string): boolean {
     return this.texts.some((text) => text.includes(value));
@@ -315,6 +346,45 @@ export function readBasket(args: Record<string, unknown>, evidence: ShopEvidence
   const said = amountOf(args.total);
   const total = said !== null && evidence.amount(said) ? said : sum;
   return { currency: currencyOf(args.currency), place, items, total };
+}
+
+const bare = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const httpsIn = (value: unknown): string | null => {
+  if (typeof value === "string") return /^https:\/\/\S{1,990}$/.test(value.trim()) ? value.trim() : null;
+  if (Array.isArray(value)) return httpsIn(value[0]);
+  return value && typeof value === "object" ? httpsIn((value as Record<string, unknown>).url ?? (value as Record<string, unknown>).src) : null;
+};
+
+/**
+ * A shop's basket often comes without photos (Chowdeck's does), though its menu has them: each
+ * thing takes the photo it had among the choices they were shown (`shown`: the cards of this chat,
+ * oldest first), or in what the shop answered now. By its id, else by its name at the same shop.
+ */
+export function withPhotos(card: BasketCard, shown: string[], evidence: ShopEvidence): BasketCard {
+  if (card.items.every((item) => item.image)) return card;
+  const known: { id?: string; name: string; place: string; image: string }[] = [];
+  for (const raw of [...shown].reverse()) {
+    try {
+      const earlier = JSON.parse(raw) as Partial<PicksCard & BasketCard>;
+      for (const one of [...(earlier.picks ?? []), ...(earlier.items ?? [])] as (Pick & BasketItem)[]) {
+        if (one.image) known.push({ id: one.id, name: bare(one.name), place: bare(one.place ?? earlier.place ?? ""), image: one.image });
+      }
+    } catch {
+      // Not readable: the others are looked at.
+    }
+  }
+  const place = bare(card.place);
+  const photoOf = (item: BasketItem) =>
+    (item.id && known.find((one) => one.id === item.id)?.image) ||
+    known.find((one) => one.name === bare(item.name) && one.place && (one.place.includes(place) || place.includes(one.place)))?.image ||
+    evidence.photo(item.id, item.name);
+  return {
+    ...card,
+    items: card.items.map((item) => {
+      const image = item.image ?? photoOf(item);
+      return image ? { ...item, image } : item;
+    }),
+  };
 }
 
 /** What a card showed, for the model on the next turn: their "the second one" means these, in order. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readApproval, readBasket, readPicks, readShopCards, ShopEvidence, shopCardNote } from "./tensor-shop-cards";
+import { readApproval, readBasket, readPicks, readShopCards, ShopEvidence, shopCardNote, withPhotos } from "./tensor-shop-cards";
 
 function shop(...answers: unknown[]): ShopEvidence {
   const evidence = new ShopEvidence();
@@ -64,6 +64,14 @@ describe("cards from a shop", () => {
     expect(readApproval(asked, evidence, evidence.about("co_9"), now)).toHaveProperty("error");
     expect(readApproval({ ...asked, total: 7000 }, evidence, evidence.about("co_1"), now)).toHaveProperty("error");
     expect(readApproval(asked, evidence, evidence.about("co_1"), now + 10 * 60_000)).toHaveProperty("error");
+  });
+
+  it("gives the basket the photos its choices had, or the menu's", () => {
+    const basket = { currency: "NGN", place: "Chicken Republic - Idi iroko", items: [{ name: "Refuel Max Combo", quantity: 1, price: 3900, id: "9" }, { name: "Moin moin", quantity: 1, price: 900 }, { name: "Pack", quantity: 1, price: 400 }], total: 5200 };
+    const picks = JSON.stringify({ currency: "NGN", picks: [{ name: "Refuel Max", place: "Elsewhere", id: "9", image: "https://c.com/a.jpg" }, { name: "Moin Moin", place: "Chicken Republic", image: "https://c.com/b.jpg" }, { name: "Pack", place: "Buka", image: "https://c.com/other.jpg" }] });
+    expect(withPhotos(basket, ["not json", picks], shop()).items.map((item) => item.image)).toEqual(["https://c.com/a.jpg", "https://c.com/b.jpg", undefined]);
+    const menu = { data: [{ id: 9, name: "Refuel Max Combo", images: [{ url: "https://c.com/m.jpg" }] }, { id: 3, name: "Moin moin", image_url: "https://c.com/n.jpg" }] };
+    expect(withPhotos(basket, [], shop(menu)).items.map((item) => item.image)).toEqual(["https://c.com/m.jpg", "https://c.com/n.jpg", undefined]);
   });
 
   it("reads amounts and lists however the model wrote them", () => {

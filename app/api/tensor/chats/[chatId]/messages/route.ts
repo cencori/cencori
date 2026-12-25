@@ -1,6 +1,6 @@
 import { readChatSummary, refreshChatSummary, summaryLine } from "@/lib/tensor-chat-summary";
 import { capabilitiesNote } from "@/lib/tensor-capabilities";
-import { readApproval, readBasket, readPicks, readShopCards, SHOP_CARD_TOOLS, SHOP_CARDS, ShopEvidence, type ShopCard } from "@/lib/tensor-shop-cards";
+import { readApproval, readBasket, readPicks, readShopCards, SHOP_CARD_TOOLS, SHOP_CARDS, ShopEvidence, withPhotos, type ShopCard } from "@/lib/tensor-shop-cards";
 import { comesBack } from "@/lib/tensor-allowance";
 import { CHAT_FILES_MAX, readChatFiles } from "@/lib/tensor-chat-files";
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
@@ -2210,6 +2210,8 @@ export async function POST(request: NextRequest, context: Context) {
                   shownChars: shown.length,
                   cut: shown.endsWith("ask for fewer, or narrower)"),
                   ...(connection && orders.followable(connection.slug) && ran.ok && tool && /cart|checkout|order|payment/.test(tool.operation.name) ? { fields: apps.fieldNames(ran.data).join(" ") } : {}),
+                  // A shop saying no: its reason, with every figure hidden.
+                  ...(connection && orders.followable(connection.slug) && !ran.ok ? { why: ran.error.replace(/\d/g, "#").slice(0, 200) } : {}),
                 });
                 result = sealed
                   ? {
@@ -2370,7 +2372,11 @@ export async function POST(request: NextRequest, context: Context) {
               let card: object | { error: string };
               if (carded) card = { error: "You already showed a card in this answer." };
               else if (action.name === "show_picks") card = readPicks(wanted, evidence);
-              else if (action.name === "show_basket") card = readBasket(wanted, evidence);
+              else if (action.name === "show_basket") {
+                const basket = readBasket(wanted, evidence);
+                const shown = [...traces.values()].flat().flatMap((part) => (part.type === "action" && (part.name === "show_picks" || part.name === "show_basket") && part.input.card ? [part.input.card] : []));
+                card = "error" in basket ? basket : withPhotos(basket, shown, evidence);
+              }
               else if (action.name === "show_approval") card = readApproval(wanted, evidence, quote);
               else {
                 // Followed since it was paid for; one from before that, from now on.
