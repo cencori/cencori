@@ -6,6 +6,9 @@
 
 const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic" };
 
+/** The ending a kind of picture is kept under. */
+export const extensionOf = (type: string) => EXTENSIONS[type] ?? "png";
+
 /** A picture sent as a data URL, as bytes and its type; null when it is not one. */
 export function readDataUrl(url: string): { type: string; bytes: Uint8Array } | null {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(url);
@@ -21,7 +24,7 @@ export async function keepChatImages(chatId: string, images: string[]): Promise<
     images.map(async (image) => {
       const read = readDataUrl(image);
       if (!read) return null;
-      const key = `chats/${chatId}/${crypto.randomUUID()}.${EXTENSIONS[read.type] ?? "png"}`;
+      const key = `chats/${chatId}/${crypto.randomUUID()}.${extensionOf(read.type)}`;
       const stored = await putFile("tensor-images", key, read.bytes, read.type).catch((error: unknown) => ({ error: error instanceof Error ? error.message : "failed" }));
       if (stored.error) {
         console.error("[Tensor Chats] Keeping a picture failed", stored.error);

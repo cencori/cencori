@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
 
 /**
@@ -14,24 +15,28 @@ export const IMAGE_DATA_URL = /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0
 
 /**
  * One picture, described by the vision model through Tensor's own inference, on the caller's
- * reserved turn (the person's session is its authorization). Null when it could not be looked at.
+ * reserved turn (the person's session is its authorization; `turnKey` says which turn). Null when
+ * it could not be looked at.
  */
-export async function describeImage(authorization: string, origin: string, url: string): Promise<string | null> {
+export async function describeImage(authorization: string, origin: string, url: string, { timeoutMs = 45_000, turnKey }: { timeoutMs?: number; turnKey?: string } = {}): Promise<string | null> {
   try {
     const answer = await inference(
       new NextRequest(`${origin}/api/tensor/inference/v1/chat/completions`, {
         method: "POST",
-        headers: { authorization, "content-type": "application/json" },
+        headers: { authorization, "content-type": "application/json", ...(turnKey ? { [TENSOR_TURN_HEADER]: turnKey } : {}) },
         body: JSON.stringify({
           model: VISION_MODEL,
           max_tokens: 700,
           messages: [{ role: "user", content: [{ type: "text", text: VISION_PROMPT }, { type: "image_url", image_url: { url } }] }],
         }),
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(timeoutMs),
       }),
       { params: Promise.resolve({ path: ["chat", "completions"] }) },
     );
-    if (!answer.ok) return null;
+    if (!answer.ok) {
+      console.error(`[Tensor] Looking at an image was refused (${answer.status})`);
+      return null;
+    }
     const body = (await answer.json().catch(() => null)) as { choices?: { message?: { content?: string } }[] } | null;
     const text = body?.choices?.[0]?.message?.content?.trim();
     return text && text.length > 10 ? text.slice(0, 4000) : null;

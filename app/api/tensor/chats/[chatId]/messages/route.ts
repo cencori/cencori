@@ -39,6 +39,7 @@ import {
 import { readArguments, readStream, searchQuery, type ChatMessage, type StreamSeen, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
 import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
+import { readSeenPictures } from "@/lib/tensor-seen-pictures";
 import { describeImage, IMAGE_DATA_URL, imageNotes } from "@/lib/tensor-vision";
 import { gatewayEntitlementFrom } from "@/lib/tensor-entitlement";
 import { getTensorBillingSnapshot } from "@/lib/tensor-billing";
@@ -851,13 +852,16 @@ export async function POST(request: NextRequest, context: Context) {
   let followIds: string[] = [];
   /** Files sent with the message, named by the keys their upload returned (lib/tensor-chat-files.ts). */
   let fileRefs: unknown[] = [];
+  /** Pictures already kept and looked at as they were attached, by key (lib/tensor-seen-pictures.ts). */
+  let pictureRefs: unknown[] = [];
   /** What those messages said: what this turn is learned from, not the note about them. */
   let heldTexts: string[] = [];
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown };
     if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
+    if (Array.isArray(body.pictures) && !serverRun) pictureRefs = body.pictures;
     hold = body.hold === true && !serverRun;
     if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
     if (Array.isArray(body.more) && !serverRun) {
@@ -887,13 +891,14 @@ export async function POST(request: NextRequest, context: Context) {
       toldTimeZone = timeZone === body.timeZone;
     }
     if (typeof body.model === "string" && PICKABLE_MODELS.has(body.model)) model = body.model;
-    images = Array.isArray(body.images)
-      ? body.images.filter((image): image is string => typeof image === "string" && IMAGE_DATA_URL.test(image))
-      : [];
+    // Apps from before pictures were made ready in the composer (and WhatsApp) send them whole.
+    const sent = Array.isArray(body.images) ? body.images : [];
+    images = sent.filter((image): image is string => typeof image === "string" && IMAGE_DATA_URL.test(image));
+    if (!serverRun && images.length !== sent.length) return json({ error: "That kind of picture can't be read. Send a PNG, JPEG, GIF or WebP." }, 415);
   } catch {
     return json({ error: "That request is invalid." }, 400);
   }
-  if (images.length > MAX_IMAGES) return json({ error: `Send at most ${MAX_IMAGES} images with a message.` }, 413);
+  if (images.length + pictureRefs.length > MAX_IMAGES) return json({ error: `Send at most ${MAX_IMAGES} images with a message.` }, 413);
   if (images.some((image) => image.length > MAX_IMAGE_CHARS)) return json({ error: "One of the images is too large. Keep each under 5 MB." }, 413);
   // A scheduled run's words are its task, read once its schedule is.
   if (scheduledRun) text = "(scheduled)";
@@ -904,12 +909,14 @@ export async function POST(request: NextRequest, context: Context) {
     text = GREETING_NOTE;
     images = [];
     fileRefs = [];
+    pictureRefs = [];
   }
   if (connectedApp || arrival) {
     // An arrival's words come once its project is known (below).
     text = connectedApp ? connectedNote(connectedApp) : "(arrived)";
     images = [];
     fileRefs = [];
+    pictureRefs = [];
   }
   // Its words are what they sent meanwhile, said to it in a note; each message is kept as theirs.
   // Its words come once the chat is read: the messages it is to answer.
@@ -917,14 +924,17 @@ export async function POST(request: NextRequest, context: Context) {
     text = "(follow)";
     images = [];
     fileRefs = [];
+    pictureRefs = [];
   }
   if (more.length) {
     text = followNote(more);
     images = [];
     fileRefs = [];
+    pictureRefs = [];
   }
   // A picture alone is a message too.
-  if (!text && images.length) text = images.length === 1 ? "(Sent an image.)" : `(Sent ${images.length} images.)`;
+  const pictureCount = images.length + pictureRefs.length;
+  if (!text && pictureCount) text = pictureCount === 1 ? "(Sent an image.)" : `(Sent ${pictureCount} images.)`;
   // A file alone too.
   if (!text && fileRefs.length) text = fileRefs.length === 1 ? "(Sent a file.)" : `(Sent ${fileRefs.length} files.)`;
   if (!text) return json({ error: "Write a message first." }, 400);
@@ -982,12 +992,17 @@ export async function POST(request: NextRequest, context: Context) {
     timeZone = schedule.time_zone;
     images = [];
     fileRefs = [];
+    pictureRefs = [];
     model = CHAT_MODEL;
   }
 
   // Their files, as kept when each was sent: only this conversation's own, with their words.
   const files = fileRefs.length ? await readChatFiles(chat.id, fileRefs) : [];
   if (fileRefs.length && !files.length) return json({ error: "The files sent with this message could not be found. Attach them again." }, 404);
+
+  // Their pictures, as kept and looked at when each was attached.
+  const pictures = pictureRefs.length ? await readSeenPictures(user.id, pictureRefs) : [];
+  if (!pictures) return json({ error: "A picture sent with this message could not be found. Attach it again." }, 404);
 
   // Sent while it was answering: kept now, where it was sent (after their last message, before the
   // answer being written), and answered when that answer is done (`follow`).
@@ -1002,7 +1017,7 @@ export async function POST(request: NextRequest, context: Context) {
     if ((count ?? 0) >= 20) return json({ error: "That is a lot at once. Give it a moment." }, 429);
     try {
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files, via: channelRun?.channel });
+      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel });
       await updatePlainChat(admin, chat.id, { touch: true });
       return json({ held: true, message: plainMessageJson(kept) });
     } catch (error) {
@@ -1181,7 +1196,7 @@ export async function POST(request: NextRequest, context: Context) {
     } else if (!schedule && !greeting && !connectedApp && !arrival && !groupRun && !backgroundRun) {
       // Their pictures kept too, so one can go into a project (lib/tensor-chat-images.ts).
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: await keepChatImages(chat.id, images), files, via: channelRun?.channel });
+      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
       // A scheduled run brings its chat to the top of their list, as a message from them would.
@@ -1454,13 +1469,13 @@ export async function POST(request: NextRequest, context: Context) {
   const nowRunning = (question: string) => {
     conversation[0] = { role: "system", content: systemPrompt({ kind: "running", question }) };
   };
-  // This message's pictures are looked at by the vision model first, as the desktop app does, and
-  // what it sees goes into the message as words: so the answer can use them whatever model writes
-  // it. A picture that could not be looked at is said so, rather than guessed at.
+  // What this message's pictures show goes into it as words, so the answer can use them whatever
+  // model writes it. Those attached in a composer were looked at there; one sent whole is looked
+  // at now, and if it could not be, that is said rather than guessed at.
   const last = conversation.at(-1);
-  if (images.length && last?.role === "user" && typeof last.content === "string") {
+  if ((pictures.length || images.length) && last?.role === "user" && typeof last.content === "string") {
     const seen = await Promise.all(images.map((url) => describeImage(authorization, origin, url)));
-    last.content = `${last.content}\n\n${imageNotes(seen)}`;
+    last.content = `${last.content}\n\n${imageNotes([...pictures.map((one) => one.shows), ...seen])}`;
   }
 
   const encoder = new TextEncoder();
