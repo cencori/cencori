@@ -239,6 +239,12 @@ export async function addPlainMessage(
       void pushToPerson(admin, { userId: message.userId, botId: said.id, botName: said.kind === "tensor" ? "Tensor" : said.name, chatId: message.chatId, text: message.content });
     }
   }
+  // Work they asked for on WhatsApp, finished later: told there too, not only in the app.
+  if (message.notify && message.role === "assistant" && message.content.trim()) {
+    void import("@/lib/tensor-channels").then(({ followOnWhatsApp }) =>
+      followOnWhatsApp(admin, { userId: message.userId, chatId: message.chatId, messageId: (data as PlainChatMessageRow).id, text: message.content }),
+    );
+  }
   return data as PlainChatMessageRow;
 }
 

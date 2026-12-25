@@ -47,8 +47,6 @@ const RETRY_MS = 20 * 60_000;
 const RETRIES = 3;
 /** A follow-up or event waits while they are mid-conversation: their last message this recent. */
 const BUSY_MS = 5 * 60_000;
-/** WhatsApp lets a business write freely only within a day of the person's last message there. */
-const WHATSAPP_WINDOW_MS = 24 * 60 * 60_000 - 10 * 60_000;
 /** A reply this soon after Tensor spoke first answers it. */
 const ANSWERED_WITHIN_MS = 12 * 60 * 60_000;
 
@@ -570,10 +568,10 @@ async function textFirst(admin: SupabaseClient, userId: string, chatId: string, 
   const said = await runCheckInTurn(userId, chatId, kind, followUp);
   console.info("[Tensor Check-in] Ran", { user: userId, kind, ok: said.ok, skipped: said.ok && !said.text.trim(), error: said.ok ? null : said.error });
   await tryAgainSoon(admin, { userId, followUp, plannedNext, failed: !said.ok });
-  if (said.ok && said.text.trim() && (await toWhatsApp(admin, userId, chatId, said.text)) && said.messageId) {
-    // Shown in the app as sent on WhatsApp too.
-    const { markMessageVia } = await import("@/lib/tensor-chats");
-    await markMessageVia(admin, said.messageId, "whatsapp").catch((failure: unknown) => console.error("[Tensor Check-in] Marking WhatsApp failed", String(failure)));
+  // On their WhatsApp too, when it can go there; shown in the app as sent there.
+  if (said.ok && said.text.trim()) {
+    const { reachOnWhatsApp } = await import("@/lib/tensor-channels");
+    await reachOnWhatsApp(admin, { userId, chatId, messageId: said.messageId, text: said.text, why: kind });
   }
 }
 
@@ -671,44 +669,6 @@ async function runCheckInTurn(userId: string, chatId: string, kind: CheckInKind 
 /** Whether an answer is Tensor choosing to say nothing. */
 export function isSkip(answer: string): boolean {
   return /^\W*skip\W*$/i.test(answer.trim());
-}
-
-/** On their WhatsApp too, when they texted Tensor there in the last day and that lands in this chat. */
-/** Sends a check-in to their WhatsApp too, when it can go there; whether it went. */
-async function toWhatsApp(admin: SupabaseClient, userId: string, chatId: string, text: string): Promise<boolean> {
-  const token = process.env.META_SYSTEM_USER_TOKEN;
-  if (!token) return false;
-  const { data } = await admin
-    .from("tensor_whatsapp_links")
-    .select("phone, chat_id, task_id, last_message_at")
-    .eq("user_id", userId)
-    .order("last_message_at", { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-  const link = data as { phone: string; chat_id: string | null; task_id: string | null; last_message_at: string | null } | null;
-  if (!link?.last_message_at || Date.now() - Date.parse(link.last_message_at) > WHATSAPP_WINDOW_MS) return false;
-  // A reply there has to land where this was said.
-  if (link.task_id || (link.chat_id && link.chat_id !== chatId)) return false;
-  const [{ liveSharedNumber }, whatsapp] = await Promise.all([import("@/lib/tensor-shared-whatsapp"), import("@/lib/channels/whatsapp")]);
-  const live = await liveSharedNumber(admin as never);
-  if (!live) return false;
-  const channel = {
-    id: "tensor-shared-whatsapp",
-    projectId: "",
-    status: "active",
-    accessTokenEncrypted: null,
-    metadata: { kind: "whatsapp_channel", phone_number_id: live.phoneNumberId, enabled: true },
-  } as unknown as Parameters<typeof whatsapp.sendText>[0];
-  // Each bubble a message of its own, as in the app.
-  const { inTexts } = await import("@/lib/tensor-texts");
-  let went = false;
-  const texts = inTexts(async (one) => {
-    await whatsapp.sendText(channel, token, link.phone, one);
-    went = true;
-  });
-  texts.add(text);
-  await texts.end();
-  return went;
 }
 
 /* ---------------------------------------------------------------------------

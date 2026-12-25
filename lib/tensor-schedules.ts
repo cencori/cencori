@@ -299,7 +299,7 @@ export const SCHEDULE_TOOLS = [
     function: {
       name: "schedule_task",
       description:
-        "Set up something for Tensor to do on a schedule in this chat, such as a morning report, a weekly summary or a reminder. At each time, Tensor does the task with nobody there, posts the result in this chat and emails it to them.",
+        "Set up something for Tensor to do on a schedule in this chat, such as a morning report, a weekly summary or a reminder. At each time, Tensor does the task with nobody there, posts the result in this chat in the Tensor app and emails it to them.",
       parameters: {
         type: "object",
         properties: {
@@ -346,7 +346,7 @@ export function scheduleInstructions(schedules: ListedSchedule[], place: Schedul
   });
   return [
     "You can do things on a schedule. When they ask for something regularly or at a later time (\"every morning…\", \"each Friday…\", \"remind me on the 24th…\"), set it up with schedule_task: the task is what you will be told to do each time, with nobody there to ask, so write it complete. Times are on their own clock. If they did not say when, ask, or suggest a sensible time and set it when they agree. After setting it up, say in one line what will happen and when the first one is; do not do the task now unless they ask.",
-    "Each time it runs, the result is posted in this chat and emailed to them. Pause, resume, delete or stop the emails with manage_schedule. To change a schedule's time or task, delete it and set it up again.",
+    `Each time it runs, the result is posted in the Tensor app, in the chat it was set up in, and emailed to them. ${place.kind === "plain" ? 'Whether it goes to their WhatsApp too is under "Your channels": say only what that says.' : "It does not go to their own WhatsApp, except in a project that runs their business, to its owner there."} Pause, resume, delete or stop the emails with manage_schedule. To change a schedule's time or task, delete it and set it up again.`,
     `It is now ${localTime(now, zone)} where they are (${zone}).`,
     lines.length ? `Their schedules:\n${lines.join("\n")}` : "They have no schedules yet.",
   ].join("\n");
@@ -584,6 +584,11 @@ async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
     await sendToOwnerWhatsApp(admin, row.task_id, row.title, result.message.content).catch((error) =>
       console.error(`[Tensor Schedules] WhatsApp for ${row.id} failed`, error),
     );
+  }
+  // Set up in a conversation their own WhatsApp is linked to: it goes there too, as a check-in does.
+  if (result.ok && row.chat_id && !row.task_id) {
+    const { reachOnWhatsApp } = await import("@/lib/tensor-channels");
+    await reachOnWhatsApp(admin, { userId: row.user_id, chatId: row.chat_id, messageId: result.message.id, text: result.message.content, why: "schedule" });
   }
   if (result.ok && row.email && result.message.content.trim()) {
     await emailResult(row, result.message.content).catch((error) => console.error(`[Tensor Schedules] Emailing ${row.id} failed`, error));

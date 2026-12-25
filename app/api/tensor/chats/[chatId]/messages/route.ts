@@ -65,6 +65,7 @@ import {
   type ScheduleChange,
   type ScheduleRow,
 } from "@/lib/tensor-schedules";
+import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
 
 
 /** The model a plain chat answers with: the one the web's project chats use, open to every plan. */
@@ -1247,7 +1248,7 @@ export async function POST(request: NextRequest, context: Context) {
   // other chats about the same thing. Memory that cannot be read says nothing.
   // Read together, not one after another: none waits on another.
   timing.reads = Date.now() - began;
-  const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary] = await Promise.all([
+  const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary, whatsAppHere] = await Promise.all([
     promptContext(admin, {
       userId: user.id,
       taskId: null,
@@ -1274,6 +1275,8 @@ export async function POST(request: NextRequest, context: Context) {
       .catch(() => ""),
     // A long conversation remembers what left its window (lib/tensor-chat-summary.ts). Not in a group's chat.
     group ? Promise.resolve(null) : readChatSummary(admin, chat.id).catch(() => null),
+    // Whether their WhatsApp reaches this conversation (lib/tensor-channels.ts).
+    group ? Promise.resolve(null) : whatsAppReach(admin, user.id, chat.id).catch(() => null),
   ]);
   timing.context = Date.now() - began;
   // Asked outright for the academic version of research done here, Tensor starts it: the first call
@@ -1375,6 +1378,16 @@ export async function POST(request: NextRequest, context: Context) {
           .then(async (lookIn) => lookIn.followUpLines(await lookIn.pendingFollowUps(admin, user.id), timeZone))
           .catch(() => "")
       : "";
+  // Where it is being talked to, and where what it says goes. Not a group's: its framing says where it is.
+  // Reaching out: a scheduled run, a check-in, a follow-up. The rest is answered where they are, the app or WhatsApp.
+  const channelLines = group
+    ? ""
+    : `\n\n${channelsNote({
+        place: channelRun ? "whatsapp" : scheduledRun || textKind ? "first" : "app",
+        reach: whatsAppHere,
+        clock: (at) => localTime(at, timeZone),
+        phoneTold: Boolean(chatBot || home),
+      })}`;
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
@@ -1412,6 +1425,7 @@ export async function POST(request: NextRequest, context: Context) {
     (home && !schedule
       ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
       : "") +
+    channelLines +
     beatenLine +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
     (bots || chatBot || home ? `\n\n${TEXTING_STYLE}` : "") +
@@ -1427,7 +1441,7 @@ export async function POST(request: NextRequest, context: Context) {
           // Work in the background, in a group: what it set out to do, as the last thing said.
           ...(backgroundRun ? [{ role: "user" as const, content: text, status: "complete" as const }] : []),
         ])
-      : contextMessages(withReactionNotes(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id))))),
+      : contextMessages(withChannelNotes(withReactionNotes(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id)))))),
   ];
   /**
    * Once a run has started in this answer, the instructions say so: written for the state before
