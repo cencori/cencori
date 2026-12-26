@@ -469,6 +469,8 @@ export interface InboundMessage {
     media?: { id: string; mimeType: string | null; kind: 'image' | 'document'; caption: string | null; filename: string | null } | null;
     type: string;
     phoneNumberId: string;
+    /** The message they replied to, by WhatsApp's id for it. */
+    replyTo?: string | null;
 }
 
 /** Customer messages in a webhook delivery (status updates and other events are skipped). */
@@ -485,6 +487,7 @@ export function parseInbound(payload: unknown): InboundMessage[] {
                     id?: string;
                     from?: string;
                     type?: string;
+                    context?: { id?: string };
                     text?: { body?: string };
                     button?: { text?: string };
                     interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
@@ -512,6 +515,7 @@ export function parseInbound(payload: unknown): InboundMessage[] {
                             : null,
                     type: message.type ?? 'unknown',
                     phoneNumberId: value.metadata?.phone_number_id ?? '',
+                    replyTo: message.context?.id ?? null,
                 });
             }
         }
@@ -629,11 +633,11 @@ export async function sendImage(channel: WhatsAppChannel, accessToken: string, t
     }, viaOf(channel));
 }
 
-/** Sends a reply, split into WhatsApp-sized messages; returns how many messages went out. */
-export async function sendText(channel: WhatsAppChannel, accessToken: string, to: string, text: string, replyTo?: string): Promise<number> {
+/** Sends a reply, split into WhatsApp-sized messages; returns how many messages went out. `onSent`: each one's id at WhatsApp, and its words. */
+export async function sendText(channel: WhatsAppChannel, accessToken: string, to: string, text: string, replyTo?: string, onSent?: (id: string, body: string) => unknown): Promise<number> {
     const parts = splitForWhatsApp(toWhatsAppText(text));
     for (const [index, body] of parts.entries()) {
-        await graph('POST', `/${encodeURIComponent(channel.metadata.phone_number_id)}/messages`, accessToken, {
+        const sent = await graph<{ messages?: Array<{ id?: string }> }>('POST', `/${encodeURIComponent(channel.metadata.phone_number_id)}/messages`, accessToken, {
             messaging_product: 'whatsapp',
             recipient_type: 'individual',
             to,
@@ -642,6 +646,8 @@ export async function sendText(channel: WhatsAppChannel, accessToken: string, to
             // The first part quotes the customer's message, so a reply after a pause is clearly an answer.
             ...(index === 0 && replyTo ? { context: { message_id: replyTo } } : {}),
         }, viaOf(channel));
+        const id = sent?.messages?.[0]?.id;
+        if (id) await onSent?.(id, body);
     }
     return parts.length;
 }

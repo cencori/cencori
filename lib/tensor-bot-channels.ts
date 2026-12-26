@@ -33,6 +33,8 @@ export async function answerOnChannel(
   onReaction?: (emoji: string) => void,
   /** The answer as it is written (`pause`: it has gone to do something), and why there is none. */
   live?: { add: (text: string) => void; pause: () => void; failed: (why: string) => void },
+  /** They replied to one earlier message, and which one could not be read. */
+  lostReply = false,
 ): Promise<string | null> {
   const [{ readTensorCloudConfig, signChannelToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
@@ -47,7 +49,7 @@ export async function answerOnChannel(
     new NextRequest(`http://localhost/api/tensor/chats/${chatId}/messages`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ content: text }),
+      body: JSON.stringify({ content: text, ...(lostReply ? { lostReply } : {}) }),
     }),
     { params: Promise.resolve({ chatId }) },
   );

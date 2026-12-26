@@ -69,6 +69,7 @@ export async function reachOnWhatsApp(admin: SupabaseClient, input: { userId: st
       return false;
     }
     const [{ liveSharedNumber }, whatsapp, { inTexts }] = await Promise.all([import("@/lib/tensor-shared-whatsapp"), import("@/lib/channels/whatsapp"), import("@/lib/tensor-texts")]);
+    const { keepSaid } = await import("@/lib/tensor-whatsapp-replies");
     const live = await liveSharedNumber(admin as never);
     if (!live) return false;
     const channel = {
@@ -80,7 +81,7 @@ export async function reachOnWhatsApp(admin: SupabaseClient, input: { userId: st
     } as unknown as Parameters<typeof whatsapp.sendText>[0];
     // Each bubble a message of its own, as in the app.
     const texts = inTexts(async (one) => {
-      await whatsapp.sendText(channel, token, reach.phone, one);
+      await whatsapp.sendText(channel, token, reach.phone, one, undefined, (id, body) => keepSaid(admin, { phone: reach.phone, userId: input.userId }, id, body));
       went = true;
     });
     texts.add(input.text);

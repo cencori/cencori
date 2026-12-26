@@ -68,6 +68,7 @@ import {
   type ScheduleRow,
 } from "@/lib/tensor-schedules";
 import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
+import { replyNote } from "@/lib/tensor-whatsapp-replies";
 import { deviceLine, onPhoneApp } from "@/lib/tensor-device";
 import { CHOOSE_MODEL_TOOL, chooseModel, DEFAULT_TENSOR_MODEL, modelFor, modelLine, readChosenModel, tensorModel } from "@/lib/tensor-models";
 
@@ -890,10 +891,13 @@ export async function POST(request: NextRequest, context: Context) {
   let shopCards: ShopCard[] = [];
   /** Whether questions asked in a card are seen: phone apps from before it drew nothing. */
   let seesQuestions = true;
+  /** On WhatsApp, a reply to one earlier message that could not be read (lib/tensor-whatsapp-replies.ts). */
+  let lostReply = false;
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; lostReply?: unknown };
+    lostReply = Boolean(channelRun) && body.lostReply === true;
     if (!serverRun) shopCards = readShopCards(body.cards);
     if (!serverRun && onPhoneApp(request.headers)) seesQuestions = Array.isArray(body.cards) && body.cards.includes("ask_questions");
     if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
@@ -1519,6 +1523,7 @@ export async function POST(request: NextRequest, context: Context) {
         "To connect an app they sign in to, send them the link connect_app gives back, whole, on a line of its own. " +
         "Anything that has to happen in the app (typing an app's keys, confirming a payment), tell them plainly to open Tensor for that step."
       : "") +
+    (serverRun && !channelRun ? "" : replyNote(text, lostReply)) +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
     (home && !schedule
       ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
