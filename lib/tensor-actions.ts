@@ -597,7 +597,7 @@ const ACTIONS: Action[] = [
     run: (context) =>
       ownWhatsApp(async (own) => {
         const made = await own.connectOwnWhatsApp(context.admin, context.userId);
-        return "link" in made ? { link: made.link, next: "Send them the link. When they say they are done, inbox.catch_up finishes it and reads what is waiting." } : { already_connected: made.already ?? true };
+        return "link" in made ? { link: made.link, next: "Before the link, tell them plainly, in your own words: it works only with a number on the WhatsApp Business app, which keeps working on their phone; you, and Kapso, the service that connects it, will be able to read their one-to-one chats, up to six months back if they choose to share all chats when asked (that choice cannot be changed later); never group chats; and nothing is sent without their yes. Then the link itself. When they say they are done, inbox.catch_up finishes it and reads what is waiting." } : { already_connected: made.already ?? true };
       }),
   },
   {

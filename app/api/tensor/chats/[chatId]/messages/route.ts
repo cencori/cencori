@@ -378,7 +378,7 @@ const LINK_WHATSAPP_TOOL = {
   function: {
     name: "link_whatsapp",
     description:
-      "The way for them to text you from their own WhatsApp: a link that opens WhatsApp to Tensor's number with a message typed in; they send it and they are linked. On their phone it opens WhatsApp at once; on a computer they can open it on their phone. After that, what they text there comes to this chat, and \"@Project\" at the start talks to one of their projects instead (\"@Tensor\" comes back here). Give them the link as it is, with a line on what to do. It works for 30 minutes.",
+      "Only for them to text YOU from WhatsApp. It gives you none of their messages: to read, handle, take over or answer what other people send them on WhatsApp is not this (that is tensor_do's inbox.connect, when it is open to them). A link that opens WhatsApp to Tensor's number with a message typed in; they send it and they are linked. On their phone it opens WhatsApp at once; on a computer they can open it on their phone. After that, what they text there comes to this chat, and \"@Project\" at the start talks to one of their projects instead (\"@Tensor\" comes back here). Give them the link as it is, with a line on what to do. It works for 30 minutes.",
     parameters: { type: "object", properties: {} },
   },
 } as const;
@@ -1338,7 +1338,7 @@ export async function POST(request: NextRequest, context: Context) {
   // How it is with them in their one chat: what it has learned of how to be, and, while they are new
   // to each other, what they are still finding out.
   const theirTexts = history.filter((one) => one.role === "user").length;
-  const [manner, meeting, mailLine, ownWhatsAppNote] =
+  const [manner, meeting, mailLine] =
     home && oneChat && !schedule && !firstHello
       ? await Promise.all([
           oneChat.mannerFor(admin, user.id).catch(() => null),
@@ -1349,9 +1349,11 @@ export async function POST(request: NextRequest, context: Context) {
                 .catch(() => "")
             : Promise.resolve(""),
           import("@/lib/tensor-mail-alerts").then(({ mailWishLine }) => mailWishLine(admin, user.id)).catch(() => ""),
-          import("@/lib/tensor-own-whatsapp").then(({ ownWhatsAppLine }) => ownWhatsAppLine(admin, user.id)).catch(() => ""),
         ])
-      : [null, "", "", ""];
+      : [null, "", ""];
+  // Looking after their own WhatsApp (lib/tensor-own-whatsapp.ts): in any chat that is theirs alone, never a group's.
+  const ownWhatsAppNote =
+    chatBot?.kind === "bot" || schedule || groupRun || firstHello ? "" : await import("@/lib/tensor-own-whatsapp").then(({ ownWhatsAppLine }) => ownWhatsAppLine(admin, user.id)).catch(() => "");
   const justMet = Boolean(meeting) && text.length < 160 && !images.length && !pictures.length && !files.length;
   const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary, whatsAppHere] = await Promise.all([
     firstHello ? Promise.resolve({ context: "", ids: [] as string[] }) : promptContext(admin, {
