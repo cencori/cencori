@@ -160,8 +160,8 @@ async function graph<T>(method: string, path: string, token: string, body?: unkn
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
     });
-    const json = await response.json().catch(() => null) as (T & { error?: { message?: string; code?: number } }) | null;
-    if (!response.ok) throw Object.assign(new Error(json?.error?.message ?? `WhatsApp request failed (${response.status})`), { status: response.status, code: json?.error?.code });
+    const json = await response.json().catch(() => null) as (T & { error?: { message?: string; code?: number; error_data?: { details?: string } } }) | null;
+    if (!response.ok) throw Object.assign(new Error(json?.error?.message ?? `WhatsApp request failed (${response.status})`), { status: response.status, code: json?.error?.code, details: json?.error?.error_data?.details });
     return json as T;
 }
 

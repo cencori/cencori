@@ -132,6 +132,9 @@ export async function startSignIn(link: string, redirectUri: string): Promise<{ 
   return url ? { url, nonce } : null;
 }
 
+/** Meta's message is often only "Generic user error"; its details say what is wrong. */
+const why = (failure: unknown) => (failure instanceof Error ? [failure.message, (failure as { details?: string }).details].filter(Boolean).join(": ") : "unknown");
+
 /** Back from Meta: the number is connected, and its chats are asked for; whether Meta took that. */
 export async function finishOwnWhatsApp(admin: SupabaseClient, input: { state: string | null; nonce: string | undefined; code: string; redirectUri: string }): Promise<{ chats: boolean }> {
   const pass = readPass(input.state, "state");
@@ -167,11 +170,11 @@ export async function finishOwnWhatsApp(admin: SupabaseClient, input: { state: s
       .catch((failure: unknown) => console.error("[Tensor Own WhatsApp] The permanent token was not given a seat", failure instanceof Error ? failure.message : "unknown"));
   }
   // Names first, so the chats have them. Without them it still works: new messages come either way.
-  await meta.requestAppData(phoneNumberId, token, "smb_app_state_sync").catch((failure: unknown) => console.error("[Tensor Own WhatsApp] Asking for contacts failed", failure instanceof Error ? failure.message : "unknown"));
+  await meta.requestAppData(phoneNumberId, token, "smb_app_state_sync").catch((failure: unknown) => console.error("[Tensor Own WhatsApp] Asking for contacts failed", why(failure)));
   let chats = true;
   await meta.requestAppData(phoneNumberId, token, "history").catch(async (failure: unknown) => {
     chats = false;
-    console.error("[Tensor Own WhatsApp] Asking for the chats failed", failure instanceof Error ? failure.message : "unknown");
+    console.error("[Tensor Own WhatsApp] Asking for the chats failed", why(failure));
     await admin.from(TABLE).update({ history: "failed" }).eq("user_id", userId);
   });
   return { chats };
@@ -235,18 +238,25 @@ const CONNECT_LINK = /https?:\/\/\S*\/whatsapp-connect\?for=[\w.-]+/g;
  * Told only in its instructions, the model repeats what it said earlier in the chat ("not connected
  * yet, here is a fresh link", with the old link) after it is connected. So links given before are
  * taken out of what it reads, and how it stands now goes beside their newest message.
+ *
+ * True when the chat is about looking after their WhatsApp: linking it to text Tensor is another
+ * thing, and is not offered then (asked for "a fresh link", the model gave that one).
  */
-export async function settleOwnWhatsApp(admin: SupabaseClient, userId: string, conversation: Array<{ role: string; content?: unknown }>): Promise<void> {
+export async function settleOwnWhatsApp(admin: SupabaseClient, userId: string, conversation: Array<{ role: string; content?: unknown }>): Promise<boolean> {
   const last = conversation.at(-1);
-  if (last?.role !== "user" || typeof last.content !== "string") return;
-  if (!conversation.slice(1).slice(-12).some((one) => typeof one.content === "string" && /whats\s?app/i.test(one.content))) return;
+  if (last?.role !== "user" || typeof last.content !== "string") return false;
+  const recent = conversation.slice(1).slice(-12).flatMap((one) => (typeof one.content === "string" ? [{ mine: one.role === "assistant", text: one.content }] : []));
+  if (!recent.some((one) => /whats\s?app/i.test(one.text))) return false;
   const state = await ownWhatsAppState(admin, userId);
-  if (!state) return;
+  if (!state) return false;
+  const toTextTensor = /\b(text|message|chat (with|to)|talk to|reach|use|have|get|link) (you|u|tensor)\b|\byou on whats\s?app/i.test(last.content);
+  const about = !toTextTensor && (state.connected || recent.some((one) => (one.mine ? one.text.includes("/whatsapp-connect?for=") : /\b(take over|handle|look after|manage|disconnect|reconnect)\b/i.test(one.text))));
   for (const one of conversation) if (one.role === "assistant" && typeof one.content === "string") one.content = one.content.replace(CONNECT_LINK, "").trim() || "(a link to connect)";
   const now = state.connected
-    ? `CONNECTED${state.number ? ` (${state.number})` : ""}.${state.note ? ` ${state.note}` : ""}`
+    ? `CONNECTED${state.number ? ` (${state.number})` : ""}.${state.note ? ` ${state.note}` : ""} Disconnecting it is only tensor_do with action inbox.disconnect, which also gives the new link to connect again: call it now if they ask or say yes, and never say it is done, or write a link yourself, before it answers.`
     : "NOT CONNECTED. If they say they finished, it did not go through: they keep going on Facebook's pages until one from cencori.com says it is connected. A link comes only from tensor_do with action inbox.connect, called again each time.";
   last.content = `${last.content}\n\n[Tensor's own check, made just now, not written by them: looking after their own WhatsApp is ${now} This is the truth, whatever was said earlier in this conversation. Do not mention this note, and leave it out when they are asking about something else.]`;
+  return about;
 }
 
 /* ---------------------------------------------------------------------------

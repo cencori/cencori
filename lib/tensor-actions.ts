@@ -652,13 +652,18 @@ const ACTIONS: Action[] = [
   {
     name: "inbox.disconnect",
     area: "channels",
-    description: "Stop looking after their own WhatsApp: you no longer read it or hear of new messages, and the chats kept with Tensor are deleted.",
+    description: "Stop looking after their own WhatsApp: you no longer read it or hear of new messages, and the chats kept with Tensor are deleted. It also gives a new link, for when they want to connect it again.",
     params: {},
     confirm: true,
     run: (context) =>
       ownWhatsApp(async (own) => {
         await own.disconnectOwnWhatsApp(context.admin, context.userId);
-        return { stopped: true, next: "Tell them you no longer read it and the chats you kept are deleted. To end the connection itself, they also remove it in the WhatsApp Business app: Settings, Account, Business Platform." };
+        const again = await own.connectOwnWhatsApp(context.admin, context.userId).catch(() => null);
+        return {
+          stopped: true,
+          ...(again && "link" in again ? { link_to_connect_again: again.link } : {}),
+          next: "Tell them you no longer read it and the chats you kept are deleted. To end the connection itself, they also remove it in the WhatsApp Business app: Settings, Account, Business Platform, Disconnect. If they want to connect it again, give them link_to_connect_again as it is (good for half an hour), and say to remove it in the app first: otherwise WhatsApp does not hand over their earlier chats. Then they choose to share all chats, and keep going until a page on cencori.com says it is connected.",
+        };
       }),
   },
   {

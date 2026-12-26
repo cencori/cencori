@@ -162,6 +162,16 @@ describe("how it stands now", () => {
     expect(talk[2].content).toContain("is NOT CONNECTED.");
   });
 
+  it("tells a chat about looking after it from one about texting Tensor", async () => {
+    const none = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }) } as never;
+    const one = (text: string) => [{ role: "system", content: "" }, { role: "user", content: text }];
+    expect(await settleOwnWhatsApp(admin, "u", one("disconnect my WhatsApp and send me a fresh link"))).toBe(true);
+    expect(await settleOwnWhatsApp(none, "u", one("take over my WhatsApp"))).toBe(true);
+    expect(await settleOwnWhatsApp(none, "u", chat("send the link again"))).toBe(true);
+    expect(await settleOwnWhatsApp(none, "u", one("put yourself on my WhatsApp"))).toBe(false);
+    expect(await settleOwnWhatsApp(admin, "u", one("can I text you on WhatsApp?"))).toBe(false);
+  });
+
   it("stays out of chats about something else", async () => {
     const talk = [{ role: "system", content: "WhatsApp" }, { role: "user", content: "What's the weather?" }];
     await settleOwnWhatsApp(admin, "u", talk);

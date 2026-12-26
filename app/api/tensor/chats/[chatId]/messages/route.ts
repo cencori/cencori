@@ -37,6 +37,8 @@ import {
   isUuid,
   readQuestions,
 } from "@/lib/tensor-chats";
+import { claimGate, FALSE_CLAIM_NOTE, hasActed, isFalseClaim } from "@/lib/tensor-claims";
+import { approvedConfirm } from "@/lib/tensor-plain-yes";
 import { readArguments, readStream, searchQuery, type ChatMessage, type StreamSeen, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
 import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
@@ -1292,7 +1294,9 @@ export async function POST(request: NextRequest, context: Context) {
   }
   /** Whether this turn may use a tool: all of them, but texting first only reads (and sets follow-ups). */
   const mayUse = (name: string) => !checkInRun || (eventTurn ? EVENT_TOOLS : TEXTING_FIRST_TOOLS).has(name);
-  const turnTools = () => allTurnTools().filter((tool) => mayUse(tool.function.name));
+  /** The chat is about looking after their own WhatsApp: the link to text Tensor is left out (settleOwnWhatsApp). */
+  let ownInbox = false;
+  const turnTools = () => allTurnTools().filter((tool) => mayUse(tool.function.name) && !(ownInbox && tool.function.name === "link_whatsapp"));
   /** One model call: the conversation so far, with the search tool while searches remain. */
   const callModel = async (messages: ChatMessage[], withTools: boolean, force?: string): Promise<Response | null> => {
     const pictured = messages.some((one) => Array.isArray(one.content) && one.content.some((part) => part.type === "image_url"));
@@ -1595,7 +1599,10 @@ export async function POST(request: NextRequest, context: Context) {
     last.content = `${last.content}\n\n${imageNotes([...pictures.map((one) => one.shows), ...seen])}`;
   }
 
-  if (ownWhatsAppNote) await import("@/lib/tensor-own-whatsapp").then(({ settleOwnWhatsApp }) => settleOwnWhatsApp(admin, user.id, conversation)).catch((error: unknown) => console.error("[Tensor Own WhatsApp] Checking failed", error instanceof Error ? error.message : "unknown"));
+  /** A plain yes to the one thing Tensor just asked about (lib/tensor-plain-yes.ts). */
+  const approved = saved && !schedule && !groupRun && !checkInRun && !backgroundRun && !images.length && !pictures.length && !files.length ? approvedConfirm(text, history.at(-1), traces) : null;
+
+  if (ownWhatsAppNote) ownInbox = await import("@/lib/tensor-own-whatsapp").then(({ settleOwnWhatsApp }) => settleOwnWhatsApp(admin, user.id, conversation)).catch((error: unknown) => (console.error("[Tensor Own WhatsApp] Checking failed", error instanceof Error ? error.message : "unknown"), false));
 
   const encoder = new TextEncoder();
   const line = (value: unknown) => encoder.encode(`${JSON.stringify(value)}\n`);
@@ -1683,6 +1690,8 @@ export async function POST(request: NextRequest, context: Context) {
         head = null;
         if (text) put(text);
       };
+      /** Steps in apps that only read: not something done. */
+      const lookedOnly = new Set<TracePart>();
       const flushHead = () => {
         const text = head && !(maySkip && /^\W*skip\W*$/i.test(head)) ? stripActionNote(head) : "";
         head = null;
@@ -1795,6 +1804,8 @@ export async function POST(request: NextRequest, context: Context) {
         };
         // Held once to a promise to come back (promisesToComeBack).
         let heldToPromise = false;
+        // Times this answer said something was done that was not (lib/tensor-claims.ts).
+        let falseClaims = 0;
         for (let round = 0; round < MAX_ROUNDS; round += 1) {
           // Between steps: anything they sent since is read in before the next one.
           if (round > 0 && !wrapping && round < MAX_ROUNDS - 1) await takeArrived().catch(() => false);
@@ -1819,15 +1830,17 @@ export async function POST(request: NextRequest, context: Context) {
           const calledAt = Date.now();
           watchForThem();
           if (beatenToIt) break;
-          const upstream = await callModel(conversation, !lastRound && !firstHello, lastRound ? undefined : forceNext);
+          // Their yes to what was asked is carried out here first; the model then says how it went.
+          const yes = round === 0 && !lastRound ? approved : null;
+          const upstream = yes ? null : await callModel(conversation, !lastRound && !firstHello, lastRound ? undefined : forceNext);
           forceNext = undefined;
           timing.rounds.push(Date.now() - calledAt);
-          if (!upstream || !upstream.ok || !upstream.body) {
+          if (!yes && (!upstream || !upstream.ok || !upstream.body)) {
             status = "failed";
             failure = await upstreamFailure(upstream);
             break;
           }
-          const calls: ToolCall[] = [];
+          const calls: ToolCall[] = yes ? [{ id: "call_their_yes", type: "function", function: { name: yes.tool, arguments: JSON.stringify({ confirm: yes.confirm }) } }] : [];
           let said = "";
           let cut = false;
           head = "";
@@ -1835,9 +1848,16 @@ export async function POST(request: NextRequest, context: Context) {
           // shown, and run as the call it meant. `held` is what might be its start, still arriving.
           let leak: string | null = null;
           let held = "";
+          // Nothing done yet in this answer: "Sent" is not shown before it is known to be true.
+          const gate = firstHello || hasActed(parts, lookedOnly) ? null : claimGate();
+          let checked: Promise<boolean> | null = null;
+          const say = (words: string) => {
+            const free = gate ? gate.feed(words) : words;
+            if (free) write(free);
+          };
           const seen: StreamSeen = { chunks: 0, toolPieces: 0, finish: null, model: null };
           try {
-            for await (const event of readStream(upstream.body, upstreamAbort.signal, seen)) {
+            for await (const event of upstream?.body ? readStream(upstream.body, upstreamAbort.signal, seen) : []) {
               if (event.kind === "text") {
                 if (leak !== null) {
                   leak += event.text;
@@ -1848,7 +1868,7 @@ export async function POST(request: NextRequest, context: Context) {
                 const at = dsmlStart(piece);
                 if (at >= 0) {
                   said += piece.slice(0, at);
-                  write(piece.slice(0, at));
+                  say(piece.slice(0, at));
                   leak = piece.slice(at);
                   continue;
                 }
@@ -1856,7 +1876,12 @@ export async function POST(request: NextRequest, context: Context) {
                 held = maybe ? piece.slice(piece.length - maybe) : "";
                 const shown = maybe ? piece.slice(0, piece.length - maybe) : piece;
                 said += shown;
-                write(shown);
+                say(shown);
+                // A long answer that starts like a claim: checked early, so it goes on streaming if it is true.
+                if (gate?.caught() && !checked && gate.held().length > 400) {
+                  checked = isFalseClaim(conversation, gate.held(), upstreamAbort.signal);
+                  if (!(await checked)) write(gate.release());
+                }
               } else if (event.kind === "thought") {
                 // Shown as it comes while they wait, and kept nowhere. Only in a chat they are reading.
                 if (timing.firstThought === undefined) timing.firstThought = Date.now() - began;
@@ -1870,9 +1895,11 @@ export async function POST(request: NextRequest, context: Context) {
           } finally {
             if (held && leak === null) {
               said += held;
-              write(held);
+              say(held);
             }
             held = "";
+            const rest = gate?.end();
+            if (rest) write(rest);
             flushHead();
             // Diagnosis (Dec 2026): pairs with the gateway's "Stream with tools finished" line.
             console.info("[Tensor Chats] Round read", {
@@ -1888,6 +1915,32 @@ export async function POST(request: NextRequest, context: Context) {
               calls: calls.map((call) => call.function.name),
               saidChars: said.length,
             });
+          }
+          if (gate?.caught()) {
+            const claim = gate.held();
+            // With a call beside it, the claim came before the doing: not shown, and told after.
+            const untrue = calls.length > 0 || leak !== null || (await (checked ?? isFalseClaim(conversation, claim, upstreamAbort.signal)));
+            if (upstreamAbort.signal.aborted) {
+              status = "stopped";
+              break;
+            }
+            if (!untrue) write(gate.release());
+            else {
+              said = said.slice(0, Math.max(0, said.length - claim.length));
+              if (calls.length === 0 && leak === null) {
+                falseClaims += 1;
+                console.warn("[Tensor Claims] Said to be done, and was not", { chat: chat.id, round, times: falseClaims });
+                if (falseClaims > 2 || lastRound) {
+                  status = "failed";
+                  failure = { code: "not_done", error: "That was not done. Ask again." };
+                  break;
+                }
+                conversation.push({ role: "assistant", content: `${said}${claim}` });
+                conversation.push({ role: "user", content: FALSE_CLAIM_NOTE });
+                owesBreak = Boolean(answer.trim()) && !answer.endsWith("\n");
+                continue;
+              }
+            }
           }
           // Its call came out as markup: run as the calls it meant; unreadable, it is asked once to
           // make the call properly.
@@ -2255,6 +2308,7 @@ export async function POST(request: NextRequest, context: Context) {
                   ...(sealed ? { confirm: sealed } : {}),
                 };
                 step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
+                if (tool?.operation.method === "GET") lookedOnly.add(step);
                 const shown = ran.ok && !sealed ? apps.resultText(ran.data) : "";
                 if (ran.ok && !sealed) evidence.add(ran.data);
                 // The basket was built, changed or read: its card is made here from the shop's own
@@ -3055,7 +3109,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "tensor_actions") return { name: "tensor_actions", input: { area: text("area", 20) } };
   if (call.function.name === "tensor_do") {
     const input = args.input && typeof args.input === "object" ? JSON.stringify(args.input).slice(0, 8000) : "{}";
-    return { name: "tensor_do", input: { action: text("action", 60), input, confirm: text("confirm", 4000) } };
+    return { name: "tensor_do", input: { action: text("action", 60), input, confirm: text("confirm", 100_000) } };
   }
   if (call.function.name === "share_project") {
     const project = text("project", 120);
