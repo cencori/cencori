@@ -131,6 +131,7 @@ export function channelsNote(input: { place: TurnPlace; reach: WhatsAppReach | n
         (reach.openUntil === null
           ? "They have not texted there yet, so nothing can go there now."
           : `${open ? "You can write there until" : "That ran out"} ${input.clock(new Date(reach.openUntil))}${open ? "; each message from them there starts the 24 hours again" : ""}.`),
+      "- On WhatsApp they can send you text, voice notes, pictures and files (a PDF, a Word document, plain text and the like); videos, stickers, locations and contacts do not reach you there.",
       "- Work you finish later is told where they last wrote, the app or WhatsApp. A research report is posted in the app only.",
       "- Asked to send something regularly on WhatsApp, say yes and tell them this limit plainly, once. Never promise it will always arrive there.",
     );

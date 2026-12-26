@@ -55,3 +55,28 @@ export async function readSeenPictures(userId: string, given: unknown[]): Promis
   );
   return pictures.every((one) => one !== null) ? pictures : null;
 }
+
+/** The key a picture is kept under, from its address; null when it is not one of Tensor's. */
+export function pictureKeyOf(url: string): string | null {
+  const at = url.indexOf("/tensor-images/");
+  if (at < 0) return null;
+  try {
+    const key = decodeURIComponent(url.slice(at + "/tensor-images/".length));
+    return /^(seen|chats)\/[\w-]+\/[\w-]+\.[a-z]{3,4}$/.test(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What pictures sent before show, by their addresses; one that was never described is left out. */
+export async function readWhatTheyShow(urls: string[]): Promise<{ url: string; shows: string }[]> {
+  const { getFile } = await import("@/lib/storage/files");
+  const read = await Promise.all(
+    urls.map(async (url) => {
+      const key = pictureKeyOf(url);
+      const shows = key ? await getFile("tensor-images", `${key}.txt`).then((file) => file?.text()).catch(() => null) : null;
+      return shows ? { url, shows: shows.slice(0, 1500) } : null;
+    }),
+  );
+  return read.filter((one) => one !== null);
+}

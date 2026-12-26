@@ -4,6 +4,7 @@ import { randomInt } from "crypto";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { Bot } from "@/lib/tensor-bots";
 import type { InboundMessage, WhatsAppChannel } from "@/lib/channels/whatsapp";
+import { canOpen, gathered, openSent, saidIn, type SentFile } from "@/lib/tensor-whatsapp-sent";
 import { forgetOld, keepSaid, repliedTo, replyNote, withQuote } from "@/lib/tensor-whatsapp-replies";
 
 /*
@@ -293,21 +294,6 @@ function addressed(text: string, bots: Bot[]): { bot: Bot | null; rest: string }
   return bot ? { bot, rest: text.slice(match[0].length).trim() } : { bot: null, rest: text };
 }
 
-/** A voice note's words ("" when it is silent); null when it could not be fetched or heard. */
-async function heardOnWhatsApp(channel: WhatsAppChannel, token: string, userId: string, audio: { id: string; mimeType: string | null }): Promise<string | null> {
-  try {
-    const [{ downloadMedia }, { hear }] = await Promise.all([import("@/lib/channels/whatsapp"), import("@/lib/tensor-hearing")]);
-    const media = await downloadMedia(channel, token, audio.id, audio.mimeType ?? "audio/ogg");
-    const heard = await hear(userId, media.bytes, media.mimeType);
-    if (heard.ok) return heard.text;
-    console.warn("[Tensor WhatsApp] A voice note was not heard", heard.code);
-    return null;
-  } catch (error) {
-    console.error("[Tensor WhatsApp] A voice note could not be fetched", error instanceof Error ? error.message : error);
-    return null;
-  }
-}
-
 /** Each sender's newest message on Tensor's number, as this server has seen them. */
 const latestFrom = new Map<string, string>();
 
@@ -330,9 +316,14 @@ export async function handleSharedMessages(admin: Admin, phoneNumberId: string, 
         sendText: (to, accessToken, phone, text, replyTo, onSent) =>
           sendText(to, accessToken, phone, text, replyTo && latestFrom.get(from) !== replyTo ? replyTo : undefined, onSent),
       };
-      for (const message of theirs) {
+      // A reaction to a message is not a message.
+      const said = theirs.filter((one) => one.type !== "reaction");
+      if (!said.length) return;
+      // Seen at once, even while the rest of an album is waited for.
+      if (said.some((one) => one.media)) void markReadAndTyping(channel, token, said[said.length - 1]!.id).catch(() => {});
+      for (const together of await gathered(from, said)) {
         try {
-          await answerOne(admin, channel, token, from, message, send);
+          await answerOne(admin, channel, token, from, together, send);
         } catch (error) {
           console.error("[Tensor WhatsApp] A message could not be answered", error instanceof Error ? error.message : error);
         }
@@ -346,11 +337,13 @@ async function answerOne(
   channel: WhatsAppChannel,
   token: string,
   from: string,
-  message: InboundMessage,
+  /** Answered as one: usually one, more when there are pictures or files among them. */
+  messages: InboundMessage[],
   send: Pick<typeof import("@/lib/channels/whatsapp"), "markReadAndTyping" | "sendText">,
 ): Promise<void> {
+  const message = messages[messages.length - 1]!;
   void send.markReadAndTyping(channel, token, message.id).catch(() => {});
-  let text = message.text ?? "";
+  let text = messages.map((one) => one.text ?? "").filter(Boolean).join("\n\n");
 
   // Linking: the code they were given, in the message the link typed for them.
   const code = LINK_CODE.exec(text)?.[1];
@@ -379,25 +372,31 @@ async function answerOne(
     return;
   }
   const userId = link.user_id as string;
-  // A voice note: what they said, marked so Tensor knows they spoke it.
-  if (!text && message.audio) {
-    const said = await heardOnWhatsApp(channel, token, userId, message.audio);
-    if (said === null) {
+  // What they said, and the pictures and files with it.
+  if (!messages.some(canOpen)) {
+    await send.sendText(channel, token, from, "Text, voice notes, pictures and files reach Tensor here. That one did not.", message.id);
+    return;
+  }
+  const sent = await openSent(channel, token, userId, messages);
+  text = code ? text : sent.text;
+  if (!text && !sent.files.length) {
+    if (messages.every((one) => one.audio)) {
       await send.sendText(channel, token, from, "That voice note could not be heard. Try again, or type it.", message.id);
       return;
     }
-    text = said ? `[Voice note] ${said}` : "";
-  }
-  if (!text) {
-    // Pictures and files: not read on this number yet.
-    await send.sendText(channel, token, from, "Only text and voice notes reach Tensor here for now.", message.id);
-    return;
+    text = "(Sent something that could not be opened.)";
   }
 
   // Which message they replied to, and this one and the answer kept to be replied to in turn.
   const whose = { phone: from, userId };
-  const [said] = await Promise.all([message.replyTo ? repliedTo(admin, whose, message.replyTo) : null, keepSaid(admin, whose, message.id, text), forgetOld(admin, from)]);
-  const lost = Boolean(message.replyTo) && !said;
+  const replyTo = messages.find((one) => one.replyTo)?.replyTo ?? null;
+  const [said] = await Promise.all([
+    replyTo ? repliedTo(admin, whose, replyTo) : null,
+    forgetOld(admin, from),
+    ...messages.map((one) => keepSaid(admin, whose, one.id, saidIn(one) || (messages.length === 1 ? text : "[Voice note]"))),
+  ]);
+  const lost = Boolean(replyTo) && !said;
+  const carries = { files: sent.files, missed: sent.missed };
   if (lost) console.info("[Tensor WhatsApp] The message they replied to is not known");
   const keep = (id: string, body: string) => keepSaid(admin, whose, id, body);
 
@@ -458,7 +457,7 @@ async function answerOne(
   // the dashboard they are on that decides, not whether they could switch to the bots one.
   const [{ botsPreviewFor }, { readDashboard }] = await Promise.all([import("@/lib/tensor-bots"), import("@/lib/tensor-dashboards")]);
   if (!(await botsPreviewFor(userId)) || (await readDashboard(admin, userId)) === "classic") {
-    await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text, { said, lost }, async (name, run) => {
+    await answerClassic(admin, from, { userId, chatId: (link.chat_id as string | null) ?? null, taskId: (link.task_id as string | null) ?? null }, text, { said, lost, ...carries }, async (name, run) => {
       const to = answering(name);
       let answer: string | null = null;
       try {
@@ -487,7 +486,7 @@ async function answerOne(
   const to = answering(bots.length > 1 && bot.kind !== "tensor" ? bot.name : null);
   let answer: string | null = null;
   try {
-    answer = await answerOnChannel(admin, bot, withQuote(said, asked.rest || text), reacting, to.live, lost);
+    answer = await answerOnChannel(admin, bot, withQuote(said, asked.rest || text), reacting, to.live, { lostReply: lost, ...carries });
   } finally {
     await to.finish(answer, reacted);
   }
@@ -576,15 +575,15 @@ async function answerClassic(
   from: string,
   link: { userId: string; chatId: string | null; taskId: string | null },
   text: string,
-  /** The message they replied to, or that it could not be read. */
-  replied: { said: string | null; lost: boolean },
+  /** The message they replied to, or that it could not be read; and what they sent with their words. */
+  sentWith: { said: string | null; lost: boolean; files: SentFile[]; missed: number },
   /** Sends what `run` answers, under a name when it needs one: as it is written, when it can be. */
   reply: (name: string | null, run: (live: Live, onReaction: (emoji: string) => void) => Promise<string | null>) => Promise<void>,
 ): Promise<void> {
   const projects = await classicProjects(admin, link.userId);
   const asked = addressedClassic(text, projects);
   // "@Shop" alone switches to Shop and says hello there.
-  const words = withQuote(replied.said, asked.rest || (asked.to ? "Hi!" : text));
+  const words = withQuote(sentWith.said, asked.rest || (asked.to && !sentWith.files.length ? "Hi!" : asked.to ? "" : text));
   const project =
     asked.to === "tensor" ? null : asked.to ?? (link.taskId ? projects.find((one) => one.id === link.taskId) ?? null : null);
 
@@ -595,12 +594,20 @@ async function answerClassic(
       return reply(project.name, async (live) => {
         // Off working in the project: not typing.
         live.pause();
-        const { runInProjectChat } = await import("@/lib/tensor-schedules");
+        const [{ runInProjectChat }, { uploadPath }, { missedNote }] = await Promise.all([import("@/lib/tensor-schedules"), import("@/lib/tensor-business-owner"), import("@/lib/tensor-whatsapp-sent")]);
+        const now = new Date();
+        const files = sentWith.files.map((file, index) => ({ ...file, path: uploadPath({ ...file, index }, now) }));
+        const notes = [
+          replyNote(words, sentWith.lost),
+          files.length ? `They sent ${files.length === 1 ? "a file" : `${files.length} files`} with this, now in this project: ${files.map((file) => file.path.replace("/data/repo/", "")).join(", ")}. Look at ${files.length === 1 ? "it" : "them"} and use ${files.length === 1 ? "it" : "them"} for what they ask; if they only sent ${files.length === 1 ? "it" : "them"}, say what you can do with ${files.length === 1 ? "it" : "them"}.` : "",
+          missedNote(sentWith.missed),
+        ].map((one) => one.trim()).filter(Boolean).join(" ");
         const result = await runInProjectChat(admin, {
           userId: link.userId,
           taskId: project.id,
           cloudChatId,
-          prompt: `${FROM_WHATSAPP}${replyNote(words, replied.lost) ? `\n\n[Tensor's note, not written by them: ${replyNote(words, replied.lost).trim()} Do not mention this note.]` : ""}\n\n${words}`,
+          prompt: [FROM_WHATSAPP, notes && `[Tensor's note, not written by them: ${notes} Do not mention this note.]`, words].filter(Boolean).join("\n\n"),
+          files: files.map((file) => ({ path: file.path, bytes: file.bytes })),
           busyWaitMs: 3 * 60_000,
         });
         if (!result.ok) {
@@ -621,6 +628,6 @@ async function answerClassic(
   await admin.from("tensor_whatsapp_links").update({ chat_id: chatId, task_id: null, last_message_at: new Date().toISOString() }).eq("phone", from);
   const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
   await reply(projects.length && (asked.to === "tensor" || link.taskId) ? "Tensor" : null, (live, onReaction) =>
-    answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words, onReaction, live, replied.lost),
+    answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words, onReaction, live, { lostReply: sentWith.lost, files: sentWith.files, missed: sentWith.missed }),
   );
 }

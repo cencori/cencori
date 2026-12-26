@@ -2,6 +2,7 @@ import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { Bot } from "@/lib/tensor-bots";
+import type { SentFile } from "@/lib/tensor-whatsapp-sent";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -33,8 +34,8 @@ export async function answerOnChannel(
   onReaction?: (emoji: string) => void,
   /** The answer as it is written (`pause`: it has gone to do something), and why there is none. */
   live?: { add: (text: string) => void; pause: () => void; failed: (why: string) => void },
-  /** They replied to one earlier message, and which one could not be read. */
-  lostReply = false,
+  /** What came with it: pictures and files, how many did not open, and a reply whose message could not be read. */
+  more: { lostReply?: boolean; files?: SentFile[]; missed?: number } = {},
 ): Promise<string | null> {
   const [{ readTensorCloudConfig, signChannelToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
@@ -45,11 +46,14 @@ export async function answerOnChannel(
   if (!cloud || !bot.plain_chat_id) return null;
   const chatId = bot.plain_chat_id;
   const token = signChannelToken({ userId: bot.user_id, chatId, channel: "whatsapp" }, cloud.taskTokenSecret);
+  const sent = more.files?.length ? await (await import("@/lib/tensor-whatsapp-sent")).forChat(chatId, more.files) : null;
+  const missed = (more.missed ?? 0) + (sent?.missed ?? 0);
+  const words = text || (sent?.images.length || sent?.files.length ? "" : "(Sent something that could not be opened.)");
   const response = await route.POST(
     new NextRequest(`http://localhost/api/tensor/chats/${chatId}/messages`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ content: text, ...(lostReply ? { lostReply } : {}) }),
+      body: JSON.stringify({ content: words, ...(more.lostReply ? { lostReply: true } : {}), ...(sent?.images.length ? { images: sent.images } : {}), ...(sent?.files.length ? { files: sent.files } : {}), ...(missed ? { missed } : {}) }),
     }),
     { params: Promise.resolve({ chatId }) },
   );

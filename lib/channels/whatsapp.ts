@@ -594,21 +594,21 @@ export const MAX_VOICE_NOTE_BYTES = 8 * 1024 * 1024;
  * A media file a customer sent: Meta gives a short-lived URL for the media id,
  * which is fetched with the same token.
  */
-export async function downloadMedia(channel: WhatsAppChannel, accessToken: string, mediaId: string, fallbackType = 'audio/ogg'): Promise<{ bytes: ArrayBuffer; mimeType: string }> {
+export async function downloadMedia(channel: WhatsAppChannel, accessToken: string, mediaId: string, fallbackType = 'audio/ogg', maxBytes = MAX_VOICE_NOTE_BYTES): Promise<{ bytes: ArrayBuffer; mimeType: string }> {
     const via = viaOf(channel);
     // Kapso needs the number that owns the file, and hands back its own signed download link.
     const query = via === 'kapso' ? `?phone_number_id=${encodeURIComponent(channel.metadata.phone_number_id)}` : '';
     const info = await graph<{ url?: string; download_url?: string; mime_type?: string; file_size?: number | string }>('GET', `/${encodeURIComponent(mediaId)}${query}`, accessToken, undefined, via);
     const address = via === 'kapso' ? info.download_url : info.url;
     if (!address) throw new Error('WhatsApp gave no address for that file');
-    if (Number(info.file_size ?? 0) > MAX_VOICE_NOTE_BYTES) throw Object.assign(new Error('That file is too large'), { code: 'too_large' });
+    if (Number(info.file_size ?? 0) > maxBytes) throw Object.assign(new Error('That file is too large'), { code: 'too_large' });
     const response = await safeOutboundFetch(address, {
         ...(via === 'kapso' ? {} : { headers: { Authorization: `Bearer ${accessToken}` } }),
         signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`Couldn't download the file (${response.status})`);
     const bytes = await response.arrayBuffer();
-    if (bytes.byteLength > MAX_VOICE_NOTE_BYTES) throw Object.assign(new Error('That file is too large'), { code: 'too_large' });
+    if (bytes.byteLength > maxBytes) throw Object.assign(new Error('That file is too large'), { code: 'too_large' });
     return { bytes, mimeType: (info.mime_type ?? fallbackType).split(';')[0].trim() };
 }
 

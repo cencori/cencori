@@ -40,7 +40,7 @@ import {
 import { readArguments, readStream, searchQuery, type ChatMessage, type StreamSeen, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
 import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
-import { readSeenPictures } from "@/lib/tensor-seen-pictures";
+import { keepWhatItShows, pictureKeyOf, readSeenPictures, readWhatTheyShow } from "@/lib/tensor-seen-pictures";
 import { describeImage, IMAGE_DATA_URL, imageNotes } from "@/lib/tensor-vision";
 import { gatewayEntitlementFrom } from "@/lib/tensor-entitlement";
 import { getTensorBillingSnapshot } from "@/lib/tensor-billing";
@@ -68,6 +68,7 @@ import {
   type ScheduleRow,
 } from "@/lib/tensor-schedules";
 import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
+import { missedNote } from "@/lib/tensor-whatsapp-sent";
 import { replyNote } from "@/lib/tensor-whatsapp-replies";
 import { deviceLine, onPhoneApp } from "@/lib/tensor-device";
 import { CHOOSE_MODEL_TOOL, chooseModel, DEFAULT_TENSOR_MODEL, modelFor, modelLine, readChosenModel, tensorModel } from "@/lib/tensor-models";
@@ -893,14 +894,17 @@ export async function POST(request: NextRequest, context: Context) {
   let seesQuestions = true;
   /** On WhatsApp, a reply to one earlier message that could not be read (lib/tensor-whatsapp-replies.ts). */
   let lostReply = false;
+  /** On WhatsApp, how many of the things they sent with this could not be opened. */
+  let missed = 0;
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; lostReply?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; lostReply?: unknown; missed?: unknown };
+    missed = channelRun && typeof body.missed === "number" ? body.missed : 0;
     lostReply = Boolean(channelRun) && body.lostReply === true;
     if (!serverRun) shopCards = readShopCards(body.cards);
     if (!serverRun && onPhoneApp(request.headers)) seesQuestions = Array.isArray(body.cards) && body.cards.includes("ask_questions");
-    if (Array.isArray(body.files) && !serverRun) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
+    if (Array.isArray(body.files) && (!serverRun || channelRun)) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     if (Array.isArray(body.pictures) && !serverRun) pictureRefs = body.pictures;
     hold = body.hold === true && !serverRun;
     if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
@@ -1523,7 +1527,7 @@ export async function POST(request: NextRequest, context: Context) {
         "To connect an app they sign in to, send them the link connect_app gives back, whole, on a line of its own. " +
         "Anything that has to happen in the app (typing an app's keys, confirming a payment), tell them plainly to open Tensor for that step."
       : "") +
-    (serverRun && !channelRun ? "" : replyNote(text, lostReply)) +
+    (serverRun && !channelRun ? "" : replyNote(text, lostReply) + missedNote(missed)) +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
     (home && !schedule
       ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
@@ -1559,12 +1563,31 @@ export async function POST(request: NextRequest, context: Context) {
   const nowRunning = (question: string) => {
     conversation[0] = { role: "system", content: systemPrompt({ kind: "running", question }) };
   };
+  // What the pictures they sent a little earlier show, so "how much is this?" after one is understood.
+  const earlier = history.slice(-12).flatMap((message) => (message.role === "user" && Array.isArray(message.images) ? message.images : [])).slice(-4);
+  for (const { url, shows } of earlier.length ? await readWhatTheyShow(earlier) : []) {
+    const message = conversation.findLast((one) => one.role === "user" && typeof one.content === "string" && one.content.includes(url));
+    if (message) message.content = `${message.content as string}\n\n[What the picture at ${url} shows, as described by a vision model: ${shows}]`;
+  }
   // What this message's pictures show goes into it as words, so the answer can use them whatever
   // model writes it. Those attached in a composer were looked at there; one sent whole is looked
   // at now, and if it could not be, that is said rather than guessed at.
   const last = conversation.at(-1);
   if ((pictures.length || images.length) && last?.role === "user" && typeof last.content === "string") {
-    const seen = await Promise.all(images.map((url) => describeImage(authorization, origin, url)));
+    const look = (url: string) => describeImage(authorization, origin, url, { timeoutMs: 30_000, turnKey });
+    const seen = await Promise.all(images.map(async (url) => (await look(url)) ?? look(url)));
+    // Kept beside each, so what it shows is still known when they ask about it later.
+    const kept = (saved?.images ?? []).slice(pictures.length);
+    if (kept.length === seen.length) {
+      waitUntil(
+        Promise.all(
+          kept.map(async (url, index) => {
+            const key = pictureKeyOf(url);
+            if (key && seen[index]) await keepWhatItShows(key, seen[index]!);
+          }),
+        ).catch((error: unknown) => console.error("[Tensor Chats] Keeping what a picture shows failed", error instanceof Error ? error.message : error)),
+      );
+    }
     last.content = `${last.content}\n\n${imageNotes([...pictures.map((one) => one.shows), ...seen])}`;
   }
 

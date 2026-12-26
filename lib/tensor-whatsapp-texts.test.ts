@@ -8,7 +8,7 @@ vi.mock("@/app/api/tensor/chats/[chatId]/messages/route", () => ({
 }));
 vi.mock("@/lib/tensor-cloud", async (real) => ({ ...(await real<typeof import("@/lib/tensor-cloud")>()), readTensorCloudConfig: () => ({ taskTokenSecret: "x".repeat(48) }) }));
 const sent: Array<{ text: string; replyTo?: string }> = [];
-const asked: Array<{ content: string; lostReply?: boolean }> = [];
+const asked: Array<{ content: string; lostReply?: boolean; images?: string[]; files?: Array<{ key: string; name: string }>; missed?: number }> = [];
 /** What was said there, by its id. */
 const kept = new Map<string, { text: string; phone: string; user_id: string }>();
 const typing = vi.fn(async () => undefined);
@@ -19,13 +19,20 @@ vi.mock("@/lib/channels/whatsapp", () => ({
     await onSent?.(`out${sent.length}`, text);
   },
   sendReaction: vi.fn(async () => undefined),
+  downloadMedia: async (_c: unknown, _t: string, id: string, type: string) => {
+    if (id === "gone") throw new Error("That file is too large");
+    return { bytes: new TextEncoder().encode(id).buffer, mimeType: type };
+  },
 }));
+vi.mock("@/lib/tensor-hearing", () => ({ hear: async (_user: string, bytes: ArrayBuffer) => ({ ok: true, text: new TextDecoder().decode(bytes) === "quiet" ? "" : "call me at nine" }) }));
+vi.mock("@/lib/storage/files", () => ({ putFile: async () => ({ error: null }), fileUrl: (_bucket: string, key: string) => `https://c.com/${key}`, getFile: async () => null }));
 vi.mock("@/lib/tensor-bots", () => ({ botsPreviewFor: async () => false }));
 vi.mock("@/lib/tensor-dashboards", () => ({ readDashboard: async () => "classic" }));
 vi.mock("@/lib/tensor-one-chat", () => ({ oneChatFor: async () => true, homeChat: async () => "c" }));
 
 const { inTexts } = await import("@/lib/tensor-texts");
 const { handleSharedMessages } = await import("@/lib/tensor-shared-whatsapp");
+const { GATHER } = await import("@/lib/tensor-whatsapp-sent");
 
 const emit = (event: unknown) => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
 const settle = () => new Promise((done) => setTimeout(done, 30));
@@ -99,6 +106,64 @@ describe("an answer on WhatsApp", () => {
     kept.set("theirs", { text: "secret", phone: "999", user_id: "v" });
     await reply("m5", "theirs");
     expect(asked.slice(3)).toEqual([{ content: "Check this thou", lostReply: true }, { content: "Check this thou", lostReply: true }]);
+  });
+
+  describe("what they send besides words", () => {
+    beforeEach(() => {
+      Object.assign(GATHER, { quietMs: 60, mostMs: 400, lookMs: 5 });
+      refuse = Response.json({ error: "no" }, { status: 429 });
+    });
+    const picture = (id: string, caption: string | null = null, media = id) => ({ id, from: "234", text: null, audio: null, type: "image", media: { id: media, mimeType: "image/jpeg", kind: "image", caption, filename: null } });
+    const data = (words: string) => `data:image/jpeg;base64,${Buffer.from(words).toString("base64")}`;
+
+    it("answers an album, and words sent right after it, once", async () => {
+      const first = handleSharedMessages(admin, "1", [picture("p1", "Which one?")] as never);
+      await handleSharedMessages(admin, "1", [picture("p2")] as never);
+      await handleSharedMessages(admin, "1", text("m1"));
+      expect(asked).toEqual([]);
+      await first;
+      expect(asked).toEqual([{ content: "Which one?\n\nany vendor open?", images: [data("p1"), data("p2")] }]);
+      // Each can be replied to.
+      expect(kept.get("p1")!.text).toBe("[Picture] Which one?");
+      expect(kept.get("p2")!.text).toBe("[Picture]");
+    });
+
+    it("sends a picture alone, and a file as a file", async () => {
+      await handleSharedMessages(admin, "1", [picture("p1")] as never);
+      await handleSharedMessages(admin, "1", [{ id: "d1", from: "234", text: null, audio: null, type: "document", media: { id: "d1", mimeType: "application/pdf", kind: "document", caption: "summarise", filename: "Lease.pdf" } }] as never);
+      expect(asked[0]).toEqual({ content: "", images: [data("p1")] });
+      expect(asked[1]).toMatchObject({ content: "summarise", files: [{ name: "Lease.pdf", key: expect.stringMatching(/^chats\/c\/.+\/Lease\.pdf$/) }] });
+    });
+
+    it("says what did not open, and never takes more than four pictures", async () => {
+      await handleSharedMessages(admin, "1", [picture("p1", "see this", "gone")] as never);
+      expect(asked[0]).toEqual({ content: "see this", missed: 1 });
+      await handleSharedMessages(admin, "1", [picture("p1", null, "gone")] as never);
+      expect(asked[1]).toEqual({ content: "(Sent something that could not be opened.)", missed: 1 });
+      await handleSharedMessages(admin, "1", ["a", "b", "c", "d", "e"].map((one) => picture(one)) as never);
+      expect(asked[2]!.images).toHaveLength(4);
+      expect(asked[2]!.missed).toBe(1);
+    });
+
+    it("hears a voice note, replied with or not, and says so when it is silent", async () => {
+      const note = (id: string, more: object = {}) => ({ id, from: "234", text: null, type: "audio", audio: { id, mimeType: "audio/ogg; codecs=opus" }, ...more });
+      await handleSharedMessages(admin, "1", text("m1"));
+      await handleSharedMessages(admin, "1", [note("v1", { replyTo: "m1" })] as never);
+      expect(asked[1]).toEqual({ content: "> any vendor open?\n\n[Voice note] call me at nine" });
+      expect(kept.get("v1")!.text).toBe("[Voice note] call me at nine");
+      await handleSharedMessages(admin, "1", [note("quiet")] as never);
+      expect(asked).toHaveLength(2);
+      expect(sent.at(-1)!.text).toContain("could not be heard");
+    });
+
+    it("leaves a reaction alone, and says what it cannot take", async () => {
+      sent.length = 0;
+      await handleSharedMessages(admin, "1", [{ id: "r", from: "234", text: null, audio: null, type: "reaction" }] as never);
+      expect(sent).toEqual([]);
+      await handleSharedMessages(admin, "1", [{ id: "s", from: "234", text: null, audio: null, type: "video" }] as never);
+      expect(sent).toHaveLength(1);
+      expect(asked).toEqual([]);
+    });
   });
 
   it("says why when there is no answer", async () => {

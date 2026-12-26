@@ -110,7 +110,7 @@ export async function readChatFiles(chatId: string, given: unknown): Promise<Cha
     ...new Set(
       given
         .map((one) => (one && typeof one === "object" && typeof (one as { key?: unknown }).key === "string" ? (one as { key: string }).key : null))
-        .filter((key): key is string => Boolean(key) && key!.startsWith(folderOf(chatId)) && !key!.includes("..") && !key!.endsWith(".txt") && key!.length < 400),
+        .filter((key): key is string => Boolean(key) && key!.startsWith(folderOf(chatId)) && !key!.includes("..") && key!.length < 400),
     ),
   ].slice(0, CHAT_FILES_MAX);
   const files = await Promise.all(
