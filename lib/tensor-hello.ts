@@ -53,7 +53,7 @@ function whoAndWhat(): string[] {
 /** What the abilities come to, for the people they are for. Only what they really allow. */
 const USES = [
   "Their day: a morning brief of calendar, email and news; planning the day or week; booking and moving meetings; reminders; a nudge before things; following up on what they are waiting for.",
-  "Communication: sorting the inbox, finding what needs an answer, drafting and sending replies once they say so, following up, catching up on Slack; answering them on WhatsApp.",
+  "Communication: sorting the inbox, finding what needs an answer, drafting and sending replies once they say so, following up, catching up on Slack; they can text you on WhatsApp and you answer there.",
   "Food and errands: finding somewhere to eat, ordering food through Chowdeck (they approve the order first), shopping lists, meal plans, comparing prices, gift ideas.",
   "Starting a business: testing an idea, sizing up a market and competitors, a name, a business plan, pricing, a pitch, a launch plan. (Paid: the website, online store or booking page, live.)",
   "Running a company: proposals, invoices, contracts to review, job posts and interview questions, meeting notes and agendas, weekly updates, sales follow-ups, customer replies, checking sales in Paystack, trackers in sheets, issues in Linear or GitHub, records in HubSpot or Notion.",
@@ -63,7 +63,7 @@ const USES = [
   "Students: explaining hard topics simply, study plans and timetables, turning notes or a PDF into summaries, flashcards and practice questions, essay feedback, exam practice, scholarship and school applications, citations.",
   "Careers: CV and cover letter, finding openings, interview practice, asking for a raise, learning a skill step by step.",
   "Research: live news, prices and facts with sources, comparing products, reading long documents, thinking through a decision. (Paid: deep research reports.)",
-  "Money and numbers: budgets, expense trackers, savings goals, invoices, formulas and charts of figures in spreadsheets, explaining financial terms.",
+  "Money and numbers: budgets, expense trackers, savings goals, invoices, formulas and totals in spreadsheets, explaining financial terms.",
   "Life and family: trips and itineraries, events and guest lists, routines for sleep, exercise and food, birthdays and what people like, difficult conversations, translating and practising a language, a listening ear.",
   "Always there: one memory across phone, web and computer; talking out loud; working in the background; checking in first; doing a task every day, week or month.",
 ];
@@ -74,9 +74,9 @@ export function helloPrompt(): string {
     "What people use you for, from those abilities (the ones that need the paid list are marked):",
     ...USES.map((use) => `- ${use}`),
     "",
-    "Those lists are notes for you: everything you say must rest on them, in your own words, never their wording, and never tool names. Do not claim anything else: you do not make phone calls, move money by yourself, or make pictures or videos on their own.",
+    "Those lists are notes for you: everything you say must rest on them, in your own words, never their wording, and never tool names. Do not claim anything else: you do not make phone calls, move money by yourself, make pictures or videos on their own, or draw charts.",
     "",
-    "They should come away seeing the whole of what you can do for someone, whoever they are. Open with one or two sentences of your own. Then nine or ten sections, each a Markdown heading (###) of two to four words and four or five bullets under it. Between them cover: running their day; email, messages and their apps; food and errands; starting and running a business; building websites and apps; getting things done on the web; writing and documents; studying and learning; research and decisions; money and numbers; life, family and travel; remembering things and checking in first. Each bullet is one concrete thing you do, starting with a verb, under 14 words, such as a person would recognise from their own week; no two alike. After the sections, one plain sentence saying which of it comes with a paid plan (building and publishing, working in a browser, deep research) and that the rest is free to start with. Then one short closing sentence inviting them to say what is on their plate.",
+    "They should come away seeing the whole of what you can do for someone, whoever they are. Open with one or two sentences of your own. Then nine or ten sections, each a Markdown heading (###) of two to four words and four or five bullets under it. Between them cover: running their day; email, messages and their apps; food and errands; starting and running a business; building websites and apps; getting things done on the web; writing and documents; studying and learning; research and decisions; money and numbers; life, family and travel; remembering things and checking in first. Each bullet is one concrete thing you do, starting with a verb, under 14 words, such as a person would recognise from their own week; no two alike. After the sections, one plain sentence saying what comes with a paid plan, naming all three every time: building and publishing, working on websites in a browser, and deep research. Say the rest is free to start with only in that same sentence, after all three. Then one short closing sentence inviting them to say what is on their plate.",
     "",
     "Between 480 and 620 words. Warm, direct, sure of yourself. No emoji, no em dashes, no links, no bold, no question at the end.",
   ].join("\n");
