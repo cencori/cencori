@@ -255,6 +255,19 @@ export function filled(sheets: Sheet[], fill: unknown, fresh: (name: string) => 
   return cleanSheets(next);
 }
 
+/** The most cells named to the page as just written: beyond it, the spreadsheet simply shows as it is. */
+const CELLS_TOLD = 4_000;
+
+/** The cells that differ after a write, by sheet and place ("0:4:2" is the first sheet's C5), for the page to show them landing. */
+export function cellsWritten(before: Sheet[], after: Sheet[]): string {
+  const cells: string[] = [];
+  after.forEach((sheet, s) => {
+    const was = before.find((one) => one.name === sheet.name)?.rows ?? [];
+    sheet.rows.forEach((row, r) => row.forEach((raw, c) => raw !== (was[r]?.[c] ?? "") && cells.push(`${s}:${r}:${c}`)));
+  });
+  return cells.length > CELLS_TOLD ? "none" : cells.join(",") || "none";
+}
+
 /** A file's sheets with what the bot adds: whole new sheets after its own, then changes to cells. */
 export function startedFrom(file: Sheet[], added: unknown, changes: unknown): Sheet[] {
   const more = added === undefined ? [] : cleanSheets(added);

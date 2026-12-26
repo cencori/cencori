@@ -7,6 +7,7 @@ import {
   excelFormula,
   workedOut,
   applyChanges,
+  cellsWritten,
   filled,
   movedFormula,
   cleanSheetName,
@@ -332,4 +333,10 @@ it("moves a total written under the first row to under the list, only on a sheet
   expect(() => filled(made, fill)).toThrow(/already holds "Total"/);
   const beside: Sheet[] = [{ name: "Loan", rows: [...made[0]!.rows.slice(0, 3), ["Total", "=SUM(B2:B6)", "", "Rate", "5"]] }];
   expect(() => filled(beside, fill, () => true)).toThrow(/already holds "Total"/);
+});
+
+it("names the cells a write changed, for the page to show them landing", () => {
+  const before: Sheet[] = [{ name: "Orders", rows: [["a", "1"], ["b"]] }];
+  expect(cellsWritten(before, [{ name: "Orders", rows: [["a", "2"], ["b"]] }, { name: "Summary", rows: [["x", "", "y"]] }])).toBe("0:0:1,1:0:0,1:0:2");
+  expect(cellsWritten(before, before)).toBe("none");
 });

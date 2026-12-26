@@ -2196,6 +2196,8 @@ export async function POST(request: NextRequest, context: Context) {
             send({ type: "action", name: action.name, input: startedWith });
             let step: TracePart;
             let result: unknown;
+            /** The cells it wrote in a spreadsheet that was there already: told to the page, which shows them landing, and not kept. */
+            let justWrote: string | null = null;
             if (action.name === "web_search") {
               if (searches >= MAX_SEARCHES) {
                 step = { type: "action", ...action, status: "failed", error: "No more searches for this message." };
@@ -2311,6 +2313,8 @@ export async function POST(request: NextRequest, context: Context) {
                       })
                     : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || (sent ? sent.name.replace(/\.[^.]+$/, "") : ""), sheets: filled(sent ? sheets.startedFrom(sent.sheets, whole, changes) : whole) });
                   // Kept on the message: the spreadsheet's id and title, for its card (never its cells).
+                  const before = existing?.sheets ?? sent?.sheets;
+                  if (before) justWrote = sheets.cellsWritten(before, written.sheets);
                   step = { type: "action", name: action.name, input: { sheetId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
                   result = {
                     written: true,
@@ -2882,7 +2886,7 @@ export async function POST(request: NextRequest, context: Context) {
                   : { shown: "The person now sees a card for this. Tell them briefly to press it when ready." };
             }
             parts.push(step);
-            send({ type: "action_done", ...stepEvent(step) });
+            send({ type: "action_done", ...stepEvent(step), ...(justWrote ? { cells: justWrote } : {}) });
             conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(afterWords(result, said)) });
           }
           // Questions asked: the answer waits for theirs.
