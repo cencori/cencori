@@ -6,6 +6,8 @@
  */
 import FormulaParser from "fast-formula-parser";
 
+import { mendOperators, SHEET_FUNCTIONS } from "./tensor-sheet-functions";
+
 /** One sheet (a tab): its name, and its cells row by row, as typed. */
 export type Sheet = { name: string; rows: string[][] };
 export type Value = number | string | boolean | null;
@@ -85,61 +87,106 @@ function settle(result: unknown): Computed {
  * Every cell of a spreadsheet worked out, in the shape of its rows: a formula's result, or the
  * value typed. A formula that leads back to itself is #REF!, a function it does not know #NAME?,
  * and one that cannot be read #ERROR!.
+ *
+ * One formula is read at a time, never one inside another: the parser keeps its place in the
+ * formula it is reading, and starting a second lost it (a total of cells not yet worked out came
+ * to an error, and what used that total showed 0). So a formula that meets a cell not worked out
+ * yet stops, that cell is done first, and it is read again.
  */
 export function computeSheets(sheets: Sheet[]): Computed[][][] {
   const byName = new Map(sheets.map((sheet, index) => [sheet.name.toLowerCase(), index]));
-  const kept: (Computed | undefined)[][][] = sheets.map((sheet) => sheet.rows.map((row) => new Array<Computed | undefined>(row.length)));
-  const working = new Set<string>();
-  const toParser = (cell: Computed) => ("error" in cell ? new FormulaError(cell.error) : cell.value);
+  const kept: (Computed | undefined)[][][] = sheets.map((sheet) => sheet.rows.map((row) => row.map((raw) => (isFormula(raw) ? undefined : { value: literal(raw) }))));
+  const widths = sheets.map((sheet) => sheet.rows.reduce((most, row) => Math.max(most, row.length), 0));
+  type Place = { sheet: number; row: number; col: number };
+  const keyOf = (at: Place) => `${at.sheet}:${at.row}:${at.col}`;
+  /** The formulas begun, each waiting for the one after it, with the cells it still needs. */
+  const waiting: { at: Place; needs: Place[] }[] = [];
+  const begun = new Set<string>();
+  /** The cells the formula being read met first that are not worked out yet. */
+  let missing: Place[] = [];
+
+  /** A cell for the parser. One not worked out goes to `found`; one that waits for this very formula is #REF!. */
+  const read = (at: Place, found: Place[]): unknown => {
+    const row = kept[at.sheet]?.[at.row];
+    if (!row || at.col >= row.length) return null;
+    const cell = row[at.col];
+    if (cell) return "error" in cell ? new FormulaError(cell.error) : cell.value;
+    if (begun.has(keyOf(at))) return FormulaError.REF;
+    found.push(at);
+    return 0;
+  };
 
   const parser = new FormulaParser({
+    functions: SHEET_FUNCTIONS,
     onCell: ({ sheet, row, col }) => {
       const index = byName.get(sheet.toLowerCase());
-      return index === undefined ? FormulaError.REF : toParser(cellAt(index, row - 1, col - 1));
+      if (index === undefined) return FormulaError.REF;
+      const found: Place[] = [];
+      const value = read({ sheet: index, row: row - 1, col: col - 1 }, found);
+      if (!missing.length) missing = found;
+      return value;
     },
     onRange: (range) => {
       const index = byName.get(range.sheet.toLowerCase());
       if (index === undefined) return [[FormulaError.REF]];
-      const rows = sheets[index]!.rows;
-      const width = rows.reduce((most, row) => Math.max(most, row.length), 0);
       // A whole column (A:A) or row reaches to the end of the sheet as it is, not a million rows.
-      const lastRow = Math.min(range.to.row, Math.max(rows.length, range.from.row));
-      const lastCol = Math.min(range.to.col, Math.max(width, range.from.col));
+      const lastRow = Math.min(range.to.row, Math.max(sheets[index]!.rows.length, range.from.row));
+      const lastCol = Math.min(range.to.col, Math.max(widths[index]!, range.from.col));
+      const found: Place[] = [];
       const out: unknown[][] = [];
       for (let row = range.from.row; row <= lastRow; row += 1) {
         const line: unknown[] = [];
-        for (let col = range.from.col; col <= lastCol; col += 1) line.push(toParser(cellAt(index, row - 1, col - 1)));
+        for (let col = range.from.col; col <= lastCol; col += 1) line.push(read({ sheet: index, row: row - 1, col: col - 1 }, found));
         out.push(line);
       }
+      if (!missing.length) missing = found;
       return out;
     },
   });
 
-  function cellAt(sheet: number, row: number, col: number): Computed {
-    const raw = sheets[sheet]?.rows[row]?.[col] ?? "";
-    if (!isFormula(raw)) return { value: literal(raw) };
-    const known = kept[sheet]?.[row]?.[col];
-    if (known) return known;
-    const key = `${sheet}:${row}:${col}`;
-    if (working.has(key)) return { error: "#REF!" };
-    working.add(key);
-    let result: Computed;
-    try {
-      result = settle(parser.parse(raw.slice(1), { sheet: sheets[sheet]!.name, row: row + 1, col: col + 1 }));
-    } catch (error) {
-      result =
-        error instanceof FormulaError
-          ? { error: /not implemented/i.test(error.message ?? "") ? "#NAME?" : error.error }
-          : { error: "#ERROR!" };
-    } finally {
-      working.delete(key);
-    }
-    kept[sheet]![row]![col] = result;
-    return result;
-  }
+  mendOperators(parser);
 
-  // Top to bottom, left to right: a running total down a column finds the row above already done.
-  return sheets.map((sheet, index) => sheet.rows.map((row, r) => row.map((_, c) => cellAt(index, r, c))));
+  const workOut = (at: Place): Computed => {
+    try {
+      return settle(parser.parse(sheets[at.sheet]!.rows[at.row]![at.col]!.slice(1), { sheet: sheets[at.sheet]!.name, row: at.row + 1, col: at.col + 1 }));
+    } catch (error) {
+      return error instanceof FormulaError
+        ? { error: /not implemented/i.test(error.message ?? "") ? "#NAME?" : error.error }
+        : { error: "#ERROR!" };
+    }
+  };
+
+  const start = (at: Place) => {
+    waiting.push({ at, needs: [] });
+    begun.add(keyOf(at));
+  };
+  sheets.forEach((sheet, index) =>
+    sheet.rows.forEach((cells, row) =>
+      cells.forEach((_, col) => {
+        if (kept[index]![row]![col]) return;
+        start({ sheet: index, row, col });
+        while (waiting.length) {
+          const { at, needs } = waiting[waiting.length - 1]!;
+          const next = needs.pop();
+          if (next) {
+            if (!kept[next.sheet]![next.row]![next.col]) start(next);
+            continue;
+          }
+          missing = [];
+          const result = workOut(at);
+          if (missing.length) {
+            // Last first, so they are done from the top: a running balance finds the row above done.
+            waiting[waiting.length - 1]!.needs = missing.reverse();
+            continue;
+          }
+          kept[at.sheet]![at.row]![at.col] = result;
+          waiting.pop();
+          begun.delete(keyOf(at));
+        }
+      }),
+    ),
+  );
+  return kept as Computed[][][];
 }
 
 /** A worked-out cell as a spreadsheet shows it: 0.30000000000000004 as 0.3, TRUE, #DIV/0!. */

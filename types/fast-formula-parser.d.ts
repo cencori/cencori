@@ -19,6 +19,7 @@ declare module "fast-formula-parser" {
 
   class FormulaParser {
     constructor(config: {
+      functions?: Record<string, (...args: never[]) => unknown>;
       onCell: (position: Position) => unknown;
       onRange: (range: Range) => unknown[][];
     });

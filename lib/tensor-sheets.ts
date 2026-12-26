@@ -243,6 +243,74 @@ export function formulaProblems(sheets: Sheet[], computed: Computed[][][] = comp
   return found;
 }
 
+/** Cells a formula names one by one (B10, 'My Costs'!C4), not as part of a range or inside words. */
+function cellsNamed(raw: string): { sheet: string | null; cell: string }[] {
+  const plain = raw.replace(/"(?:[^"]|"")*"/g, '""');
+  const found: { sheet: string | null; cell: string }[] = [];
+  for (const match of plain.matchAll(/(?:('(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?(\$?[A-Za-z]{1,2}\$?\d+)(:\$?[A-Za-z]{1,2}\$?\d+)?(?![\w(!])/g)) {
+    if (match[3] || /[\w$!:.]/.test(plain[match.index - 1] ?? "")) continue;
+    found.push({ sheet: match[1] ? match[1].replace(/^'|'$/g, "").replace(/''/g, "'") : null, cell: match[2]!.replace(/\$/g, "").toUpperCase() });
+  }
+  return found;
+}
+
+/**
+ * Formulas that name an empty cell, for the bot that wrote them: "Plan!F3 =1/(1+B10) uses B10,
+ * which is empty". Counting rows wrong is its commonest slip, and the sheet then works out to
+ * figures that look right.
+ */
+export function emptyCellsUsed(sheets: Sheet[], most = 10): string[] {
+  const byName = new Map(sheets.map((sheet) => [sheet.name.toLowerCase(), sheet]));
+  const found: string[] = [];
+  for (const sheet of sheets) {
+    sheet.rows.forEach((row, r) =>
+      row.forEach((raw, c) => {
+        if (found.length >= most || !isFormula(raw)) return;
+        for (const named of cellsNamed(raw)) {
+          const from = named.sheet ? byName.get(named.sheet.toLowerCase()) : sheet;
+          const at = parseCell(named.cell);
+          if (!from || !at || (from.rows[at.row]?.[at.col] ?? "") !== "") continue;
+          found.push(`${sheet.name}!${cellName(r, c)} ${raw} uses ${named.sheet ? `${from.name}!` : ""}${named.cell}, which is empty`);
+          break;
+        }
+      }),
+    );
+  }
+  return found;
+}
+
+const CHECK_CHARS = 7_000;
+const CHECK_ROWS = 45;
+
+/** What the sheet came to, row by row under its real row numbers, for the bot to read over before it says it is done. */
+export function workedOut(sheets: Sheet[], computed: Computed[][][] = computeSheets(sheets)): string {
+  const each = Math.floor(CHECK_CHARS / Math.max(1, sheets.length));
+  return sheets
+    .map((sheet, s) => {
+      const lines = sheet.rows.map((row, r) => `${r + 1}: ${row.map((_, c) => shownValue(computed[s]?.[r]?.[c]).slice(0, 40)).join(" | ")}`);
+      // A long sheet by its top and its end, where the totals are.
+      const some = lines.length > CHECK_ROWS ? [...lines.slice(0, CHECK_ROWS - 15), "...", ...lines.slice(-15)] : lines;
+      let text = some.join("\n");
+      if (text.length > each) text = `${text.slice(0, Math.floor(each * 0.7))}\n...\n${text.slice(-Math.floor(each * 0.3))}`;
+      return `[${sheet.name}] columns from A\n${text}`;
+    })
+    .join("\n");
+}
+
+/** What a bot is told once its spreadsheet is written: formulas that broke, ones that use empty cells, and what it all came to. */
+export function afterWriting(sheets: Sheet[]): Record<string, unknown> {
+  const computed = computeSheets(sheets);
+  const problems = formulaProblems(sheets, computed);
+  const empty = emptyCellsUsed(sheets);
+  if (!sheets.some((sheet) => sheet.rows.some((row) => row.some(isFormula)))) return {};
+  return {
+    ...(problems.length ? { formula_errors: problems, fix: "These formulas came to errors: fix them with changes before you tell them it is done." } : {}),
+    ...(empty.length ? { empty_cells_used: empty, look: "These formulas use an empty cell. Unless it is left for them to fill in, it is the wrong row or column: fix it with changes." } : {}),
+    came_to: workedOut(sheets, computed),
+    check: "Read came_to before you answer: each figure should be what its row and column say it is, and sensible for what they asked. A figure that is wrong, or is another row's, means its formula points at the wrong cell: fix it with changes, by the row numbers here.",
+  };
+}
+
 /**
  * A spreadsheet as a bot reads it: each sheet's cells as typed, and what each formula came to. A
  * long sheet is cut at its first rows, and says so.
@@ -285,6 +353,18 @@ export function sheetFileName(title: string, extension: string): string {
 /** The errors Excel itself knows; any other is left for Excel to work out again. */
 const EXCEL_ERRORS = new Set(["#N/A", "#REF!", "#NAME?", "#DIV/0!", "#NULL!", "#VALUE!", "#NUM!"]);
 
+/** Functions newer than Excel 2007, which its files name with this prefix: without it Excel shows #NAME?. */
+const NEWER = /(?<![\w.])(XLOOKUP|MAXIFS|MINIFS|TEXTJOIN|CONCAT|SWITCH|IFS|IFNA|DAYS|RANK\.EQ|RANK\.AVG|MODE\.SNGL|STDEV\.S|STDEV\.P|VAR\.S|VAR\.P|PERCENTILE\.INC|QUARTILE\.INC)(?=\s*\()/gi;
+
+/** A formula as an Excel file keeps it: no =, newer functions by their full names, words in quotes untouched. */
+export function excelFormula(raw: string): string {
+  return raw
+    .slice(1)
+    .split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/)
+    .map((part, at) => (at % 2 ? part : part.replace(NEWER, (name) => `_xlfn.${name.toUpperCase()}`)))
+    .join("");
+}
+
 /** The spreadsheet as an Excel file: every sheet, formulas kept as formulas (Excel works them out again on opening). */
 export async function spreadsheetXlsx(sheet: TensorSpreadsheet): Promise<Buffer> {
   const ExcelJS = (await import("exceljs")).default;
@@ -303,7 +383,7 @@ export async function spreadsheetXlsx(sheet: TensorSpreadsheet): Promise<Buffer>
         const done = computed[s]?.[r]?.[c];
         if (isFormula(raw)) {
           const result = !done ? undefined : "error" in done ? (EXCEL_ERRORS.has(done.error) ? { error: done.error } : undefined) : (done.value ?? undefined);
-          target.value = { formula: raw.slice(1), ...(result !== undefined ? { result } : {}) } as never;
+          target.value = { formula: excelFormula(raw), ...(result !== undefined ? { result } : {}) } as never;
         } else {
           const value = literal(raw);
           target.value = value as never;

@@ -599,7 +599,7 @@ const WRITE_SHEET_TOOL = {
   function: {
     name: "write_sheet",
     description:
-      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with either changes (a few cells) or sheets (all of it again, whole).",
+      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. Whatever follows from the figures is a formula too, never typed: which one is better, a status, a difference, a percentage. An empty row counts as a row. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with either changes (a few cells) or sheets (all of it again, whole).",
     parameters: {
       type: "object",
       properties: {
@@ -2291,14 +2291,13 @@ export async function POST(request: NextRequest, context: Context) {
                         sheets: changes !== undefined ? sheets.applyChanges(existing.sheets, changes) : whole,
                       })
                     : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title, sheets: whole });
-                  const problems = sheets.formulaProblems(written.sheets);
                   // Kept on the message: the spreadsheet's id and title, for its card (never its cells).
                   step = { type: "action", name: action.name, input: { sheetId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
                   result = {
                     written: true,
                     spreadsheet: written.id,
                     title: written.title,
-                    ...(problems.length ? { formula_errors: problems, fix: "These formulas came to errors: fix them with changes before you tell them it is done." } : {}),
+                    ...sheets.afterWriting(written.sheets),
                     note: "A card for it shows under your message; say in a line what it is, do not paste it.",
                   };
                 }
