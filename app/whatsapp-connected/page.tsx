@@ -9,8 +9,8 @@ export const metadata: Metadata = { title: 'WhatsApp', robots: { index: false } 
  * connection itself once the owner says they are back. Someone's own WhatsApp (?own=1,
  * lib/tensor-own-whatsapp-return.ts) is connected already when they get here.
  */
-export default async function WhatsAppConnected({ searchParams }: { searchParams: Promise<{ whatsapp?: string; why?: string; own?: string }> }) {
-    const { whatsapp, why, own } = await searchParams;
+export default async function WhatsAppConnected({ searchParams }: { searchParams: Promise<{ whatsapp?: string; why?: string; own?: string; chats?: string }> }) {
+    const { whatsapp, why, own, chats } = await searchParams;
     const failed = whatsapp === 'failed';
     return (
         <main className="flex min-h-screen items-center justify-center px-6">
@@ -24,6 +24,7 @@ export default async function WhatsAppConnected({ searchParams }: { searchParams
                             : why === 'taken'
                                 ? 'That number is already connected to another Tensor account.'
                                 : 'Go back to your chat with Tensor and tell it, and we’ll try again.'
+                        : own && chats === 'none' ? 'WhatsApp didn’t hand over your earlier chats, so Tensor sees only new messages. To share them, disconnect in the WhatsApp Business app (Settings, Account, Business Platform), then ask Tensor to connect again.'
                         : own ? 'Your chats are on their way and can take a few minutes. Then ask Tensor who’s waiting on you.'
                         : 'Go back to your chat with Tensor and tell it you’re done. It finishes from there.'}
                 </p>

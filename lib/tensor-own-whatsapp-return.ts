@@ -10,9 +10,10 @@ export async function ownWhatsAppReturn(req: NextRequest, redirectUri: string): 
   const code = params.get("code")?.trim();
   const page = `${(process.env.NEXT_PUBLIC_APP_URL || "https://cencori.com").replace(/\/$/, "")}/whatsapp-connected`;
   let failed = true;
+  let chats = true;
   if (code) {
     try {
-      await finishOwnWhatsApp(createAdminClient(), { state: params.get("state"), nonce: req.cookies.get(PASS_COOKIE)?.value, code, redirectUri });
+      ({ chats } = await finishOwnWhatsApp(createAdminClient(), { state: params.get("state"), nonce: req.cookies.get(PASS_COOKIE)?.value, code, redirectUri }));
       failed = false;
     } catch (error) {
       console.error("[Tensor Own WhatsApp] Connecting failed", error instanceof OwnWhatsAppError ? `refused: ${error.message}` : error instanceof Error ? error.message : "unknown");
@@ -20,5 +21,5 @@ export async function ownWhatsAppReturn(req: NextRequest, redirectUri: string): 
       if (error instanceof OwnWhatsAppError && /another Tensor account/.test(error.message)) return NextResponse.redirect(`${page}?whatsapp=failed&why=taken`);
     }
   }
-  return NextResponse.redirect(`${page}?${failed ? "whatsapp=failed" : "own=1"}`);
+  return NextResponse.redirect(`${page}?${failed ? "whatsapp=failed" : chats ? "own=1" : "own=1&chats=none"}`);
 }

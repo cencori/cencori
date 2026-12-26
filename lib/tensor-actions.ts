@@ -601,6 +601,13 @@ const ACTIONS: Action[] = [
       }),
   },
   {
+    name: "inbox.status",
+    area: "channels",
+    description: "Whether their own WhatsApp is connected right now, and whether their earlier chats came: use it when they say they connected it.",
+    params: {},
+    run: (context) => ownWhatsApp(async (own) => (await own.ownWhatsAppState(context.admin, context.userId)) ?? { connected: false, open_to_them: false }),
+  },
+  {
     name: "inbox.catch_up",
     area: "channels",
     description: "Read the messages waiting for them on their own WhatsApp and get who wants what, sorted: the backlog, or since they last looked.",

@@ -1595,6 +1595,8 @@ export async function POST(request: NextRequest, context: Context) {
     last.content = `${last.content}\n\n${imageNotes([...pictures.map((one) => one.shows), ...seen])}`;
   }
 
+  if (ownWhatsAppNote) await import("@/lib/tensor-own-whatsapp").then(({ settleOwnWhatsApp }) => settleOwnWhatsApp(admin, user.id, conversation)).catch((error: unknown) => console.error("[Tensor Own WhatsApp] Checking failed", error instanceof Error ? error.message : "unknown"));
+
   const encoder = new TextEncoder();
   const line = (value: unknown) => encoder.encode(`${JSON.stringify(value)}\n`);
 

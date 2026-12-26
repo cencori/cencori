@@ -7,7 +7,7 @@ vi.mock("@/lib/tensor-own-whatsapp-store", async (real) => ({ ...(await real<obj
 vi.mock("@/lib/tensor-check-ins", () => ({ queueEvent: m.tell }));
 
 import { encryptApiKey } from "@/lib/encryption";
-import { canSend, connectOwnWhatsApp, finishOwnWhatsApp, isWaiting, readPass, readReplies, readSorted, sendReplies, shownAt, startSignIn, takeInDelivery } from "./tensor-own-whatsapp";
+import { canSend, connectOwnWhatsApp, finishOwnWhatsApp, isWaiting, readPass, readReplies, readSorted, sendReplies, settleOwnWhatsApp, shownAt, startSignIn, takeInDelivery } from "./tensor-own-whatsapp";
 
 process.env.META_APP_SECRET = "test-secret";
 const HOUR = 3_600_000;
@@ -140,5 +140,31 @@ describe("a delivery from Meta", () => {
   it("says so when it could not be kept, so Meta sends it again", async () => {
     m.keep.mockReset().mockRejectedValue(new Error("down"));
     expect(await takeInDelivery(deliveries, payload)).toMatchObject({ failed: true });
+  });
+});
+
+describe("how it stands now", () => {
+  const link = "https://cencori.com/whatsapp-connect?for=own.abc.d-e_f";
+  const chat = (last: string) => [{ role: "system", content: "WhatsApp" }, { role: "assistant", content: `Not connected yet.\n\n${link}` }, { role: "user", content: last }];
+  beforeEach(() => void (process.env.TENSOR_OWN_WHATSAPP = "all"));
+
+  it("goes beside their newest message, with old links gone", async () => {
+    const talk = chat("i think it's connected now");
+    await settleOwnWhatsApp(admin, "u", talk);
+    expect(talk[1].content).toBe("Not connected yet.");
+    expect(talk[2].content).toMatch(/^i think it's connected now\n\n\[Tensor's own check.*is CONNECTED \(\+1\)\./);
+  });
+
+  it("says when it is not connected", async () => {
+    const none = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }) } as never;
+    const talk = chat("done");
+    await settleOwnWhatsApp(none, "u", talk);
+    expect(talk[2].content).toContain("is NOT CONNECTED.");
+  });
+
+  it("stays out of chats about something else", async () => {
+    const talk = [{ role: "system", content: "WhatsApp" }, { role: "user", content: "What's the weather?" }];
+    await settleOwnWhatsApp(admin, "u", talk);
+    expect(talk[1].content).toBe("What's the weather?");
   });
 });

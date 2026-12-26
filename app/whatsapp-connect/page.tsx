@@ -28,6 +28,7 @@ export default async function WhatsAppConnect({ searchParams }: { searchParams: 
                             <li>Tensor reads your one-to-one chats, never groups. Choose to share all chats if you want it to see the last six months.</li>
                             <li>They’re kept encrypted for up to six months, and deleted when you disconnect.</li>
                             <li>Nothing is sent without your yes.</li>
+                            <li>Keep going on Facebook until you’re back on cencori.com. Its “connected” screen isn’t the last step.</li>
                         </ul>
                         <ConnectButton link={link as string} />
                     </>
