@@ -133,6 +133,10 @@ export type CellChange = { sheet?: unknown; cell?: unknown; value?: unknown };
 export function applyChanges(sheets: Sheet[], changes: unknown): Sheet[] {
   if (!Array.isArray(changes) || changes.length === 0) throw new SheetError("Say which cells to change, each with its cell (like B3) and value.");
   if (changes.length > MAX_CHANGES) throw new SheetError(`Change at most ${MAX_CHANGES} cells at once, or write the spreadsheet whole.`);
+  // Left to the first sheet, changes meant for a summary went over the rows of the file they had sent.
+  if (sheets.length > 1 && changes.some((change) => typeof (change as CellChange | null)?.sheet !== "string" || !(change as { sheet: string }).sheet.trim())) {
+    throw new SheetError(`Nothing was changed: this spreadsheet has ${sheets.length} sheets (${sheets.map((sheet) => sheet.name).join(", ")}), so every change must name its sheet.`);
+  }
   const next = sheets.map((sheet) => ({ name: sheet.name, rows: sheet.rows.map((row) => [...row]) }));
   for (const given of changes as CellChange[]) {
     const place = typeof given?.cell === "string" ? parseCell(given.cell) : null;
@@ -151,6 +155,16 @@ export function applyChanges(sheets: Sheet[], changes: unknown): Sheet[] {
     row[place.col] = cleanCell(given.value, `${sheet.name}!${String(given.cell).toUpperCase()}`);
   }
   return cleanSheets(next);
+}
+
+/** A file's sheets with what the bot adds: whole new sheets after its own, then changes to cells. */
+export function startedFrom(file: Sheet[], added: unknown, changes: unknown): Sheet[] {
+  const more = added === undefined ? [] : cleanSheets(added);
+  // One given under a name the file has takes its place only when the file's is empty: theirs is never written over.
+  const taken = more.find((sheet) => file.some((one) => one.name.toLowerCase() === sheet.name.toLowerCase() && one.rows.length));
+  if (taken) throw new SheetError(`The file already has a sheet called ${taken.name}, and it is opened as it is. Give only new sheets, under names of their own, and use changes for cells in its sheets.`);
+  const all = cleanSheets([...file.filter((one) => !more.some((sheet) => sheet.name.toLowerCase() === one.name.toLowerCase())), ...more]);
+  return changes === undefined ? all : applyChanges(all, changes);
 }
 
 export async function createSpreadsheet(

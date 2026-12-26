@@ -622,7 +622,7 @@ const WRITE_SHEET_TOOL = {
           items: {
             type: "object",
             properties: {
-              sheet: { type: "string", description: "The sheet's name. Leave out for the first sheet." },
+              sheet: { type: "string", description: "The sheet's name. Needed when there is more than one sheet." },
               cell: { type: "string", description: "The cell, like B3." },
               value: { type: "string", description: "What goes in it, as typed." },
             },
@@ -630,6 +630,7 @@ const WRITE_SHEET_TOOL = {
           },
         },
         spreadsheet: { type: "string", description: "Only to change one they have: its spreadsheet id. Leave out for a new one." },
+        file: { type: "string", description: "To start from an Excel or CSV file they sent: its name. All of it is opened as it is, every sheet and formula, and nothing need be given again; add new sheets with sheets, change cells with changes. Point formulas at its own cells." },
       },
       required: ["title"],
     },
@@ -2283,20 +2284,23 @@ export async function POST(request: NextRequest, context: Context) {
                   const changes = given("changes");
                   const existing = action.input.spreadsheet ? await sheets.findSpreadsheet(admin, user.id, chat.id, action.input.spreadsheet) : null;
                   if (action.input.spreadsheet && !existing) throw new sheets.SheetError(`There is no spreadsheet called ${action.input.spreadsheet}. Leave spreadsheet out to make a new one.`);
-                  if (changes !== undefined && !existing) throw new sheets.SheetError("Changes are for a spreadsheet they have: give its spreadsheet id, or give sheets for a new one.");
-                  if (whole === undefined && changes === undefined) throw new sheets.SheetError("Give its sheets, or the changes to make.");
+                  // Their own file, opened whole: what Tensor adds goes beside it.
+                  const sent = action.input.file && !existing ? await (await import("@/lib/tensor-sheet-import")).sheetsOfFile(admin, chat.id, action.input.file) : null;
+                  if (changes !== undefined && !existing && !sent) throw new sheets.SheetError("Changes are for a spreadsheet they have: give its spreadsheet id, or give sheets for a new one.");
+                  if (whole === undefined && changes === undefined && !sent) throw new sheets.SheetError("Give its sheets, or the changes to make.");
                   const written = existing
                     ? await sheets.updateSpreadsheet(admin, user.id, existing.id, {
                         title: action.input.title || existing.title,
                         sheets: changes !== undefined ? sheets.applyChanges(existing.sheets, changes) : whole,
                       })
-                    : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title, sheets: whole });
+                    : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || (sent ? sent.name.replace(/\.[^.]+$/, "") : ""), sheets: sent ? sheets.startedFrom(sent.sheets, whole, changes) : whole });
                   // Kept on the message: the spreadsheet's id and title, for its card (never its cells).
                   step = { type: "action", name: action.name, input: { sheetId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
                   result = {
                     written: true,
                     spreadsheet: written.id,
                     title: written.title,
+                    ...(sent?.fixed ? { kept_as_figures: `${sent.fixed} formulas in ${sent.name} use something this spreadsheet does not work out, so they are kept as the figures Excel had: they will not change with the rest. Tell them if it matters to what they asked.` } : {}),
                     ...sheets.afterWriting(written.sheets),
                     note: "A card for it shows under your message; say in a line what it is, do not paste it.",
                   };
@@ -3190,8 +3194,9 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const list = (key: string) => (Array.isArray(args[key]) ? JSON.stringify(args[key]) : typeof args[key] === "string" && /^\s*\[/.test(args[key] as string) ? (args[key] as string) : "");
     const sheets = list("sheets");
     const changes = list("changes");
-    return sheets || changes
-      ? { name: "write_sheet", input: { title: text("title", 200), spreadsheet: text("spreadsheet", 200), ...(sheets ? { sheets } : {}), ...(changes ? { changes } : {}) } }
+    const file = text("file", 200);
+    return sheets || changes || file
+      ? { name: "write_sheet", input: { ...(file ? { file } : {}), title: text("title", 200), spreadsheet: text("spreadsheet", 200), ...(sheets ? { sheets } : {}), ...(changes ? { changes } : {}) } }
       : null;
   }
   if (call.function.name === "read_sheet") {

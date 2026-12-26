@@ -92,8 +92,11 @@ function settle(result: unknown): Computed {
  * formula it is reading, and starting a second lost it (a total of cells not yet worked out came
  * to an error, and what used that total showed 0). So a formula that meets a cell not worked out
  * yet stops, that cell is done first, and it is read again.
+ *
+ * `figures`: the same sheets with every formula's figure in its place, when they are known already
+ * (an Excel file keeps them). Each formula is then worked out on its own, from those.
  */
-export function computeSheets(sheets: Sheet[]): Computed[][][] {
+export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][] {
   const byName = new Map(sheets.map((sheet, index) => [sheet.name.toLowerCase(), index]));
   const kept: (Computed | undefined)[][][] = sheets.map((sheet) => sheet.rows.map((row) => row.map((raw) => (isFormula(raw) ? undefined : { value: literal(raw) }))));
   const widths = sheets.map((sheet) => sheet.rows.reduce((most, row) => Math.max(most, row.length), 0));
@@ -107,6 +110,10 @@ export function computeSheets(sheets: Sheet[]): Computed[][][] {
 
   /** A cell for the parser. One not worked out goes to `found`; one that waits for this very formula is #REF!. */
   const read = (at: Place, found: Place[]): unknown => {
+    if (figures) {
+      const raw = figures[at.sheet]?.rows[at.row]?.[at.col] ?? "";
+      return /^#[A-Z0-9/]+[!?]?$/.test(raw) ? new FormulaError(raw) : literal(raw);
+    }
     const row = kept[at.sheet]?.[at.row];
     if (!row || at.col >= row.length) return null;
     const cell = row[at.col];
