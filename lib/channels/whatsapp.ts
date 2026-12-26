@@ -365,6 +365,32 @@ export async function subscribeAppToWaba(wabaId: string, accessToken: string): P
     await graph('POST', `/${encodeURIComponent(wabaId)}/subscribed_apps`, accessToken, {});
 }
 
+/** Stop Cencori's app hearing from a WhatsApp Business Account. */
+export async function unsubscribeAppFromWaba(wabaId: string, accessToken: string): Promise<void> {
+    await graph('DELETE', `/${encodeURIComponent(wabaId)}/subscribed_apps`, accessToken);
+}
+
+/**
+ * Ask Meta for a coexistence number's contacts, or its chats of the last six
+ * months; they come to the webhook. Each can be asked for once, within a day
+ * of connecting.
+ */
+export async function requestAppData(phoneNumberId: string, accessToken: string, what: 'smb_app_state_sync' | 'history'): Promise<void> {
+    await graph('POST', `/${encodeURIComponent(phoneNumberId)}/smb_app_data`, accessToken, { messaging_product: 'whatsapp', sync_type: what });
+}
+
+/** Sends one text exactly as written; its id at WhatsApp. */
+export async function sendExactText(phoneNumberId: string, accessToken: string, to: string, body: string): Promise<string | null> {
+    const sent = await graph<{ messages?: Array<{ id?: string }> }>('POST', `/${encodeURIComponent(phoneNumberId)}/messages`, accessToken, {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to,
+        type: 'text',
+        text: { body, preview_url: true },
+    });
+    return sent?.messages?.[0]?.id ?? null;
+}
+
 /**
  * Turn a newly added number on for the Cloud API. Numbers that stay on the
  * WhatsApp Business app (coexistence) are already registered and skip this.

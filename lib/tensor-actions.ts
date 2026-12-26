@@ -592,18 +592,18 @@ const ACTIONS: Action[] = [
     name: "inbox.connect",
     area: "channels",
     description:
-      "Connect their own WhatsApp, so you can look after the messages people send them: a link to sign in with Meta. It must be a number on the WhatsApp Business app (ordinary WhatsApp cannot be connected; they can move their number to the Business app first, which keeps their chats), and the app keeps working on their phone. Before giving the link, tell them plainly what they agree to: you, and Kapso, the service that connects it, will be able to read their one-to-one chats, up to six months back if they choose to share all chats when asked (which cannot be changed later); group chats never come; nothing is sent without their yes. For texting you from their WhatsApp that is whatsapp.link, and for a business's assistant whatsapp.connect.",
+      "Connect their own WhatsApp, so you can look after the messages people send them: a link to sign in with Meta. It must be a number on the WhatsApp Business app (ordinary WhatsApp cannot be connected; they can move their number to the Business app first, which keeps their chats), and the app keeps working on their phone. Before giving the link, tell them plainly what they agree to (the result says what). For texting you from their WhatsApp that is whatsapp.link, and for a business's assistant whatsapp.connect.",
     params: {},
     run: (context) =>
       ownWhatsApp(async (own) => {
         const made = await own.connectOwnWhatsApp(context.admin, context.userId);
-        return "link" in made ? { link: made.link, next: "Before the link, tell them plainly, in your own words: it works only with a number on the WhatsApp Business app, which keeps working on their phone; you, and Kapso, the service that connects it, will be able to read their one-to-one chats, up to six months back if they choose to share all chats when asked (that choice cannot be changed later); never group chats; and nothing is sent without their yes. Then the link itself. When they say they are done, inbox.catch_up finishes it and reads what is waiting." } : { already_connected: made.already ?? true };
+        return "link" in made ? { link: made.link, next: "Before the link, tell them plainly, in your own words: it works only with a number on the WhatsApp Business app, which keeps working on their phone; you will be able to read their one-to-one chats, up to six months back if they choose to share all chats when asked; those are kept encrypted with Tensor until they disconnect, at most six months; never group chats; and nothing is sent without their yes. The link is good for half an hour, and opens in the browser they will sign in to Facebook with. Then the link itself. Once connected, the chats take a few minutes to arrive, and you will be told when they have." } : { already_connected: made.already ?? true };
       }),
   },
   {
     name: "inbox.catch_up",
     area: "channels",
-    description: "Read the messages waiting for them on their own WhatsApp and get who wants what, sorted: the backlog, or since they last looked. Also finishes connecting it once they have signed in.",
+    description: "Read the messages waiting for them on their own WhatsApp and get who wants what, sorted: the backlog, or since they last looked.",
     params: { days: { type: "string", description: "How many days back (7 unless they say; up to 180)." }, skip: { type: "string", description: "To go on where the last one stopped." } },
     run: (context, input) => ownWhatsApp((own) => own.catchUp(context.admin, context.userId, { days: Number(input.days) || undefined, skip: Number(input.skip) || undefined })),
   },
@@ -645,13 +645,13 @@ const ACTIONS: Action[] = [
   {
     name: "inbox.disconnect",
     area: "channels",
-    description: "Stop looking after their own WhatsApp: you no longer read it or hear of new messages.",
+    description: "Stop looking after their own WhatsApp: you no longer read it or hear of new messages, and the chats kept with Tensor are deleted.",
     params: {},
     confirm: true,
     run: (context) =>
       ownWhatsApp(async (own) => {
         await own.disconnectOwnWhatsApp(context.admin, context.userId);
-        return { stopped: true, next: "Tell them you no longer read it. To end the connection itself, they also remove it in the WhatsApp Business app: Settings, Account, Business Platform." };
+        return { stopped: true, next: "Tell them you no longer read it and the chats you kept are deleted. To end the connection itself, they also remove it in the WhatsApp Business app: Settings, Account, Business Platform." };
       }),
   },
   {

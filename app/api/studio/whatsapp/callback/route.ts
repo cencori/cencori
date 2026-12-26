@@ -17,6 +17,8 @@ import { appReturn, connectFromSignup, returnPath, sealHandoff, studioCallbackUr
 
 export async function GET(req: NextRequest) {
     const params = req.nextUrl.searchParams;
+    // Someone connecting their own WhatsApp for Tensor to look after comes back to this address too.
+    if (params.get('state')?.startsWith('own.')) return (await import('@/lib/tensor-own-whatsapp-return')).ownWhatsAppReturn(req, studioCallbackUrl(req));
     const state = readState(params.get('state'));
     const cancelled = !!(params.get('error') || params.get('error_reason'));
     const code = params.get('code')?.trim();

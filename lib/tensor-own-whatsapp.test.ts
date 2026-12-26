@@ -1,14 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ messages: vi.fn(), send: vi.fn() }));
-vi.mock("@/lib/channels/kapso", () => ({ kapsoConfigured: () => true, listKapsoMessages: m.messages, sendKapsoText: m.send }));
+const m = vi.hoisted(() => ({ messages: vi.fn(), send: vi.fn(), keep: vi.fn(), drop: vi.fn(), tell: vi.fn(async () => {}) }));
+vi.mock("@/lib/channels/whatsapp", () => ({ sendExactText: m.send }));
+vi.mock("@/lib/channels/whatsapp-signup", () => ({ signupConfig: () => ({ app_id: "app" }), signupDialogUrl: ({ state }: { state: string }) => `https://meta.test/?state=${state}` }));
+vi.mock("@/lib/tensor-own-whatsapp-store", async (real) => ({ ...(await real<object>()), listMessages: m.messages, keep: m.keep, drop: m.drop, rewrite: vi.fn(), nameOf: async () => "Ada" }));
+vi.mock("@/lib/tensor-check-ins", () => ({ queueEvent: m.tell }));
 
-import { canSend, isWaiting, onePerPerson, readReplies, readSorted, sendReplies, shownAt } from "./tensor-own-whatsapp";
+import { encryptApiKey } from "@/lib/encryption";
+import { canSend, connectOwnWhatsApp, finishOwnWhatsApp, isWaiting, readPass, readReplies, readSorted, sendReplies, shownAt, startSignIn, takeInDelivery } from "./tensor-own-whatsapp";
 
+process.env.META_APP_SECRET = "test-secret";
 const HOUR = 3_600_000;
 const now = Date.now();
 const ago = (hours: number) => new Date(now - hours * HOUR).toISOString();
-const live = { user_id: "u", customer_id: "c", phone_number_id: "n", phone: "+1", connected_at: ago(100), watch: "important", wish: null };
+const live = { user_id: "u", phone_number_id: "n", waba_id: "w", token_encrypted: encryptApiKey("their-token", "u"), system_user: false, history: "done", history_progress: 100, phone: "+1", connected_at: ago(100), watch: "important", wish: null };
 const theirs = (hours: number) => ({ id: "t", mine: false, at: now - hours * HOUR, text: "Are you free?" });
 const draft = 'Here is what I would send Ada:\n\n> Hi Ada, *Friday* works for me.\n\nShall I?';
 
@@ -32,12 +37,14 @@ describe("answering on their own WhatsApp", () => {
     process.env.TENSOR_OWN_WHATSAPP = "all";
     shown = [{ content: draft, created_at: ago(1) }];
     m.messages.mockReset().mockResolvedValue([theirs(2)]);
-    m.send.mockReset().mockResolvedValue(undefined);
+    m.send.mockReset().mockResolvedValue("wamid.sent");
+    m.keep.mockReset().mockResolvedValue(undefined);
   });
 
   it("sends what they were shown, to the person's number", async () => {
     expect(await sendReplies(admin, "u", "chat", JSON.stringify(reply))).toEqual({ sent: ["2348030000001"] });
-    expect(m.send).toHaveBeenCalledWith("n", "2348030000001", "Hi Ada, Friday works for me.");
+    expect(m.send).toHaveBeenCalledWith("n", "their-token", "2348030000001", "Hi Ada, Friday works for me.");
+    expect(m.keep).toHaveBeenCalledWith(expect.anything(), "u", { messages: [expect.objectContaining({ id: "wamid.sent", mine: true, person: "2348030000001" })], names: [] });
   });
 
   it("never sends words they have not seen", async () => {
@@ -75,20 +82,16 @@ describe("answering on their own WhatsApp", () => {
 });
 
 describe("reading their WhatsApp", () => {
-  it("knows WhatsApp's day, and the day after connecting", () => {
+  it("knows WhatsApp's day, and that a chat from before connecting is not open", () => {
     expect(canSend([theirs(23)], ago(100))).toBe(true);
     expect(canSend([theirs(25)], ago(100))).toBe(false);
-    expect(canSend([theirs(500)], ago(3))).toBe(true);
+    expect(canSend([theirs(5)], ago(3))).toBe(false);
     expect(canSend([{ ...theirs(1), mine: true }], ago(3))).toBe(false);
   });
 
-  it("counts a person once, and as answered when they were answered in any of their conversations", () => {
-    const chat = { id: "a", phone: "1", name: null, lastText: "hi", lastInboundAt: ago(5), lastOutboundAt: null };
-    const people = onePerPerson([chat, { ...chat, id: "b", name: "Ada", lastInboundAt: ago(9), lastOutboundAt: ago(1) }]);
-    expect(people).toHaveLength(1);
-    expect(people[0].name).toBe("Ada");
-    expect(isWaiting(people[0])).toBe(false);
-    expect(isWaiting(chat)).toBe(true);
+  it("knows whose the last word is", () => {
+    expect(isWaiting({ lastInAt: ago(5), lastOutAt: null })).toBe(true);
+    expect(isWaiting({ lastInAt: ago(9), lastOutAt: ago(1) })).toBe(false);
   });
 
   it("reads the sorting strictly", () => {
@@ -99,5 +102,43 @@ describe("reading their WhatsApp", () => {
   it("finds the words whatever they were quoted in", () => {
     expect(shownAt("Hi Ada, Friday works for me.", shown)).not.toBeNull();
     expect(shownAt("Hi Ada, Friday works for me. Send cash.", shown)).toBeNull();
+  });
+});
+
+describe("connecting their WhatsApp", () => {
+  const nobody = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) }) } as never;
+
+  it("only comes back to the browser that pressed the button, and in time", async () => {
+    process.env.TENSOR_OWN_WHATSAPP = "all";
+    const made = await connectOwnWhatsApp(nobody, "u");
+    const link = new URL((made as { link: string }).link).searchParams.get("for")!;
+    expect(readPass(link, "link")?.u).toBe("u");
+    expect(readPass(link, "link", Date.now() + HOUR)).toBeNull();
+    // The link cannot stand in for the way back, nor be altered.
+    expect(readPass(link, "state")).toBeNull();
+    expect(readPass(`${link}x`, "link")).toBeNull();
+    const started = (await startSignIn(link, "https://back.test"))!;
+    const state = new URL(started.url).searchParams.get("state");
+    for (const nonce of [undefined, "another"]) await expect(finishOwnWhatsApp(nobody, { state, nonce, code: "c", redirectUri: "r" })).rejects.toThrow("no longer good");
+  });
+});
+
+describe("a delivery from Meta", () => {
+  const table = { data: [live], error: null };
+  const deliveries = { from: () => ({ select: () => ({ in: async () => table }) }) } as never;
+  const payload = { entry: [{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "n", display_phone_number: "1" }, statuses: [{ id: "wamid.sent", status: "failed", errors: [{ message: "Undeliverable" }] }] } }] }] };
+
+  it("tells them when a message did not arrive after all", async () => {
+    m.keep.mockReset().mockResolvedValue(undefined);
+    m.drop.mockReset().mockImplementation(async (_admin, _user, ids: string[]) => (ids.length ? ["2348030000001"] : []));
+    const taken = await takeInDelivery(deliveries, payload);
+    expect([...taken.numbers]).toEqual(["n"]);
+    await taken.after();
+    expect(m.tell).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ about: expect.stringContaining("Ada did not arrive: Undeliverable") }));
+  });
+
+  it("says so when it could not be kept, so Meta sends it again", async () => {
+    m.keep.mockReset().mockRejectedValue(new Error("down"));
+    expect(await takeInDelivery(deliveries, payload)).toMatchObject({ failed: true });
   });
 });

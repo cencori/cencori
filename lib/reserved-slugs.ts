@@ -18,6 +18,9 @@ export const RESERVED_ORG_SLUGS: ReadonlySet<string> = new Set([
     // Public API prefix (/v1/* rewrites to /api/v1/*)
     "v1",
     "auth",
+    // Around signing in with Meta to connect a WhatsApp number.
+    "whatsapp-connect",
+    "whatsapp-connected",
     // Cencori OAuth: the consent screen (/oauth/authorize) and its discovery document.
     "oauth",
     ".well-known",

@@ -20,7 +20,8 @@ import { getManagedChannelByPhoneNumberId, parseInbound, parseOwnerEchoes, verif
 
 export const maxDuration = 300;
 
-const MAX_BODY_BYTES = 1_000_000;
+/** Chats handed over from before come thousands to a delivery. */
+const MAX_BODY_BYTES = 8_000_000;
 
 function sameSecret(given: string | null, expected: string | undefined): boolean {
     if (!given || !expected) return false;
@@ -52,12 +53,22 @@ export async function POST(req: NextRequest) {
     } catch {
         return new NextResponse(null, { status: 400 });
     }
-    const messages = parseInbound(payload);
+    const db = createAdminClient();
+    // Someone's own number, which Tensor looks after for them: kept and told to them, never answered here.
+    const own = await import('@/lib/tensor-own-whatsapp').then(({ takeInDelivery }) => takeInDelivery(db, payload)).catch((error) => {
+        console.error('[whatsapp] reading whose number failed', error instanceof Error ? error.message : error);
+        return null;
+    });
+    if (own) waitUntil(own.after().catch((error) => console.error('[whatsapp] looking at someone\'s own messages failed', error instanceof Error ? error.message : error)));
+    const theirs = ({ phoneNumberId }: { phoneNumberId: string }) => !own?.numbers.has(phoneNumberId);
+    const messages = parseInbound(payload).filter(theirs);
     // Replies the owner sent from the WhatsApp Business app on their phone (coexistence).
-    const echoes = parseOwnerEchoes(payload);
+    const echoes = parseOwnerEchoes(payload).filter(theirs);
     if (messages.length > 0 || echoes.length > 0) {
         waitUntil(route(messages, echoes).catch((error) => console.error('[whatsapp] delivery failed', error instanceof Error ? error.message : error)));
     }
+    // Meta sends it again. Not when it was answered above: it would be answered twice.
+    if (own?.failed || (!own && messages.length === 0)) return new NextResponse(null, { status: 500 });
     return NextResponse.json({ ok: true });
 }
 
