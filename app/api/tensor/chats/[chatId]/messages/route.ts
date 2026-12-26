@@ -4,7 +4,7 @@ import { basketCard, basketIn, readApproval, readBasket, readPicks, readShopCard
 import { comesBack } from "@/lib/tensor-allowance";
 import { CHAT_FILES_MAX, readChatFiles } from "@/lib/tensor-chat-files";
 import { dsmlCalls, dsmlMaybe, dsmlStart } from "@/lib/tensor-dsml";
-import { stopTurns, trackTurn } from "@/lib/tensor-turns";
+import { arrivals, noteArrived, stopTurns, trackTurn } from "@/lib/tensor-turns";
 import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
 import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { randomUUID } from "node:crypto";
@@ -109,6 +109,18 @@ const GREETING_NOTE =
 function arrivedNote(messages: string[]): string {
   return `${messages.join("\n\n")}\n\n[Tensor's note, not written by them: they just sent ${messages.length === 1 ? "this" : "these"} while you were answering. Carry on and answer ${messages.length === 1 ? "it" : "them"} too, now, in this same answer, as a person texting does: weave it into what you were saying if it fits, or answer it after, starting with it quoted on its own line ("> " then their words) when that makes clearer which you are answering. Do not repeat what you already said. Do not mention this note.]`;
 }
+
+/**
+ * The same, when what it had written so far stands above their message and what it writes next goes
+ * below it, as two people texting: it stopped to read them, so it answers them first.
+ */
+function interruptedNote(messages: string[]): string {
+  const one = messages.length === 1;
+  return `${messages.join("\n\n")}\n\n[Tensor's note, not written by them: they just sent ${one ? "this" : "these"} while you were writing, and you stopped to read ${one ? "it" : "them"}. What you had already said is on their screen above ${one ? "it" : "them"}; what you write now appears right below ${one ? "it" : "them"}. Answer ${one ? "it" : "them"} first, straight away. If they ask you to wait, stop or do it differently, that is what happens now: drop or change what you were doing. Otherwise carry on after that with whatever is left and still wanted. Do not repeat what you already said, do not quote them back, and do not mention this note.]`;
+}
+
+/** Actions that reach out or change something: not begun once they have written again, until that is read. */
+const WAITS_FOR_THEM = new Set<string>(["use_app", "use_browser", "tensor_do", "work_on_computer", "in_background", "schedule_task"]);
 
 /**
  * Said to the bot, never shown, after an answer during which they sent more: those messages are in
@@ -892,6 +904,8 @@ export async function POST(request: NextRequest, context: Context) {
   let heldTexts: string[] = [];
   /** The shop cards their app can draw (lib/tensor-shop-cards.ts); none, and Tensor says it in words. */
   let shopCards: ShopCard[] = [];
+  /** Whether their app shows an answer in stretches, with what they sent meanwhile between them (`split`). */
+  let splits = false;
   /** Whether questions asked in a card are seen: phone apps from before it drew nothing. */
   let seesQuestions = true;
   /** On WhatsApp, a reply to one earlier message that could not be read (lib/tensor-whatsapp-replies.ts). */
@@ -901,10 +915,11 @@ export async function POST(request: NextRequest, context: Context) {
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; lostReply?: unknown; missed?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; splits?: unknown; lostReply?: unknown; missed?: unknown };
     missed = channelRun && typeof body.missed === "number" ? body.missed : 0;
     lostReply = Boolean(channelRun) && body.lostReply === true;
     if (!serverRun) shopCards = readShopCards(body.cards);
+    splits = !serverRun && body.splits === true;
     if (!serverRun && onPhoneApp(request.headers)) seesQuestions = Array.isArray(body.cards) && body.cards.includes("ask_questions");
     if (Array.isArray(body.files) && (!serverRun || channelRun)) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     if (Array.isArray(body.pictures) && !serverRun) pictureRefs = body.pictures;
@@ -1063,6 +1078,7 @@ export async function POST(request: NextRequest, context: Context) {
     try {
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
       const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel });
+      noteArrived(chat.id);
       await updatePlainChat(admin, chat.id, { touch: true });
       return json({ held: true, message: plainMessageJson(kept) });
     } catch (error) {
@@ -1627,6 +1643,10 @@ export async function POST(request: NextRequest, context: Context) {
 
       let answer = "";
       let shownAt: string | undefined;
+      /** Where the stretch being written starts: what came before is kept already, above what they sent. */
+      let keptWords = 0;
+      let keptParts = 0;
+      const stretch = () => answer.slice(keptWords);
       /** The emoji it reacted to their message with, if it did. */
       let reacted: string | null = null;
       /** How the answer unfolds: its text, and each search between, in order. */
@@ -1657,14 +1677,12 @@ export async function POST(request: NextRequest, context: Context) {
         watchForThem();
         // No em dashes, ever (lib/tensor-no-dashes.ts): mended as it streams, and again when kept.
         const text = noDashesStreaming(raw, answer);
-        if (text && timing.firstText === undefined) {
-          timing.firstText = Date.now() - began;
-          // Its place in the conversation: when its first words showed, so what they sent after
-          // that stays below it, as on their screen.
-          shownAt = new Date().toISOString();
-        }
+        if (text && timing.firstText === undefined) timing.firstText = Date.now() - began;
+        // Its place in the conversation: when its first words showed, so what they sent after
+        // that stays below it, as on their screen.
+        if (text.trim() && shownAt === undefined) shownAt = new Date().toISOString();
         answer += text;
-        const last = parts.at(-1);
+        const last = parts.length > keptParts ? parts.at(-1) : undefined;
         if (last?.type === "text") last.text += text;
         else parts.push({ type: "text", text });
         send({ type: "delta", text });
@@ -1784,8 +1802,37 @@ export async function POST(request: NextRequest, context: Context) {
         // once): read in between steps and before it ends, so it can answer them too, at once.
         const seenHere = new Set<string>([...history.map((one) => one.id), ...(saved ? [saved.id] : []), ...keptNow, ...followIds]);
         const answeringSince = new Date(Date.now() - 2000).toISOString();
+        let heard = arrivals(chat.id);
+        /** They wrote just now, and it is not read yet. */
+        const theyWrote = () => !serverRun && !lookIn && arrivals(chat.id) > heard;
+        // What is written so far becomes a message of its own, above what they sent; what it writes
+        // next goes below. Only where their app shows it so, and only once words are on screen.
+        const keepStretch = async (): Promise<boolean> => {
+          if (!splits || lookIn || !stretch().trim()) return false;
+          const words = noDashes(stretch()).trimEnd();
+          const done = parts.slice(keptParts).filter((part) => part.type !== "text" || part.text.trim());
+          const kept = await addPlainMessage(admin, {
+            chatId: chat.id,
+            userId: user.id,
+            role: "assistant",
+            content: words,
+            status: "complete",
+            model,
+            createdAt: shownAt,
+          });
+          await saveTrace(admin, { messageId: kept.id, chatId: chat.id, parts: done }).catch((error: unknown) => console.error("[Tensor Chats] Saving a trace failed", error));
+          keptWords = answer.length;
+          keptParts = parts.length;
+          shownAt = undefined;
+          owesBreak = false;
+          carded = false;
+          send({ type: "split", message: { ...plainMessageJson(kept), parts: done.some((part) => part.type === "action") ? done : null } });
+          return true;
+        };
         const takeArrived = async (): Promise<boolean> => {
           if (serverRun) return false;
+          // Counted before they are read: one that comes in between is read next time.
+          heard = arrivals(chat.id);
           const { data } = await admin
             .from("tensor_chat_messages")
             .select("id, content")
@@ -1797,7 +1844,13 @@ export async function POST(request: NextRequest, context: Context) {
           const fresh = ((data ?? []) as Array<{ id: string; content: string }>).filter((one) => !seenHere.has(one.id));
           if (!fresh.length) return false;
           for (const one of fresh) seenHere.add(one.id);
-          conversation.push({ role: "user", content: arrivedNote(fresh.map((one) => one.content)) });
+          const said = fresh.map((one) => one.content);
+          const apart = await keepStretch().catch((error: unknown) => {
+            console.error("[Tensor Chats] Keeping the answer so far failed", error);
+            return false;
+          });
+          if (!apart && answer.length > keptWords && !answer.endsWith("\n")) write("\n\n");
+          conversation.push({ role: "user", content: splits && (apart || !stretch().trim()) ? interruptedNote(said) : arrivedNote(said) });
           // The page: these are answered here, so it asks for no answer of its own for them.
           send({ type: "took", ids: fresh.map((one) => one.id) });
           return true;
@@ -1843,6 +1896,14 @@ export async function POST(request: NextRequest, context: Context) {
           const calls: ToolCall[] = yes ? [{ id: "call_their_yes", type: "function", function: { name: yes.tool, arguments: JSON.stringify({ confirm: yes.confirm }) } }] : [];
           let said = "";
           let cut = false;
+          /** Stopped to read what they just sent. */
+          let paused = false;
+          const mayPause = !lastRound && round < MAX_ROUNDS - 2;
+          /** Whether any words of this step are on their screen: some wait a moment first (claimGate). */
+          const before = answer.length;
+          const unseen = () => !answer.slice(before).trim();
+          /** They wrote before any of its words showed: those are left out, and it says it afresh below. */
+          let dropped = false;
           head = "";
           // A tool call the model wrote as text in DeepSeek's markup (lib/tensor-dsml.ts): never
           // shown, and run as the call it meant. `held` is what might be its start, still arriving.
@@ -1875,6 +1936,17 @@ export async function POST(request: NextRequest, context: Context) {
                 const maybe = dsmlMaybe(piece);
                 held = maybe ? piece.slice(piece.length - maybe) : "";
                 const shown = maybe ? piece.slice(0, piece.length - maybe) : piece;
+                // They wrote: it stops where this text of its ends, not in the middle of a sentence.
+                if (mayPause && theyWrote()) {
+                  const end = unseen() ? 0 : pauseAt(said, shown);
+                  if (end !== null) {
+                    said += shown.slice(0, end);
+                    say(shown.slice(0, end));
+                    held = "";
+                    paused = true;
+                    break;
+                  }
+                }
                 said += shown;
                 say(shown);
                 // A long answer that starts like a claim: checked early, so it goes on streaming if it is true.
@@ -1883,6 +1955,12 @@ export async function POST(request: NextRequest, context: Context) {
                   if (!(await checked)) write(gate.release());
                 }
               } else if (event.kind === "thought") {
+                // Still thinking when they wrote: it thinks again, with what they said.
+                if (mayPause && unseen() && theyWrote()) {
+                  held = "";
+                  paused = true;
+                  break;
+                }
                 // Shown as it comes while they wait, and kept nowhere. Only in a chat they are reading.
                 if (timing.firstThought === undefined) timing.firstThought = Date.now() - began;
                 if (!serverRun && !greeting) send({ type: "thinking", text: event.text });
@@ -1899,8 +1977,15 @@ export async function POST(request: NextRequest, context: Context) {
             }
             held = "";
             const rest = gate?.end();
-            if (rest) write(rest);
-            flushHead();
+            if (mayPause && theyWrote() && unseen()) {
+              dropped = true;
+              said = "";
+              head = null;
+              maySkip = false;
+            } else {
+              if (rest) write(rest);
+              flushHead();
+            }
             // Diagnosis (Dec 2026): pairs with the gateway's "Stream with tools finished" line.
             console.info("[Tensor Chats] Round read", {
               chat: chat.id,
@@ -1916,7 +2001,8 @@ export async function POST(request: NextRequest, context: Context) {
               saidChars: said.length,
             });
           }
-          if (gate?.caught()) {
+          if (dropped && !calls.length && leak === null) paused = true;
+          if (gate?.caught() && !dropped) {
             const claim = gate.held();
             // With a call beside it, the claim came before the doing: not shown, and told after.
             const untrue = calls.length > 0 || leak !== null || (await (checked ?? isFalseClaim(conversation, claim, upstreamAbort.signal)));
@@ -1941,6 +2027,13 @@ export async function POST(request: NextRequest, context: Context) {
                 continue;
               }
             }
+          }
+          if (paused) {
+            if (said.trim()) conversation.push({ role: "assistant", content: said });
+            if (!(await takeArrived().catch(() => false))) {
+              conversation.push({ role: "user", content: "[Tensor's note, not written by them: carry on from exactly where you stopped, without repeating anything. Do not mention this note.]" });
+            }
+            continue;
           }
           // Its call came out as markup: run as the calls it meant; unreadable, it is asked once to
           // make the call properly.
@@ -1983,10 +2076,7 @@ export async function POST(request: NextRequest, context: Context) {
           // About to end: anything they sent meanwhile is answered now, in this same answer.
           if (calls.length === 0 && !wrapping && round < MAX_ROUNDS - 2) {
             if (said.trim()) conversation.push({ role: "assistant", content: said });
-            if (await takeArrived().catch(() => false)) {
-              if (said && !said.endsWith("\n")) write("\n\n");
-              continue;
-            }
+            if (await takeArrived().catch(() => false)) continue;
             if (said.trim()) conversation.pop();
           }
           // About to end on a promise to come back ("I'm on it, I'll tell you when it's done") with
@@ -2053,6 +2143,11 @@ export async function POST(request: NextRequest, context: Context) {
                   : null;
             if (capped) {
               conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: capped }) });
+              continue;
+            }
+            // They wrote before it began ("Wait"): it is not begun until that is read.
+            if (!wrapping && round < MAX_ROUNDS - 2 && WAITS_FOR_THEM.has(action.name) && theyWrote()) {
+              conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ not_done: "This was not done: they wrote to you just before it began. Read what they said below first, then do it only if it is still what they want." }) });
               continue;
             }
             // Shown while it runs: what it is about, never a document's text or what goes to an app.
@@ -2772,7 +2867,7 @@ export async function POST(request: NextRequest, context: Context) {
             conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(afterWords(result, said)) });
           }
           // Questions asked: the answer waits for theirs.
-          if (asked || (carded && answer.trim())) break;
+          if (asked || (carded && stretch().trim())) break;
           // Words said before an action run on into the answer that follows it.
           if (said && !said.endsWith("\n")) write("\n\n");
         }
@@ -2794,7 +2889,7 @@ export async function POST(request: NextRequest, context: Context) {
       // Never silent: an answer with no words and nothing shown (only quiet steps: searches, reading
       // apps or documents) says that it could not finish, rather than nothing at all.
       // A reaction alone is an answer.
-      if (status === "complete" && !answer.trim() && !reacted && !carded && parts.every((part) => part.type !== "action" || QUIET_STEPS.has(part.name as string) || (SHOP_CARDS as readonly string[]).includes(part.name))) {
+      if (status === "complete" && !stretch().trim() && !reacted && !carded && parts.slice(keptParts).every((part) => part.type !== "action" || QUIET_STEPS.has(part.name as string) || (SHOP_CARDS as readonly string[]).includes(part.name))) {
         console.warn("[Tensor Chats] An answer ended with no words", { chat: chat.id });
         status = "failed";
         failure = { code: "no_answer", error: `${chatBot?.kind === "bot" ? chatBot.name : "Tensor"} could not finish that. Ask again, or in smaller steps.` };
@@ -2811,8 +2906,8 @@ export async function POST(request: NextRequest, context: Context) {
           console.info("[Tensor Check-in] Beaten to it", { kind: checkInRun?.kind });
           await finish();
           send({ type: "skipped" });
-        } else if (reacted && status === "complete" && !answer.trim() && !parts.some((part) => part.type === "action" && !QUIET_STEPS.has(part.name as string))) {
-          // Only a reaction: nothing more to keep or show.
+        } else if ((keptParts > 0 && status === "stopped" && parts.length === keptParts) || (reacted && status === "complete" && !stretch().trim() && !parts.slice(keptParts).some((part) => part.type === "action" && !QUIET_STEPS.has(part.name as string)))) {
+          // Only a reaction, or stopped before a word more: nothing more to keep or show.
           await finish();
           send({ type: "done", message: null, reacted });
         } else if (lookIn && status === "complete" && lookIn.isSkip(answer)) {
@@ -2820,12 +2915,12 @@ export async function POST(request: NextRequest, context: Context) {
           console.info("[Tensor Check-in] Skipped by Tensor", { kind: checkInRun?.kind });
           await finish();
           send({ type: "skipped" });
-        } else if (answer || status !== "failed") {
+        } else if (stretch() || status !== "failed") {
           const message = await addPlainMessage(admin, {
             chatId: chat.id,
             userId: user.id,
             role: "assistant",
-            content: noDashes(answer),
+            content: noDashes(stretch()),
             status,
             model,
             createdAt: shownAt,
@@ -2842,7 +2937,7 @@ export async function POST(request: NextRequest, context: Context) {
             );
           }
           // The trace is extra: an answer is kept and shown even when how it unfolded is not.
-          await saveTrace(admin, { messageId: message.id, chatId: chat.id, parts }).catch((error: unknown) =>
+          await saveTrace(admin, { messageId: message.id, chatId: chat.id, parts: parts.slice(keptParts) }).catch((error: unknown) =>
             console.error("[Tensor Chats] Saving a trace failed", error),
           );
           // Kept for other chats to find, and read for anything worth remembering, after the answer.
@@ -2871,7 +2966,8 @@ export async function POST(request: NextRequest, context: Context) {
               (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: tensorName ?? "Tensor", chatId: chat.id, text: noDashes(answer) }),
             );
           }
-          const shown = { ...plainMessageJson(message), parts: parts.some((part) => part.type === "action") ? parts : null };
+          const last = parts.slice(keptParts);
+          const shown = { ...plainMessageJson(message), parts: last.some((part) => part.type === "action") ? last : null };
           await finish();
           if (status === "failed" && failure) send({ type: "error", ...failure, message: shown });
           else send({ type: "done", message: shown });
@@ -2929,6 +3025,17 @@ async function nearCeiling(admin: Parameters<typeof readPlainMessages>[0], turnK
   const row = data as { actual_cost_microusd: number | null; cost_cap_microusd: number | null } | null;
   if (!row?.cost_cap_microusd) return false;
   return (row.actual_cost_microusd ?? 0) >= row.cost_cap_microusd * WRAP_UP_SHARE;
+}
+
+/**
+ * Where in what is arriving it may stop to read what they sent: the end of a paragraph, which is
+ * the end of one of its texts, never inside a code block. Null while there is none.
+ */
+function pauseAt(said: string, coming: string): number | null {
+  const all = said + coming;
+  const at = all.indexOf("\n\n", Math.max(0, said.length - 2));
+  if (at < 0 || (all.slice(0, at).match(/```/g) ?? []).length % 2) return null;
+  return Math.max(0, at + 2 - said.length);
 }
 
 /**

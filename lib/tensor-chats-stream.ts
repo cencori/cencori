@@ -32,11 +32,15 @@ export async function* readStream(
   const calls = new Map<number, ToolCall>();
   /** The model stopped at its length limit, mid-answer, rather than finishing. */
   let cut = false;
+  let ended = false;
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (signal.aborted) throw new Error("stopped");
-      if (done) break;
+      if (done) {
+        ended = true;
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       let end = buffer.indexOf("\n");
       while (end !== -1) {
@@ -92,6 +96,8 @@ export async function* readStream(
     }
   } finally {
     signal.removeEventListener("abort", stop);
+    // Left before its end (they wrote, and it stops to read it): the model stops generating too.
+    if (!ended) void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
   for (const [index, call] of [...calls.entries()].sort(([a], [b]) => a - b)) {

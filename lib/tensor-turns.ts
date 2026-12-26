@@ -12,7 +12,9 @@ export function trackTurn(chatId: string, controller: AbortController): () => vo
   running.set(chatId, set);
   return () => {
     set.delete(controller);
-    if (!set.size) running.delete(chatId);
+    if (set.size || running.get(chatId) !== set) return;
+    running.delete(chatId);
+    arrived.delete(chatId);
   };
 }
 
@@ -22,5 +24,21 @@ export function stopTurns(chatId: string): number {
   if (!set) return 0;
   for (const controller of set) controller.abort();
   running.delete(chatId);
+  arrived.delete(chatId);
   return set.size;
+}
+
+/**
+ * How many messages came in while an answer was being written, by conversation: the answer looks
+ * at this as it writes, so it hears of one at once instead of at its next step.
+ */
+const arrived = new Map<string, number>();
+
+/** They wrote while it was answering (kept already): the answer being written here is told. */
+export function noteArrived(chatId: string): void {
+  if (running.has(chatId)) arrived.set(chatId, arrivals(chatId) + 1);
+}
+
+export function arrivals(chatId: string): number {
+  return arrived.get(chatId) ?? 0;
 }
