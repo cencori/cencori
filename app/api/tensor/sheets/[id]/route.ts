@@ -7,8 +7,8 @@ import {
   SheetError,
   sheetCsv,
   sheetFileName,
+  spreadsheetFile,
   spreadsheetJson,
-  spreadsheetXlsx,
   updateSpreadsheet,
 } from "@/lib/tensor-sheets";
 
@@ -40,7 +40,8 @@ export async function GET(request: NextRequest, context: Context) {
         headers: { ...noStoreHeaders(), "content-disposition": `attachment; filename="${name}"`, "content-type": type },
       });
     if (format === "xlsx") {
-      return send(await spreadsheetXlsx(sheet), sheetFileName(sheet.title, "xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      const { bytes, extension } = await spreadsheetFile(sheet);
+      return send(bytes, sheetFileName(sheet.title, extension), extension === "xlsm" ? "application/vnd.ms-excel.sheet.macroEnabled.12" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     }
     if (format === "csv") {
       const index = Number(request.nextUrl.searchParams.get("sheet") ?? "0");

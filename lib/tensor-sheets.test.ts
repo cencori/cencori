@@ -271,7 +271,7 @@ describe("spreadsheets", () => {
     const sales = read.getWorksheet("Sales")!;
     expect(sales.getCell("B2").value).toBe(30000);
     expect(sales.getCell("B3").value).toBe(0.15);
-    expect(sales.getCell("B3").numFmt).toBe("0.##%");
+    expect(sales.getCell("B3").numFmt).toBe("0%");
     expect(sales.getCell("B4").value).toMatchObject({ formula: "SUM(B2:B2)", result: 30000 });
     expect(read.getWorksheet("Other")!.getCell("A1").value).toMatchObject({ formula: "Sales!B4*2", result: 60000 });
   });

@@ -218,7 +218,7 @@ export async function readWorkbook(name: string, type: string, bytes: Uint8Array
 type Admin = ReturnType<typeof createAdminClient>;
 
 /** A file they sent in this conversation, by its name, opened as sheets a spreadsheet can start from. */
-export async function sheetsOfFile(admin: Admin, chatId: string, asked: string): Promise<ReadWorkbook & { name: string }> {
+export async function sheetsOfFile(admin: Admin, chatId: string, asked: string): Promise<ReadWorkbook & { name: string; key: string }> {
   const { data, error } = await admin.from("tensor_chat_messages").select("files").eq("chat_id", chatId).eq("role", "user").not("files", "is", null).order("created_at", { ascending: false }).limit(50);
   if (error) throw error;
   const files = ((data ?? []) as { files: ChatFile[] | null }[]).flatMap((row) => row.files ?? []).filter((file) => isExcel(file.name, file.type) || isCsv(file.name, file.type));
@@ -236,5 +236,5 @@ export async function sheetsOfFile(admin: Admin, chatId: string, asked: string):
     if (sheet.rows.length > MAX_ROWS) throw new SheetError(`The sheet ${sheet.name} in ${file.name} has ${sheet.rows.length.toLocaleString("en")} rows; a spreadsheet here holds ${MAX_ROWS.toLocaleString("en")}. Work on the file on your computer instead, or tell them plainly.`);
     if (sheet.rows.some((row) => row.length > MAX_COLUMNS)) throw new SheetError(`The sheet ${sheet.name} in ${file.name} is wider than ${MAX_COLUMNS} columns, more than a spreadsheet here holds.`);
   }
-  return { ...read, name: file.name };
+  return { ...read, name: file.name, key: file.key };
 }

@@ -10,7 +10,6 @@ import {
   columnName,
   computeSheets,
   isFormula,
-  literal,
   MAX_CELL_CHARS,
   MAX_COLUMNS,
   MAX_ROWS,
@@ -25,7 +24,7 @@ import {
 type Admin = ReturnType<typeof createAdminClient>;
 
 const TABLE = "tensor_sheets";
-const COLUMNS = "id, user_id, bot_id, chat_id, title, sheets, created_at, updated_at";
+const COLUMNS = "id, user_id, bot_id, chat_id, title, sheets, source, created_at, updated_at";
 
 export const MAX_TITLE_CHARS = 200;
 /** The most a spreadsheet's cells may come to, as stored. */
@@ -35,6 +34,8 @@ export const MAX_CHANGES = 500;
 /** The rows of each sheet a bot is given back when it reads one. */
 const ROWS_READ = 300;
 
+export type SheetSource = { key: string; name: string };
+
 export type TensorSpreadsheet = {
   id: string;
   user_id: string;
@@ -42,6 +43,8 @@ export type TensorSpreadsheet = {
   chat_id: string | null;
   title: string;
   sheets: Sheet[];
+  /** The Excel file it was started from: its download is that same file, with the changes in it. */
+  source?: SheetSource | null;
   created_at: string;
   updated_at: string;
 };
@@ -280,12 +283,12 @@ export function startedFrom(file: Sheet[], added: unknown, changes: unknown): Sh
 
 export async function createSpreadsheet(
   admin: Admin,
-  input: { userId: string; botId: string | null; chatId: string | null; title: unknown; sheets: unknown },
+  input: { userId: string; botId: string | null; chatId: string | null; title: unknown; sheets: unknown; source?: SheetSource | null },
 ): Promise<TensorSpreadsheet> {
   const sheets = cleanSheets(input.sheets);
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title: cleanTitle(input.title), sheets })
+    .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title: cleanTitle(input.title), sheets, ...(input.source ? { source: input.source } : {}) })
     .select(COLUMNS)
     .single();
   if (error) throw error;
@@ -490,17 +493,34 @@ export function excelFormula(raw: string): string {
     .join("");
 }
 
-/** The spreadsheet as an Excel file: every sheet, formulas kept as formulas (Excel works them out again on opening). */
+/** The spreadsheet as an Excel file: their own file with the changes in it, when it was started from one; else a new one. */
+export async function spreadsheetFile(sheet: TensorSpreadsheet): Promise<{ bytes: Buffer; extension: "xlsx" | "xlsm" }> {
+  if (sheet.source && /\.xls[xm]$/i.test(sheet.source.name)) {
+    const { getFile } = await import("@/lib/storage/files");
+    const kept = await getFile("tensor-files", sheet.source.key).catch(() => null);
+    if (kept?.ok) {
+      const { intoTheirFile } = await import("@/lib/tensor-sheet-download");
+      const bytes = await intoTheirFile(new Uint8Array(await kept.arrayBuffer()), sheet.title, sheet.sheets);
+      // One with macros opens only under its own kind of name.
+      if (bytes) return { bytes, extension: /\.xlsm$/i.test(sheet.source.name) ? "xlsm" : "xlsx" };
+    } else await kept?.body?.cancel().catch(() => undefined);
+  }
+  return { bytes: await spreadsheetXlsx(sheet), extension: "xlsx" };
+}
+
+/** A new Excel file: every sheet, formulas kept as formulas (Excel works them out again on opening), dressed by lib/tensor-sheet-look.ts. */
 export async function spreadsheetXlsx(sheet: TensorSpreadsheet): Promise<Buffer> {
-  const ExcelJS = (await import("exceljs")).default;
+  const [{ default: ExcelJS }, { currencyOf, datesCanBeReal, fileValue, sheetLook }] = await Promise.all([import("exceljs"), import("@/lib/tensor-sheet-look")]);
   const book = new ExcelJS.Workbook();
   book.creator = "Tensor";
   book.title = sheet.title;
   book.calcProperties.fullCalcOnLoad = true;
   const computed = computeSheets(sheet.sheets);
+  const currency = currencyOf(sheet.title, sheet.sheets);
+  const realDates = datesCanBeReal(sheet.sheets);
   sheet.sheets.forEach((one, s) => {
     const page = book.addWorksheet(one.name);
-    const widths: number[] = [];
+    const look = sheetLook(one, computed[s]!, currency, realDates);
     one.rows.forEach((row, r) =>
       row.forEach((raw, c) => {
         if (raw === "") return;
@@ -509,17 +529,17 @@ export async function spreadsheetXlsx(sheet: TensorSpreadsheet): Promise<Buffer>
         if (isFormula(raw)) {
           const result = !done ? undefined : "error" in done ? (EXCEL_ERRORS.has(done.error) ? { error: done.error } : undefined) : (done.value ?? undefined);
           target.value = { formula: excelFormula(raw), ...(result !== undefined ? { result } : {}) } as never;
-        } else {
-          const value = literal(raw);
-          target.value = value as never;
-          if (typeof value === "number" && raw.trim().endsWith("%")) target.numFmt = "0.##%";
-        }
-        widths[c] = Math.max(widths[c] ?? 0, Math.min(shownValue(done).length, 50));
+        } else target.value = fileValue(raw, realDates).value as never;
+        const { role, format, right } = look.cells.get(`${r}:${c}`) ?? {};
+        if (format) target.numFmt = format;
+        if (role) target.font = { bold: true, ...(role === "title" ? { size: 14 } : {}) };
+        // No borders: a phone's preview draws the sides left out in black.
+        if (role === "heading") target.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F2F2" } };
+        if (right) target.alignment = { horizontal: "right" };
       }),
     );
-    widths.forEach((width, c) => {
-      if (width) page.getColumn(c + 1).width = Math.max(10, width + 2);
-    });
+    look.widths.forEach((width, c) => (page.getColumn(c + 1).width = width));
+    if (look.frozen) page.views = [{ state: "frozen", ySplit: look.frozen }];
   });
   return Buffer.from(await book.xlsx.writeBuffer());
 }
