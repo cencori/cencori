@@ -48,7 +48,18 @@ async function route(messages: InboundMessage[], echoes: OwnerEcho[]): Promise<v
     const db = createAdminClient();
     const numbers = new Set([...messages.map((m) => m.phoneNumberId), ...echoes.map((e) => e.phoneNumberId)]);
     const { handleInboundMessages, handleOwnerEchoes } = await import('@/lib/channels/whatsapp-runner');
+    // Someone's own number, which Tensor looks after for them: told to them, never answered here.
+    const own = await import('@/lib/tensor-own-whatsapp');
     await Promise.all([...numbers].map(async (phoneNumberId) => {
+        const owner = await own.ownerOfNumber(db, phoneNumberId).catch((error) => {
+            console.error('[whatsapp:kapso] reading whose number failed', error instanceof Error ? error.message : error);
+            return null;
+        });
+        if (owner) {
+            const theirs = messages.filter((m) => m.phoneNumberId === phoneNumberId);
+            if (theirs.length) await own.takeInOwnMessages(db, owner, theirs);
+            return;
+        }
         const channel = await getKapsoChannelByPhoneNumberId(db, phoneNumberId);
         if (!channel || !channel.metadata.enabled || channel.status !== 'active') return;
         // The owner's own replies first, so a customer message in the same delivery finds the chat paused.

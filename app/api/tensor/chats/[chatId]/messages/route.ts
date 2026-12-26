@@ -1338,7 +1338,7 @@ export async function POST(request: NextRequest, context: Context) {
   // How it is with them in their one chat: what it has learned of how to be, and, while they are new
   // to each other, what they are still finding out.
   const theirTexts = history.filter((one) => one.role === "user").length;
-  const [manner, meeting, mailLine] =
+  const [manner, meeting, mailLine, ownWhatsAppNote] =
     home && oneChat && !schedule && !firstHello
       ? await Promise.all([
           oneChat.mannerFor(admin, user.id).catch(() => null),
@@ -1349,8 +1349,9 @@ export async function POST(request: NextRequest, context: Context) {
                 .catch(() => "")
             : Promise.resolve(""),
           import("@/lib/tensor-mail-alerts").then(({ mailWishLine }) => mailWishLine(admin, user.id)).catch(() => ""),
+          import("@/lib/tensor-own-whatsapp").then(({ ownWhatsAppLine }) => ownWhatsAppLine(admin, user.id)).catch(() => ""),
         ])
-      : [null, "", ""];
+      : [null, "", "", ""];
   const justMet = Boolean(meeting) && text.length < 160 && !images.length && !pictures.length && !files.length;
   const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary, whatsAppHere] = await Promise.all([
     firstHello ? Promise.resolve({ context: "", ids: [] as string[] }) : promptContext(admin, {
@@ -1533,6 +1534,7 @@ export async function POST(request: NextRequest, context: Context) {
       ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
       : "") +
     (mailLine ? `\n\n${mailLine}` : "") +
+    (ownWhatsAppNote ? `\n\n${ownWhatsAppNote}` : "") +
     (schedule || groupRun || checkInRun ? "" : `\n\n${modelLine(answering, reserved.model_policy, Number(reserved.percentage_used) || 0)}`) +
     channelLines +
     beatenLine +

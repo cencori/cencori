@@ -589,6 +589,72 @@ const ACTIONS: Action[] = [
     },
   },
   {
+    name: "inbox.connect",
+    area: "channels",
+    description:
+      "Connect their own WhatsApp, so you can look after the messages people send them: a link to sign in with Meta. It must be a number on the WhatsApp Business app (ordinary WhatsApp cannot be connected; they can move their number to the Business app first, which keeps their chats), and the app keeps working on their phone. Before giving the link, tell them plainly what they agree to: you, and Kapso, the service that connects it, will be able to read their one-to-one chats, up to six months back if they choose to share all chats when asked (which cannot be changed later); group chats never come; nothing is sent without their yes. For texting you from their WhatsApp that is whatsapp.link, and for a business's assistant whatsapp.connect.",
+    params: {},
+    run: (context) =>
+      ownWhatsApp(async (own) => {
+        const made = await own.connectOwnWhatsApp(context.admin, context.userId);
+        return "link" in made ? { link: made.link, next: "Send them the link. When they say they are done, inbox.catch_up finishes it and reads what is waiting." } : { already_connected: made.already ?? true };
+      }),
+  },
+  {
+    name: "inbox.catch_up",
+    area: "channels",
+    description: "Read the messages waiting for them on their own WhatsApp and get who wants what, sorted: the backlog, or since they last looked. Also finishes connecting it once they have signed in.",
+    params: { days: { type: "string", description: "How many days back (7 unless they say; up to 180)." }, skip: { type: "string", description: "To go on where the last one stopped." } },
+    run: (context, input) => ownWhatsApp((own) => own.catchUp(context.admin, context.userId, { days: Number(input.days) || undefined, skip: Number(input.skip) || undefined })),
+  },
+  {
+    name: "inbox.read",
+    area: "channels",
+    description: "Read one chat on their own WhatsApp: the last messages both ways, before drafting an answer or when they ask what someone said.",
+    params: { who: { type: "string", description: "The person's name or number." } },
+    required: ["who"],
+    run: (context, input) => ownWhatsApp((own) => own.readOwnChat(context.admin, context.userId, String(input.who))),
+  },
+  {
+    name: "inbox.reply",
+    area: "channels",
+    description:
+      "Answer people on their own WhatsApp, as them, once they say yes. Write each message in full in your reply to them, with who it goes to, word for word as given here: words they have not been shown are not sent. One yes covers the ones you showed. If they change one, call this again with the new words.",
+    params: { replies: { type: "string", description: 'A JSON list of { "to": the person\'s number as inbox.read gave it, "text": the exact message }. One a person, up to 15.' } },
+    required: ["replies"],
+    confirm: true,
+    run: (context, input) =>
+      ownWhatsApp((own) => {
+        if (!context.chatId) throw new ActionError("That can only be done in a conversation.");
+        return own.sendReplies(context.admin, context.userId, context.chatId, input.replies);
+      }),
+  },
+  {
+    name: "inbox.watch",
+    area: "channels",
+    description: "How you tell them of new messages on their own WhatsApp as they come: every one, only the important ones, or off. It replaces what was set. A rundown at set times is a schedule instead.",
+    params: { when: { type: "string", enum: ["every", "important", "off"], description: "Which." }, which: { type: "string", description: "Anything more they said, in their words (\"only clients\", \"never my cousin\")." } },
+    required: ["when"],
+    run: (context, input) =>
+      ownWhatsApp(async (own) => {
+        const when = input.when === "every" || input.when === "off" ? input.when : "important";
+        await own.watchOwnWhatsApp(context.admin, context.userId, when, String(input.which ?? ""));
+        return { set: when };
+      }),
+  },
+  {
+    name: "inbox.disconnect",
+    area: "channels",
+    description: "Stop looking after their own WhatsApp: you no longer read it or hear of new messages.",
+    params: {},
+    confirm: true,
+    run: (context) =>
+      ownWhatsApp(async (own) => {
+        await own.disconnectOwnWhatsApp(context.admin, context.userId);
+        return { stopped: true, next: "Tell them you no longer read it. To end the connection itself, they also remove it in the WhatsApp Business app: Settings, Account, Business Platform." };
+      }),
+  },
+  {
     name: "profile.voice",
     area: "profile",
     description:
@@ -758,6 +824,17 @@ async function sharedSetup(context: Context, input: Record<string, unknown>) {
     };
   }
   return { code_sent_to: sent.phone, by: input.voice === true ? "call" : "text", next: "Ask them for Meta's 6-digit code, then whatsapp.shared_setup with code." };
+}
+
+/** Their own WhatsApp (lib/tensor-own-whatsapp.ts), its refusals said as an action's are. */
+async function ownWhatsApp<T>(run: (own: typeof import("@/lib/tensor-own-whatsapp")) => Promise<T> | T): Promise<T> {
+  const own = await import("@/lib/tensor-own-whatsapp");
+  try {
+    return await run(own);
+  } catch (error) {
+    if (error instanceof own.OwnWhatsAppError) throw new ActionError(error.message);
+    throw error;
+  }
 }
 
 /** Cencori staff (internal access), as the staff-only actions check it. */

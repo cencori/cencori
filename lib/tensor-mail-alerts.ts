@@ -324,4 +324,5 @@ export async function syncMailWatches(admin: SupabaseClient, now = Date.now()): 
     }
   }
   await admin.from("tensor_mail_seen").delete().lt("created_at", new Date(now - 30 * 24 * 60 * 60_000).toISOString());
+  await import("@/lib/tensor-own-whatsapp").then(({ forgetSeen }) => forgetSeen(admin, now));
 }

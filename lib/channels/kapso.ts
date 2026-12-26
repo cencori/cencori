@@ -145,3 +145,84 @@ export function verifyKapsoDelivery(rawBody: string, signature: string | null, t
     if (signature && same(signature.trim().toLowerCase(), createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex'))) return true;
     return !!token && same(token, secret);
 }
+
+/* ---------------------------------------------------------------------------
+   Reading a number's conversations, as Kapso keeps them (its history import included)
+   --------------------------------------------------------------------------- */
+
+export interface KapsoConversation {
+    id: string;
+    /** The other person's number, digits only. */
+    phone: string;
+    name: string | null;
+    lastText: string | null;
+    lastInboundAt: string | null;
+    lastOutboundAt: string | null;
+}
+
+export interface KapsoMessage {
+    id: string;
+    mine: boolean;
+    /** When it was sent (ms). */
+    at: number;
+    text: string;
+}
+
+const digitsOf = (value: unknown) => (typeof value === 'string' ? value.replace(/\D/g, '') : '');
+const cursorOf = (page: { paging?: { cursors?: { after?: string | null } | null } | null }) => page.paging?.cursors?.after || null;
+
+/** One page of a number's conversations, latest activity first. */
+export async function listKapsoConversations(phoneNumberId: string, opts: { since?: string; after?: string | null }): Promise<{ conversations: KapsoConversation[]; after: string | null }> {
+    const query = new URLSearchParams({ phone_number_id: phoneNumberId, limit: '100', ...(opts.since ? { last_active_after: opts.since } : {}), ...(opts.after ? { after: opts.after } : {}) });
+    type Row = { id?: string; phone_number?: string; kapso?: { contact_name?: string | null; last_message_text?: string | null; last_inbound_at?: string | null; last_outbound_at?: string | null } | null };
+    const page = await platform<{ data?: Row[]; paging?: { cursors?: { after?: string | null } | null } | null }>('GET', `/whatsapp/conversations?${query}`);
+    const rows = page.data ?? [];
+    return {
+        conversations: rows.flatMap((row) => {
+            const phone = digitsOf(row.phone_number);
+            return row.id && phone ? [{
+                id: row.id,
+                phone,
+                name: row.kapso?.contact_name?.trim() || null,
+                lastText: row.kapso?.last_message_text?.trim() || null,
+                lastInboundAt: row.kapso?.last_inbound_at ?? null,
+                lastOutboundAt: row.kapso?.last_outbound_at ?? null,
+            }] : [];
+        }),
+        after: rows.length === 100 ? cursorOf(page) : null,
+    };
+}
+
+/** The newest messages with one person, oldest first. */
+export async function listKapsoMessages(phoneNumberId: string, phone: string, limit: number): Promise<KapsoMessage[]> {
+    const query = new URLSearchParams({ phone_number_id: phoneNumberId, phone_number: phone, limit: String(Math.min(100, Math.max(1, limit))) });
+    type Row = { id?: string; type?: string; timestamp?: string; from?: string; to?: string; text?: { body?: string } | null; kapso?: { direction?: string; content?: unknown; transcript?: unknown; phone_number?: string } | null };
+    const page = await platform<{ data?: Row[] }>('GET', `/whatsapp/messages?${query}`);
+    return (page.data ?? [])
+        .flatMap((row) => {
+            const mine = row.kapso?.direction === 'outbound';
+            // Kapso matches part of a number: only this person's own messages are theirs.
+            const other = digitsOf(row.kapso?.phone_number) || digitsOf(mine ? row.to : row.from);
+            const at = Number(row.timestamp) * 1000;
+            if (!row.id || other !== phone || !Number.isFinite(at)) return [];
+            const transcript = typeof row.kapso?.transcript === 'string' ? row.kapso.transcript : (row.kapso?.transcript as { text?: unknown } | null | undefined)?.text;
+            const said = row.text?.body || (typeof transcript === 'string' && transcript ? `[Voice note] ${transcript}` : '') || (row.type !== 'text' && typeof row.kapso?.content === 'string' ? row.kapso.content : '');
+            return [{ id: row.id, mine, at, text: said.trim() || `[${row.type ?? 'something'}, not readable here]` }];
+        })
+        .sort((a, b) => a.at - b.at);
+}
+
+/** Sends a text from a number connected through Kapso, exactly as written. */
+export async function sendKapsoText(phoneNumberId: string, to: string, body: string): Promise<void> {
+    const key = process.env.KAPSO_API_KEY;
+    if (!key) throw new Error('Kapso isn\'t configured on this server.');
+    const response = await safeOutboundFetch(`${KAPSO_META_BASE}/${encodeURIComponent(phoneNumberId)}/messages`, {
+        method: 'POST',
+        headers: { 'X-API-Key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { body, preview_url: true } }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.ok) return;
+    const json = await response.json().catch(() => null) as { error?: string | { message?: string } } | null;
+    throw new Error((typeof json?.error === 'string' ? json.error : json?.error?.message) ?? `WhatsApp refused it (${response.status})`);
+}
