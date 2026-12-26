@@ -7,6 +7,8 @@ import {
   excelFormula,
   workedOut,
   applyChanges,
+  filled,
+  movedFormula,
   cleanSheetName,
   cleanSheets,
   formulaProblems,
@@ -272,4 +274,62 @@ describe("spreadsheets", () => {
     expect(sales.getCell("B4").value).toMatchObject({ formula: "SUM(B2:B2)", result: 30000 });
     expect(read.getWorksheet("Other")!.getCell("A1").value).toMatchObject({ formula: "Sales!B4*2", result: 60000 });
   });
+});
+
+describe("a range through a function of one value", () => {
+  const orders: Sheet = { name: "Orders", rows: [["Date", "Who", "Total"], ["2026-01-05", "Ada", "100"], ["2026-02-07", "Musa", "50"], ["2026-01-20", "ada", "25"]] };
+  const comes = (formula: string) => shownValue(computeSheets([orders, { name: "S", rows: [[formula]] }])[1]![0]![0]);
+  it("adds up by month, year and words, as Excel does", () => {
+    expect(comes("=SUMPRODUCT((MONTH(Orders!A2:A4)=1)*Orders!C2:C4)")).toBe("125");
+    expect(comes("=SUMPRODUCT(--(MONTH(Orders!$A$2:$A$4)=1))")).toBe("2");
+    expect(comes("=SUMPRODUCT((YEAR(Orders!A2:A4)=2026)*(MONTH(Orders!A2:A4)=2)*Orders!C2:C4)")).toBe("50");
+    expect(comes('=SUMPRODUCT(--(TEXT(Orders!A2:A4,"yyyy-mm")="2026-01"))')).toBe("2");
+    expect(comes('=SUMPRODUCT((LEFT(TEXT(Orders!$A$2:$A$4,"yyyy-mm-dd"),7)="2026-01")*Orders!$C$2:$C$4)')).toBe("125");
+    expect(comes("=SUMPRODUCT(1/COUNTIF(Orders!B2:B4,Orders!B2:B4))")).toBe("2");
+    expect(comes("=SUMPRODUCT(ROUND(Orders!C2:C4/3,0))")).toBe("58");
+    expect(comes('=TEXT(Orders!A2,"mmm yyyy")')).toBe("Jan 2026");
+    expect(comes("=MONTH(Orders!A3)")).toBe("2");
+  });
+});
+
+describe("filling across and down", () => {
+  it("moves a formula's cells, except what $ holds, and leaves words, sheets and functions alone", () => {
+    expect(movedFormula("=B4*$B$1+C$2-$D5", 1, 2)).toBe("=D5*$B$1+E$2-$D6");
+    expect(movedFormula("=SUM(A1:B2)&\"A1\"&'Q1 A1'!B2&Q1!C3&LOG10(A1)", 1, 1)).toBe("=SUM(B2:C3)&\"A1\"&'Q1 A1'!C3&Q1!D4&LOG10(B2)");
+    expect(movedFormula("=SUMIFS(Orders!C:C,Orders!$A:$A,A2)", 1, 1)).toBe("=SUMIFS(Orders!D:D,Orders!$A:$A,B3)");
+    expect(movedFormula("=A1", -1, 0)).toBe("=#REF!");
+  });
+  it("writes a balance once and carries it on", () => {
+    const [sheet] = filled([{ name: "Loan", rows: [["Rate", "0.1"], ["Month", "Balance"], ["1", "1000"], ["=A3+1", "=B3*(1+$B$1)"]] }], [{ from: "A4:B4", to: "A5:B14" }]);
+    expect(sheet!.rows[13]).toEqual(["=A13+1", "=B13*(1+$B$1)"]);
+    expect(shownValue(computeSheets([sheet!])[0]![13]![1])).toBe(String(Number((1000 * 1.1 ** 11).toPrecision(12))));
+  });
+  it("repeats a block, and keeps its source when the range takes it in", () => {
+    expect(filled([{ name: "S", rows: [["1", "=A1*2"]] }], [{ from: "A1:B1", to: "A1:B3" }])[0]!.rows).toEqual([["1", "=A1*2"], ["1", "=A2*2"], ["1", "=A3*2"]]);
+    expect(filled([{ name: "S", rows: [["=B1"], ["=B2+1"]] }], [{ from: "A1:A2", to: "A3:A6" }])[0]!.rows.map((row) => row[0])).toEqual(["=B1", "=B2+1", "=B3", "=B4+1", "=B5", "=B6+1"]);
+  });
+  it("never writes over a figure, and says what it needs", () => {
+    const two: Sheet[] = [{ name: "Orders", rows: [["=B1", "5"], ["7"]] }, { name: "S", rows: [["x"]] }];
+    expect(() => filled(two, [{ sheet: "Orders", from: "A1", to: "A2:A3" }])).toThrow(/Orders!A2 already holds "7"/);
+    expect(() => filled(two, [{ from: "A1", to: "A3" }])).toThrow(/must name its sheet/);
+    expect(() => filled(two, [{ sheet: "Orders", from: "D1", to: "D2" }])).toThrow(/nothing to fill from/);
+    expect(() => filled(two, [{ sheet: "Orders", from: "A1", to: "A2:A3000" }])).toThrow(/beyond/);
+    expect(two[0]!.rows).toEqual([["=B1", "5"], ["7"]]);
+  });
+});
+
+it("quotes a sheet's name where a formula needs it", () => {
+  const rows = [["=Loan terms!$B$1*2", "='Loan terms'!B1", "=\"Loan terms!B1\"", "=SUM(Loan terms!B1:B2)+Q1!A1", "Loan terms!B1"]];
+  const [, sheet] = cleanSheets([{ name: "Loan terms", rows: [["x", "5"]] }, { name: "S", rows }, { name: "Q1", rows: [["1"]] }]);
+  expect(sheet!.rows[0]).toEqual(["='Loan terms'!$B$1*2", "='Loan terms'!B1", "=\"Loan terms!B1\"", "=SUM('Loan terms'!B1:B2)+Q1!A1", "Loan terms!B1"]);
+});
+
+it("moves a total written under the first row to under the list, only on a sheet being written", () => {
+  const made: Sheet[] = [{ name: "Loan", rows: [["Month", "Paid"], ["1", "5"], ["=A2+1", "=B2"], ["Total", "=SUM(B2:B6)"]] }];
+  const fill = [{ from: "A3:B3", to: "A4:B6" }];
+  const [sheet] = filled(made, fill, () => true);
+  expect(computeSheets([sheet!])[0]!.map((row) => row.map(shownValue))).toEqual([["Month", "Paid"], ["1", "5"], ["2", "5"], ["3", "5"], ["4", "5"], ["5", "5"], ["Total", "25"]]);
+  expect(() => filled(made, fill)).toThrow(/already holds "Total"/);
+  const beside: Sheet[] = [{ name: "Loan", rows: [...made[0]!.rows.slice(0, 3), ["Total", "=SUM(B2:B6)", "", "Rate", "5"]] }];
+  expect(() => filled(beside, fill, () => true)).toThrow(/already holds "Total"/);
 });

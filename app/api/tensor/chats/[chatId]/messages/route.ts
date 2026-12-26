@@ -599,7 +599,7 @@ const WRITE_SHEET_TOOL = {
   function: {
     name: "write_sheet",
     description:
-      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. Whatever follows from the figures is a formula too, never typed: which one is better, a status, a difference, a percentage. An empty row counts as a row. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with either changes (a few cells) or sheets (all of it again, whole).",
+      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. Whatever follows from the figures is a formula too, never typed: which one is better, a status, a difference, a percentage. An empty row counts as a row. A formula that repeats along a row or down a column is written once, in its first cell, and copied with fill, as dragging its corner does (months, instalments, a list's totals): never write it out for each. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with either changes (a few cells) or sheets (all of it again, whole).",
     parameters: {
       type: "object",
       properties: {
@@ -627,6 +627,20 @@ const WRITE_SHEET_TOOL = {
               value: { type: "string", description: "What goes in it, as typed." },
             },
             required: ["cell", "value"],
+          },
+        },
+        fill: {
+          type: "array",
+          description:
+            "Copies cells across or down, after sheets and changes: cells in a formula move along, and $ holds one still (=B4*$B$1). For 12 months, write the first two months' columns in rows and fill the second, {from: 'C3:C12', to: 'D3:M12'}. For 48 instalments, {from: 'A7:E7', to: 'A8:E53'}. Leave the cells it fills out of rows, and put totals above a list that is filled, not under it.",
+          items: {
+            type: "object",
+            properties: {
+              sheet: { type: "string", description: "The sheet's name. Needed when there is more than one sheet." },
+              from: { type: "string", description: "The cells to copy, like C3:C12." },
+              to: { type: "string", description: "Where they go, like D3:M12." },
+            },
+            required: ["from", "to"],
           },
         },
         spreadsheet: { type: "string", description: "Only to change one they have: its spreadsheet id. Leave out for a new one." },
@@ -2272,7 +2286,7 @@ export async function POST(request: NextRequest, context: Context) {
                     : { type: "action", name: action.name, input: { spreadsheet: action.input.spreadsheet ?? "" }, status: "failed", error: "There is no such spreadsheet." };
                   result = found ? sheets.spreadsheetForBot(found) : { error: `There is no spreadsheet called ${action.input.spreadsheet}.` };
                 } else {
-                  const given = (key: "sheets" | "changes") => {
+                  const given = (key: "sheets" | "changes" | "fill") => {
                     if (!action.input[key]) return undefined;
                     try {
                       return JSON.parse(action.input[key]!) as unknown;
@@ -2282,18 +2296,20 @@ export async function POST(request: NextRequest, context: Context) {
                   };
                   const whole = given("sheets");
                   const changes = given("changes");
+                  const fill = given("fill");
                   const existing = action.input.spreadsheet ? await sheets.findSpreadsheet(admin, user.id, chat.id, action.input.spreadsheet) : null;
                   if (action.input.spreadsheet && !existing) throw new sheets.SheetError(`There is no spreadsheet called ${action.input.spreadsheet}. Leave spreadsheet out to make a new one.`);
                   // Their own file, opened whole: what Tensor adds goes beside it.
                   const sent = action.input.file && !existing ? await (await import("@/lib/tensor-sheet-import")).sheetsOfFile(admin, chat.id, action.input.file) : null;
                   if (changes !== undefined && !existing && !sent) throw new sheets.SheetError("Changes are for a spreadsheet they have: give its spreadsheet id, or give sheets for a new one.");
-                  if (whole === undefined && changes === undefined && !sent) throw new sheets.SheetError("Give its sheets, or the changes to make.");
+                  if (whole === undefined && changes === undefined && !sent && !(existing && fill !== undefined)) throw new sheets.SheetError("Give its sheets, or the changes to make.");
+                  const filled = (made: unknown) => (fill === undefined ? made : sheets.filled(sheets.cleanSheets(made), fill, (name) => whole !== undefined && !sent?.sheets.some((one) => one.name === name)));
                   const written = existing
                     ? await sheets.updateSpreadsheet(admin, user.id, existing.id, {
                         title: action.input.title || existing.title,
-                        sheets: changes !== undefined ? sheets.applyChanges(existing.sheets, changes) : whole,
+                        sheets: filled(changes !== undefined ? sheets.applyChanges(existing.sheets, changes) : (whole ?? existing.sheets)),
                       })
-                    : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || (sent ? sent.name.replace(/\.[^.]+$/, "") : ""), sheets: sent ? sheets.startedFrom(sent.sheets, whole, changes) : whole });
+                    : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || (sent ? sent.name.replace(/\.[^.]+$/, "") : ""), sheets: filled(sent ? sheets.startedFrom(sent.sheets, whole, changes) : whole) });
                   // Kept on the message: the spreadsheet's id and title, for its card (never its cells).
                   step = { type: "action", name: action.name, input: { sheetId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
                   result = {
@@ -3194,9 +3210,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const list = (key: string) => (Array.isArray(args[key]) ? JSON.stringify(args[key]) : typeof args[key] === "string" && /^\s*\[/.test(args[key] as string) ? (args[key] as string) : "");
     const sheets = list("sheets");
     const changes = list("changes");
+    const fill = list("fill");
     const file = text("file", 200);
-    return sheets || changes || file
-      ? { name: "write_sheet", input: { ...(file ? { file } : {}), title: text("title", 200), spreadsheet: text("spreadsheet", 200), ...(sheets ? { sheets } : {}), ...(changes ? { changes } : {}) } }
+    return sheets || changes || fill || file
+      ? { name: "write_sheet", input: { ...(file ? { file } : {}), title: text("title", 200), spreadsheet: text("spreadsheet", 200), ...(sheets ? { sheets } : {}), ...(changes ? { changes } : {}), ...(fill ? { fill } : {}) } }
       : null;
   }
   if (call.function.name === "read_sheet") {

@@ -7,6 +7,7 @@
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import {
   cellName,
+  columnName,
   computeSheets,
   isFormula,
   literal,
@@ -101,6 +102,19 @@ function uniqueNames(sheets: Sheet[]): Sheet[] {
   });
 }
 
+/** Formulas with the names of sheets that need quotes in them: =Loan terms!B3 cannot be read, ='Loan terms'!B3 can. */
+function quotedNames(sheets: Sheet[]): Sheet[] {
+  const need = sheets.map((sheet) => sheet.name).filter((name) => /[^\w.]|^\d/.test(name)).sort((a, b) => b.length - a.length);
+  if (!need.length) return sheets;
+  const bare = new RegExp(`(?<![\\w'.])(${need.map((name) => name.replace(/[.+^${}()|[\]\\]/g, "\\$&")).join("|")})(?=!\\$?[A-Za-z])`, "gi");
+  const quoted = (raw: string) =>
+    raw
+      .split(/("(?:[^"]|"")*"|'(?:[^']|'')*'(?=!))/)
+      .map((part, at) => (at % 2 ? part : part.replace(bare, (name) => `'${name.replace(/'/g, "''")}'`)))
+      .join("");
+  return sheets.map((sheet) => ({ ...sheet, rows: sheet.rows.map((row) => row.map((raw) => (isFormula(raw) && raw.includes("!") ? quoted(raw) : raw))) }));
+}
+
 /** A spreadsheet's sheets as kept, from what a bot or the panel sent; within every limit, or a SheetError saying which. */
 export function cleanSheets(value: unknown): Sheet[] {
   if (!Array.isArray(value) || value.length === 0) throw new SheetError("Give the spreadsheet at least one sheet, each with its name and rows.");
@@ -119,7 +133,7 @@ export function cleanSheets(value: unknown): Sheet[] {
     });
     return { name, rows: trimmed(cells) };
   });
-  const kept = uniqueNames(sheets);
+  const kept = quotedNames(uniqueNames(sheets));
   if (JSON.stringify(kept).length > MAX_SHEETS_CHARS) throw new SheetError("That spreadsheet is too large to keep. Split it into smaller ones.");
   return kept;
 }
@@ -153,6 +167,90 @@ export function applyChanges(sheets: Sheet[], changes: unknown): Sheet[] {
     const row = sheet.rows[place.row]!;
     while (row.length <= place.col) row.push("");
     row[place.col] = cleanCell(given.value, `${sheet.name}!${String(given.cell).toUpperCase()}`);
+  }
+  return cleanSheets(next);
+}
+
+/** A formula as it reads once copied some rows down and columns across: its cells move with it, except where $ holds them. */
+export function movedFormula(raw: string, down: number, across: number): string {
+  const column = (held: string, name: string) => {
+    if (held) return `$${name}`;
+    const at = parseCell(`${name}1`)!.col + across;
+    return at < 0 || at >= MAX_COLUMNS ? null : columnName(at);
+  };
+  return raw
+    .split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/)
+    .map((part, at) =>
+      at % 2
+        ? part
+        : part.replace(/(?<![\w.$])(?:(\$?)([A-Za-z]{1,2})(\$?)([1-9]\d*)(?![\w(!.])|(\$?)([A-Za-z]{1,2}):(\$?)([A-Za-z]{1,2})(?![\w(!.$]))/g, (_, heldCol, col, heldRow, row, heldFrom, from, heldTo, to) => {
+            if (from) {
+              const ends = [column(heldFrom, from), column(heldTo, to)];
+              return ends.includes(null) ? "#REF!" : ends.join(":");
+            }
+            const name = column(heldCol, col);
+            const line = heldRow ? Number(row) : Number(row) + down;
+            return name === null || line < 1 ? "#REF!" : `${name}${heldRow}${line}`;
+          }),
+    )
+    .join("");
+}
+
+/**
+ * The sheets with cells copied across or down, as dragging a cell's corner does: `from` ("B3:B9")
+ * into `to` ("C3:M9"). So a year of months is written once, not twelve times. A figure or words
+ * already in the way are never written over. On a sheet the bot is writing now (`fresh`), a total put
+ * right under the first row moves to under the list instead: its formulas already say where the
+ * list ends.
+ */
+export function filled(sheets: Sheet[], fill: unknown, fresh: (name: string) => boolean = () => false): Sheet[] {
+  if (!Array.isArray(fill) || fill.length === 0) throw new SheetError("Say what to fill: each with from (like B3:B9) and to (like C3:M9).");
+  if (fill.length > MAX_CHANGES) throw new SheetError(`Fill at most ${MAX_CHANGES} ranges at once.`);
+  const next = sheets.map((sheet) => ({ name: sheet.name, rows: sheet.rows.map((row) => [...row]) }));
+  const range = (value: unknown) => {
+    const ends = typeof value === "string" ? value.replace(/\$/g, "").split(":") : [];
+    const [first, last] = [parseCell(ends[0] ?? ""), parseCell(ends[1] ?? ends[0] ?? "")];
+    if (!first || !last || ends.length > 2) throw new SheetError(`${JSON.stringify(value ?? "")} is not a range. Name ranges like C3:M9.`);
+    const box = { top: Math.min(first.row, last.row), left: Math.min(first.col, last.col), bottom: Math.max(first.row, last.row), right: Math.max(first.col, last.col) };
+    if (box.bottom >= MAX_ROWS || box.right >= MAX_COLUMNS) throw new SheetError(`${String(value)} is beyond a sheet's ${MAX_ROWS.toLocaleString("en")} rows and columns A to AZ.`);
+    return box;
+  };
+  for (const given of fill as { sheet?: unknown; from?: unknown; to?: unknown }[]) {
+    const wanted = typeof given?.sheet === "string" ? cleanSheetName(given.sheet, "") : "";
+    if (!wanted && next.length > 1) throw new SheetError(`Nothing was written: there are ${next.length} sheets (${next.map((sheet) => sheet.name).join(", ")}), so every fill must name its sheet.`);
+    const sheet = wanted ? next.find((one) => one.name.toLowerCase() === wanted.toLowerCase()) : next[0];
+    if (!sheet) throw new SheetError(`There is no sheet called ${wanted}.`);
+    const from = range(given.from);
+    const to = range(given.to);
+    const source = Array.from({ length: from.bottom - from.top + 1 }, (_, r) => Array.from({ length: from.right - from.left + 1 }, (_, c) => sheet.rows[from.top + r]?.[from.left + c] ?? ""));
+    if (source.flat().every((cell) => cell === "")) throw new SheetError(`${sheet.name}!${String(given.from)} is empty, so there is nothing to fill from.`);
+    const under = Math.max(from.bottom + 1, to.top);
+    if (fresh(sheet.name) && to.bottom >= under && to.left === from.left && to.right === from.right) {
+      const blocked = (row: number) => sheet.rows[row]?.slice(to.left, to.right + 1).some((cell) => cell !== "" && !isFormula(cell)) ?? false;
+      let first = under;
+      while (first <= to.bottom && !blocked(first)) first += 1;
+      // Not when a table beside the list would be cut in two.
+      const alone = sheet.rows.slice(first).every((row) => row.slice(to.right + 2).every((cell) => cell === ""));
+      if (first <= to.bottom && alone) sheet.rows.splice(first, 0, ...Array.from({ length: to.bottom + 1 - first }, (): string[] => []));
+    }
+    const round = (value: number, size: number) => ((value % size) + size) % size;
+    for (let row = to.top; row <= to.bottom; row += 1) {
+      for (let col = to.left; col <= to.right; col += 1) {
+        if (row >= from.top && row <= from.bottom && col >= from.left && col <= from.right) continue;
+        const [r, c] = [round(row - from.top, source.length), round(col - from.left, source[0]!.length)];
+        const raw = source[r]![c]!;
+        if (raw === "") continue;
+        const value = isFormula(raw) ? movedFormula(raw, row - from.top - r, col - from.left - c) : raw;
+        const there = sheet.rows[row]?.[col] ?? "";
+        if (there !== "" && !isFormula(there) && there !== value) {
+          throw new SheetError(`Nothing was written: ${sheet.name}!${cellName(row, col)} already holds ${JSON.stringify(there.slice(0, 40))}, and filling ${String(given.to)} would write over it. Fill only empty cells, or clear it with changes first.`);
+        }
+        while (sheet.rows.length <= row) sheet.rows.push([]);
+        const line = sheet.rows[row]!;
+        while (line.length <= col) line.push("");
+        line[col] = value;
+      }
+    }
   }
   return cleanSheets(next);
 }

@@ -485,6 +485,47 @@ export const SHEET_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
   },
 };
 
+/** Functions of one value that Excel also takes a whole range through, as in SUMPRODUCT((MONTH(A2:A99)=1)*C2:C99). Of words, and of numbers. */
+const OF_WORDS = ["LEFT", "RIGHT", "MID", "LEN", "UPPER", "LOWER", "PROPER", "TRIM", "SUBSTITUTE", "FIND", "SEARCH", "EXACT", "VALUE", "ISNUMBER", "ISTEXT", "ISBLANK", "ISERROR", "IFERROR", "IFNA"];
+const OF_NUMBERS = ["TEXT", "YEAR", "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "EDATE", "EOMONTH", "DATE", "ROUND", "ROUNDUP", "ROUNDDOWN", "INT", "ABS", "SQRT", "MOD"];
+
+type Call = (...args: unknown[]) => unknown;
+
+/** The function worked out cell by cell when it is handed a range, and TEXT reading a typed date as its day. */
+function throughRanges(name: string, blank: unknown, work: Call): Call {
+  const single = (args: Arg[]): unknown => {
+    const [first, ...rest] = args;
+    const day = name === "TEXT" && first && !Array.isArray(first.value) ? dayOf(first.value) : null;
+    return day === null ? work(...args) : work({ ...first, value: day }, ...rest);
+  };
+  return (...given) => {
+    const args = given as Arg[];
+    const rows = args.map((arg) => (arg && Array.isArray(arg.value) ? (arg.value as unknown[][]) : null));
+    const tall = Math.max(1, ...rows.map((row) => row?.length ?? 1));
+    const wide = Math.max(1, ...rows.map((row) => row?.[0]?.length ?? 1));
+    if (tall * wide === 1) return single(args);
+    return Array.from({ length: tall }, (_, r) =>
+      Array.from({ length: wide }, (_, c) => {
+        try {
+          return single(
+            args.map((arg, at) => {
+              const from = rows[at];
+              if (!from) return arg;
+              const line = from[from.length === 1 ? 0 : r];
+              const place = (from[0]?.length ?? 1) === 1 ? 0 : c;
+              const value = line && place < line.length ? line[place] : FormulaError.NA;
+              return { ...arg, value: value ?? (name === "ISBLANK" ? null : blank), isArray: false, isRangeRef: false, isCellRef: true };
+            }),
+          );
+        } catch (error) {
+          if (error instanceof FormulaError) return error;
+          throw error;
+        }
+      }),
+    );
+  };
+}
+
 /**
  * The parser's operators as Excel has them: over a whole range at once ((A1:A9="Rice")*B1:B9, which
  * it took the first cell of), words alike whatever their case, and a typed date as its day beside a
@@ -492,6 +533,17 @@ export const SHEET_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
  */
 export function mendOperators(parser: unknown): void {
   const { utils } = parser as { utils: { _applyInfix: Apply; _applyPrefix: (signs: string[], value: unknown) => unknown } };
+  const { functions } = parser as { functions: Record<string, Call | undefined> };
+  for (const [names, blank] of [[OF_WORDS, ""], [OF_NUMBERS, 0]] as const) {
+    for (const name of names) if (functions[name]) functions[name] = throughRanges(name, blank, functions[name]);
+  }
+  // How many of each of a list's values there are: what SUMPRODUCT(1/COUNTIF(A2:A9,A2:A9)) counts the different ones by.
+  const counted = functions.COUNTIF!;
+  functions.COUNTIF = (range, wanted) => {
+    const { value } = wanted as Arg;
+    if (!Array.isArray(value) || value.length * (value[0]?.length ?? 1) === 1) return counted(range, wanted);
+    return (value as unknown[][]).map((line) => line.map((each) => (each instanceof FormulaError ? each : counted(range, { value: each }))));
+  };
   const infix = utils._applyInfix.bind(utils);
   const single = (left: unknown, sign: string, right: unknown): unknown => {
     let [a, b] = [left, right];
