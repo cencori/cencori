@@ -5,7 +5,7 @@ alter table public.tensor_own_whatsapp alter column customer_id drop not null;
 alter table public.tensor_own_whatsapp add column if not exists waba_id text;
 alter table public.tensor_own_whatsapp add column if not exists token_encrypted text;
 -- Cencori's permanent Meta token works for this number; the one kept above ends after 60 days.
-alter table public.tensor_own_whatsapp add column if not exists system_user boolean not null default false;
+alter table public.tensor_own_whatsapp add column if not exists permanent_token boolean not null default false;
 -- Where Meta is with handing over the chats from before.
 alter table public.tensor_own_whatsapp add column if not exists history text not null default 'none' check (history in ('none', 'asked', 'coming', 'done', 'declined', 'failed'));
 alter table public.tensor_own_whatsapp add column if not exists history_progress integer not null default 0;

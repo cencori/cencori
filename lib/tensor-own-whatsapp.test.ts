@@ -13,7 +13,7 @@ process.env.META_APP_SECRET = "test-secret";
 const HOUR = 3_600_000;
 const now = Date.now();
 const ago = (hours: number) => new Date(now - hours * HOUR).toISOString();
-const live = { user_id: "u", phone_number_id: "n", waba_id: "w", token_encrypted: encryptApiKey("their-token", "u"), system_user: false, history: "done", history_progress: 100, phone: "+1", connected_at: ago(100), watch: "important", wish: null };
+const live = { user_id: "u", phone_number_id: "n", waba_id: "w", token_encrypted: encryptApiKey("their-token", "u"), permanent_token: false, history: "done", history_progress: 100, phone: "+1", connected_at: ago(100), watch: "important", wish: null };
 const theirs = (hours: number) => ({ id: "t", mine: false, at: now - hours * HOUR, text: "Are you free?" });
 const draft = 'Here is what I would send Ada:\n\n> Hi Ada, *Friday* works for me.\n\nShall I?';
 

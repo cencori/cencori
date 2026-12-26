@@ -50,7 +50,7 @@ type Row = {
   phone_number_id: string | null;
   waba_id: string | null;
   token_encrypted: string | null;
-  system_user: boolean;
+  permanent_token: boolean;
   phone: string | null;
   connected_at: string | null;
   watch: "every" | "important" | "off";
@@ -163,7 +163,7 @@ export async function finishOwnWhatsApp(admin: SupabaseClient, input: { state: s
   if (systemUser && systemToken) {
     await meta
       .assignSystemUserToWaba(wabaId, systemUser, systemToken)
-      .then(() => admin.from(TABLE).update({ system_user: true }).eq("user_id", userId))
+      .then(() => admin.from(TABLE).update({ permanent_token: true }).eq("user_id", userId))
       .catch((failure: unknown) => console.error("[Tensor Own WhatsApp] The permanent token was not given a seat", failure instanceof Error ? failure.message : "unknown"));
   }
   // Names first, so the chats have them. Without them it still works: new messages come either way.
@@ -176,7 +176,7 @@ export async function finishOwnWhatsApp(admin: SupabaseClient, input: { state: s
 
 function tokenOf(live: Live): string {
   const shared = process.env.META_SYSTEM_USER_TOKEN;
-  if (live.system_user && shared) return shared;
+  if (live.permanent_token && shared) return shared;
   if (!live.token_encrypted) throw new Error("No token for this number.");
   return decryptApiKey(live.token_encrypted, live.user_id);
 }
