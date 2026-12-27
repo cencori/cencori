@@ -1,6 +1,6 @@
 import "server-only";
 
-import { listFiles, readFiles, readPullRequest, searchCode, MAX_FILES_AT_ONCE, type AskGithub, type Read } from "@/lib/tensor-github-files";
+import { listFiles, readComments, readFiles, readIssue, readPullRequest, readPullRequestText, searchCode, MAX_FILES_AT_ONCE, type AskGithub, type Read } from "@/lib/tensor-github-files";
 import type { ConnectorOperation } from "@/lib/embedded/connector-ops";
 import type { ServedConnection } from "@/lib/connectors/mcp-endpoint";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
@@ -97,6 +97,7 @@ function operation(
 }
 
 const NUMBER = { number: count("Its number.") };
+const FROM_LINE = { start_line: count("The line to go on from, when it was too long for one answer.") };
 const LABELS = { type: "array", items: { type: "string" }, description: "Labels, by name." };
 const ASSIGNEES = { type: "array", items: { type: "string" }, description: "Who it is assigned to, by GitHub username." };
 
@@ -126,8 +127,8 @@ export const GITHUB_OPERATIONS: ConnectorOperation[] = [
     assignee: text("Only assigned to this GitHub username."),
     ...PAGE,
   }),
-  operation("GET", "get_issue", "/repos/{owner}/{repo}/issues/{number}", "One issue, whole.", NUMBER),
-  operation("GET", "list_issue_comments", "/repos/{owner}/{repo}/issues/{number}/comments", "The comments on an issue or a pull request.", { ...NUMBER, ...PAGE }),
+  operation("GET", "get_issue", "/repos/{owner}/{repo}/issues/{number}", "One issue, whole.", { ...NUMBER, ...FROM_LINE }),
+  operation("GET", "list_issue_comments", "/repos/{owner}/{repo}/issues/{number}/comments", "The comments on an issue or a pull request, each whole.", { ...NUMBER, since: text("Only from this date on, like 2026-12-01."), ...FROM_LINE }),
   operation("POST", "create_issue", "/repos/{owner}/{repo}/issues", "Open an issue.", { title: text("Its title."), body: text("What it says, in Markdown."), labels: LABELS, assignees: ASSIGNEES }, ["title"]),
   operation(
     "PATCH",
@@ -138,7 +139,7 @@ export const GITHUB_OPERATIONS: ConnectorOperation[] = [
   ),
   operation("POST", "comment_on_issue", "/repos/{owner}/{repo}/issues/{number}/comments", "Comment on an issue or a pull request.", { ...NUMBER, body: text("The comment, in Markdown.") }, ["body"]),
   operation("GET", "list_pull_requests", "/repos/{owner}/{repo}/pulls", "A repository's pull requests.", { state: STATE, ...PAGE }),
-  operation("GET", "get_pull_request", "/repos/{owner}/{repo}/pulls/{number}", "One pull request, whole.", NUMBER),
+  operation("GET", "get_pull_request", "/repos/{owner}/{repo}/pulls/{number}", "One pull request, whole.", { ...NUMBER, ...FROM_LINE }),
   operation("GET", "list_pull_request_files", "/repos/{owner}/{repo}/pulls/{number}/files", "What a pull request changes: every file, and the changes themselves.", {
     ...NUMBER,
     paths: { type: "array", items: { type: "string" }, description: "Only these files' changes, by whole path: for the ones not shown the first time." },
@@ -191,7 +192,15 @@ function refusal(status: number, said?: string): { ok: false; error: string; sig
   return { ok: false, error: `GitHub did not do that: ${said ? said.slice(0, 300) : `it answered ${status}`}.` };
 }
 
-const READING: Record<string, (ask: AskGithub, repository: string, args: Record<string, unknown>) => Promise<Read>> = { list_files: listFiles, read_files: readFiles, search_code: searchCode, list_pull_request_files: readPullRequest };
+const READING: Record<string, (ask: AskGithub, repository: string, args: Record<string, unknown>) => Promise<Read>> = {
+  list_files: listFiles,
+  read_files: readFiles,
+  search_code: searchCode,
+  list_pull_request_files: readPullRequest,
+  get_issue: readIssue,
+  get_pull_request: readPullRequestText,
+  list_issue_comments: readComments,
+};
 
 /** Does one of them, as the person. `whole`: the answer is text to pass on as it is, already cut to size. */
 export async function runGithubAction(

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { MAX_RESULT_CHARS, resultText } from "@/lib/tensor-chat-apps";
-import { type AskGithub, listFiles, PAGE_CHARS, readFiles, readPullRequest, repositoryPath, searchCode } from "@/lib/tensor-github-files";
+import { type AskGithub, listFiles, PAGE_CHARS, readComments, readFiles, readIssue, readPullRequest, readPullRequestText, repositoryPath, searchCode } from "@/lib/tensor-github-files";
 
 const b64 = (text: string | Buffer) => Buffer.from(text).toString("base64").replace(/(.{60})/g, "$1\n");
 const file = (text: string | Buffer) => ({ status: 200, value: { type: "file", size: Buffer.from(text).length, encoding: "base64", content: b64(text) } });
@@ -119,6 +119,56 @@ describe("reading a repository's files in a conversation", () => {
     const only = said(await readPullRequest(hub({ "/repos/ada/shop/pulls/3/files?per_page=100&page=1": { status: 200, value: long } }).ask, "ada/shop", { number: 3 }));
     expect(only).toContain("=== a.ts (modified, +1 -0), lines 1 to");
     expect(only).toMatch(/Not shown yet, 1 files[\s\S]*b\.ts$/);
+  });
+
+  it("gives an issue's description whole, a paragraph of any length included", async () => {
+    const paragraph = Array.from({ length: 9_000 }, (_, n) => `word${n}`).join(" ");
+    const body = `## Steps <b>here</b>\r\n\r\n${paragraph}\r\n\r\nThe end.`;
+    const issue = { title: "Checkout fails", state: "open", user: { login: "bob" }, created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-02T10:00:00Z", labels: [{ name: "bug" }], comments: 2, body };
+    const { ask } = hub({ "/repos/ada/shop/issues/4": { status: 200, value: issue }, "/repos/ada/shop/issues/5": { status: 200, value: { ...issue, body: null } } });
+    let read = "";
+    let from = 1;
+    for (let page = 0; page < 10 && from; page += 1) {
+      const text = said(await readIssue(ask, "ada/shop", { number: 4, start_line: from }));
+      expect(text.length).toBeLessThan(MAX_RESULT_CHARS);
+      expect(text).toContain("Issue 4 in ada/shop: Checkout fails");
+      expect(text).toContain("Labels: bug");
+      read += text;
+      from = Number(/start_line (\d+)/.exec(text)?.[1] ?? 0);
+    }
+    const words = read.replace(/\n(?=word|ord|rd|d\d|\d| )/g, "");
+    expect(read).toContain("## Steps <b>here</b>");
+    expect(read).toContain("The end.");
+    expect(read).not.toContain("cut)");
+    expect(words).toContain("word0 word1 word2");
+    expect(read).toContain("word8999");
+    expect(said(await readIssue(ask, "ada/shop", { number: 5 }))).toContain("no description");
+    expect(await readIssue(ask, "ada/shop", { number: "4/comments" })).toMatchObject({ ok: false });
+    expect(await readIssue(ask, "ada/shop", { number: 6 })).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("says what a pull request is, with what it says", async () => {
+    const { ask } = hub({ "/repos/ada/shop/pulls/7": { status: 200, value: { title: "Pay", state: "open", draft: true, user: { login: "bob" }, body: "x".repeat(5_000), head: { label: "bob:pay", ref: "pay" }, base: { ref: "main" }, changed_files: 3, additions: 9, deletions: 1, mergeable: false, comments: 0, review_comments: 2 } } });
+    const text = said(await readPullRequestText(ask, "ada/shop", { number: 7 }));
+    for (const part of ["open, a draft", "From bob:pay into main: 3 files, +9 -1, with conflicts", "2 on lines of the code"]) expect(text).toContain(part);
+    expect(text.replace(/\n/g, "")).toContain("x".repeat(5_000));
+  });
+
+  it("gives every comment whole, over as many pages as it takes", async () => {
+    const all = Array.from({ length: 130 }, (_, n) => ({ user: { login: `p${n}` }, created_at: "2026-12-01T10:00:00Z", body: `start${n} ${"talk ".repeat(500)}end${n}` }));
+    const at = (page: number, since = "") => `/repos/ada/shop/issues/4/comments?per_page=100&page=${page}${since}`;
+    const { ask } = hub({ [at(1)]: { status: 200, value: all.slice(0, 100) }, [at(2)]: { status: 200, value: all.slice(100) }, [at(1, "&since=2026-12-20T00%3A00%3A00.000Z")]: { status: 200, value: [] } });
+    let read = "";
+    let from = 1;
+    for (let page = 0; page < 30 && from; page += 1) {
+      const text = said(await readComments(ask, "ada/shop", { number: 4, start_line: from }));
+      expect(text.length).toBeLessThan(MAX_RESULT_CHARS);
+      read += text;
+      from = Number(/start_line (\d+)/.exec(text)?.[1] ?? 0);
+    }
+    for (let n = 0; n < 130; n += 1) expect(read.includes(`start${n} `) && read.includes(`end${n}\n`)).toBe(true);
+    expect(said(await readComments(ask, "ada/shop", { number: 4, since: "2026-12-20" }))).toContain("no comments");
+    expect(await readComments(ask, "ada/shop", { number: 4, since: "soon" })).toMatchObject({ ok: false });
   });
 
   it("searches only this repository, and does not take an empty search as proof", async () => {
