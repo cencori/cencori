@@ -183,7 +183,7 @@ export type StartedWork = { ok: true; job: BotJob; project: string; projectChatI
 /** Starts Tensor's work on a project from one of their chats; it runs on after this returns. */
 export async function startProjectWork(
   admin: Admin,
-  input: { userId: string; plainChatId: string; job: string; project?: string | null; newProject?: string | null },
+  input: { userId: string; plainChatId: string; job: string; project?: string | null; newProject?: string | null; publishWords?: string | null },
 ): Promise<StartedWork> {
   const job = input.job.trim().slice(0, 6000);
   if (!job) return { ok: false, error: "Say what the work is." };
@@ -199,9 +199,11 @@ export async function startProjectWork(
   } else {
     return { ok: false, error: "Name the project (project), or give new_project, named for what it is, for something new." };
   }
+  const { askedToPublish } = await import("@/lib/tensor-may-publish");
+  const mayPublish = await askedToPublish(admin, input.plainChatId, input.publishWords);
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ bot_id: null, task_id: place.taskId, user_id: input.userId, plain_chat_id: input.plainChatId, job, heartbeat_at: new Date().toISOString() })
+    .insert({ bot_id: null, task_id: place.taskId, user_id: input.userId, plain_chat_id: input.plainChatId, job, may_publish: mayPublish, heartbeat_at: new Date().toISOString() })
     .select("*")
     .single();
   if (error) throw error;
@@ -212,8 +214,8 @@ export async function startProjectWork(
 }
 
 /** What the project's conversation is told: the work, from where it came, and how to answer. */
-export function workPrompt(job: string, project: string): string {
-  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview; a spreadsheet stays an .xlsx file, opened for them with "node /data/home/tools/tensor.mjs show NAME.xlsx", and never a page about it; and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.] ${job}`;
+export function workPrompt(job: string, project: string, mayPublish: boolean | null = null): string {
+  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview; a spreadsheet stays an .xlsx file, opened for them with "node /data/home/tools/tensor.mjs show NAME.xlsx", and never a page about it; and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.${mayPublish ? " They have asked for this one to be put online: whatever the work below says, publish it once it is done and works, and give its address." : mayPublish === null ? "" : " They have not asked for this to be put online: whatever the work below says, do not publish it for the first time, and promise no link; a site that is live already may be updated."}] ${job}`;
 }
 
 /** What the computer with the browser is told: the thing to do on a site, and how it is done for someone. */
@@ -293,7 +295,7 @@ async function followProjectWork(admin: Admin, job: BotJob, place: Place, starte
     userId: job.user_id,
     taskId: place.taskId,
     cloudChatId: place.chatId,
-    prompt: place.name === null ? webPrompt(job.job) : workPrompt(job.job, place.name),
+    prompt: place.name === null ? webPrompt(job.job) : workPrompt(job.job, place.name, job.may_publish ?? null),
     // Someone working in the project themselves, or another site before this one: this waits its turn for a while.
     busyWaitMs: (web ? 5 : 3) * 60_000,
     startThread: place.fresh,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { canManage } from "@/lib/tensor-teams";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateProjectRequest } from "@/lib/tensor-cloud-project-auth";
+import { isWorkUnasked, NOT_ASKED } from "@/lib/tensor-may-publish";
 import { refreshQualityAfterPublish } from "@/lib/tensor-quality";
 import { isSiteMoving } from "@/lib/tensor-site-move";
 import {
@@ -165,6 +166,8 @@ export async function POST(request: NextRequest, context: Context) {
 
     const asApp = body.kind === "app";
     const before = await readDeployment(session.admin, task.id);
+    // Tensor, at work from one of their chats: a first publish is for them to have asked for.
+    if (session.agent && !before?.published_at && (await isWorkUnasked(session.admin, task.id))) return json({ error: NOT_ASKED, code: "not_asked" }, 403);
     if (isSiteMoving(before)) {
       return json({ error: "This app is being moved to a faster machine. Try again in a few minutes.", code: "moving" }, 409);
     }

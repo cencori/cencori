@@ -40,10 +40,13 @@ export type BotJob = {
   heartbeat_at?: string | null;
   /** What it has done so far, for its chat to show (lib/tensor-work-steps.ts). */
   steps?: import("@/lib/tensor-work-steps").WorkStep[] | null;
+  /** Whether they asked for its site to be put online (lib/tensor-may-publish.ts). */
+  may_publish?: boolean | null;
 };
 
+/** `projectId`: null once the project it was on is deleted, so its card offers no way into it. */
 export function jobJson(job: BotJob) {
-  return { id: job.id, job: job.job, status: job.status, error: job.error, startedAt: job.started_at, finishedAt: job.finished_at, resultMessageId: job.result_message_id, steps: job.steps ?? [] };
+  return { id: job.id, job: job.job, status: job.status, error: job.error, startedAt: job.started_at, finishedAt: job.finished_at, resultMessageId: job.result_message_id, steps: job.steps ?? [], projectId: job.task_id ?? null };
 }
 
 export async function readJob(admin: Admin, userId: string, id: string): Promise<BotJob | null> {
@@ -67,6 +70,8 @@ export async function startJob(
     project?: string | null;
     /** A new project, made for the work. */
     newProject?: string | null;
+    /** Their own words asking for it to be put online, when they did. */
+    publishWords?: string | null;
     /** Another of the owner's bots asking for this (ask_bot): its conversation hears what came of it. */
     askedBy?: { botId: string; chatId: string } | null;
   },
@@ -81,7 +86,7 @@ export async function startJob(
   // A project is its own computer (2026-12-19, lib/tensor-move-out.ts): the work runs there, in the
   // project's own conversation, and comes back into this one, as classic Tensor's does.
   const { startProjectWork } = await import("@/lib/tensor-project-work");
-  return startProjectWork(admin, { userId: bot.user_id, plainChatId: input.plainChatId, job, project: input.project ?? null, newProject: input.newProject ?? null });
+  return startProjectWork(admin, { userId: bot.user_id, plainChatId: input.plainChatId, job, project: input.project ?? null, newProject: input.newProject ?? null, publishWords: input.publishWords ?? null });
 }
 
 /**
