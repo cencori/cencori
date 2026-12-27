@@ -501,6 +501,8 @@ export async function runInProjectChat(
     resume?: { threadId: string; turnId: string; turnKey: string; startedAt: number };
     /** Told once the turn has started. */
     started?: (turn: { threadId: string; turnId: string; turnKey: string }) => Promise<void>;
+    /** Told what the turn does, as it does it. */
+    notified?: (notification: import("@/lib/tensor-runtime-client").RuntimeNotification) => void;
   },
 ): Promise<RunResult> {
   const [{ readTensorCloudConfig }, { driveBackgroundTurn }, { connectSandbox }, { noteTurnEnded }, { RuntimeClient }, turns] = await Promise.all([
@@ -523,6 +525,7 @@ export async function runInProjectChat(
     reserve: (key: string, model: string | null) => turns.reserveTensorTurn(admin, input.userId, key, model),
     finish: (key: string, turnId: string | null) => turns.finishTensorTurn(admin, input.userId, key, turnId),
     turnEnded: () => noteTurnEnded(admin, input.taskId),
+    notified: input.notified,
     // Said each time: the conversation otherwise stays on whatever it last ran on.
     model: input.model ?? DEFAULT_TENSOR_MODEL,
     started: async (turn: { threadId: string; turnId: string; turnKey: string }) => {

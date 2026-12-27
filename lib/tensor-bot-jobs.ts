@@ -38,10 +38,12 @@ export type BotJob = {
   turn_id?: string | null;
   turn_key?: string | null;
   heartbeat_at?: string | null;
+  /** What it has done so far, for its chat to show (lib/tensor-work-steps.ts). */
+  steps?: import("@/lib/tensor-work-steps").WorkStep[] | null;
 };
 
 export function jobJson(job: BotJob) {
-  return { id: job.id, job: job.job, status: job.status, error: job.error, startedAt: job.started_at, finishedAt: job.finished_at, resultMessageId: job.result_message_id };
+  return { id: job.id, job: job.job, status: job.status, error: job.error, startedAt: job.started_at, finishedAt: job.finished_at, resultMessageId: job.result_message_id, steps: job.steps ?? [] };
 }
 
 export async function readJob(admin: Admin, userId: string, id: string): Promise<BotJob | null> {

@@ -3,6 +3,7 @@ import "server-only";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { BotJob } from "@/lib/tensor-bot-jobs";
 import { noDashes } from "@/lib/tensor-no-dashes";
+import { gatherSteps } from "@/lib/tensor-work-steps";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -218,8 +219,9 @@ async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<
     if (error) console.error(`[Tensor Work] Keeping job ${job.id} failed`, error);
   };
   const alive = setInterval(() => void keep({}), ALIVE_EVERY_MS);
+  const steps = gatherSteps((now) => keep({ steps: now }), job.steps ?? []);
   try {
-    await followProjectWork(admin, job, place, (turn) => keep({ thread_id: turn.threadId, turn_id: turn.turnId, turn_key: turn.turnKey }));
+    await followProjectWork(admin, job, place, (turn) => keep({ thread_id: turn.threadId, turn_id: turn.turnId, turn_key: turn.turnKey }), steps);
   } finally {
     clearInterval(alive);
   }
@@ -251,7 +253,7 @@ export async function adoptLeftWork(admin: Admin, run: (job: BotJob, place: Plac
   return adopted;
 }
 
-async function followProjectWork(admin: Admin, job: BotJob, place: Place, started: (turn: { threadId: string; turnId: string; turnKey: string }) => Promise<void>): Promise<void> {
+async function followProjectWork(admin: Admin, job: BotJob, place: Place, started: (turn: { threadId: string; turnId: string; turnKey: string }) => Promise<void>, steps: ReturnType<typeof gatherSteps>): Promise<void> {
   const resume = job.thread_id && job.turn_id && job.turn_key ? { threadId: job.thread_id, turnId: job.turn_id, turnKey: job.turn_key, startedAt: Date.parse(job.started_at) } : undefined;
   await (await import("@/lib/tensor-cloud-tasks")).touchProject(admin, place.taskId).catch(() => undefined);
   // Still in a folder of a bot's computer: onto its own computer first (lib/tensor-move-out.ts).
@@ -274,9 +276,12 @@ async function followProjectWork(admin: Admin, job: BotJob, place: Place, starte
     startThread: place.fresh,
     resume,
     started,
+    notified: steps.hear,
     // Work they asked for runs on the model they chose, as the conversation it came from does.
     model: await (await import("@/lib/tensor-models")).projectModelFor(admin, job.user_id).catch(() => undefined),
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The work broke off." }));
+  // While the job is still running: its last steps are part of it.
+  await steps.end();
   // Settled already (it ran past the time the card waits): what it says has been said.
   const { data: still } = await admin.from(TABLE).select("status").eq("id", job.id).maybeSingle();
   if ((still as { status: string } | null)?.status !== "running") return;
