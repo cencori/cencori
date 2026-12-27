@@ -176,7 +176,15 @@ export async function ensureFileBucket(
 
 /** The stored object, for app/api/files. null when it doesn't exist. */
 export async function getFile(bucket: FileBucket, key: string): Promise<Response | null> {
-    const response = await s3Config().client.fetch(objectUrl(bucket, key));
+    // With a signal, Next's fetch hands over the response itself. Without one it gives a copy and
+    // keeps the other (to share between components), and letting go of a copy, `body.cancel()`, then
+    // waits for the one nobody reads: a message with a file hung there before it was ever kept.
+    const get = async () => fetch(await s3Config().client.sign(objectUrl(bucket, key)), { signal: new AbortController().signal });
+    let response = await get().catch(() => null);
+    if (!response || response.status >= 500) {
+        void response?.body?.cancel().catch(() => undefined);
+        response = await get();
+    }
     if (response.ok) return response;
     // A missing file is a 404 here too, so say when it was storage failing instead.
     if (response.status !== 404) console.error(`[files] GET ${bucket}/${key} failed: ${response.status}`);

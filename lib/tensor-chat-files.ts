@@ -133,10 +133,11 @@ export async function readChatFiles(chatId: string, given: unknown): Promise<Cha
       // Both at once: the file (only to know it is there, and its type and size) and its words.
       const [file, words] = await Promise.all([getFile("tensor-files", key).catch(() => null), getFile("tensor-files", `${key}.txt`).catch(() => null)]);
       if (!file) {
-        await words?.body?.cancel().catch(() => undefined);
+        void words?.body?.cancel().catch(() => undefined);
         return null;
       }
-      await file.body?.cancel().catch(() => undefined);
+      // Let go of, never waited for (lib/storage/files.ts, getFile).
+      void file.body?.cancel().catch(() => undefined);
       const text = words ? await words.text().catch(() => "") : "";
       return {
         name: named.get(key) ?? key.split("/").pop() ?? "file",
