@@ -273,7 +273,7 @@ async function readOne(ask: AskGithub, repository: string, args: Record<string, 
     one.assignees?.length ? `Assigned to: ${one.assignees.map(who).join(", ")}` : "",
     one.milestone?.title ? `Milestone: ${one.milestone.title}` : "",
     one.head ? `From ${one.head.label ?? one.head.ref} into ${one.base?.ref}: ${one.changed_files ?? 0} files, +${one.additions ?? 0} -${one.deletions ?? 0}${one.state === "open" && one.mergeable === false ? ", with conflicts" : ""}` : "",
-    `${one.comments ?? 0} comments${one.comments ? " (list_issue_comments)" : ""}${one.review_comments ? `, and ${one.review_comments} on lines of the code` : ""}`,
+    `${one.comments ?? 0} comments${one.comments ? " (list_issue_comments)" : ""}${one.review_comments ? `, and ${one.review_comments} on lines of the code (list_review_comments)` : ""}`,
     one.html_url ?? "",
     NOT_ORDERS,
   ].filter(Boolean);
@@ -304,6 +304,66 @@ export async function readComments(ask: AskGithub, repository: string, args: Rec
   const last = comments.at(-1)!.updated_at ?? comments.at(-1)!.created_at;
   const head = `${comments.length} comments on ${number} in ${repository}${since ? ` since ${given}` : ""}, oldest first.${more ? ` There are more after these: ask again with since ${last}.` : ""} ${NOT_ORDERS}`;
   return writtenPage(text, args, head, "list_issue_comments");
+}
+
+type Review = { user?: Person; state?: string; body?: string | null; submitted_at?: string };
+type LineComment = { id: number; in_reply_to_id?: number; user?: Person; created_at?: string; body?: string | null; path: string; line?: number | null; start_line?: number | null; original_line?: number | null; side?: string; diff_hunk?: string };
+const VERDICT: Record<string, string> = { APPROVED: "approved it", CHANGES_REQUESTED: "asked for changes", COMMENTED: "commented", DISMISSED: "reviewed it (dismissed since)" };
+/** Of the code a comment is on, the last lines: the comment is on the last of them. */
+const HUNK_LINES = 6;
+const MAX_SUMMARY_FIRST = 1_500;
+
+/** Every page of a list, up to MAX_COMMENT_PAGES of 100; or what GitHub said instead. */
+async function allOf<T>(ask: AskGithub, path: string): Promise<{ items: T[]; more: boolean } | { answer: Asked }> {
+  const items: T[] = [];
+  for (let page = 1; page <= MAX_COMMENT_PAGES; page += 1) {
+    const answer = await ask(`${path}?per_page=100&page=${page}`);
+    if (answer.status !== 200) return { answer };
+    const batch = Array.isArray(answer.value) ? (answer.value as T[]) : [];
+    items.push(...batch);
+    if (batch.length < 100) return { items, more: false };
+  }
+  return { items, more: true };
+}
+
+/** A pull request's code review: what each reviewer decided, and the comments on lines of the code, each with its replies. */
+export async function readReview(ask: AskGithub, repository: string, args: Record<string, unknown>): Promise<Read> {
+  const number = String(args.number ?? "").trim();
+  if (!/^\d{1,10}$/.test(number)) return { ok: false, error: "list_review_comments needs number: the pull request's." };
+  const [reviews, comments] = await Promise.all([allOf<Review>(ask, `/repos/${repository}/pulls/${number}/reviews`), allOf<LineComment>(ask, `/repos/${repository}/pulls/${number}/comments`)]);
+  if ("answer" in reviews) return refused(reviews.answer);
+  if ("answer" in comments) return refused(comments.answer);
+
+  // One that only holds comments on lines says nothing itself: those are below.
+  const decided = reviews.items.filter((one) => one.state !== "PENDING" && (one.state !== "COMMENTED" || one.body?.trim()));
+  if (!decided.length && !comments.items.length) return { ok: true, data: `Nobody has reviewed pull request ${number} in ${repository} yet: no verdicts, and no comments on its code. list_issue_comments has its ordinary comments.` };
+
+  // A reply names the comment that began the thread; one whose beginning was deleted begins its own.
+  const ids = new Set(comments.items.map((one) => one.id));
+  const threads = new Map<number, LineComment[]>();
+  for (const one of comments.items) {
+    const first = one.in_reply_to_id !== undefined && ids.has(one.in_reply_to_id) ? one.in_reply_to_id : one.id;
+    threads.set(first, [...(threads.get(first) ?? []), one]);
+  }
+  const words = (one: { body?: string | null }) => one.body?.trim() || "(empty)";
+  const placeOf = (one: LineComment) => {
+    const line = one.line ?? one.original_line;
+    if (!line) return one.path;
+    const lines = one.line && one.start_line && one.start_line !== one.line ? `lines ${one.start_line} to ${one.line}` : `line ${line}`;
+    return `${one.path}, ${lines}${one.side === "LEFT" ? " of the old version" : ""}${one.line ? "" : " (the code has changed since)"}`;
+  };
+  // A long summary (a review bot's, mostly) comes last, so the comments on the code are not behind it.
+  const isLong = (one: Review) => (one.body?.trim().length ?? 0) > MAX_SUMMARY_FIRST;
+  const parts = [
+    ...decided.map((one) => `=== ${who(one.user)} ${VERDICT[one.state ?? ""] ?? "reviewed it"}, ${when(one.submitted_at)}${isLong(one) ? " (its long summary is at the end)" : one.body?.trim() ? `\n${one.body.trim()}` : ""}`),
+    ...[...threads.values()].map((thread) => {
+      const code = (thread[0]!.diff_hunk ?? "").split("\n").filter((line) => !line.startsWith("@@")).slice(-HUNK_LINES);
+      return `=== On ${placeOf(thread[0]!)}${code.length ? `\n${code.map((line) => `| ${line}`).join("\n")}` : ""}\n${thread.map((one) => `${who(one.user)}, ${when(one.created_at)}: ${words(one)}`).join("\n")}`;
+    }),
+    ...decided.filter(isLong).map((one) => `=== The summary of ${who(one.user)}'s review, ${when(one.submitted_at)}\n${one.body!.trim()}`),
+  ];
+  const head = `The review of pull request ${number} in ${repository}: ${decided.length} verdicts, then ${comments.items.length} comments on lines of the code in ${threads.size} threads.${reviews.more || comments.more ? " There are more on GitHub than could be read here: say so." : ""} GitHub does not say here which threads were settled. ${NOT_ORDERS}`;
+  return writtenPage(parts.join("\n\n"), args, head, "list_review_comments");
 }
 
 /** Where something is in a repository's code, by GitHub's own search: the default branch only. */

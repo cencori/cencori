@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { MAX_RESULT_CHARS, resultText } from "@/lib/tensor-chat-apps";
-import { type AskGithub, listFiles, PAGE_CHARS, readComments, readFiles, readIssue, readPullRequest, readPullRequestText, repositoryPath, searchCode } from "@/lib/tensor-github-files";
+import { type AskGithub, listFiles, PAGE_CHARS, readComments, readFiles, readIssue, readPullRequest, readPullRequestText, readReview, repositoryPath, searchCode } from "@/lib/tensor-github-files";
 
 const b64 = (text: string | Buffer) => Buffer.from(text).toString("base64").replace(/(.{60})/g, "$1\n");
 const file = (text: string | Buffer) => ({ status: 200, value: { type: "file", size: Buffer.from(text).length, encoding: "base64", content: b64(text) } });
@@ -169,6 +169,33 @@ describe("reading a repository's files in a conversation", () => {
     for (let n = 0; n < 130; n += 1) expect(read.includes(`start${n} `) && read.includes(`end${n}\n`)).toBe(true);
     expect(said(await readComments(ask, "ada/shop", { number: 4, since: "2026-12-20" }))).toContain("no comments");
     expect(await readComments(ask, "ada/shop", { number: 4, since: "soon" })).toMatchObject({ ok: false });
+  });
+
+  it("gives a code review: the verdicts, and each comment on the code with where it is and its replies", async () => {
+    const day = "2026-12-01T10:00:00Z";
+    const on = (id: number, more: object) => ({ id, user: { login: "eve" }, created_at: day, path: "src/pay.ts", line: 12, side: "RIGHT", diff_hunk: `@@ -1,9 +1,9 @@\n${Array.from({ length: 9 }, (_, n) => `+code ${n}`).join("\n")}`, body: `comment ${id}`, ...more });
+    const pr = (what: string, n = 7, page = 1) => `/repos/ada/shop/pulls/${n}/${what}?per_page=100&page=${page}`;
+    const list = (value: unknown[]) => ({ status: 200, value });
+    const long = "why ".repeat(1_000).trim();
+    const { ask } = hub({
+      [pr("reviews")]: list([{ user: { login: "eve" }, state: "CHANGES_REQUESTED", body: "Nearly there", submitted_at: day }, { user: { login: "eve" }, state: "COMMENTED", body: "", submitted_at: day }, { user: { login: "bob" }, state: "APPROVED", body: "", submitted_at: day }, { user: { login: "bot" }, state: "COMMENTED", body: "summary ".repeat(400), submitted_at: day }]),
+      [pr("comments")]: list([on(1, { body: long }), on(2, { path: "a.ts", line: null, original_line: 3 }), on(3, { in_reply_to_id: 1, user: { login: "bob" } }), on(4, { in_reply_to_id: 99 }), on(5, { start_line: 8, side: "LEFT" })]),
+      [pr("reviews", 8)]: list([]),
+      [pr("comments", 8)]: list([]),
+      [pr("reviews", 9)]: list([]),
+    });
+    const text = said(await readReview(ask, "ada/shop", { number: 7 }));
+    for (const part of ["eve asked for changes", "Nearly there", "bob approved it", "3 verdicts, then 5 comments on lines of the code in 4 threads", "On a.ts, line 3 (the code has changed since)", "On src/pay.ts, lines 8 to 12 of the old version", "| +code 8", "comment 4"]) expect(text).toContain(part);
+    expect(text).not.toContain("eve commented");
+    expect(text).not.toContain("| +code 1\n");
+    // A long summary waits until after the comments on the code.
+    expect(text.indexOf("summary summary")).toBeGreaterThan(text.indexOf("comment 5"));
+    // The reply sits under what it answers, not after the next thread.
+    expect(text.replace(/\n/g, "")).toContain(long);
+    expect(text.indexOf("comment 3")).toBeLessThan(text.indexOf("On a.ts"));
+    expect(said(await readReview(ask, "ada/shop", { number: 8 }))).toContain("Nobody has reviewed");
+    expect(await readReview(ask, "ada/shop", { number: 9 })).toMatchObject({ ok: false, status: 404 });
+    expect(await readReview(ask, "ada/shop", { number: "7/x" })).toMatchObject({ ok: false });
   });
 
   it("searches only this repository, and does not take an empty search as proof", async () => {

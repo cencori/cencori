@@ -1,6 +1,6 @@
 import "server-only";
 
-import { listFiles, readComments, readFiles, readIssue, readPullRequest, readPullRequestText, searchCode, MAX_FILES_AT_ONCE, type AskGithub, type Read } from "@/lib/tensor-github-files";
+import { listFiles, readComments, readFiles, readIssue, readPullRequest, readPullRequestText, readReview, searchCode, MAX_FILES_AT_ONCE, type AskGithub, type Read } from "@/lib/tensor-github-files";
 import type { ConnectorOperation } from "@/lib/embedded/connector-ops";
 import type { ServedConnection } from "@/lib/connectors/mcp-endpoint";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
@@ -145,6 +145,7 @@ export const GITHUB_OPERATIONS: ConnectorOperation[] = [
     paths: { type: "array", items: { type: "string" }, description: "Only these files' changes, by whole path: for the ones not shown the first time." },
     start_line: count("With one file: the line of its changes to go on from."),
   }),
+  operation("GET", "list_review_comments", "/repos/{owner}/{repo}/pulls/{number}/comments", "A pull request's code review: who approved it or asked for changes, and the comments on lines of its code.", { ...NUMBER, ...FROM_LINE }),
   operation("GET", "list_commits", "/repos/{owner}/{repo}/commits", "A repository's commits, newest first.", { sha: text("The branch; the default one when left out."), ...PAGE }),
 ];
 
@@ -200,6 +201,7 @@ const READING: Record<string, (ask: AskGithub, repository: string, args: Record<
   get_issue: readIssue,
   get_pull_request: readPullRequestText,
   list_issue_comments: readComments,
+  list_review_comments: readReview,
 };
 
 /** Does one of them, as the person. `whole`: the answer is text to pass on as it is, already cut to size. */
