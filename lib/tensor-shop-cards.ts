@@ -377,13 +377,13 @@ const httpsIn = (value: unknown): string | null => {
   return value && typeof value === "object" ? httpsIn((value as Record<string, unknown>).url ?? (value as Record<string, unknown>).src) : null;
 };
 
-type Shown = { id?: string; name: string; place: string; image?: string; note?: string };
+type Shown = { id?: string; name: string; place: string; image?: string; note?: string; price?: number };
 /** What this chat's cards showed so far (`shown`: oldest first), the newest first. */
 function thingsShown(shown: string[]): Shown[] {
   return [...shown].reverse().flatMap((raw) => {
     try {
       const card = JSON.parse(raw) as Partial<PicksCard & BasketCard>;
-      return ([...(card.picks ?? []), ...(card.items ?? [])] as (Pick & BasketItem)[]).map((one) => ({ id: one.id, name: one.name, place: one.place ?? card.place ?? "", image: one.image, note: one.note }));
+      return ([...(card.picks ?? []), ...(card.items ?? [])] as (Pick & BasketItem)[]).map((one) => ({ id: one.id, name: one.name, place: one.place ?? card.place ?? "", image: one.image, note: one.note, price: one.price }));
     } catch {
       return [];
     }
@@ -423,20 +423,33 @@ export function basketIn(data: unknown): ShopBasket | null {
 
 /**
  * The basket card made from the shop's own basket, without the model: so it always shows, however
- * the answer goes. `minor`: the shop counts in kobo or cents. The price of a line is the one that
- * makes them all come to the shop's total; when none does, there is no card to be sure of.
+ * the answer goes. `minor`: the shop counts in kobo or cents. A line's price is read the way that
+ * makes them all come to the shop's total. A basket just begun may have no total (Chowdeck's has
+ * none until its choices are made): it is then what the lines come to. When they do not come to
+ * the total (a side that costs more), each stands as the shop gave it, and so does the total.
+ * Null only when a line has no name, or no price anywhere.
  */
 export function basketCard(basket: ShopBasket, about: { app: string; minor: boolean; shown: string[]; evidence: ShopEvidence }): BasketCard | null {
-  if (!basket.lines.length || basket.lines.length > MAX_ITEMS) return null;
+  if (!basket.lines.length) return null;
+  const unit = about.minor ? 100 : 1;
   const known = thingsShown(about.shown);
-  const read = basket.lines.map((line) => ({
-    name: words(line.name, 80),
-    quantity: numberOf(line.quantity) ?? 1,
-    id: words(String(line.item_id ?? line.id ?? ""), 100),
-    price: amountOf(line.price_per_quantity ?? line.unit_price ?? line.price),
-    less: amountOf(line.discount_price),
-  }));
-  if (read.some((line) => !line.name || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 999 || line.price === null)) return null;
+  const read = basket.lines.slice(0, MAX_ITEMS).map((line) => {
+    const id = words(String(line.item_id ?? line.id ?? ""), 100);
+    const said = words(line.name, 80);
+    const mine = known.find((one) => one.id !== undefined && one.id === id) ?? known.find((one) => bare(one.name) === bare(said));
+    const count = numberOf(line.quantity);
+    const price = amountOf(line.price_per_quantity ?? line.unit_price ?? line.price);
+    return {
+      id,
+      mine,
+      name: said || mine?.name || "",
+      quantity: count !== null && Number.isInteger(count) && count > 0 && count <= 999 ? count : 1,
+      // The shop's own, else what it was when they chose it.
+      price: price ?? (mine?.price === undefined ? null : mine.price * unit),
+      less: amountOf(line.discount_price),
+    };
+  });
+  if (read.some((line) => !line.name || line.price === null)) return null;
   // The price for one; or with its discount as the price now; or that much off it; or the whole line's.
   const readings: ((line: (typeof read)[number]) => number)[] = [
     (line) => line.price!,
@@ -445,29 +458,31 @@ export function basketCard(basket: ShopBasket, about: { app: string; minor: bool
     (line) => line.price! / line.quantity,
   ];
   const sum = (priceOf: (line: (typeof read)[number]) => number) => read.reduce((so, line) => so + priceOf(line) * line.quantity, 0);
-  const priceOf = basket.total === null ? null : readings.find((one) => Math.abs(sum(one) - basket.total!) < 0.5);
-  if (!priceOf || read.some((line) => priceOf(line) < 0)) return null;
-  const unit = about.minor ? 100 : 1;
-  const mine = read.map((line) => known.find((one) => one.id !== undefined && one.id === line.id) ?? known.find((one) => bare(one.name) === bare(line.name)));
-  const place = words(about.evidence.nameOf(basket.vendor) ?? mine.find((one) => one?.place)?.place, 60) || about.app;
+  // Nothing at all for things with a price is no total.
+  const total = basket.total === 0 ? null : basket.total;
+  const priceOf = (total === null ? undefined : readings.find((one) => Math.abs(sum(one) - total) < 0.5 && read.every((line) => one(line) >= 0))) ?? readings[0]!;
+  const place = words(about.evidence.nameOf(basket.vendor) ?? read.find((line) => line.mine?.place)?.mine?.place, 60) || about.app;
   const card: BasketCard = {
     currency: "NGN",
     place,
-    items: read.map((line, at) => ({
+    items: read.map((line) => ({
       name: line.name,
       quantity: line.quantity,
       price: priceOf(line) / unit,
-      ...(mine[at]?.note ? { note: mine[at].note } : {}),
+      ...(line.mine?.note ? { note: line.mine.note } : {}),
       ...(line.id ? { id: line.id } : {}),
     })),
-    total: basket.total! / unit,
+    total: (total ?? sum(priceOf)) / unit,
   };
   return withPhotos(card, about.shown, about.evidence);
 }
 
-/** Whether their message already says to pay or check out: the basket is not put in the way of it. */
-export function wantsCheckout(text: string): boolean {
-  return /\bcheck(ing)?[\s-]?out\b|\bpay\b|\bplace (the|my|this|that) order\b|\border (it|that|this)\b/i.test(text);
+/**
+ * Whether their message already says to pay or check out: looking at how to pay need not wait for
+ * the basket. "Order it" says so only of a basket they have seen (`seen`): before, it is choosing.
+ */
+export function wantsCheckout(text: string, seen = true): boolean {
+  return /\bcheck(ing)?[\s-]?out\b|\bpay\b|\bplace (the|my|this|that) order\b/i.test(text) || (seen && /\border (it|that|this)\b/i.test(text));
 }
 
 /**

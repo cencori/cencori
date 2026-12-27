@@ -90,8 +90,16 @@ describe("cards from a shop", () => {
     expect(make(cart(780000, [{ ...combo, quantity: 2 }]))?.items[0]).toMatchObject({ quantity: 2, price: 3900 });
     expect(make(cart(300000, [{ ...combo, discount_price: 300000 }]))?.items[0].price).toBe(3000);
     expect(make(cart(300000, [{ ...combo, discount_price: 90000 }]))?.items[0].price).toBe(3000);
-    // Prices that do not come to the shop's total, an empty basket, and no basket at all.
-    expect(make(cart(999, [combo]))).toBeNull();
+    // Just begun, the shop gives no total (Chowdeck, 2026-12-27): it is what the lines come to.
+    const begun = { status: "success", data: { id: 5, vendor_id: 77, cart_items: [{ item_id: 9, type: "menu", name: "Refuel Max Combo", quantity: 2, price_per_quantity: 390000 }], bag_information: null } };
+    expect(make(begun)).toMatchObject({ total: 7800, items: [{ quantity: 2, price: 3900, image: "https://c.com/a.jpg" }] });
+    expect(make(cart(0, [combo]))?.total).toBe(3900);
+    // A side that costs more: the shop's total stands, and so does its price for the dish.
+    expect(make(cart(450000, [combo]))).toMatchObject({ total: 4500, items: [{ price: 3900 }] });
+    // A line without its price has the one it was chosen at; with none anywhere there is no card.
+    expect(make({ data: { vendor_id: 77, cart_items: [{ item_id: 9, name: "Refuel Max Combo", quantity: 1 }] } }, [JSON.stringify({ currency: "NGN", picks: [{ name: "Refuel Max Combo", id: "9", price: 3900 }] })])?.total).toBe(3900);
+    expect(make({ data: { vendor_id: 77, cart_items: [{ item_id: 3, name: "Mystery", quantity: 1 }] } })).toBeNull();
+    // An empty basket, and no basket at all.
     expect(make(cart(0, []))).toBeNull();
     expect(basketIn({ data: [{ id: 1, items: [] }] })).toBeNull();
   });
@@ -99,6 +107,9 @@ describe("cards from a shop", () => {
   it("does not put the basket in the way of checking out", () => {
     for (const text of ["Check out.", "Make it 2 Jollof, then check out.", "Check out my basket at Buka: 1 Jollof.", "order it"]) expect(wantsCheckout(text)).toBe(true);
     for (const text of ["This one: Refuel Max Combo, from Chicken Republic - Idi iroko.", "I can’t see the basket.", "add a coke"]) expect(wantsCheckout(text)).toBe(false);
+    // Before any basket was seen, that is choosing.
+    expect(wantsCheckout("I'll order this one", false)).toBe(false);
+    expect(wantsCheckout("check out", false)).toBe(true);
   });
 
   it("reads amounts and lists however the model wrote them", () => {

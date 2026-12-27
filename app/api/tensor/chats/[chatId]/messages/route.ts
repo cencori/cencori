@@ -1847,6 +1847,10 @@ export async function POST(request: NextRequest, context: Context) {
       let quote: ShopEvidence | null = null;
       /** Their basket as the shop last gave it, not shown yet: shown under the answer if the model does not. */
       let owedBasket: BasketCard | null = null;
+      /** A basket with things in it that no card could be made of here: the model is held to showing it, once. */
+      let owedShowing = false;
+      /** The basket, or a card past it (the price, the order), was shown in this answer: other cards do not stand in for it. */
+      let basketSeen = false;
       /** An order just placed, not shown yet: the same. */
       let owedOrder: object | null = null;
       /** A payment waits for their yes and no card asks for it: the model is held to it once. */
@@ -1860,10 +1864,17 @@ export async function POST(request: NextRequest, context: Context) {
         const last = history.findLast((message) => message.role === "assistant");
         return Boolean(last && traces.get(last.id)?.some((part) => part.type === "action" && (part.name === "show_basket" || part.name === "show_approval") && part.status === "done"));
       };
+      const cardSeen = (name: ShopCard) => {
+        carded = true;
+        if (name === "show_picks") return;
+        basketSeen = true;
+        owedBasket = null;
+        owedShowing = false;
+      };
       const showCard = (name: ShopCard, card: object) => {
         const step: TracePart = { type: "action", name, input: { card: JSON.stringify(card) }, status: "done" };
         parts.push(step);
-        carded = true;
+        cardSeen(name);
         send({ type: "action_done", ...stepEvent(step) });
       };
       /** What their apps answered in this turn: what a shop card may show. */
@@ -1939,6 +1950,7 @@ export async function POST(request: NextRequest, context: Context) {
           shownAt = undefined;
           owesBreak = false;
           carded = false;
+          basketSeen = false;
           send({ type: "split", message: { ...plainMessageJson(kept), parts: done.some((part) => part.type === "action") ? done : null } });
           return true;
         };
@@ -2209,9 +2221,18 @@ export async function POST(request: NextRequest, context: Context) {
           // About to end with a payment waiting for their yes and nothing on screen to say it with.
           if (calls.length === 0 && owedApproval && !carded && !wrapping && round < MAX_ROUNDS - 2) {
             owedApproval = false;
+            owedShowing = false;
             forceNext = "show_approval";
             if (said.trim()) conversation.push({ role: "assistant", content: said });
             conversation.push({ role: "user", content: "[Tensor's note, not written by them: they have no way to say yes yet. Call show_approval now with the amounts of the quote you just got, and write nothing more. Do not mention this note.]" });
+            continue;
+          }
+          // The same for a basket no card could be made of here: they are never told of one they cannot see.
+          if (calls.length === 0 && owedShowing && !basketSeen && !wrapping && round < MAX_ROUNDS - 2) {
+            owedShowing = false;
+            forceNext = "show_basket";
+            if (said.trim()) conversation.push({ role: "assistant", content: said });
+            conversation.push({ role: "user", content: "[Tensor's note, not written by them: they cannot see their basket yet. Call show_basket now with what the shop answered, and write nothing more. Do not mention this note.]" });
             continue;
           }
           if (calls.length === 0 || wrapping) break;
@@ -2533,7 +2554,7 @@ export async function POST(request: NextRequest, context: Context) {
                 }
                 // Texting first, nobody asked: it may read their apps, never act in them (lib/tensor-check-ins.ts).
                 // Their basket first, then how to pay for it: they check out from it.
-                if (owedBasket && !carded && tool && !approved && (await import("@/lib/tensor-orders")).looksAtPaying(tool.operation.name)) {
+                if (owedBasket && !basketSeen && !wantsCheckout(text, basketJustShown()) && tool && !approved && (await import("@/lib/tensor-orders")).looksAtPaying(tool.operation.name)) {
                   refused = "Not yet: they see the basket first, and it is shown under this answer by itself. Write one short line, without the items, prices or paying, and stop. When they check out from it, look at paying then.";
                   sealed = null;
                 }
@@ -2577,7 +2598,8 @@ export async function POST(request: NextRequest, context: Context) {
                   const changed = orders.changesBasket(connection.slug, tool.operation.name, tool.operation.method);
                   const readIt = tool.operation.name === basketShop.basket;
                   const said = ran.ok === true ? ran.data : null;
-                  const wanted = !wantsCheckout(text) && (changed || !basketJustShown() || /basket|cart/i.test(text));
+                  const paying = wantsCheckout(text, basketJustShown());
+                  const wanted = changed || !basketJustShown() || /basket|cart/i.test(text);
                   let basket = changed || readIt ? basketIn(said) : null;
                   // A change answered without what is in it now: the shop is asked.
                   if (changed && !basket) {
@@ -2590,8 +2612,11 @@ export async function POST(request: NextRequest, context: Context) {
                   }
                   if (changed || basket) {
                     owedBasket = wanted && basket ? basketCard(basket, { app: connection.name, minor: basketShop.minor, shown: cardsShown(), evidence }) : null;
-                    if (owedBasket) basketNext = "They see this basket as a card by itself: do not call show_basket. If there is more to change in it, change it; otherwise write one short line, without the items, prices, delivery or paying, and stop. How to pay is looked at once they check out.";
-                    else if (wanted && (!basket || basket.lines.length)) {
+                    owedShowing = false;
+                    if (owedBasket) {
+                      if (!paying) basketNext = "They see this basket as a card by itself: do not call show_basket. If there is more to change in it, change it. If the shop still needs them to choose something for it (a side, a drink), ask them only that, with ask_questions if you have it. Otherwise write one short line, without the items, prices, delivery or paying, and stop. How to pay is looked at once they check out.";
+                    } else if (wanted && (!basket || basket.lines.length)) {
+                      owedShowing = true;
                       basketNext = "Show them the basket now with show_basket, before anything about delivery or paying: they check out from it, and that is when you look at how to pay.";
                       console.warn("[Tensor Chats] A basket could not be made into a card", { chat: chat.id, action: tool.operation.name, read: Boolean(basket), lines: basket?.lines.length ?? 0, total: basket?.total !== null });
                     }
@@ -2784,7 +2809,8 @@ export async function POST(request: NextRequest, context: Context) {
             } else if (action.name === "show_picks" || action.name === "show_basket" || action.name === "show_approval" || action.name === "show_order") {
               const wanted = JSON.parse(action.input.card) as Record<string, unknown>;
               let card: object | { error: string };
-              if (carded) card = { error: "You already showed a card in this answer." };
+              // Things to choose from do not stand in the way of the basket.
+              if (carded && (basketSeen || action.name === "show_picks")) card = { error: "You already showed a card in this answer." };
               else if (action.name === "show_picks") card = readPicks(wanted, evidence);
               else if (action.name === "show_basket") {
                 const basket = readBasket(wanted, evidence);
@@ -2815,7 +2841,7 @@ export async function POST(request: NextRequest, context: Context) {
                 // Diagnosis: why a card was not shown (the rule and field names, never what was in it).
                 console.warn("[Tensor Chats] Card refused", { chat: chat.id, card: action.name, round, why: String(card.error).replace(/"[^"]*"/g, "…").slice(0, 160), fields: Object.keys(wanted) });
               } else {
-                carded = true;
+                cardSeen(action.name);
                 step = { type: "action", name: action.name, input: { card: JSON.stringify(card) }, status: "done" };
                 result = { shown: "They see the card now, and answer by tapping it or in words, as their next message. If you wrote nothing before it, write one short line now, without the names or prices. Otherwise write nothing more." };
               }
@@ -3077,9 +3103,10 @@ export async function POST(request: NextRequest, context: Context) {
       }
       untrack();
       // Whatever the model made of it: an order just placed, and a basket built or read, are shown.
-      if (status === "complete" && !carded && !asked && (owedOrder || owedBasket)) {
-        console.info("[Tensor Chats] Card shown for the model", { chat: chat.id, card: owedOrder ? "show_order" : "show_basket" });
-        if (owedOrder) showCard("show_order", owedOrder);
+      // The basket shows beside whatever else the answer has (questions about it, more to choose from).
+      if (status === "complete" && ((owedOrder && !carded && !asked) || (owedBasket && !basketSeen))) {
+        console.info("[Tensor Chats] Card shown for the model", { chat: chat.id, card: owedOrder && !carded && !asked ? "show_order" : "show_basket" });
+        if (owedOrder && !carded && !asked) showCard("show_order", owedOrder);
         else if (owedBasket) showCard("show_basket", owedBasket);
       }
       // Never silent: an answer with no words and nothing shown (only quiet steps: searches, reading

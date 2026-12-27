@@ -138,6 +138,36 @@ describe("the basket, whatever the model does", () => {
     expect(after.shown.map((one) => [one.name, JSON.parse(one.input!.card!)])).toEqual([["show_order", { id: "row-1", orderId: "8812", app: "Chowdeck", place: "Chicken Republic" }]]);
   });
 
+  it("is shown when the shop has no total for it yet, whatever else the answer asks or shows", async () => {
+    // As Chowdeck answered on 2026-12-27, when the basket did not show.
+    const begun = { status: "success", data: { id: 5, vendor_id: 77, cart_items: [{ item_id: 9, type: "menu", name: "Refuel Max Combo", quantity: 1, price_per_quantity: 390000 }], bag_information: null } };
+    runTensorTool.mockResolvedValue({ ok: true, data: begun });
+    const build = use("create_cart", { vendor_id: 77, address_id: 1, items: [] });
+    const questions: [string, Record<string, unknown>] = ["ask_questions", { questions: [{ question: "Which side?", options: ["Coleslaw", "Moi moi"] }] }];
+    const picks: [string, Record<string, unknown>] = ["show_picks", { picks: [{ name: "Refuel Max Combo", price: 3900 }] }];
+    for (const [after, message, names] of [
+      [[{ say: "Added. Which side do you want?" }], "This one: Refuel Max Combo, from Chicken Republic - Idi iroko.", ["show_basket"]],
+      [[{ say: "One thing.", calls: [questions] }], "This one: Refuel Max Combo.", ["show_basket"]],
+      [[{ say: "And these.", calls: [picks] }], "This one: Refuel Max Combo.", ["show_picks", "show_basket"]],
+      [[{ say: "In." }], "I'll order this one", ["show_basket"]],
+      // Asked to check out, and it came to no price to approve.
+      [[{ say: "The wallet can't cover it." }], "Add the combo and check out", ["show_basket"]],
+    ] as [Turn[], string, string[]][]) {
+      script = [{ calls: [build] }, ...after];
+      const { shown, body } = await send(message, ["show_picks", "show_basket", "show_approval", "show_order", "ask_questions"]);
+      expect(shown.map((one) => one.name), `${message} ${body}`).toEqual(names);
+      expect(JSON.parse(shown.at(-1)!.input!.card!)).toMatchObject({ total: 3900, items: [{ name: "Refuel Max Combo", image: "https://c.com/a.jpg" }] });
+    }
+  });
+
+  it("is asked of the model when no card can be made of it here", async () => {
+    runTensorTool.mockResolvedValue({ ok: true, data: { data: { vendor_id: 77, cart_items: [{ item_id: 3, name: "Mystery", quantity: 1, cost: { now: 250000 } }] } } });
+    script = [{ calls: [use("create_cart", { vendor_id: 77, items: [] })] }, { say: "Added." }, { calls: [["show_basket", { place: "Buka", items: [{ name: "Mystery", quantity: 1, price: 2500 }] }]] }];
+    const { shown } = await send("Add the mystery.");
+    expect(shown.map((one) => one.name)).toEqual(["show_basket"]);
+    expect(asked.some((one) => (one.tool_choice as { function?: { name: string } })?.function?.name === "show_basket")).toBe(true);
+  });
+
   it("stays out of apps that draw no cards, and of an empty basket", async () => {
     script = [{ calls: [use("get_cart", { vendor_id: 77 })] }, { say: "Two things in it." }];
     expect((await send("what is in my basket?", [])).shown).toEqual([]);
