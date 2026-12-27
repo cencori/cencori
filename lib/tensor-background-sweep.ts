@@ -46,6 +46,14 @@ export function startBackgroundSweep(): void {
     } catch (error) {
       console.error("[Tensor Background] Sweep failed", error);
     }
+    // Work started from a chat, left by a server that went away (lib/tensor-project-work.ts).
+    try {
+      const { adoptLeftWork } = await import("@/lib/tensor-project-work");
+      const work = await adoptLeftWork(admin);
+      if (work) console.info(`[Tensor Work] Took up ${work} job(s) left by another server`);
+    } catch (error) {
+      console.error("[Tensor Work] Sweep failed", error);
+    }
     // Apart, so neither holds the other up when it fails.
     try {
       const ran = await runDueSchedules(admin);

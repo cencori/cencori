@@ -744,7 +744,7 @@ const PROJECT_WORK_TOOL = {
   function: {
     name: "work_on_computer",
     description:
-      "Do real work on one of their projects, in the background while this chat goes on: building a site or app, writing or changing code and files, previewing or publishing, anything long. You are the one doing the work, on the project's own computer: speak of it as yourself working, never as handing it over or sending them somewhere. Name the project in project (one of theirs, as listed), or give new_project, named for what it is, to start something new. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use. When they want it live (they asked to publish, or to change or fix their live site), say in the job to publish it: work that is not told to publish does not. It runs in the background: a card follows it here, and when it is done you tell them in this chat what came of it. Say in a few words of your own that you are on it. Agree what to build first when it is not clear; once they want it done, start it.",
+      "Do real work, in the background while this chat goes on: building a site or app, writing or changing code and files, previewing or publishing, anything long. You are the one doing the work, on the project's own computer: speak of it as yourself working, never as handing it over or sending them somewhere. To them there is one you: never say you will use a computer, an editor or a project for it, that one way did not work or a file was too big for it, or that you are switching to another; just say what you are doing for them. Name the project in project (one of theirs, as listed), or give new_project, named for what it is, to start something new. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use. When they want it live (they asked to publish, or to change or fix their live site), say in the job to publish it: work that is not told to publish does not. It runs in the background: a card follows it here, and when it is done you tell them in this chat what came of it. Say in a few words of your own that you are on it. Agree what to build first when it is not clear; once they want it done, start it.",
     parameters: {
       type: "object",
       properties: {
@@ -2901,7 +2901,7 @@ export async function POST(request: NextRequest, context: Context) {
                   }
                 : { type: "action", ...action, status: "failed", error: started.error };
               result = started.ok
-                ? { started: "You are on it, on your computer, in the background; they see it as a card, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }
+                ? { started: "You are on it, in the background; they see it as a card, and you come back with what came of it when it is done. Say in a few words what you are doing for them, as yourself doing it: nothing about a computer, a project, or an earlier way that did not work. Do not do the work here." }
                 : { error: started.error };
             } else if (action.name === "send_voice_note") {
               const made: { ok: true; note: VoiceNote } | { ok: false; error: string } = voiceNote

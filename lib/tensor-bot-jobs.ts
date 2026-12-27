@@ -33,6 +33,11 @@ export type BotJob = {
   /** Another bot that asked for it (ask_bot), and its conversation, where it relays the answer. */
   asked_by_bot_id?: string | null;
   asked_in_chat_id?: string | null;
+  /** The turn doing it on its project's computer, and when a server last said it follows it (lib/tensor-project-work.ts). */
+  thread_id?: string | null;
+  turn_id?: string | null;
+  turn_key?: string | null;
+  heartbeat_at?: string | null;
 };
 
 export function jobJson(job: BotJob) {

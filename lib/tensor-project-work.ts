@@ -118,7 +118,7 @@ export async function startWebWork(
   if (!ready.task_id || !ready.chat_id) return { ok: false, error: "Your own computer, with its browser, comes with Tensor's paid plans, and they do not have one yet: they need to choose a plan first." };
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ bot_id: null, task_id: ready.task_id, user_id: input.userId, plain_chat_id: input.plainChatId, job })
+    .insert({ bot_id: null, task_id: ready.task_id, user_id: input.userId, plain_chat_id: input.plainChatId, job, heartbeat_at: new Date().toISOString() })
     .select("*")
     .single();
   if (error) throw error;
@@ -177,7 +177,7 @@ export async function startProjectWork(
   }
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ bot_id: null, task_id: place.taskId, user_id: input.userId, plain_chat_id: input.plainChatId, job })
+    .insert({ bot_id: null, task_id: place.taskId, user_id: input.userId, plain_chat_id: input.plainChatId, job, heartbeat_at: new Date().toISOString() })
     .select("*")
     .single();
   if (error) throw error;
@@ -207,7 +207,52 @@ export function webPrompt(job: string): string {
   ].join("\n");
 }
 
+/** How often a server says it still has a job, and how long after the last time another takes it. */
+const ALIVE_EVERY_MS = 30_000;
+const LEFT_AFTER_MS = 2 * 60_000;
+
+/** Runs the work, or goes on following it when its turn had started; the job says all the while that this server has it. */
 async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<void> {
+  const keep = async (patch: Partial<BotJob>) => {
+    const { error } = await admin.from(TABLE).update({ ...patch, heartbeat_at: new Date().toISOString() }).eq("id", job.id).eq("status", "running");
+    if (error) console.error(`[Tensor Work] Keeping job ${job.id} failed`, error);
+  };
+  const alive = setInterval(() => void keep({}), ALIVE_EVERY_MS);
+  try {
+    await followProjectWork(admin, job, place, (turn) => keep({ thread_id: turn.threadId, turn_id: turn.turnId, turn_key: turn.turnKey }));
+  } finally {
+    clearInterval(alive);
+  }
+}
+
+/**
+ * Work whose server went away (a deploy, a restart): the turn went on on the project's computer, so
+ * it is followed from there and what came of it is said in the chat, as if nothing had happened.
+ * Work still waiting its turn is started. Only one server takes each. Run by the minute's sweep.
+ */
+export async function adoptLeftWork(admin: Admin, run: (job: BotJob, place: Place) => Promise<unknown> = (job, place) => runProjectWork(admin, job, place)): Promise<number> {
+  const quiet = new Date(Date.now() - LEFT_AFTER_MS).toISOString();
+  const { data, error } = await admin.from(TABLE).select("*").eq("status", "running").is("bot_id", null).lt("heartbeat_at", quiet).order("started_at", { ascending: true }).limit(20);
+  if (error) throw error;
+  let adopted = 0;
+  for (const job of (data ?? []) as BotJob[]) {
+    if (!job.task_id) continue;
+    const { data: mine } = await admin.from(TABLE).update({ heartbeat_at: new Date().toISOString() }).eq("id", job.id).eq("status", "running").lt("heartbeat_at", quiet).select("id");
+    if (!mine?.length) continue;
+    const { data: task } = await admin.from("tensor_cloud_tasks").select("project_name, kind").eq("id", job.task_id).maybeSingle();
+    const { data: chat } = await admin.from("tensor_cloud_chats").select("id").eq("task_id", job.task_id).is("archived_at", null).order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    const chatId = (await projectChatFor(admin, job.task_id)) ?? (chat as { id: string } | null)?.id;
+    if (!task || !chatId) continue;
+    const { project_name: name, kind } = task as { project_name: string | null; kind?: string | null };
+    adopted += 1;
+    console.info(`[Tensor Work] Picked up job ${job.id}`);
+    void run(job, { taskId: job.task_id, name: kind === "computer" ? null : (name ?? "the project"), chatId, fresh: true }).catch((failure) => console.error(`[Tensor Work] Job ${job.id} broke off`, failure));
+  }
+  return adopted;
+}
+
+async function followProjectWork(admin: Admin, job: BotJob, place: Place, started: (turn: { threadId: string; turnId: string; turnKey: string }) => Promise<void>): Promise<void> {
+  const resume = job.thread_id && job.turn_id && job.turn_key ? { threadId: job.thread_id, turnId: job.turn_id, turnKey: job.turn_key, startedAt: Date.parse(job.started_at) } : undefined;
   await (await import("@/lib/tensor-cloud-tasks")).touchProject(admin, place.taskId).catch(() => undefined);
   // Still in a folder of a bot's computer: onto its own computer first (lib/tensor-move-out.ts).
   const { data: hosted } = await admin.from("tensor_cloud_tasks").select("host_task_id").eq("id", place.taskId).maybeSingle();
@@ -218,7 +263,7 @@ async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<
   }
   const { runInProjectChat } = await import("@/lib/tensor-schedules");
   const web = place.name === null;
-  const seen = !web || (await withScreen(admin, job.user_id, place.taskId).catch(() => false));
+  const seen = !web || Boolean(resume) || (await withScreen(admin, job.user_id, place.taskId).catch(() => false));
   const result = !seen ? { ok: false as const, error: "Your computer's browser could not be got ready. Nothing was sent to the site." } : await runInProjectChat(admin, {
     userId: job.user_id,
     taskId: place.taskId,
@@ -227,6 +272,8 @@ async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<
     // Someone working in the project themselves, or another site before this one: this waits its turn for a while.
     busyWaitMs: (web ? 5 : 3) * 60_000,
     startThread: place.fresh,
+    resume,
+    started,
     // Work they asked for runs on the model they chose, as the conversation it came from does.
     model: await (await import("@/lib/tensor-models")).projectModelFor(admin, job.user_id).catch(() => undefined),
   }).catch((failure: unknown) => ({ ok: false as const, error: failure instanceof Error ? failure.message : "The work broke off." }));

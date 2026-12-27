@@ -497,6 +497,10 @@ export async function runInProjectChat(
     model?: string;
     /** A chat with no conversation yet starts one (a new bot's first turn), kept as the chat's. */
     startThread?: boolean;
+    /** A turn already started, by a server that has since gone: followed to its end instead of a new one. */
+    resume?: { threadId: string; turnId: string; turnKey: string; startedAt: number };
+    /** Told once the turn has started. */
+    started?: (turn: { threadId: string; turnId: string; turnKey: string }) => Promise<void>;
   },
 ): Promise<RunResult> {
   const [{ readTensorCloudConfig }, { driveBackgroundTurn }, { connectSandbox }, { noteTurnEnded }, { RuntimeClient }, turns] = await Promise.all([
@@ -510,7 +514,7 @@ export async function runInProjectChat(
   const cloud = readTensorCloudConfig();
   if (!cloud) return { ok: false, error: "Tensor is not configured to run here." };
   const { data: chat } = await admin.from("tensor_cloud_chats").select("thread_id").eq("id", input.cloudChatId).maybeSingle();
-  const threadId = (chat as { thread_id: string | null } | null)?.thread_id ?? null;
+  const threadId = input.resume?.threadId ?? (chat as { thread_id: string | null } | null)?.thread_id ?? null;
   if (!threadId && !input.startThread) return { ok: false, error: "That chat has no conversation yet." };
   const deps = {
     connect: () => connectSandbox(admin, cloud, input.userId, input.taskId),
@@ -521,14 +525,12 @@ export async function runInProjectChat(
     turnEnded: () => noteTurnEnded(admin, input.taskId),
     // Said each time: the conversation otherwise stays on whatever it last ran on.
     model: input.model ?? DEFAULT_TENSOR_MODEL,
-    ...(threadId
-      ? {}
-      : {
-          started: async ({ threadId: started }: { threadId: string }) => {
-            const { setChatThread } = await import("@/lib/tensor-cloud-tasks");
-            await setChatThread(admin, input.cloudChatId, started);
-          },
-        }),
+    started: async (turn: { threadId: string; turnId: string; turnKey: string }) => {
+      await input.started?.(turn);
+      if (threadId) return;
+      const { setChatThread } = await import("@/lib/tensor-cloud-tasks");
+      await setChatThread(admin, input.cloudChatId, turn.threadId);
+    },
     ...(input.files?.length
       ? {
           prepare: async (client: InstanceType<typeof RuntimeClient>) => {
@@ -543,7 +545,7 @@ export async function runInProjectChat(
   };
   const giveUpAt = Date.now() + (input.busyWaitMs ?? BUSY_WAIT_MS);
   for (;;) {
-    const result = await driveBackgroundTurn({ userId: input.userId, taskId: input.taskId, prompt: input.prompt, threadId }, deps);
+    const result = await driveBackgroundTurn({ userId: input.userId, taskId: input.taskId, prompt: input.prompt, resume: input.resume, threadId }, deps);
     if (result.status === "busy") {
       if (Date.now() > giveUpAt) return { ok: false, error: "Tensor stayed busy in this project too long, so this one was skipped." };
       await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS));
