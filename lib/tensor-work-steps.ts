@@ -7,7 +7,8 @@ import type { RuntimeNotification } from "@/lib/tensor-runtime-client";
 
 export type WorkStep =
   | { type: "agentMessage"; id: string; text: string }
-  | { type: "commandExecution"; id: string; command: string; status: string; exitCode: number | null }
+  /** `shows`: the file it opened for them (the project tool's "show"), by its path in the project. */
+  | { type: "commandExecution"; id: string; command: string; status: string; exitCode: number | null; shows?: string }
   | { type: "fileChange"; id: string; status: string; changes: { path: string; kind: { type: string } }[] };
 
 /** The newest are what is looked at; a long job has hundreds. */
@@ -23,6 +24,22 @@ const hidden = (command: string): string =>
     .replace(/\b([\w-]*(?:key|token|secret|password|passwd|pwd))(\s*[=:]\s*|\s+)(["']?)[^\s"']{6,}\3/gi, "$1$2…")
     .replace(/(:\/\/[^\s:/@]+:)[^\s@]+@/g, "$1…@");
 
+/** What the project tool's "show" prints, as the project's own chat reads it (the web's project-tool.ts). */
+const SHOW_MARK = "tensor-show:";
+const WORKSPACE = "/data/repo/";
+
+function shownBy(item: Record<string, unknown>): string | null {
+  if (item.exitCode !== 0 || typeof item.aggregatedOutput !== "string") return null;
+  const line = item.aggregatedOutput.split("\n").find((one) => one.startsWith(SHOW_MARK));
+  if (!line) return null;
+  try {
+    const { path } = JSON.parse(line.slice(SHOW_MARK.length)) as { path?: unknown };
+    return typeof path === "string" && path.startsWith(WORKSPACE) ? path.slice(WORKSPACE.length) : null;
+  } catch {
+    return null;
+  }
+}
+
 function stepOf(item: Record<string, unknown>): WorkStep | null {
   const id = typeof item.id === "string" ? item.id : null;
   if (!id) return null;
@@ -32,7 +49,8 @@ function stepOf(item: Record<string, unknown>): WorkStep | null {
     return text ? { type: "agentMessage", id, text: text.slice(0, WORDS_KEPT) } : null;
   }
   if (item.type === "commandExecution" && typeof item.command === "string") {
-    return { type: "commandExecution", id, command: hidden(item.command).slice(0, COMMAND_KEPT), status, exitCode: typeof item.exitCode === "number" ? item.exitCode : null };
+    const shows = shownBy(item);
+    return { type: "commandExecution", id, command: hidden(item.command).slice(0, COMMAND_KEPT), status, exitCode: typeof item.exitCode === "number" ? item.exitCode : null, ...(shows ? { shows } : {}) };
   }
   if (item.type === "fileChange" && Array.isArray(item.changes)) {
     const changes = (item.changes as { path?: unknown; kind?: { type?: unknown } }[]).flatMap((one) => (typeof one.path === "string" ? [{ path: one.path, kind: { type: String(one.kind?.type ?? "update") } }] : []));

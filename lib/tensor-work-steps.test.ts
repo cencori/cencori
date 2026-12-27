@@ -43,6 +43,16 @@ describe("the steps of work, for its chat", () => {
     expect(kept[1]!.at(-1)!.id).toBe("m199");
   });
 
+  it("says which file a step opened for them", async () => {
+    const steps = gather();
+    const show = (id: string, path: string, exitCode = 0) => steps.hear(said("item/completed", { type: "commandExecution", id, command: "node tensor.mjs show", exitCode, aggregatedOutput: `tensor-show:${JSON.stringify({ path })}\nIt opens beside the chat.` }));
+    show("a", "/data/repo/Ledger.xlsx");
+    show("b", "/etc/passwd");
+    show("c", "/data/repo/Gone.xlsx", 1);
+    await steps.end();
+    expect(kept[0]!.map((step) => (step as { shows?: string }).shows)).toEqual(["Ledger.xlsx", undefined, undefined]);
+  });
+
   it("hides keys on a command's line", async () => {
     const steps = gather();
     for (const [id, command] of Object.entries({ a: "curl -H 'Authorization: Bearer abc123456' x.com", b: "API_KEY=sk_live_123456 node a.js", c: "git clone https://me:hunter22@x.com/r", d: "tool --token abcdef123", e: "python keyboard.py report" })) steps.hear(said("item/started", { type: "commandExecution", id, command }));

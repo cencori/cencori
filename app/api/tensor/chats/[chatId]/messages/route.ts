@@ -2908,7 +2908,7 @@ export async function POST(request: NextRequest, context: Context) {
                       job: started.job.job.slice(0, 300),
                       jobId: started.job.id,
                       project: ("project" in started ? (started.project as string) : null) ?? (action.input.new_project || action.input.project || ""),
-                      ...("projectChatId" in started ? { chatId: started.projectChatId as string } : {}),
+                      ...("projectChatId" in started ? { chatId: started.projectChatId as string, projectId: started.job.task_id ?? "" } : {}),
                     },
                     status: "done",
                   }
