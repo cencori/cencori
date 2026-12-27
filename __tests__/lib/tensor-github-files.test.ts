@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { MAX_RESULT_CHARS, resultText } from "@/lib/tensor-chat-apps";
-import { type AskGithub, listFiles, PAGE_CHARS, readFiles, repositoryPath, searchCode } from "@/lib/tensor-github-files";
+import { type AskGithub, listFiles, PAGE_CHARS, readFiles, readPullRequest, repositoryPath, searchCode } from "@/lib/tensor-github-files";
 
 const b64 = (text: string | Buffer) => Buffer.from(text).toString("base64").replace(/(.{60})/g, "$1\n");
 const file = (text: string | Buffer) => ({ status: 200, value: { type: "file", size: Buffer.from(text).length, encoding: "base64", content: b64(text) } });
@@ -84,6 +84,41 @@ describe("reading a repository's files in a conversation", () => {
     expect(said(await listFiles(large.ask, "ada/shop", { path: "src" }))).toContain("src/part1/ (1000 files)");
     expect(said(await listFiles(large.ask, "ada/shop", { path: "src/part1" }))).toContain("src/part1/f1.ts (2 KB)");
     expect(said(await listFiles(small.ask, "ada/shop", { path: "sr" }))).toContain("no files");
+  });
+
+  it("gives a pull request's changes whole, and says which files are still to be read", async () => {
+    const at = (page: number) => `/repos/ada/shop/pulls/7/files?per_page=100&page=${page}`;
+    const change = (filename: string, lines: number) => ({ filename, status: "modified", additions: lines, deletions: 0, patch: ["@@ -1 +1 @@", ...Array.from({ length: lines }, (_, n) => `+${filename} <b>line ${n + 1}</b>`)].join("\n") });
+    const { ask } = hub({ [at(1)]: { status: 200, value: [change("lock.json", 9_000), change("a.ts", 300), { filename: "logo.png", status: "added", additions: 0, deletions: 0 }, { filename: "gen.ts", status: "added", additions: 90_000, deletions: 0 }] } });
+    const first = said(await readPullRequest(ask, "ada/shop", { number: 7 }));
+    expect(first.length).toBeLessThan(MAX_RESULT_CHARS);
+    for (const part of ["changes 4 files", "+a.ts <b>line 300</b>", "gen.ts (added, +90000 -0): GitHub does not show", "logo.png (added, +0 -0): no lines", "Not shown yet, 1 files"]) expect(first).toContain(part);
+    // The long one, asked for by name, joins up page by page.
+    const read: string[] = [];
+    let from = 1;
+    for (let page = 0; page < 30 && from; page += 1) {
+      const text = said(await readPullRequest(ask, "ada/shop", { number: 7, paths: ["lock.json"], start_line: from }));
+      expect(text.length).toBeLessThan(MAX_RESULT_CHARS);
+      read.push(...text.split("\n").filter((line) => line.startsWith("+")));
+      from = Number(/start_line (\d+)/.exec(text)?.[1] ?? 0);
+    }
+    expect(read).toEqual(change("lock.json", 9_000).patch.split("\n").slice(1));
+    expect(await readPullRequest(ask, "ada/shop", { number: 7, paths: ["b.ts"] })).toMatchObject({ ok: false });
+    expect(await readPullRequest(ask, "ada/shop", { number: "7/../8" })).toMatchObject({ ok: false });
+    expect(await readPullRequest(ask, "ada/shop", { number: 8 })).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("reads a pull request of many files, and of only long ones", async () => {
+    const many = Array.from({ length: 230 }, (_, n) => ({ filename: `src/some/folder/with/a/long/name/file-number-${n}.tsx`, status: "modified", additions: 40, deletions: 2, patch: "+x\n".repeat(200) }));
+    const pages = Object.fromEntries([1, 2, 3].map((page) => [`/repos/ada/shop/pulls/9/files?per_page=100&page=${page}`, { status: 200, value: many.slice((page - 1) * 100, page * 100) }]));
+    const text = said(await readPullRequest(hub(pages).ask, "ada/shop", { number: 9 }));
+    expect(text.length).toBeLessThan(MAX_RESULT_CHARS);
+    expect(text).toContain("changes 230 files");
+    expect(text).toContain("Not shown yet");
+    const long = ["a.ts", "b.ts"].map((filename) => ({ filename, status: "modified", additions: 1, deletions: 0, patch: `+${filename}\n`.repeat(20_000) }));
+    const only = said(await readPullRequest(hub({ "/repos/ada/shop/pulls/3/files?per_page=100&page=1": { status: 200, value: long } }).ask, "ada/shop", { number: 3 }));
+    expect(only).toContain("=== a.ts (modified, +1 -0), lines 1 to");
+    expect(only).toMatch(/Not shown yet, 1 files[\s\S]*b\.ts$/);
   });
 
   it("searches only this repository, and does not take an empty search as proof", async () => {

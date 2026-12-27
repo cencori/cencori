@@ -1,6 +1,6 @@
 import "server-only";
 
-import { listFiles, readFiles, searchCode, MAX_FILES_AT_ONCE, type AskGithub, type Read } from "@/lib/tensor-github-files";
+import { listFiles, readFiles, readPullRequest, searchCode, MAX_FILES_AT_ONCE, type AskGithub, type Read } from "@/lib/tensor-github-files";
 import type { ConnectorOperation } from "@/lib/embedded/connector-ops";
 import type { ServedConnection } from "@/lib/connectors/mcp-endpoint";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
@@ -139,7 +139,11 @@ export const GITHUB_OPERATIONS: ConnectorOperation[] = [
   operation("POST", "comment_on_issue", "/repos/{owner}/{repo}/issues/{number}/comments", "Comment on an issue or a pull request.", { ...NUMBER, body: text("The comment, in Markdown.") }, ["body"]),
   operation("GET", "list_pull_requests", "/repos/{owner}/{repo}/pulls", "A repository's pull requests.", { state: STATE, ...PAGE }),
   operation("GET", "get_pull_request", "/repos/{owner}/{repo}/pulls/{number}", "One pull request, whole.", NUMBER),
-  operation("GET", "list_pull_request_files", "/repos/{owner}/{repo}/pulls/{number}/files", "The files a pull request changes, with the changes.", { ...NUMBER, ...PAGE }),
+  operation("GET", "list_pull_request_files", "/repos/{owner}/{repo}/pulls/{number}/files", "What a pull request changes: every file, and the changes themselves.", {
+    ...NUMBER,
+    paths: { type: "array", items: { type: "string" }, description: "Only these files' changes, by whole path: for the ones not shown the first time." },
+    start_line: count("With one file: the line of its changes to go on from."),
+  }),
   operation("GET", "list_commits", "/repos/{owner}/{repo}/commits", "A repository's commits, newest first.", { sha: text("The branch; the default one when left out."), ...PAGE }),
 ];
 
@@ -187,7 +191,7 @@ function refusal(status: number, said?: string): { ok: false; error: string; sig
   return { ok: false, error: `GitHub did not do that: ${said ? said.slice(0, 300) : `it answered ${status}`}.` };
 }
 
-const READING: Record<string, (ask: AskGithub, repository: string, args: Record<string, unknown>) => Promise<Read>> = { list_files: listFiles, read_files: readFiles, search_code: searchCode };
+const READING: Record<string, (ask: AskGithub, repository: string, args: Record<string, unknown>) => Promise<Read>> = { list_files: listFiles, read_files: readFiles, search_code: searchCode, list_pull_request_files: readPullRequest };
 
 /** Does one of them, as the person. `whole`: the answer is text to pass on as it is, already cut to size. */
 export async function runGithubAction(
