@@ -175,7 +175,7 @@ export const VOICE_NOTE_TOOL = {
     name: "send_voice_note",
     description:
       `Send them a voice note: your words, recorded in your voice, to play in this chat. ${WHEN} In conversation: when they ask for one, or when they spoke to you and an answer in kind fits. ` +
-      "It is the last thing in your answer; the words are under it for them already, so never repeat them in text.",
+      "It is the last thing in your answer. They play it and see no words with it; never repeat what it says in text unless they ask.",
     parameters: {
       type: "object",
       properties: {
