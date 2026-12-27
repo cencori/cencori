@@ -23,6 +23,7 @@ import {
   type Computed,
   type Sheet,
 } from "@/lib/tensor-sheet-calc";
+import { linkTyped, typedInFormulas } from "@/lib/tensor-sheet-typed";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -499,20 +500,35 @@ function writtenSince(sheets: Sheet[], before: Sheet[]): { cells: Sheet[]; place
   return { cells, places };
 }
 
+/** More rows than this, and only the sheets written are worked out. */
+const FEW_ROWS = 5_000;
+const isFew = (sheets: Sheet[]) => sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0) <= FEW_ROWS;
+
+/** The spreadsheet with the figures typed by hand now linked to where it already has them (lib/tensor-sheet-typed.ts). */
+export function withLinks(sheets: Sheet[], before: Sheet[] = []): { sheets: Sheet[]; linked: number } {
+  const { cells, places } = writtenSince(sheets, before);
+  const only = isFew(sheets) ? undefined : new Set(places);
+  return linkTyped(cells, sheets, new Set(before.map((sheet) => sheet.name)), (now) => computeSheets(now, undefined, only));
+}
+
 /**
  * What a bot is told once its spreadsheet is written: formulas that broke, ones that use empty
  * cells, and what it all came to. `before`: what was there already, which it is not told of again.
  */
 export function afterWriting(sheets: Sheet[], before: Sheet[] = []): Record<string, unknown> {
   if (!sheets.some((sheet) => sheet.rows.some((row) => row.some(isFormula)))) return {};
-  const all = computeSheets(sheets);
   const { cells, places } = writtenSince(sheets, before);
+  // Of a long file with a sheet added, only the new sheet and what it needs.
+  const all = computeSheets(sheets, undefined, !isFew(sheets) && places.length ? new Set(places) : undefined);
+  const typed = typedInFormulas(cells, sheets, all, new Set(before.map((one) => one.name)));
+  const by_hand = typed.length ? { typed_in_formulas: typed, link: "Put the cell named in place of the figure, with changes, so these follow when it changes." } : {};
   const problems = formulaProblems(cells, all);
   const empty = emptyCellsUsed(cells, 10, sheets);
   const told = places.length ? places : sheets.map((_, s) => s);
   const [shown, computed] = [told.map((s) => sheets[s]!), told.map((s) => all[s]!)];
   return {
     ...(problems.length ? { formula_errors: problems, fix: "These formulas came to errors: fix them with changes before you tell them it is done." } : {}),
+    ...by_hand,
     ...(empty.length ? { empty_cells_used: empty, look: "These formulas use an empty cell. Unless it is left for them to fill in, it is the wrong row or column: fix it with changes." } : {}),
     came_to: workedOut(shown, computed),
     check: "Read came_to before you answer: each figure should be what its row and column say it is, and sensible for what they asked. A figure that is wrong, or is another row's, means its formula points at the wrong cell: fix it with changes, by the row numbers here. Before you say which is the most, least, first or last, compare every figure in that column here and name the right one the first time.",
@@ -608,7 +624,15 @@ export async function spreadsheetFile(sheet: TensorSpreadsheet): Promise<{ bytes
       const theirs = Buffer.from(await kept.arrayBuffer());
       // Nothing was changed since it was kept: it is given as it is, not read and written all over again.
       const isSame = Boolean(sheet.source.at) && Date.parse(sheet.source.at!) === Date.parse(sheet.updated_at);
-      const bytes = isSame ? theirs : await sheetJob("into", new Uint8Array(theirs), sheet.title, sheet.sheets);
+      const made = async () => {
+        // What the file holds, read when it was kept: reading it again is most of the work on a long one.
+        const { SHEETS_READ } = await import("@/lib/tensor-chat-files");
+        const beside = await getFile("tensor-files", `${sheet.source!.key}${SHEETS_READ}`).catch(() => null);
+        const read = beside?.ok ? new Uint8Array(await beside.arrayBuffer()) : undefined;
+        if (!beside?.ok) await beside?.body?.cancel().catch(() => undefined);
+        return sheetJob("into", new Uint8Array(theirs), sheet.title, sheet.sheets, read);
+      };
+      const bytes = isSame ? theirs : await made();
       // One with macros opens only under its own kind of name.
       if (bytes) return { bytes, extension: /\.xlsm$/i.test(sheet.source.name) ? "xlsm" : "xlsx" };
     } else await kept?.body?.cancel().catch(() => undefined);

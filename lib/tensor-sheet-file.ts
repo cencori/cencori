@@ -5,7 +5,11 @@
  * cells are read out of it for Tensor (lib/tensor-sheet-import.ts). What Tensor writes afterwards
  * goes into the same file, cell by cell (lib/tensor-sheet-download.ts).
  */
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+
 import type { createAdminClient } from "@/lib/supabaseAdmin";
+import { SHEETS_READ } from "@/lib/tensor-chat-files";
 import type { Sheet } from "@/lib/tensor-sheet-calc";
 import { LONG_ROWS, sheetJob } from "@/lib/tensor-sheet-jobs";
 import { cleanSheets, sheetFileName, SheetError, SheetMoved, SHEETS_TABLE, spreadsheetFile, updateSpreadsheet, type TensorSpreadsheet } from "@/lib/tensor-sheets";
@@ -20,6 +24,22 @@ const TYPES = {
 };
 const folderOf = (id: string) => `sheets/${id}/`;
 
+/** Lets go of a file kept here, and of what was read of it. */
+async function dropFile(key: string): Promise<void> {
+  const { removeFiles } = await import("@/lib/storage/files");
+  await removeFiles("tensor-files", [key, `${key}${SHEETS_READ}`]);
+}
+
+/** Keeps beside a long file what it holds, so that writing into it next time need not read it. The file is whole without it. */
+async function keepRead(key: string, sheets: Sheet[]): Promise<void> {
+  if (!isLongSheet(sheets)) return;
+  const { putFile } = await import("@/lib/storage/files");
+  const small = new Uint8Array(await promisify(gzip)(JSON.stringify({ fixed: 0, sheets })));
+  const { error } = await putFile("tensor-files", `${key}${SHEETS_READ}`, small, "application/gzip");
+  if (error) console.error("[Tensor Sheets] What a file holds was not kept beside it", error);
+}
+const isLongSheet = (sheets: Sheet[]) => sheets.reduce((sum, one) => sum + one.rows.length, 0) > LONG_ROWS;
+
 /** Keeps the file the editor gave back, if the spreadsheet is still as it was when it was given out. `cells` are what it holds, where they are known. */
 export async function keepSpreadsheetFile(admin: Admin, userId: string, sheet: TensorSpreadsheet, bytes: Uint8Array, was: string, cells?: Sheet[]): Promise<TensorSpreadsheet> {
   if (sheet.updated_at !== was) throw new SheetMoved();
@@ -27,9 +47,9 @@ export async function keepSpreadsheetFile(admin: Admin, userId: string, sheet: T
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new SheetError("That is not an Excel file.");
   const extension = /\.xlsm$/i.test(sheet.source?.name ?? "") ? "xlsm" : "xlsx";
   const name = sheetFileName(sheet.title, extension);
-  const { putFile, removeFiles } = await import("@/lib/storage/files");
+  const { putFile } = await import("@/lib/storage/files");
   const key = `${folderOf(sheet.id)}${crypto.randomUUID()}/${name}`;
-  const drop = (old: string) => removeFiles("tensor-files", [old]).catch((error: unknown) => console.error("[Tensor Sheets] An older copy was not removed", error));
+  const drop = (old: string) => dropFile(old).catch((error: unknown) => console.error("[Tensor Sheets] An older copy was not removed", error));
   let kept: TensorSpreadsheet;
   try {
     // Both at once: each is seconds of a long file's saving. Settled, so what was stored can be dropped.
@@ -38,6 +58,7 @@ export async function keepSpreadsheetFile(admin: Admin, userId: string, sheet: T
     if (stored.status === "rejected") throw stored.reason;
     if (stored.value.error) throw new Error(stored.value.error);
     const sheets = cleanSheets(read.value);
+    await keepRead(key, sheets);
     kept = await updateSpreadsheet(admin, userId, sheet.id, { sheets, source: { key, name } }, was);
   } catch (error) {
     await drop(key);
@@ -59,8 +80,7 @@ const making = new Map<string, Promise<SheetFile>>();
 export async function openSpreadsheetFile(admin: Admin, sheet: TensorSpreadsheet): Promise<SheetFile> {
   const { source } = sheet;
   const isKept = Boolean(source?.at) && Date.parse(source!.at!) === Date.parse(sheet.updated_at);
-  const isLong = sheet.sheets.reduce((sum, one) => sum + one.rows.length, 0) > LONG_ROWS;
-  if (!source || isKept || !isLong) return spreadsheetFile(sheet);
+  if (isKept || !isLongSheet(sheet.sheets)) return spreadsheetFile(sheet);
   const id = `${sheet.id} ${sheet.updated_at}`;
   const under = making.get(id);
   if (under) return under;
@@ -76,11 +96,12 @@ export async function openSpreadsheetFile(admin: Admin, sheet: TensorSpreadsheet
 /** Keeps a file made from the spreadsheet as it stands, which is no change to it: its revision stays. */
 async function keepMade(admin: Admin, sheet: TensorSpreadsheet, { bytes, extension }: SheetFile): Promise<void> {
   if (bytes.byteLength > MAX_FILE_BYTES) return;
-  const { putFile, removeFiles } = await import("@/lib/storage/files");
+  const { putFile } = await import("@/lib/storage/files");
   const name = sheetFileName(sheet.title, extension);
   const key = `${folderOf(sheet.id)}${crypto.randomUUID()}/${name}`;
   const stored = await putFile("tensor-files", key, new Uint8Array(bytes), TYPES[extension]);
   if (stored.error) throw new Error(stored.error);
+  await keepRead(key, sheet.sheets);
   const { data, error } = await admin
     .from(SHEETS_TABLE)
     .update({ source: { at: sheet.updated_at, key, name } })
@@ -90,7 +111,7 @@ async function keepMade(admin: Admin, sheet: TensorSpreadsheet, { bytes, extensi
     .select("id")
     .maybeSingle();
   // Changed meanwhile: this one is of no use, and the one it came from still is.
-  const spare = error || !data ? key : sheet.source!.key.startsWith(folderOf(sheet.id)) ? sheet.source!.key : null;
-  if (spare) await removeFiles("tensor-files", [spare]);
+  const spare = error || !data ? key : sheet.source?.key.startsWith(folderOf(sheet.id)) ? sheet.source.key : null;
+  if (spare) await dropFile(spare);
   if (error) throw error;
 }

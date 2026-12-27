@@ -7,6 +7,7 @@
  * them together.
  */
 import FormulaParser from 'fast-formula-parser'
+import { quotedFormat } from './formats'
 import { rounded } from './round'
 
 const { FormulaError } = FormulaParser
@@ -702,12 +703,21 @@ const OF_NUMBERS = [
 
 type Call = (...args: unknown[]) => unknown
 
-/** The function worked out cell by cell when it is handed a range, and TEXT reading a typed date as its day. */
+/**
+ * The function worked out cell by cell when it is handed a range. TEXT reads a typed date as its
+ * day, and takes a format with a bare sign in it, "₦#,##0", as Excel does.
+ */
 function throughRanges(name: string, blank: unknown, work: Call): Call {
   const single = (args: Arg[]): unknown => {
-    const [first, ...rest] = args
-    const day = name === 'TEXT' && first && !Array.isArray(first.value) ? dayOf(first.value) : null
-    return day === null ? work(...args) : work({ ...first, value: day }, ...rest)
+    const [first, format, ...rest] = args
+    if (name !== 'TEXT' || !first || !format) return work(...args)
+    const day = Array.isArray(first.value) ? null : dayOf(first.value)
+    const code = typeof format.value === 'string' ? quotedFormat(format.value) : format.value
+    return work(
+      day === null ? first : { ...first, value: day },
+      { ...format, value: code },
+      ...rest,
+    )
   }
   return (...given) => {
     const args = given as Arg[]

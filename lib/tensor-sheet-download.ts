@@ -7,6 +7,9 @@
  * An .xlsx is a zip of XML. Its parts are changed as text, in place: reading them into objects and
  * writing them out again is where other tools drop what they do not know.
  */
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
+
 import JSZip from "jszip";
 
 import { columnName, computeSheets, isFormula, type Computed, type Sheet } from "@/lib/tensor-sheet-calc";
@@ -299,18 +302,65 @@ function pairs(before: Sheet[], after: Sheet[]): (number | null)[] {
   });
 }
 
-/** Their file with the spreadsheet's changes in it, or null when it cannot be done to this file. */
-export async function intoTheirFile(bytes: Uint8Array, title: string, sheets: Sheet[]): Promise<Buffer | null> {
+/**
+ * Their file with the spreadsheet's changes in it, or null when it cannot be done to this file.
+ * `read`: what the file holds, packed, where it was kept when the file was (lib/tensor-chat-files.ts).
+ */
+export async function intoTheirFile(bytes: Uint8Array, title: string, sheets: Sheet[], read?: Uint8Array): Promise<Buffer | null> {
   try {
-    return await written(bytes, title, sheets);
+    return await written(bytes, title, sheets, read);
   } catch (error) {
     console.error("[Tensor Sheets] Their own file could not be written into; the download is made new", error instanceof Error ? error.message : error);
     return null;
   }
 }
 
-async function written(bytes: Uint8Array, title: string, sheets: Sheet[]): Promise<Buffer> {
-  const [zip, read] = await Promise.all([JSZip.loadAsync(bytes), readExcel(bytes)]);
+const unzipped = promisify(gunzip);
+/** What can come to something else though none of the cells it names did. */
+const MOVES_ALONE = /\b(?:INDIRECT|OFFSET|TODAY|NOW|RAND|RANDBETWEEN)\s*\(/i;
+
+/** The sheets whose cells changed, or whose formulas lead to one that did. The rest of the file is left as it is. */
+function touchedBy(before: Sheet[], after: Sheet[], paired: (number | null)[]): Set<number> {
+  const inFormula = (name: string) => name.replace(/'/g, "''").toLowerCase();
+  const touched = new Set<number>();
+  const names = new Set<string>();
+  before.forEach((sheet, index) => {
+    const now = paired.indexOf(index);
+    if (now < 0 || after[now]!.name !== sheet.name) names.add(inFormula(sheet.name));
+  });
+  const touch = (index: number) => {
+    touched.add(index);
+    names.add(inFormula(after[index]!.name));
+  };
+  after.forEach((sheet, index) => {
+    const from = paired[index];
+    const was = from === null || from === undefined ? null : before[from]!;
+    const isSame =
+      was?.name === sheet.name &&
+      Array.from({ length: Math.max(was.rows.length, sheet.rows.length) }).every((_, r) => {
+        const [old, fresh] = [was.rows[r] ?? [], sheet.rows[r] ?? []];
+        for (let c = 0; c < Math.max(old.length, fresh.length); c += 1) if ((old[c] ?? "") !== (fresh[c] ?? "")) return false;
+        return true;
+      });
+    if (!isSame) touch(index);
+  });
+  const leads = after.map((sheet, index) => (touched.has(index) ? [] : sheet.rows.flat().filter((raw) => isFormula(raw) && (raw.includes("!") || MOVES_ALONE.test(raw))).map((raw) => raw.toLowerCase())));
+  leads.forEach((formulas, index) => {
+    if (formulas.some((raw) => MOVES_ALONE.test(raw))) touch(index);
+  });
+  for (let more = true; more; ) {
+    more = false;
+    leads.forEach((formulas, index) => {
+      if (touched.has(index) || !formulas.some((raw) => [...names].some((name) => raw.includes(name)))) return;
+      touch(index);
+      more = true;
+    });
+  }
+  return touched;
+}
+
+async function written(bytes: Uint8Array, title: string, sheets: Sheet[], known?: Uint8Array): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(bytes);
   const part = async (path: string) => {
     const text = await zip.file(path)?.async("string");
     if (text === undefined) throw new NotHandled(path);
@@ -334,11 +384,15 @@ async function written(bytes: Uint8Array, title: string, sheets: Sheet[]): Promi
   });
 
   // As it was opened from: the same cells, tidied the same way.
+  const entriesOf = (read: { sheets: Sheet[] }) => read.sheets.map((sheet) => entries.findIndex((one) => one.name === sheet.name));
+  let read = known ? await unzipped(known).then((text) => JSON.parse(text.toString("utf8")) as { sheets: Sheet[] }, () => null) : null;
+  if (!read || entriesOf(read).includes(-1)) read = await readExcel(bytes);
   const before = cleanSheets(read.sheets);
-  const entryOf = read.sheets.map((sheet) => entries.findIndex((one) => one.name === sheet.name));
+  const entryOf = entriesOf(read);
   if (entryOf.includes(-1)) throw new NotHandled("sheet names");
-  const [was, now] = [computeSheets(before), computeSheets(sheets)];
   const paired = pairs(before, sheets);
+  const touched = touchedBy(before, sheets, paired);
+  const [was, now] = [computeSheets(before, undefined, new Set([...touched].flatMap((index) => paired[index] ?? []))), computeSheets(sheets, undefined, touched)];
   const currency = currencyOf(title, sheets);
   const realDates = datesCanBeReal(sheets);
 
@@ -367,6 +421,7 @@ async function written(bytes: Uint8Array, title: string, sheets: Sheet[]): Promi
     place.set(entryOf[from]!, listed.length);
     if (before[from]!.name !== sheet.name) renamed.push([entry.name, sheet.name]);
     listed.push(before[from]!.name === sheet.name ? entry.tag : withAttribute(entry.tag, "name", sheet.name));
+    if (!touched.has(index)) continue;
     const folder = entry.path.replace(/\/[^/]*$/, "");
     const own = zip.file(`${folder}/_rels/${entry.path.split("/").pop()}.rels`);
     const tables: Tables = [];

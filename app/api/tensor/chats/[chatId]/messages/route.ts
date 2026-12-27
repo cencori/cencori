@@ -757,13 +757,14 @@ const PROJECT_WORK_TOOL = {
   function: {
     name: "work_on_computer",
     description:
-      "Do real work, in the background while this chat goes on: building a site or app, writing or changing code and files, previewing or publishing, anything long. You are the one doing the work, on the project's own computer: speak of it as yourself working, never as handing it over or sending them somewhere. To them there is one you: never say you will use a computer, an editor or a project for it, that one way did not work or a file was too big for it, or that you are switching to another; just say what you are doing for them. Name the project in project (one of theirs, as listed), or give new_project, named for what it is, to start something new. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use. Publishing puts it on the public internet, so it is theirs to ask for: only when they said to publish it, put it online or give them a link, or asked for a change to a site that is live already, say in the job to publish it. Building something is not asking for that: then say in the job not to publish it, never promise a link, and offer to publish once they have seen it. It runs in the background: a card follows it here, and when it is done you tell them in this chat what came of it. Say in a few words of your own that you are on it. Agree what to build first when it is not clear; once they want it done, start it.",
+      "Do real work, in the background while this chat goes on: building a site or app, writing or changing code and files, previewing or publishing, anything long. You are the one doing the work, on the project's own computer: speak of it as yourself working, never as handing it over or sending them somewhere. To them there is one you: never say you will use a computer, an editor or a project for it, that one way did not work or a file was too big for it, or that you are switching to another; just say what you are doing for them. Name the project in project (one of theirs, as listed), or give new_project, named for what it is, to start something new. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use. Publishing puts it on the public internet, so it is theirs to ask for: only when they said to publish it, put it online or give them a link, say in the job to publish it and give their words in publish_words. Building something is not asking for that: leave publish_words out, say in the job not to publish it, never promise a link, and offer to publish once they have seen it. A change to a site that is live already is published as part of the work. It runs in the background: a card follows it here, and when it is done you tell them in this chat what came of it. Say in a few words of your own that you are on it. Agree what to build first when it is not clear; once they want it done, start it.",
     parameters: {
       type: "object",
       properties: {
         job: { type: "string", description: "The job, complete enough that nothing has to be explained again." },
         project: { type: "string", description: "The project it is on, by name." },
         new_project: { type: "string", description: "A new project to start for this, by name (one to four words)." },
+        publish_words: { type: "string", description: "Only when they asked for it to be put online: the words they asked it in, copied exactly from their message ('put it online for me'). Never the words that asked you to build it. They are checked against what they wrote; without them a new site is not published." },
       },
       required: ["job"],
     },
@@ -2428,12 +2429,23 @@ export async function POST(request: NextRequest, context: Context) {
                   if (changes !== undefined && !existing && !sent) throw new sheets.SheetError("Changes are for a spreadsheet they have: give its spreadsheet id, or give sheets for a new one.");
                   if (whole === undefined && changes === undefined && !sent && !(existing && (fill !== undefined || format !== undefined))) throw new sheets.SheetError("Give its sheets, or the changes to make.");
                   const filled = (made: unknown) => (fill === undefined ? made : sheets.filled(sheets.cleanSheets(made), fill, (name) => whole !== undefined && !sent?.sheets.some((one) => one.name === name)));
-                  const change = (one: TensorSpreadsheet) =>
+                  // Figures it typed that the spreadsheet already has become the formulas they should be.
+                  let linked = 0;
+                  const linkedUp = async (made: unknown, was: TensorSpreadsheet["sheets"]) => {
+                    const clean = sheets.cleanSheets(filled(made));
+                    const done = await (await import("@/lib/tensor-sheet-jobs")).sheetJob("link", clean, was).catch((error: unknown) => {
+                      console.error("[Tensor Chats] Linking typed figures failed", error);
+                      return { sheets: clean, linked: 0 };
+                    });
+                    linked = done.linked;
+                    return done.sheets;
+                  };
+                  const change = async (one: TensorSpreadsheet) =>
                     sheets.updateSpreadsheet(
                       admin,
                       user.id,
                       one.id,
-                      { title: action.input.title || one.title, sheets: filled(changes !== undefined ? sheets.applyChanges(one.sheets, changes) : (whole ?? one.sheets)) },
+                      { title: action.input.title || one.title, sheets: await linkedUp(changes !== undefined ? sheets.applyChanges(one.sheets, changes) : (whole ?? one.sheets), one.sheets) },
                       one.updated_at,
                     );
                   // They may be typing in it at this moment: then it goes into the sheet as they have just left it.
@@ -2454,7 +2466,7 @@ export async function POST(request: NextRequest, context: Context) {
                     ? isCells
                       ? await rewritten(existing)
                       : existing
-                    : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || (sent ? sent.name.replace(/\.[^.]+$/, "") : ""), sheets: filled(sent ? sheets.startedFrom(sent.sheets, whole, changes) : whole), source: sent ? { key: sent.key, name: sent.name } : null });
+                    : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || (sent ? sent.name.replace(/\.[^.]+$/, "") : ""), sheets: await linkedUp(sent ? sheets.startedFrom(sent.sheets, whole, changes) : whole, sent?.sheets ?? []), source: sent ? { key: sent.key, name: sent.name } : null });
                   // Its cells are in whatever comes of its looks: a chart that cannot be drawn loses nobody their figures.
                   const looks =
                     format === undefined
@@ -2475,10 +2487,13 @@ export async function POST(request: NextRequest, context: Context) {
                     title: written.title,
                     ...(sent?.fixed ? { kept_as_figures: `Of the formulas in ${sent.name}, only ${sent.fixed} use something this spreadsheet does not work out and are kept as the figures Excel had: they will not change with the rest. All the others (${sent.sheets.reduce((sum, one) => sum + one.rows.reduce((count, row) => count + row.filter((raw) => raw.startsWith("=")).length, 0), 0)}) are live formulas still. Tell them only if it matters to what they asked, with the number ${sent.fixed}.` } : {}),
                     ...(await (await import("@/lib/tensor-sheet-jobs")).sheetJob("check", written.sheets, before)),
+                    ...(linked ? { linked: `${linked} ${linked === 1 ? "figure" : "figures"} you typed that the spreadsheet already had ${linked === 1 ? "is" : "are"} now ${linked === 1 ? "a formula" : "formulas"} pointing at where ${linked === 1 ? "it is" : "they are"}, with the same result. Leave them so.` } : {}),
                     ...(looks?.charts.length ? { charts: looks.charts } : {}),
                     ...(looks?.problems.length ? { not_done: looks.problems, tell_them: "What is in not_done was not done: put it right and try those again, or say so. Never say it was done." } : {}),
                     note: "A card for it shows by itself; say in a line what it is, do not paste it.",
                   };
+                  // Its Excel file is made while Tensor goes on, so it opens at once when they tap the card.
+                  void import("@/lib/tensor-sheet-file").then(({ openSpreadsheetFile }) => openSpreadsheetFile(admin, written)).catch((error: unknown) => console.error("[Tensor Sheets] A file was not made ahead", error));
                 }
               } catch (error) {
                 const message = error instanceof sheets.SheetError ? error.message : "The spreadsheet could not be saved just now.";
@@ -2924,14 +2939,14 @@ export async function POST(request: NextRequest, context: Context) {
             } else if (action.name === "work_on_computer") {
               const { startJob } = await import("@/lib/tensor-bot-jobs");
               const started = chatBot
-                ? await startJob(admin, chatBot, { plainChatId: chat.id, job: action.input.job ?? "", project: action.input.project || null, newProject: action.input.new_project || null }).catch((failure) => {
+                ? await startJob(admin, chatBot, { plainChatId: chat.id, job: action.input.job ?? "", project: action.input.project || null, newProject: action.input.new_project || null, publishWords: action.input.publish_words || null }).catch((failure) => {
                     console.error("[Tensor Chats] Starting a job failed", failure);
                     return { ok: false as const, error: "The job could not be started just now." };
                   })
                 : chatWork
                   ? await import("@/lib/tensor-project-work")
                       .then(({ startProjectWork }) =>
-                        startProjectWork(admin, { userId: user.id, plainChatId: chat.id, job: action.input.job ?? "", project: action.input.project || null, newProject: action.input.new_project || null }),
+                        startProjectWork(admin, { userId: user.id, plainChatId: chat.id, job: action.input.job ?? "", project: action.input.project || null, newProject: action.input.new_project || null, publishWords: action.input.publish_words || null }),
                       )
                       .catch((failure) => {
                         console.error("[Tensor Chats] Starting project work failed", failure);
@@ -3355,7 +3370,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "work_on_computer") {
     const job = text("job", 6000);
-    return job ? { name: "work_on_computer", input: { job, project: text("project", 120), new_project: text("new_project", 60) } } : null;
+    return job ? { name: "work_on_computer", input: { job, project: text("project", 120), new_project: text("new_project", 60), publish_words: text("publish_words", 300) } } : null;
   }
   if (call.function.name === "rename_yourself") return { name: "rename_yourself", input: { name: text("name", 40) } };
   if (call.function.name === "watch_email") return { name: "watch_email", input: { when: text("when", 12), which: text("which", 800) } };

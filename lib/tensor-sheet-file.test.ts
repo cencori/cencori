@@ -115,7 +115,7 @@ describe("a spreadsheet kept as its Excel file", () => {
     later();
     await updateSpreadsheet(admin, "u", ID, { sheets: [{ name: "Shop", rows: [...rows, ["More", "2"]] }] });
     await making;
-    await vi.waitFor(() => expect([...files.keys()].filter((key) => key.startsWith("sheets/"))).toEqual([old.source!.key]));
+    await vi.waitFor(() => expect([...files.keys()].filter((key) => key.startsWith("sheets/"))).toEqual([old.source!.key, `${old.source!.key}.sheets.gz`]));
     expect((await open((await openSpreadsheetFile(admin, row)).bytes)).getCell("B2101").value).toBe(2);
   });
 

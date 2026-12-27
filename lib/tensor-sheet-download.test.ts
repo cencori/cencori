@@ -1,3 +1,6 @@
+import { gzipSync } from "node:zlib";
+
+
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { describe, expect, it, vi } from "vitest";
@@ -155,5 +158,43 @@ describe("a spreadsheet Tensor made", () => {
   it("keeps dates as words where a formula takes them apart as words", async () => {
     const page = await made("x", [["Date", "Month"], ["2026-03-05", "=LEFT(A2,7)"]]);
     expect(page.getCell("A2").value).toBe("2026-03-05");
+  });
+});
+
+describe("a long file with little changed in it", () => {
+  const Ledger = [["Item", "Cost"], ...Array.from({ length: 50 }, (_, at) => [`Item ${at}`, String(at)])];
+  const start = async () =>
+    new Uint8Array(await spreadsheetXlsx({ id: "x", user_id: "u", bot_id: null, chat_id: null, title: "x", created_at: "", updated_at: "", source: null, sheets: [{ name: "Ledger", rows: Ledger }, { name: "Joe's sums", rows: [["Total", "=SUM(Ledger!B2:B51)"]] }, { name: "Notes", rows: [["Total twice", "='Joe''s sums'!B1*2"]] }] } as TensorSpreadsheet));
+
+  it("leaves the sheets nothing changed in as they are, and gives the new one its figures", async () => {
+    const bytes = await start();
+    const { sheets } = await readExcel(bytes);
+    const made = (await intoTheirFile(bytes, "x", cleanSheets([...sheets, { name: "New", rows: [["=Notes!B1+1"]] }])))!;
+    const [was, now] = [await parts(bytes), await parts(made)];
+    for (const n of [1, 2, 3]) expect(now[`xl/worksheets/sheet${n}.xml`]).toBe(was[`xl/worksheets/sheet${n}.xml`]);
+    expect(now["xl/worksheets/sheet4.xml"]).toContain("<v>2451</v>");
+  });
+
+  it("gives every sheet that leads to a changed cell its new figure", async () => {
+    const bytes = await start();
+    const { sheets } = await readExcel(bytes);
+    const packed = new Uint8Array(gzipSync(JSON.stringify({ sheets })));
+    const next = applyChanges(cleanSheets(sheets), [{ sheet: "Ledger", cell: "B2", value: "1000" }]);
+    for (const read of [undefined, packed]) {
+      const book = await open((await intoTheirFile(bytes, "x", next, read))!);
+      expect(book.getWorksheet("Joe's sums")!.getCell("B1").result).toBe(2225);
+      expect(book.getWorksheet("Notes")!.getCell("B1").result).toBe(4450);
+    }
+  });
+
+  it("reads the file itself when what was kept beside it is not of it", async () => {
+    const bytes = await start();
+    const { sheets } = await readExcel(bytes);
+    const other = new Uint8Array(gzipSync(JSON.stringify({ sheets: [{ name: "Another", rows: [["1"]] }] })));
+    for (const read of [other, new Uint8Array([1, 2, 3])]) {
+      const book = await open((await intoTheirFile(bytes, "x", applyChanges(cleanSheets(sheets), [{ sheet: "Notes", cell: "A1", value: "Twice" }]), read))!);
+      expect(book.worksheets.map((one) => one.name)).toEqual(["Ledger", "Joe's sums", "Notes"]);
+      expect(book.getWorksheet("Notes")!.getCell("A1").text).toBe("Twice");
+    }
   });
 });

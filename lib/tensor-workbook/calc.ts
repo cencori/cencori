@@ -122,8 +122,14 @@ const alike = (one: unknown, other: unknown): boolean =>
  *
  * `figures`: the same sheets with every formula's figure in its place, when they are known already
  * (an Excel file keeps them). Each formula is then worked out on its own, from those.
+ * `only`: the sheets (counted from 0) whose figures are wanted. Of the others, no more is worked
+ * out than those need, and the rest of their formulas are left empty.
  */
-export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][] {
+export function computeSheets(
+  sheets: Sheet[],
+  figures?: Sheet[],
+  only?: ReadonlySet<number>,
+): Computed[][][] {
   const byName = new Map(sheets.map((sheet, index) => [sheet.name.toLowerCase(), index]))
   const kept: (Computed | undefined)[][][] = sheets.map((sheet) =>
     sheet.rows.map((row) =>
@@ -153,10 +159,19 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
     if (!row || at.col >= row.length) return null
     const cell = row[at.col]
     if (cell) return 'error' in cell ? new FormulaError(cell.error) : cell.value
-    if (begun.has(keyOf(at))) return FormulaError.REF
+    if (begun.has(keyOf(at))) {
+      circled = true
+      return FormulaError.REF
+    }
     found.push(at)
     return 0
   }
+
+  /** Whether a cell still being worked out was read: what was read with it is not to be kept. */
+  let circled = false
+  /** Ranges read more than once, kept whole: a list of lookups reads the same columns for every row. */
+  const ranges = new Map<string, unknown[][] | null>()
+  let rangeRoom = 4_000_000
 
   /** Which hidden rows the formula being read passes over. */
   let passes: 'all' | 'filtered' | null = null
@@ -180,6 +195,12 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
       // A whole column (A:A) or row reaches to the end of the sheet as it is, not a million rows.
       const lastRow = Math.min(range.to.row, Math.max(sheets[index]!.rows.length, range.from.row))
       const lastCol = Math.min(range.to.col, Math.max(widths[index]!, range.from.col))
+      const spot = passes
+        ? null
+        : `${index}:${range.from.row}:${range.from.col}:${lastRow}:${lastCol}`
+      const already = spot === null ? null : ranges.get(spot)
+      if (already) return already
+      circled = false
       const found: Place[] = []
       const out: unknown[][] = []
       for (let row = range.from.row; row <= lastRow; row += 1) {
@@ -191,6 +212,15 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
         out.push(line)
       }
       if (!missing.length) missing = found
+      const size = out.length * (out[0]?.length ?? 0)
+      if (spot !== null && !found.length && !circled && size > 100) {
+        // Kept the second time it is asked for: running totals each read a range of their own.
+        if (already === undefined) ranges.set(spot, null)
+        else if (size <= rangeRoom) {
+          rangeRoom -= size
+          ranges.set(spot, out)
+        }
+      }
       return out.length ? out : [[null]]
     },
   })
@@ -272,6 +302,7 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
     begun.add(keyOf(at))
   }
   sheets.forEach((sheet, index) => {
+    if (only && !only.has(index)) return
     sheet.rows.forEach((cells, row) => {
       cells.forEach((_, col) => {
         if (kept[index]![row]![col]) return

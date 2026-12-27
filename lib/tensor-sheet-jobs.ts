@@ -22,8 +22,9 @@ export const JOBS = {
     const book = await readWorkbook(name, type, bytes);
     return book ? { read: new Uint8Array(gzipSync(JSON.stringify(book))), words: workbookWords(book.sheets, limit) } : null;
   },
-  into: async (bytes: Uint8Array, title: string, sheets: Sheet[]) => (await import("@/lib/tensor-sheet-download")).intoTheirFile(bytes, title, sheets),
+  into: async (bytes: Uint8Array, title: string, sheets: Sheet[], read?: Uint8Array) => (await import("@/lib/tensor-sheet-download")).intoTheirFile(bytes, title, sheets, read),
   make: async (sheet: TensorSpreadsheet) => (await import("@/lib/tensor-sheets")).spreadsheetXlsx(sheet),
+  link: async (sheets: Sheet[], before?: Sheet[]) => (await import("@/lib/tensor-sheets")).withLinks(sheets, before),
   check: async (sheets: Sheet[], before?: Sheet[]) => (await import("@/lib/tensor-sheets")).afterWriting(sheets, before),
   look: async (sheet: TensorSpreadsheet, asked: unknown) => (await import("@/lib/tensor-sheets")).spreadsheetForBot(sheet, asked as never),
   dress: async (bytes: Uint8Array, asked: unknown) => (await import("@/lib/tensor-sheet-dress")).dressed(bytes, asked),
