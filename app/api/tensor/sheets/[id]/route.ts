@@ -11,6 +11,7 @@ import {
   spreadsheetJson,
   updateSpreadsheet,
 } from "@/lib/tensor-sheets";
+import { keepSpreadsheetFile, MAX_FILE_BYTES } from "@/lib/tensor-sheet-file";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -24,7 +25,8 @@ function json(body: unknown, status = 200) {
 /**
  * One of their spreadsheets, for its panel or page: `{ spreadsheet }`, its cells as typed and as
  * shown. With `?format=xlsx`, the whole of it to download as an Excel file; with `?format=csv`, one
- * sheet (`&sheet=`, counted from 0) as CSV.
+ * sheet (`&sheet=`, counted from 0) as CSV. The Excel file says which it is in x-sheet-revision,
+ * which the editor on the page gives back with its changes.
  */
 export async function GET(request: NextRequest, context: Context) {
   const session = await authenticateTensorBillingRequest(request);
@@ -37,7 +39,7 @@ export async function GET(request: NextRequest, context: Context) {
     if (format === null) return json({ spreadsheet: spreadsheetJson(sheet) });
     const send = (body: string | Buffer, name: string, type: string) =>
       new NextResponse(typeof body === "string" ? body : new Uint8Array(body), {
-        headers: { ...noStoreHeaders(), "content-disposition": `attachment; filename="${name}"`, "content-type": type },
+        headers: { ...noStoreHeaders(), "x-sheet-revision": sheet.updated_at, "content-disposition": `attachment; filename="${name}"`, "content-type": type },
       });
     if (format === "xlsx") {
       const { bytes, extension } = await spreadsheetFile(sheet);
@@ -75,6 +77,29 @@ export async function PATCH(request: NextRequest, context: Context) {
   } catch (error) {
     if (error instanceof SheetError) return json({ error: error.message }, error.status);
     console.error("[Tensor Sheets] Saving a spreadsheet failed", error);
+    return json({ error: "The spreadsheet could not be saved. Try again shortly." }, 503);
+  }
+}
+
+/**
+ * Keeps the whole Excel file as the editor on the page has it, if nobody has changed the
+ * spreadsheet since the x-sheet-revision it names. Answers with the new one, or 409.
+ */
+export async function PUT(request: NextRequest, context: Context) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  const { id } = await context.params;
+  const was = request.headers.get("x-sheet-revision");
+  if (!was) return json({ error: "Say which revision was changed, in x-sheet-revision." }, 400);
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_FILE_BYTES) return json({ error: "That spreadsheet is too large to keep here." }, 413);
+  try {
+    const sheet = await readSpreadsheet(session.admin, session.user.id, id);
+    if (!sheet) return json({ error: "That spreadsheet does not exist." }, 404);
+    const kept = await keepSpreadsheetFile(session.admin, session.user.id, sheet, new Uint8Array(await request.arrayBuffer()), was);
+    return json({ revision: kept.updated_at });
+  } catch (error) {
+    if (error instanceof SheetError) return json({ error: error.message }, error.status);
+    console.error("[Tensor Sheets] Saving a spreadsheet's file failed", error);
     return json({ error: "The spreadsheet could not be saved. Try again shortly." }, 503);
   }
 }

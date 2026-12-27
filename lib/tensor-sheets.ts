@@ -321,14 +321,37 @@ export async function findSpreadsheet(admin: Admin, userId: string, chatId: stri
   return found ? readSpreadsheet(admin, userId, found.id) : null;
 }
 
-/** Keeps a change to a spreadsheet: its title, its sheets, or both. */
-export async function updateSpreadsheet(admin: Admin, userId: string, id: string, change: { title?: unknown; sheets?: unknown }): Promise<TensorSpreadsheet> {
-  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+/** Someone else changed it first: read it again, and make the change to what it is now. */
+export class SheetMoved extends SheetError {
+  constructor() {
+    super("The spreadsheet has just changed. Look again, then make your change.", 409);
+  }
+}
+
+/**
+ * Keeps a change to a spreadsheet: its title, its sheets, the file they are in, or all of these.
+ * With `was` (its updated_at as it was read), only if nobody has changed it since.
+ */
+export async function updateSpreadsheet(
+  admin: Admin,
+  userId: string,
+  id: string,
+  change: { title?: unknown; sheets?: unknown; source?: SheetSource },
+  was?: string,
+): Promise<TensorSpreadsheet> {
+  // A new name alone is no change to the cells: what is being typed in it still goes over this revision.
+  const patch: Record<string, unknown> = change.sheets !== undefined || change.source !== undefined ? { updated_at: new Date().toISOString() } : {};
   if (change.title !== undefined) patch.title = cleanTitle(change.title);
   if (change.sheets !== undefined) patch.sheets = cleanSheets(change.sheets);
-  const { data, error } = await admin.from(TABLE).update(patch).eq("id", id).eq("user_id", userId).is("archived_at", null).select(COLUMNS).maybeSingle();
+  if (change.source !== undefined) patch.source = change.source;
+  let query = admin.from(TABLE).update(patch).eq("id", id).eq("user_id", userId).is("archived_at", null);
+  if (was !== undefined) query = query.eq("updated_at", was);
+  const { data, error } = await query.select(COLUMNS).maybeSingle();
   if (error) throw error;
-  if (!data) throw new SheetError("That spreadsheet does not exist.", 404);
+  if (!data) {
+    if (was !== undefined && (await readSpreadsheet(admin, userId, id))) throw new SheetMoved();
+    throw new SheetError("That spreadsheet does not exist.", 404);
+  }
   return data as TensorSpreadsheet;
 }
 
@@ -504,6 +527,9 @@ export async function spreadsheetFile(sheet: TensorSpreadsheet): Promise<{ bytes
       // One with macros opens only under its own kind of name.
       if (bytes) return { bytes, extension: /\.xlsm$/i.test(sheet.source.name) ? "xlsm" : "xlsx" };
     } else await kept?.body?.cancel().catch(() => undefined);
+    // Changed in the editor, this file is the spreadsheet. One made again from its cells would lose
+    // the looks and charts in it, and the next change made to that one would lose them for good.
+    if (sheet.source.key.startsWith("sheets/")) throw new SheetError("The spreadsheet could not be opened just now. Try again shortly.", 503);
   }
   return { bytes: await spreadsheetXlsx(sheet), extension: "xlsx" };
 }

@@ -74,6 +74,7 @@ import { missedNote } from "@/lib/tensor-whatsapp-sent";
 import { replyNote } from "@/lib/tensor-whatsapp-replies";
 import { deviceLine, onPhoneApp } from "@/lib/tensor-device";
 import { CHOOSE_MODEL_TOOL, chooseModel, DEFAULT_TENSOR_MODEL, modelFor, modelLine, readChosenModel, tensorModel } from "@/lib/tensor-models";
+import type { TensorSpreadsheet } from "@/lib/tensor-sheets";
 
 
 /** The model a chat answers with unless they chose another (lib/tensor-models.ts), open to every plan. */
@@ -599,7 +600,7 @@ const WRITE_SHEET_TOOL = {
   function: {
     name: "write_sheet",
     description:
-      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. Whatever follows from the figures is a formula too, never typed: which one is better, a status, a difference, a percentage. An empty row counts as a row. Say the money once, in a heading or the title (₦): the download then shows it on every amount. A date (2026-03-05) is a real date: take its month with MONTH or TEXT, never LEFT. A formula that repeats along a row or down a column is written once, in its first cell, and copied with fill, as dragging its corner does (months, instalments, a list's totals): never write it out for each. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with either changes (a few cells) or sheets (all of it again, whole).",
+      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. Whatever follows from the figures is a formula too, never typed: which one is better, a status, a difference, a percentage. An empty row counts as a row. Say the money once, in a heading or the title (₦): the download then shows it on every amount. A date (2026-03-05) is a real date: take its month with MONTH or TEXT, never LEFT. A formula that repeats along a row or down a column is written once, in its first cell, and copied with fill, as dragging its corner does (months, instalments, a list's totals): never write it out for each. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with changes (a few cells), sheets (all of it again, whole) or format (its looks, charts, order, rows and columns).",
     parameters: {
       type: "object",
       properties: {
@@ -641,6 +642,44 @@ const WRITE_SHEET_TOOL = {
               to: { type: "string", description: "Where they go, like D3:M12." },
             },
             required: ["from", "to"],
+          },
+        },
+        format: {
+          type: "array",
+          description:
+            "How it looks and what stands on it, done in order after the cells: colours, borders, number formats, charts, sorting, filters, freezing, inserting or deleting rows and columns. Give it alone with spreadsheet to change only these. Headings, totals, money and dates in a new spreadsheet are dressed already: use this for what they ask for beyond that, and for a chart when one shows the point better than the figures. Everything they set themselves stays.",
+          items: {
+            type: "object",
+            properties: {
+              do: {
+                type: "string",
+                enum: ["look", "borders", "clear_look", "merge", "unmerge", "chart", "remove_chart", "freeze", "filter", "sort", "width", "insert_rows", "delete_rows", "insert_columns", "delete_columns"],
+                description: "look: how cells look. chart: of cells with their headings (first column the names, the others the figures), put beside them. filter: buttons on the heading row (cells none takes them off). width: of columns, to fit what is in them when no width is given. insert_rows: as many empty rows as cells covers, before the first of them; formulas follow.",
+              },
+              sheet: { type: "string", description: "The sheet's name. Needed when there is more than one sheet." },
+              cells: { type: "string", description: "The cells, like A1:F1; whole columns C:D; whole rows 4:6." },
+              bold: { type: "boolean" },
+              italic: { type: "boolean" },
+              underline: { type: "boolean" },
+              strike: { type: "boolean" },
+              color: { type: "string", description: "The words' or borders' colour: #RRGGBB, or none for the usual." },
+              fill: { type: "string", description: "The cells' colour: #RRGGBB, or none." },
+              font: { type: "string" },
+              size: { type: "number", description: "The words' size in points." },
+              align: { type: "string", enum: ["left", "center", "right"] },
+              wrap: { type: "boolean", description: "Long words go on to more lines." },
+              format: { type: "string", description: "An Excel number format: \"₦\"#,##0 or 0.0% or d mmm yyyy." },
+              which: { type: "string", enum: ["all", "outside", "top", "bottom", "left", "right", "none"], description: "Only for borders." },
+              chart: { type: "string", enum: ["column", "bar", "line", "area", "pie", "doughnut", "scatter"], description: "Only for chart: its kind." },
+              title: { type: "string", description: "The chart's title; for remove_chart, the title of the one to take away." },
+              stacked: { type: "boolean", description: "Only for chart." },
+              by: { type: "string", description: "Only for sort: the letter of the column to sort by." },
+              descending: { type: "boolean", description: "Only for sort." },
+              rows: { type: "number", description: "Only for freeze: how many rows stay at the top. 0 with columns 0 lets go." },
+              columns: { type: "number", description: "Only for freeze: how many columns stay at the left." },
+              width: { type: "number", description: "Only for width: in pixels." },
+            },
+            required: ["do"],
           },
         },
         spreadsheet: { type: "string", description: "Only to change one they have: its spreadsheet id. Leave out for a new one." },
@@ -2288,7 +2327,7 @@ export async function POST(request: NextRequest, context: Context) {
                     : { type: "action", name: action.name, input: { spreadsheet: action.input.spreadsheet ?? "" }, status: "failed", error: "There is no such spreadsheet." };
                   result = found ? sheets.spreadsheetForBot(found) : { error: `There is no spreadsheet called ${action.input.spreadsheet}.` };
                 } else {
-                  const given = (key: "sheets" | "changes" | "fill") => {
+                  const given = (key: "sheets" | "changes" | "fill" | "format") => {
                     if (!action.input[key]) return undefined;
                     try {
                       return JSON.parse(action.input[key]!) as unknown;
@@ -2299,19 +2338,51 @@ export async function POST(request: NextRequest, context: Context) {
                   const whole = given("sheets");
                   const changes = given("changes");
                   const fill = given("fill");
-                  const existing = action.input.spreadsheet ? await sheets.findSpreadsheet(admin, user.id, chat.id, action.input.spreadsheet) : null;
+                  const format = given("format");
+                  let existing = action.input.spreadsheet ? await sheets.findSpreadsheet(admin, user.id, chat.id, action.input.spreadsheet) : null;
                   if (action.input.spreadsheet && !existing) throw new sheets.SheetError(`There is no spreadsheet called ${action.input.spreadsheet}. Leave spreadsheet out to make a new one.`);
                   // Their own file, opened whole: what Tensor adds goes beside it.
                   const sent = action.input.file && !existing ? await (await import("@/lib/tensor-sheet-import")).sheetsOfFile(admin, chat.id, action.input.file) : null;
                   if (changes !== undefined && !existing && !sent) throw new sheets.SheetError("Changes are for a spreadsheet they have: give its spreadsheet id, or give sheets for a new one.");
-                  if (whole === undefined && changes === undefined && !sent && !(existing && fill !== undefined)) throw new sheets.SheetError("Give its sheets, or the changes to make.");
+                  if (whole === undefined && changes === undefined && !sent && !(existing && (fill !== undefined || format !== undefined))) throw new sheets.SheetError("Give its sheets, or the changes to make.");
                   const filled = (made: unknown) => (fill === undefined ? made : sheets.filled(sheets.cleanSheets(made), fill, (name) => whole !== undefined && !sent?.sheets.some((one) => one.name === name)));
-                  const written = existing
-                    ? await sheets.updateSpreadsheet(admin, user.id, existing.id, {
-                        title: action.input.title || existing.title,
-                        sheets: filled(changes !== undefined ? sheets.applyChanges(existing.sheets, changes) : (whole ?? existing.sheets)),
-                      })
+                  const change = (one: TensorSpreadsheet) =>
+                    sheets.updateSpreadsheet(
+                      admin,
+                      user.id,
+                      one.id,
+                      { title: action.input.title || one.title, sheets: filled(changes !== undefined ? sheets.applyChanges(one.sheets, changes) : (whole ?? one.sheets)) },
+                      one.updated_at,
+                    );
+                  // They may be typing in it at this moment: then it goes into the sheet as they have just left it.
+                  const rewritten = async (one: TensorSpreadsheet) => {
+                    for (let tries = 0; ; tries += 1) {
+                      try {
+                        return await change(one);
+                      } catch (error) {
+                        if (!(error instanceof sheets.SheetMoved) || tries >= 3) throw error;
+                        const now = await sheets.readSpreadsheet(admin, user.id, one.id);
+                        if (!now) throw error;
+                        existing = one = now;
+                      }
+                    }
+                  };
+                  const isCells = whole !== undefined || changes !== undefined || fill !== undefined || Boolean(action.input.title);
+                  const cellsIn = existing
+                    ? isCells
+                      ? await rewritten(existing)
+                      : existing
                     : await sheets.createSpreadsheet(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || (sent ? sent.name.replace(/\.[^.]+$/, "") : ""), sheets: filled(sent ? sheets.startedFrom(sent.sheets, whole, changes) : whole), source: sent ? { key: sent.key, name: sent.name } : null });
+                  // Its cells are in whatever comes of its looks: a chart that cannot be drawn loses nobody their figures.
+                  const looks =
+                    format === undefined
+                      ? null
+                      : await (await import("@/lib/tensor-sheet-dress")).dressSpreadsheet(admin, user.id, cellsIn, format).catch((error: unknown) => {
+                          if (!(error instanceof sheets.SheetError)) console.error("[Tensor Chats] Formatting a spreadsheet failed", error);
+                          return { sheet: cellsIn, charts: [], done: 0, problems: [error instanceof sheets.SheetError ? error.message : "The format could not be kept just now."] };
+                        });
+                  const written = looks?.sheet ?? cellsIn;
+                  if (looks && !looks.done && !isCells) throw new sheets.SheetError(`Nothing was changed. ${looks.problems.join(" ")}`);
                   // Kept on the message: the spreadsheet's id and title, for its card (never its cells).
                   const before = existing?.sheets ?? sent?.sheets;
                   if (before) justWrote = sheets.cellsWritten(before, written.sheets);
@@ -2322,6 +2393,8 @@ export async function POST(request: NextRequest, context: Context) {
                     title: written.title,
                     ...(sent?.fixed ? { kept_as_figures: `${sent.fixed} formulas in ${sent.name} use something this spreadsheet does not work out, so they are kept as the figures Excel had: they will not change with the rest. Tell them if it matters to what they asked.` } : {}),
                     ...sheets.afterWriting(written.sheets),
+                    ...(looks?.charts.length ? { charts: looks.charts } : {}),
+                    ...(looks?.problems.length ? { not_done: looks.problems, tell_them: "What is in not_done was not done: put it right and try those again, or say so. Never say it was done." } : {}),
                     note: "A card for it shows under your message; say in a line what it is, do not paste it.",
                   };
                 }
@@ -3215,9 +3288,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const sheets = list("sheets");
     const changes = list("changes");
     const fill = list("fill");
+    const format = list("format");
     const file = text("file", 200);
-    return sheets || changes || fill || file
-      ? { name: "write_sheet", input: { ...(file ? { file } : {}), title: text("title", 200), spreadsheet: text("spreadsheet", 200), ...(sheets ? { sheets } : {}), ...(changes ? { changes } : {}), ...(fill ? { fill } : {}) } }
+    return sheets || changes || fill || file || format
+      ? { name: "write_sheet", input: { ...(file ? { file } : {}), title: text("title", 200), spreadsheet: text("spreadsheet", 200), ...(sheets ? { sheets } : {}), ...(changes ? { changes } : {}), ...(fill ? { fill } : {}), ...(format ? { format } : {}) } }
       : null;
   }
   if (call.function.name === "read_sheet") {

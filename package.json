@@ -112,6 +112,7 @@
     "dotenv": "^17.3.1",
     "exceljs": "4.4.0",
     "fast-formula-parser": "1.0.19",
+    "fflate": "0.8.2",
     "fumadocs-core": "^16.10.3",
     "fumadocs-mdx": "^15.0.12",
     "fumadocs-ui": "^16.10.3",

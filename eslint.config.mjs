@@ -26,6 +26,8 @@ const eslintConfig = [
       "output/**",
       "dist-workers/**",
       ".source/**",
+      // Copied from Tensor's desktop app, where it is checked (its scripts/sync-sheets-server.mjs)
+      "lib/tensor-workbook/**",
     ],
   },
 ];
