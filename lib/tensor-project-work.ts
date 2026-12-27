@@ -189,7 +189,7 @@ export async function startProjectWork(
 
 /** What the project's conversation is told: the work, from where it came, and how to answer. */
 export function workPrompt(job: string, project: string): string {
-  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview, and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.] ${job}`;
+  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview; a spreadsheet stays an .xlsx file, opened for them with "node /data/home/tools/tensor.mjs show NAME.xlsx", and never a page about it; and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.] ${job}`;
 }
 
 /** What the computer with the browser is told: the thing to do on a site, and how it is done for someone. */
@@ -322,7 +322,7 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
       : `It could not be finished. What stopped it: ${outcome.failed.slice(0, 1_000)}`;
   const where = project ? `, in their project ${project}` : ", on a website, in the browser on your own computer";
   const look = project
-    ? `They see the work in the project's preview and files, never a terminal: leave out commands, installs, localhost, ports and file paths; when there is something to look at, say it is ready in ${project}'s preview.`
+    ? `They see the work in the project's preview and files, never a terminal: leave out commands, installs, localhost, ports and file paths; when there is a site or app to look at, say it is ready in ${project}'s preview, and when it is a spreadsheet or another file, that it is open in ${project}.`
     : "Say it was sent, submitted or booked only if what the work came back with says the site confirmed it. When it stopped for something of theirs, ask for exactly that, all of it at once; when it is a sign-in, a payment or a check that they are a person, tell them to open your computer from this chat, press Take control and do that part, then tell you to go on. Never ask them to send you a password or a card number.";
   const reply = await serverChatCall(
     job.user_id,
