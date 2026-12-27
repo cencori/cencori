@@ -18,6 +18,11 @@ export function trackTurn(chatId: string, controller: AbortController): () => vo
   };
 }
 
+/** Whether an answer is being written in a conversation now: someone coming back to it is shown that it is. */
+export function isAnswering(chatId: string): boolean {
+  return running.has(chatId);
+}
+
 /** Stops every answer being written in a conversation; how many there were. */
 export function stopTurns(chatId: string): number {
   const set = running.get(chatId);

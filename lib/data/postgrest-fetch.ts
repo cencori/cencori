@@ -18,6 +18,12 @@ export type PostgrestFetchMode = "service" | "request-user";
 
 const REST_PREFIX = "/rest/v1";
 
+/**
+ * The longest any one request waits. There was no limit, and a connection that went quiet held an
+ * answer for ever: nothing was said, and nothing was logged (2026-12-27).
+ */
+const MOST_MS = 60_000;
+
 async function requestUserJwt(): Promise<string> {
     const [{ auth }, { headers }] = await Promise.all([
         import("@/lib/auth/better-auth"),
@@ -53,6 +59,7 @@ export function postgrestFetch(mode: PostgrestFetchMode): typeof fetch {
         headers.delete("apikey");
         headers.set("Authorization", `Bearer ${mode === "service" ? serviceRoleJwt() : await requestUserJwt()}`);
 
-        return fetch(target, { ...init, headers });
+        const signal = init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(MOST_MS)]) : AbortSignal.timeout(MOST_MS);
+        return fetch(target, { ...init, headers, signal });
     };
 }

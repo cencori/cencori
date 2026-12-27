@@ -179,7 +179,17 @@ export async function getFile(bucket: FileBucket, key: string): Promise<Response
     // With a signal, Next's fetch hands over the response itself. Without one it gives a copy and
     // keeps the other (to share between components), and letting go of a copy, `body.cancel()`, then
     // waits for the one nobody reads: a message with a file hung there before it was ever kept.
-    const get = async () => fetch(await s3Config().client.sign(objectUrl(bucket, key)), { signal: new AbortController().signal });
+    // It is also how long storage has to answer. Only to answer: a long file on a slow line may
+    // take its time arriving.
+    const get = async () => {
+        const late = new AbortController();
+        const timer = setTimeout(() => late.abort(new Error("Storage did not answer in time.")), 60_000);
+        try {
+            return await fetch(await s3Config().client.sign(objectUrl(bucket, key)), { signal: late.signal });
+        } finally {
+            clearTimeout(timer);
+        }
+    };
     let response = await get().catch(() => null);
     if (!response || response.status >= 500) {
         void response?.body?.cancel().catch(() => undefined);

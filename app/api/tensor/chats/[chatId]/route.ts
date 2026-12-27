@@ -15,6 +15,7 @@ import {
   type TracePart,
   updatePlainChat,
 } from "@/lib/tensor-chats";
+import { isAnswering } from "@/lib/tensor-turns";
 
 type Context = { params: Promise<{ chatId: string }> };
 
@@ -36,6 +37,7 @@ export async function GET(request: NextRequest, context: Context) {
     ]);
     return json({
       chat: plainChatJson(chat),
+      answering: isAnswering(chat.id),
       messages: messages.map((message) => ({ ...plainMessageJson(message), parts: traces.get(message.id) ?? null })),
     });
   } catch (error) {

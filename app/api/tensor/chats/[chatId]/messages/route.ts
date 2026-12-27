@@ -83,8 +83,14 @@ import type { TensorSpreadsheet } from "@/lib/tensor-sheets";
 /** The model a chat answers with unless they chose another (lib/tensor-models.ts), open to every plan. */
 const CHAT_MODEL = DEFAULT_TENSOR_MODEL;
 
-/** How long one answer may go on. */
-const ANSWER_MAX_TOKENS = 8192;
+/**
+ * How much one step of an answer may write, its thinking with it. At 8,192 a long think left no room
+ * for the spreadsheet after it: Maximo then hands over the call cut off, as if it were whole
+ * (2026-12-27). It takes 128,000; what a message may spend is bounded by nearCeiling, not here.
+ */
+const ANSWER_MAX_TOKENS = 32_000;
+/** The same for the other models someone may choose, which do not all take as much. */
+const OTHER_MAX_TOKENS = 8192;
 /** Times an answer cut off at the length limit is carried on, in the same answer. */
 const MAX_CONTINUATIONS = 2;
 /** Searches one message may make, and results each brings back. */
@@ -133,6 +139,11 @@ const WAITS_FOR_THEM = new Set<string>(["use_app", "use_browser", "tensor_do", "
 function heldNote(messages: string[]): string {
   const listed = messages.map((one) => `"${one.replace(/\s+/g, " ").trim().slice(0, 600)}"`).join(", ");
   return `[Tensor's note, not written by them: while you were writing your last answer they sent ${messages.length === 1 ? "this" : "these"}: ${listed}. ${messages.length === 1 ? "It is" : "They are"} in the conversation just before your last answer, which did not see ${messages.length === 1 ? "it" : "them"}. Answer now, as a person texting does: one answer for all of it when it goes together, or answer each in turn, starting that answer with the message it answers quoted on its own line ("> " then their words), then a blank line, then your answer. Do not repeat what you already said. Do not mention this note.]`;
+}
+
+/** They asked again for an answer that never came, or was cut off: what they sent is the last thing in the chat. */
+function cutOffNote(message: string): string {
+  return `[Tensor's note, not written by them: your answer to their last message, just above ("${message.replace(/\s+/g, " ").trim().slice(0, 600)}"), was cut off before they saw any of it, by a fault here and not by them. Answer that message now, as if it had just come, with whatever files or pictures came with it. Something you began may have been done already: look before making it a second time. Do not mention this note.]`;
 }
 
 function followNote(messages: string[]): string {
@@ -1161,7 +1172,8 @@ export async function POST(request: NextRequest, context: Context) {
     const said = ((came ?? []) as Array<{ id: string; content: string }>).sort((a, b) => followIds.indexOf(a.id) - followIds.indexOf(b.id));
     if (!said.length) return json({ error: "Those messages are not here." }, 404);
     heldTexts = said.map((one) => one.content);
-    text = heldNote(heldTexts);
+    const { data: newest } = await admin.from("tensor_chat_messages").select("id").eq("chat_id", chat.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    text = said.length === 1 && (newest as { id: string } | null)?.id === said[0]!.id ? cutOffNote(heldTexts[0]!) : heldNote(heldTexts);
   }
 
   // What they chose to be answered with. What Tensor does by itself (a hello, texting first, a
@@ -1429,7 +1441,7 @@ export async function POST(request: NextRequest, context: Context) {
         body: JSON.stringify({
           model: using,
           stream: true,
-          max_tokens: Math.min(ANSWER_MAX_TOKENS, tensorModel(using)?.maxTokens ?? ANSWER_MAX_TOKENS),
+          max_tokens: tensorModel(using)?.maxTokens ?? (using === DEFAULT_TENSOR_MODEL ? ANSWER_MAX_TOKENS : OTHER_MAX_TOKENS),
           // A hello and the first words between them need no long thinking, and waiting is all they see of it.
           ...((firstHello || justMet) && using === CHAT_MODEL ? { reasoning_effort: "low" } : {}),
           messages,
@@ -2230,7 +2242,7 @@ export async function POST(request: NextRequest, context: Context) {
                 ? "That is not something you can do here."
                 : parsed
                   ? `That ${call.function.name} call was missing what it needs (${("required" in known.function.parameters ? [...known.function.parameters.required] : []).join(", ") || "valid arguments"}). Call it again with them filled in. Nothing else stopped it: there is no quota or billing problem.`
-                  : `That ${call.function.name} call's arguments were not valid JSON, so it did not run. Call it again with the same content as one valid JSON object. Nothing else stopped it: there is no quota or billing problem.`;
+                  : `That ${call.function.name} call's arguments arrived cut off or were not valid JSON, so it did not run. Call it again now, as one valid JSON object${call.function.name === "write_sheet" ? "; if it is long, write part of it first and add the rest with changes and fill" : ""}. Nothing else stopped it: the tool works, and there is no quota or billing problem, so never tell them it refused.`;
               conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error }) });
               continue;
             }
