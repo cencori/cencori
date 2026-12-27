@@ -3,5 +3,5 @@
 # file, which only pulls the image (brimble.toml build.dockerfile). Roll back by
 # pointing this at an older tag. Edit a comment to redeploy the same image.
 # Redeploy: 2026-12-14 (fbf69c3c: migration waited on the nightly backup).
-FROM ghcr.io/cencori/cencori:3e685fd280600aec0daf5ecfe06c536f6ce102ed
+FROM ghcr.io/cencori/cencori:3fc9ca5fe13db4c5fa1127a63a3bde5ed1d949ad
 # redeploy 2026-12-23T11:15Z (d97eb83b: Brimble could not push the built image)
