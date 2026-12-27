@@ -1,6 +1,6 @@
 // Copied from the desktop app by its scripts/sync-sheets-server.mjs. Change it there.
 /** What the readers of a workbook share: its zip, its XML, its colours, and its measures. */
-import { strFromU8, unzipSync } from 'fflate'
+import { strFromU8, unzipSync, zipSync } from 'fflate'
 import { treeOf } from './tree'
 
 /** Why a workbook could not be opened, in words for the reader. */
@@ -32,14 +32,20 @@ export function decoded(text: string): string {
     : plain
 }
 
+/** Made once each: a long sheet asks for the same few of every cell. */
+const readers = new Map<string, RegExp>()
+
 export function attribute(tag: string, name: string): string | null {
-  const found = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(tag)
+  const reads = readers.get(name) ?? new RegExp(`(?:^|\\s)${name}="([^"]*)"`)
+  readers.set(name, reads)
+  const found = reads.exec(tag)
   return found ? decoded(found[1] ?? '') : null
 }
 
 /** Some programs write every tag with a prefix (x:row); the reader below looks for them without. */
 export function unprefixed(xml: string): string {
-  const prefix = /<(\w+):(?:worksheet|sst|styleSheet)\b/.exec(xml)?.[1]
+  // Its first tag says it: what follows can be megabytes.
+  const prefix = /<(\w+):(?:worksheet|sst|styleSheet)\b/.exec(xml.slice(0, 20_000))?.[1]
   return prefix ? xml.replaceAll(`<${prefix}:`, '<').replaceAll(`</${prefix}:`, '</') : xml
 }
 
@@ -149,8 +155,69 @@ export type Package = {
 
 const DAMAGED = 'This Excel file could not be opened. It may be damaged.'
 
+type Files = Record<string, Uint8Array>
+
+/** What is known while many changes are made to one workbook: files not packed yet, and sheets read. */
+let going: {
+  files: WeakMap<Uint8Array, Files>
+  read: WeakMap<Uint8Array, { beside?: Uint8Array; read: unknown }>
+} | null = null
+
+/**
+ * Many changes to a workbook, one after another, without packing and unpacking it between: the
+ * bytes each gives stand for a file not made yet, good only in here. `packed` makes the last one.
+ */
+export function inOneGo<T>(work: (packed: (bytes: Uint8Array) => Uint8Array) => T): T {
+  const before = going
+  const mine: NonNullable<typeof going> = {
+    files: new WeakMap<Uint8Array, Files>(),
+    read: new WeakMap(),
+  }
+  going = mine
+  try {
+    return work((bytes) => {
+      const files = bytes.length ? undefined : mine.files.get(bytes)
+      return files ? zipped(files) : bytes
+    })
+  } finally {
+    going = before
+  }
+}
+
+function zipped(files: Files): Uint8Array {
+  // Packed lightly when long: every change makes the whole file again.
+  const size = Object.values(files).reduce((sum, file) => sum + file.length, 0)
+  return zipSync(files, { level: size > 2_000_000 ? 1 : 6 })
+}
+
+/** A workbook's parts as the file they make. */
+export function packed(files: Files): Uint8Array {
+  if (!going) return zipped(files)
+  const standsFor = new Uint8Array(0)
+  going.files.set(standsFor, { ...files })
+  return standsFor
+}
+
+export const isUnpacked = (bytes: Uint8Array): boolean => going?.files.has(bytes) ?? false
+
+/** What was read out of a part, while it (and the part it was read with) stays as it is. */
+export function readOnce<T>(
+  part: Uint8Array | undefined,
+  read: () => T,
+  isKept: (read: T) => boolean = () => true,
+  beside?: Uint8Array,
+): T {
+  const known = part && going?.read.get(part)
+  if (known && known.beside === beside) return known.read as T
+  const out = read()
+  if (part && going && isKept(out)) going.read.set(part, { beside, read: out })
+  return out
+}
+
 /** Opens the zip an .xlsx is. */
 export function openPackage(bytes: Uint8Array): Package {
+  const known = going?.files.get(bytes)
+  if (known) return packageOf(known)
   let unpacked = 0
   let files: Record<string, Uint8Array>
   try {
@@ -166,6 +233,7 @@ export function openPackage(bytes: Uint8Array): Package {
     if (error instanceof WorkbookError) throw error
     throw new WorkbookError(DAMAGED)
   }
+  going?.files.set(bytes, files)
   return packageOf(files)
 }
 

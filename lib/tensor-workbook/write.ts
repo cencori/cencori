@@ -1,7 +1,7 @@
 // Copied from the desktop app by its scripts/sync-sheets-server.mjs. Change it there.
 /** What the writers of a workbook share: its parts changed as text, so all they do not know stays. */
-import { strToU8, zipSync } from 'fflate'
-import { type Package, unprefixed } from './xml'
+import { strToU8 } from 'fflate'
+import { type Package, packed, unprefixed } from './xml'
 
 /** Why a change was not made, in words for the reader. */
 export class EditError extends Error {
@@ -88,9 +88,7 @@ export function partsOf(zip: Package): Parts {
   return {
     bytes: () => {
       for (const [path, text] of written) files[path] = strToU8(text)
-      // Packed lightly when long: every change makes the whole file again.
-      const size = Object.values(files).reduce((sum, file) => sum + file.length, 0)
-      return zipSync(files, { level: size > 2_000_000 ? 1 : 6 })
+      return packed(files)
     },
     drop: (path) => {
       delete files[path]

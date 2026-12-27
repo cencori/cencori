@@ -85,6 +85,11 @@ export async function readExcel(bytes: Uint8Array): Promise<ReadWorkbook> {
   } catch {
     throw new SheetError("That Excel file could not be opened. It may be damaged or have a password.");
   }
+  return sheetsOfBook(book, formatOf);
+}
+
+/** An open workbook's cells, as they are kept here. */
+export function sheetsOfBook(book: Workbook, formatOf: (book: Workbook, style: number) => string): ReadWorkbook {
   const formats = new Map<number, string>();
   const formatFor = (style: number) => {
     let format = formats.get(style);

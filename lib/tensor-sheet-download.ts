@@ -433,6 +433,6 @@ async function written(bytes: Uint8Array, title: string, sheets: Sheet[]): Promi
   zip.file("xl/_rels/workbook.xml.rels", bookLinks);
   zip.file("[Content_Types].xml", types);
   zip.file(pathFrom("xl", stylesPath.target), styles.text);
-  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", ...(bytes.byteLength > 500_000 ? { compressionOptions: { level: 1 } } : {}) });
 }
 

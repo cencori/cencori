@@ -8,6 +8,7 @@ import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { keepSpreadsheetFile } from "@/lib/tensor-sheet-file";
 import { sheetJob } from "@/lib/tensor-sheet-jobs";
 import { readSpreadsheet, SheetError, SheetMoved, spreadsheetFile, type TensorSpreadsheet } from "@/lib/tensor-sheets";
+import type { Sheet } from "@/lib/tensor-sheet-calc";
 import type { Change } from "@/lib/tensor-workbook/change";
 import type { Chart } from "@/lib/tensor-workbook/drawings";
 import type { Workbook, WorkbookSheet } from "@/lib/tensor-workbook/workbook";
@@ -133,40 +134,44 @@ function changeOf(engine: Engine, sheet: WorkbookSheet, ask: Record<string, unkn
   }
 }
 
-export type Dressed = { bytes: Uint8Array; charts: { sheet: string; title: string }[]; problems: string[]; done: number };
+export type Dressed = { bytes: Uint8Array; charts: { sheet: string; title: string }[]; problems: string[]; done: number; sheets: Sheet[] };
 
 /** A file with each thing asked for done to it in turn; what could not be is said, and the rest goes on. */
 export async function dressed(bytes: Uint8Array, asked: unknown): Promise<Dressed> {
   if (!Array.isArray(asked) || !asked.length) throw new SheetError("Give the format as a list of things to do.");
   if (asked.length > MAX_DRESSINGS) throw new SheetError(`At most ${MAX_DRESSINGS} things at once: take whole ranges (A1:F1), not cells one by one.`);
-  const [engine, { readWorkbook }] = await Promise.all([import("@/lib/tensor-workbook/change"), import("@/lib/tensor-workbook/workbook")]);
-  let now: { book: Workbook; bytes: Uint8Array } = { book: readWorkbook(bytes), bytes };
+  const [engine, { formatOf, readWorkbook }, { sheetsOfBook }] = await Promise.all([import("@/lib/tensor-workbook/change"), import("@/lib/tensor-workbook/workbook"), import("@/lib/tensor-sheet-import")]);
   const problems: string[] = [];
   let done = 0;
-  for (const [at, one] of asked.entries()) {
-    try {
-      const ask = (one ?? {}) as Record<string, unknown>;
-      const name = String(ask.sheet ?? "").trim().toLowerCase();
-      const sheet = name ? now.book.all.find((each) => each.name.toLowerCase() === name) : now.book.sheets.length === 1 ? now.book.sheets[0] : undefined;
-      if (!sheet) throw new SheetError(name ? `There is no sheet called ${String(ask.sheet)}.` : "Say which sheet.");
-      now = engine.changeWorkbook(now.bytes, now.book, sheet.name, changeOf(engine, sheet, ask));
-      done += 1;
-    } catch (error) {
-      const isTold = error instanceof SheetError || (error instanceof Error && error.name === "EditError");
-      if (!isTold) console.error("[Tensor Sheets] A change to a spreadsheet's look failed", error);
-      problems.push(`${at + 1}: ${isTold ? (error as Error).message : "This could not be done to this spreadsheet."}`);
+  // Packed once, at the end: a long file is seconds to pack and read again after each.
+  const now = engine.inOneGo((packed) => {
+    let now: { book: Workbook; bytes: Uint8Array } = { book: readWorkbook(bytes), bytes };
+    for (const [at, one] of asked.entries()) {
+      try {
+        const ask = (one ?? {}) as Record<string, unknown>;
+        const name = String(ask.sheet ?? "").trim().toLowerCase();
+        const sheet = name ? now.book.all.find((each) => each.name.toLowerCase() === name) : now.book.sheets.length === 1 ? now.book.sheets[0] : undefined;
+        if (!sheet) throw new SheetError(name ? `There is no sheet called ${String(ask.sheet)}.` : "Say which sheet.");
+        now = engine.changeWorkbook(now.bytes, now.book, sheet.name, changeOf(engine, sheet, ask));
+        done += 1;
+      } catch (error) {
+        const isTold = error instanceof SheetError || (error instanceof Error && error.name === "EditError");
+        if (!isTold) console.error("[Tensor Sheets] A change to a spreadsheet's look failed", error);
+        problems.push(`${at + 1}: ${isTold ? (error as Error).message : "This could not be done to this spreadsheet."}`);
+      }
     }
-  }
-  return { bytes: now.bytes, charts: now.book.sheets.flatMap((sheet) => chartsOf(sheet).map((one, at) => ({ sheet: sheet.name, title: nameOf(one, at) }))), done, problems };
+    return { book: now.book, bytes: packed(now.bytes) };
+  });
+  return { bytes: now.bytes, charts: now.book.sheets.flatMap((sheet) => chartsOf(sheet).map((one, at) => ({ sheet: sheet.name, title: nameOf(one, at) }))), done, problems, sheets: done ? sheetsOfBook(now.book, formatOf).sheets : [] };
 }
 
 /** Does it to a spreadsheet of theirs, over whatever they change in it meanwhile. */
-export async function dressSpreadsheet(admin: Admin, userId: string, sheet: TensorSpreadsheet, asked: unknown): Promise<Omit<Dressed, "bytes"> & { sheet: TensorSpreadsheet }> {
+export async function dressSpreadsheet(admin: Admin, userId: string, sheet: TensorSpreadsheet, asked: unknown): Promise<Omit<Dressed, "bytes" | "sheets"> & { sheet: TensorSpreadsheet }> {
   for (let one = sheet, tries = 0; ; tries += 1) {
-    const { bytes, ...rest } = await sheetJob("dress", new Uint8Array((await spreadsheetFile(one)).bytes), asked);
+    const { bytes, sheets, ...rest } = await sheetJob("dress", new Uint8Array((await spreadsheetFile(one)).bytes), asked);
     if (!rest.done) return { ...rest, sheet: one };
     try {
-      return { ...rest, sheet: await keepSpreadsheetFile(admin, userId, one, bytes, one.updated_at) };
+      return { ...rest, sheet: await keepSpreadsheetFile(admin, userId, one, bytes, one.updated_at, sheets) };
     } catch (error) {
       if (!(error instanceof SheetMoved) || tries >= 3) throw error;
       const now = await readSpreadsheet(admin, userId, one.id);

@@ -109,4 +109,18 @@ describe("a spreadsheet kept as its Excel file", () => {
     await expect(spreadsheetFile(row)).rejects.toThrow("Try again shortly");
     await expect(keepSpreadsheetFile(admin, "u", row, new Uint8Array([1, 2, 3]), row.updated_at)).rejects.toThrow("not an Excel file");
   });
+
+  it("is given out as it was kept while nothing changed, and with the change in it once something did", async () => {
+    const kept = await keepSpreadsheetFile(admin, "u", row, await file({ A1: "Item", B1: 7 }, true), row.updated_at);
+    const stored = files.get(row.source!.key)!;
+    expect(Buffer.compare((await spreadsheetFile(row)).bytes, Buffer.from(stored))).toBe(0);
+    // As the database says the same moment.
+    row = { ...row, updated_at: row.updated_at.replace("Z", "+00:00") };
+    expect(Buffer.compare((await spreadsheetFile(row)).bytes, Buffer.from(stored))).toBe(0);
+    row = { ...row, updated_at: kept.updated_at };
+    vi.setSystemTime(new Date("2026-12-27T10:05:00Z"));
+    await updateSpreadsheet(admin, "u", ID, { sheets: [{ name: "Shop", rows: [["Item", "8"]] }] }, row.updated_at);
+    const page = await open((await spreadsheetFile(row)).bytes);
+    expect([page.getCell("B1").value, page.getCell("A1").font?.bold]).toEqual([8, true]);
+  });
 });

@@ -2439,7 +2439,7 @@ export async function POST(request: NextRequest, context: Context) {
                     written: true,
                     spreadsheet: written.id,
                     title: written.title,
-                    ...(sent?.fixed ? { kept_as_figures: `${sent.fixed} formulas in ${sent.name} use something this spreadsheet does not work out, so they are kept as the figures Excel had: they will not change with the rest. Tell them if it matters to what they asked.` } : {}),
+                    ...(sent?.fixed ? { kept_as_figures: `Of the formulas in ${sent.name}, only ${sent.fixed} use something this spreadsheet does not work out and are kept as the figures Excel had: they will not change with the rest. All the others (${sent.sheets.reduce((sum, one) => sum + one.rows.reduce((count, row) => count + row.filter((raw) => raw.startsWith("=")).length, 0), 0)}) are live formulas still. Tell them only if it matters to what they asked, with the number ${sent.fixed}.` } : {}),
                     ...(await (await import("@/lib/tensor-sheet-jobs")).sheetJob("check", written.sheets, before)),
                     ...(looks?.charts.length ? { charts: looks.charts } : {}),
                     ...(looks?.problems.length ? { not_done: looks.problems, tell_them: "What is in not_done was not done: put it right and try those again, or say so. Never say it was done." } : {}),

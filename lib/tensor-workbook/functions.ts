@@ -7,6 +7,7 @@
  * them together.
  */
 import FormulaParser from 'fast-formula-parser'
+import { rounded } from './round'
 
 const { FormulaError } = FormulaParser
 
@@ -381,6 +382,10 @@ const ranked = (...args: Arg[]) => rank(args, false)
 const commonest = (...args: Arg[]) => mode(numbers(args))
 
 export const SHEET_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
+  // The parser's own made ROUNDUP(8,0) 9, and lost a hundredth from an exact half.
+  ROUND: (value: Arg, digits: Arg) => rounded(num(value), Math.trunc(num(digits))),
+  ROUNDUP: (value: Arg, digits: Arg) => rounded(num(value), Math.trunc(num(digits)), 'up'),
+  ROUNDDOWN: (value: Arg, digits: Arg) => rounded(num(value), Math.trunc(num(digits)), 'down'),
   SUM: (...args: Arg[]) => sum(numbers(args)),
   AVERAGE: (...args: Arg[]) => mean(numbers(args)),
   // An error in a range is not a number to COUNT, and is something there to COUNTA.

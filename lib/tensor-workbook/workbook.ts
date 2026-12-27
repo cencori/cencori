@@ -30,7 +30,9 @@ import {
   columnPixels,
   decoded,
   isOn,
+  isUnpacked,
   openPackage,
+  readOnce,
   rowPixels,
   themeColors,
   unprefixed,
@@ -462,7 +464,7 @@ function tabColorOf(xml: string, colorOf: ColorReader): string | null {
 /** Opens a workbook, or says in a WorkbookError why it cannot be. */
 export function readWorkbook(bytes: Uint8Array): Workbook {
   // An old .xls and a file with a password are the same kind of container, and not a zip.
-  const container = readCompoundFile(bytes)
+  const container = isUnpacked(bytes) ? null : readCompoundFile(bytes)
   if (container?.has('EncryptedPackage')) throw new WorkbookLocked()
   const old = container?.get('Workbook') ?? container?.get('Book')
   if (old) {
@@ -476,11 +478,14 @@ export function readWorkbook(bytes: Uint8Array): Workbook {
   const zip = openPackage(bytes)
   const { book, pathOf, sheets: listed } = bookOf(zip)
   const stringsPath = pathOf('sharedStrings')
-  const strings = [
-    ...unprefixed((stringsPath && zip.text(stringsPath)) || '').matchAll(
-      /<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g,
-    ),
-  ].map(([, inside]) => wordsOf(inside ?? ''))
+  const wordsPart = stringsPath ? zip.files[stringsPath] : undefined
+  const strings = readOnce(wordsPart, () =>
+    [
+      ...unprefixed((stringsPath && zip.text(stringsPath)) || '').matchAll(
+        /<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g,
+      ),
+    ].map(([, inside]) => wordsOf(inside ?? '')),
+  )
   const styles = zip.parse(pathOf('styles'))
   const theme = zip.parse(pathOf('theme'))
   const colorOf = colorReader(theme)
@@ -489,7 +494,13 @@ export function readWorkbook(bytes: Uint8Array): Workbook {
   const tableStyles = readTableStyles(styles, theme)
   const sheets = listed.map(({ hidden, name, path }) => {
     const xml = zip.text(path) ?? ''
-    const sheet = readSheet(name, xml, strings)
+    // One with a figure still to be worked out is read again: what it counts from may have changed.
+    const isDone = (one: WorkbookSheet) =>
+      ![...one.cells.values()].some((line) => [...line.values()].some((cell) => cell.unknown))
+    const sheet = {
+      ...readOnce(zip.files[path], () => readSheet(name, xml, strings), isDone, wordsPart),
+      name,
+    }
     sheet.tabColor = tabColorOf(xml, colorOf)
     sheet.rules = readRules(unprefixed(xml), looks, colorOf)
     sheet.extras = readExtras(zip, path, xml)

@@ -6,6 +6,7 @@
  * goes into the same file, cell by cell (lib/tensor-sheet-download.ts).
  */
 import type { createAdminClient } from "@/lib/supabaseAdmin";
+import type { Sheet } from "@/lib/tensor-sheet-calc";
 import { sheetJob } from "@/lib/tensor-sheet-jobs";
 import { cleanSheets, sheetFileName, SheetError, SheetMoved, updateSpreadsheet, type TensorSpreadsheet } from "@/lib/tensor-sheets";
 
@@ -19,22 +20,24 @@ const TYPES = {
 };
 const folderOf = (id: string) => `sheets/${id}/`;
 
-/** Keeps the file the editor gave back, if the spreadsheet is still as it was when it was given out. */
-export async function keepSpreadsheetFile(admin: Admin, userId: string, sheet: TensorSpreadsheet, bytes: Uint8Array, was: string): Promise<TensorSpreadsheet> {
+/** Keeps the file the editor gave back, if the spreadsheet is still as it was when it was given out. `cells` are what it holds, where they are known. */
+export async function keepSpreadsheetFile(admin: Admin, userId: string, sheet: TensorSpreadsheet, bytes: Uint8Array, was: string, cells?: Sheet[]): Promise<TensorSpreadsheet> {
   if (sheet.updated_at !== was) throw new SheetMoved();
   if (bytes.byteLength > MAX_FILE_BYTES) throw new SheetError("That spreadsheet is too large to keep here.", 413);
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new SheetError("That is not an Excel file.");
-  const read = await sheetJob("read", "sheet.xlsx", TYPES.xlsx, bytes);
-  const sheets = cleanSheets(read!.sheets);
   const extension = /\.xlsm$/i.test(sheet.source?.name ?? "") ? "xlsm" : "xlsx";
   const name = sheetFileName(sheet.title, extension);
   const { putFile, removeFiles } = await import("@/lib/storage/files");
   const key = `${folderOf(sheet.id)}${crypto.randomUUID()}/${name}`;
-  const stored = await putFile("tensor-files", key, bytes, TYPES[extension]);
-  if (stored.error) throw new Error(stored.error);
   const drop = (old: string) => removeFiles("tensor-files", [old]).catch((error: unknown) => console.error("[Tensor Sheets] An older copy was not removed", error));
   let kept: TensorSpreadsheet;
   try {
+    // Both at once: each is seconds of a long file's saving. Settled, so what was stored can be dropped.
+    const [stored, read] = await Promise.allSettled([putFile("tensor-files", key, bytes, TYPES[extension]), cells ?? sheetJob("read", "sheet.xlsx", TYPES.xlsx, bytes).then((book) => book!.sheets)]);
+    if (read.status === "rejected") throw read.reason;
+    if (stored.status === "rejected") throw stored.reason;
+    if (stored.value.error) throw new Error(stored.value.error);
+    const sheets = cleanSheets(read.value);
     kept = await updateSpreadsheet(admin, userId, sheet.id, { sheets, source: { key, name } }, was);
   } catch (error) {
     await drop(key);

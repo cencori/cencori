@@ -41,7 +41,8 @@ const PACKED_FROM_CHARS = 200_000;
 /** The most the packed cells may come to: the table takes no more (database/brimble/9110). */
 const MAX_PACKED_CHARS = 3_900_000;
 
-export type SheetSource = { key: string; name: string };
+/** `at` is the updated_at the file was kept with: while the two are the same, the file holds every cell as it is. */
+export type SheetSource = { key: string; name: string; at?: string };
 
 export type TensorSpreadsheet = {
   id: string;
@@ -373,7 +374,7 @@ export async function updateSpreadsheet(
   const patch: Record<string, unknown> = change.sheets !== undefined || change.source !== undefined ? { updated_at: new Date().toISOString() } : {};
   if (change.title !== undefined) patch.title = cleanTitle(change.title);
   if (change.sheets !== undefined) patch.sheets = await packed(cleanSheets(change.sheets));
-  if (change.source !== undefined) patch.source = change.source;
+  if (change.source !== undefined) patch.source = change.sheets !== undefined ? { ...change.source, at: patch.updated_at } : change.source;
   let query = admin.from(TABLE).update(patch).eq("id", id).eq("user_id", userId).is("archived_at", null);
   if (was !== undefined) query = query.eq("updated_at", was);
   const { data, error } = await query.select(COLUMNS).maybeSingle();
@@ -603,7 +604,10 @@ export async function spreadsheetFile(sheet: TensorSpreadsheet): Promise<{ bytes
     const kept = await getFile("tensor-files", sheet.source.key).catch(() => null);
     if (kept?.ok) {
       const { sheetJob } = await import("@/lib/tensor-sheet-jobs");
-      const bytes = await sheetJob("into", new Uint8Array(await kept.arrayBuffer()), sheet.title, sheet.sheets);
+      const theirs = Buffer.from(await kept.arrayBuffer());
+      // Nothing was changed since it was kept: it is given as it is, not read and written all over again.
+      const isSame = Boolean(sheet.source.at) && Date.parse(sheet.source.at!) === Date.parse(sheet.updated_at);
+      const bytes = isSame ? theirs : await sheetJob("into", new Uint8Array(theirs), sheet.title, sheet.sheets);
       // One with macros opens only under its own kind of name.
       if (bytes) return { bytes, extension: /\.xlsm$/i.test(sheet.source.name) ? "xlsm" : "xlsx" };
     } else await kept?.body?.cancel().catch(() => undefined);

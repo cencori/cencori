@@ -6,6 +6,9 @@
  * over the figures of each row. Only + - * / and ROUND and ABS over cells and numbers, only over
  * figures and empty cells, and only where the parser would come to a figure: all else is left to it.
  */
+
+import { rounded } from './round'
+
 type Run = (figures: number[]) => number
 export type Quick = { cells: { col: number; row: number }[]; run: Run }
 
@@ -109,11 +112,8 @@ function read(shape: string): Run | null {
       at += 1
       if (!/^\d$/.test(digits)) throw new Error('digits')
       must(')')
-      const by = 10 ** Number(digits)
-      return (figures) => {
-        const figure = one(figures)
-        return ((figure > 0 ? 1 : -1) * Math.round(Math.abs(figure) * by)) / by
-      }
+      const kept = Number(digits)
+      return (figures) => rounded(one(figures), kept)
     }
     throw new Error(word)
   }

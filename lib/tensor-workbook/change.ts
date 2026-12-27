@@ -47,7 +47,7 @@ import {
   withoutAttribute,
   withSheetPart,
 } from './write'
-import { attribute, bookOf, openPackage } from './xml'
+import { attribute, bookOf, inOneGo, openPackage } from './xml'
 
 export type Borders = 'all' | 'bottom' | 'left' | 'none' | 'outside' | 'right' | 'top'
 /** Cells taken from a sheet to be put somewhere else. */
@@ -965,4 +965,4 @@ function recounted(parts: Parts, before: Workbook): { book: Workbook; bytes: Uin
 }
 
 export type { Area, CellEdit, LookPatch, SheetChange, Shift }
-export { areaOf, columnName, formulaAfter, refOf }
+export { areaOf, columnName, formulaAfter, inOneGo, refOf }
