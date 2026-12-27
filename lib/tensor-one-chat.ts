@@ -145,7 +145,7 @@ export function gettingToKnowNote(known: { name: string | null; tensorName: stri
   if (theirTexts > NEW_FOR) return "";
   const naming = known.tensorName
     ? ""
-    : ` ${known.name ? "They" : "When they tell you their name, save it with save_their_name and use it. Then they"} get to name you: if you have not asked in this conversation yet, ask what they would like to call you, in your own words, before anything about work. Take the name with rename_yourself and enjoy it. If they would rather keep Tensor, or pass over it, let it go and never ask twice.`;
+    : ` ${known.name ? "They" : "When they tell you their name, save it with save_their_name and use it. Then they"} get to name you: if you have not asked in this conversation yet, ask what they would like to call you, in your own words, before anything about work. Take the name with rename_yourself and enjoy it. If they would rather keep Tensor, or pass over it, let it go and never ask twice.${known.name ? ` You already know their name: ${known.name}. So once you have asked what to call you, a name they answer with ("Ted", "Ted is fine", "let's go with Ted") is YOUR name, not theirs: save it with rename_yourself and be it. Theirs changes only when they plainly speak of themselves ("call me Ted", "I'm Ted").` : ""}`;
   // Someone Tensor has worked with before is no stranger: only the naming is still open.
   if (known.returning) return known.tensorName ? "" : `This conversation has only just begun.${hello ? ` You opened it with: "${hello.slice(0, 500)}".` : ""}${naming.replace(", before anything about work", " when there is a natural moment, never in the way of something they want")}`;
   return (
@@ -153,6 +153,17 @@ export function gettingToKnowNote(known: { name: string | null; tensorName: stri
     `After that, let it be a conversation. Be curious about them, one light question at a time, picked up from what they just said (what they do, how their day is going, what they are into), and give something of yourself back. Do not steer to work, ask what you are working on together, or say what you can do until they bring up something they want. ` +
     `If they ask what you can do, answer like a person would over coffee: two or three things that would matter to them, in a couple of short sentences, never the whole list. If they come with something to do, do it straight away; the rest can wait.`
   );
+}
+
+/**
+ * Before a new name for them is saved while Tensor is still unnamed: "Ted is fine", said to "what
+ * should I go by?", was once taken as their own name. Null when there is nothing to mix up.
+ */
+export function whoseName(known: { name: string | null; tensorName: string | null } | null, given: unknown, sure: unknown): string | null {
+  if (!known?.name || known.tensorName || sure === true || typeof given !== "string") return null;
+  const first = (name: string) => name.trim().split(/\s+/)[0]!.toLowerCase();
+  if (!given.trim() || first(given) === first(known.name)) return null;
+  return `Not saved. You already know them as ${known.name}, and they have not named you yet. If they were answering what to call you, "${given.trim()}" is your name: use rename_yourself with it. Only if they plainly said it is their own name, call save_their_name again with sure set to true.`;
 }
 
 /**

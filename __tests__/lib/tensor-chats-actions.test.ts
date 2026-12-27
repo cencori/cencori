@@ -6,7 +6,7 @@ describe("what an answer did, as the model reads it next time", () => {
 
   it("says a project was proposed, and whether it was created", () => {
     expect(actionNote([proposal], false)).toBe(
-      '[Tensor\'s note, not written by them: in your previous answer you proposed the project "Photography Portfolio" (a card with a Create project button was shown under your answer).]',
+      '[Tensor\'s note, not written by them: in your previous answer you proposed the project "Photography Portfolio" (a card with a Create project button was shown).]',
     );
     expect(actionNote([proposal], true)).toContain("the person has since created it");
   });

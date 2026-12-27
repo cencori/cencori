@@ -547,7 +547,7 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
       case "propose_project":
         return action.input.start === "yes"
           ? `created the project "${action.input.name ?? "a project"}" and Tensor started building in it`
-          : `proposed the project "${action.input.name ?? "a project"}" (a card with a Create project button was shown under your answer${created ? "; the person has since created it" : ""})`;
+          : `proposed the project "${action.input.name ?? "a project"}" (a card with a Create project button was shown${created ? "; the person has since created it" : ""})`;
       case "continue_in_project":
         return `offered to continue in the project "${action.input.project ?? "a project"}" (a card with a button to go there was shown)`;
       case "web_search":
@@ -611,7 +611,7 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
       case "read_chat":
         return "read one of their earlier chats";
       case "deep_research":
-        return `started deep research on "${action.input.question ?? "their question"}" (a research card under your answer shows its progress, and the report will be posted in this chat when it is done)`;
+        return `started deep research on "${action.input.question ?? "their question"}" (a research card shows its progress, and the report will be posted in this chat when it is done)`;
       case "ask_questions": {
         let asked: { question: string; options?: string[] }[] = [];
         try {
@@ -627,13 +627,13 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
       case "show_order":
         return shopCardNote(action.name, action.input.card);
       case "schedule_task":
-        return `set up the schedule "${action.input.title ?? "a task"}" (${action.input.when ?? ""}), shown as a line under your answer`;
+        return `set up the schedule "${action.input.title ?? "a task"}" (${action.input.when ?? ""}), shown as a line of its own`;
       case "manage_schedule":
         return `changed the schedule "${action.input.title ?? ""}" (${(action.input.action ?? "").replace("_", " ")})`;
       case "scheduled_run":
         return `ran their scheduled task "${action.input.title ?? ""}" on its own (they were not there; this answer was posted and emailed to them)`;
       case "work_on_computer":
-        return `handed this job to your computer: "${(action.input.job ?? "").slice(0, 200)}" (a card under your answer follows it; its result comes into this conversation when it is done)`;
+        return `handed this job to your computer: "${(action.input.job ?? "").slice(0, 200)}" (a card follows it; its result comes into this conversation when it is done)`;
       case "rename_yourself":
         return action.input.name ? `took the name "${action.input.name}" they gave you (it shows over your face now)` : "went back to the name Tensor";
       case "choose_model":

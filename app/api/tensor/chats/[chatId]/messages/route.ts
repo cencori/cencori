@@ -155,7 +155,7 @@ function arrivalNote(name: string, how: "new" | "github" | "code", canWork: bool
 }
 
 function connectedNote(app: string): string {
-  return `[Tensor's note, not written by them: they just connected ${app} from the card under your message. If you were waiting on it to do something for them, do it now, with it, and tell them it is done. If not, say in a few words that it is connected and what it lets you do. Do not mention this note.]`;
+  return `[Tensor's note, not written by them: they just connected ${app} from its card. If you were waiting on it to do something for them, do it now, with it, and tell them it is done. If not, say in a few words that it is connected and what it lets you do. Do not mention this note.]`;
 }
 
 /** Steps that show nothing in a bot's conversation: an answer made only of these has said nothing. */
@@ -489,7 +489,7 @@ const CONNECT_APP_TOOL = {
   function: {
     name: "connect_app",
     description:
-      "Connect an app for them (Gmail, Google Calendar, Slack, GitHub, Notion, Chowdeck, Paystack…), by its name, when they ask to connect one or ask for something only an app of theirs can do. Say nothing about connecting until this answers: an app may not be available. An app they sign in to shows them a card with a Connect button under your message: do not paste a link; tell them in a line to tap Connect, and once they have, you carry on with what they wanted. An app that is not there to connect: say so plainly, once. An app that takes keys (an API key, a token) shows them a field for each above their message box, and the keys go straight to the app, never through this conversation: tell them in a line to fill them in there. Never ask them to type a key in a message.",
+      "Connect an app for them (Gmail, Google Calendar, Slack, GitHub, Notion, Chowdeck, Paystack…), by its name, when they ask to connect one or ask for something only an app of theirs can do. Say nothing about connecting until this answers: an app may not be available. An app they sign in to shows them a card with a Connect button: do not paste a link; ask them in one short line to connect it, without saying where the button is, and once they have, you carry on with what they wanted. An app that is not there to connect: say so plainly, once. An app that takes keys (an API key, a token) shows them a field for each above their message box, and the keys go straight to the app, never through this conversation: tell them in a line to fill them in there. Never ask them to type a key in a message.",
     parameters: {
       type: "object",
       properties: { app: { type: "string", description: "The app, by name." } },
@@ -535,7 +535,7 @@ const WRITE_DOCUMENT_TOOL = {
   function: {
     name: "write_document",
     description:
-      "Write a document for them: a letter, a proposal, a brief, a plan, notes, an essay, a report that is not deep research. The whole of it, in Markdown; its title goes in title, not again as a heading at the top. It opens as a card under your message, which they tap to read, edit and download (Word, PDF) in your panel; never paste the document into the conversation, say in a line what it is. To change one they already have, read it first with read_document (they may have edited it), then write it again whole, with its document id.",
+      "Write a document for them: a letter, a proposal, a brief, a plan, notes, an essay, a report that is not deep research. The whole of it, in Markdown; its title goes in title, not again as a heading at the top. It shows as a card, which they tap to read, edit and download (Word, PDF) in your panel; never paste the document into the conversation, say in a line what it is. To change one they already have, read it first with read_document (they may have edited it), then write it again whole, with its document id.",
     parameters: {
       type: "object",
       properties: {
@@ -601,7 +601,7 @@ const WRITE_SHEET_TOOL = {
   function: {
     name: "write_sheet",
     description:
-      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. Whatever follows from the figures is a formula too, never typed: which one is better, a status, a difference, a percentage. An empty row counts as a row. Say the money once, in a heading or the title (₦): the download then shows it on every amount. A date (2026-03-05) is a real date: take its month with MONTH or TEXT, never LEFT. A formula that repeats along a row or down a column is written once, in its first cell, and copied with fill, as dragging its corner does (months, instalments, a list's totals): never write it out for each. It opens as a card under your message, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with changes (a few cells), sheets (all of it again, whole) or format (its looks, charts, order, rows and columns).",
+      "Make a spreadsheet for them: a budget, an invoice, a price list, a stock count, a schedule, a table of figures they will keep, sort or download. Give its sheets (tabs), each with its name and rows; each row a list of cells as text, as typed into a spreadsheet: a number plainly (1500, 12.5, 15%), words, or a formula starting with = (=SUM(B2:B9), =B2*C2, ='Sales'!D9). Put headings in the first row and use formulas for totals, so they stay right when they change a figure. Whatever follows from the figures is a formula too, never typed: which one is better, a status, a difference, a percentage. An empty row counts as a row. Say the money once, in a heading or the title (₦): the download then shows it on every amount. A date (2026-03-05) is a real date: take its month with MONTH or TEXT, never LEFT. A formula that repeats along a row or down a column is written once, in its first cell, and copied with fill, as dragging its corner does (months, instalments, a list's totals): never write it out for each. It shows as a card, which they tap to see, edit and download (Excel, CSV) in your panel; never paste the table into the conversation, say in a line what it is. To change one they have, read it first with read_sheet (they may have edited it), then give its spreadsheet id with changes (a few cells), sheets (all of it again, whole) or format (its looks, charts, order, rows and columns).",
     parameters: {
       type: "object",
       properties: {
@@ -778,12 +778,13 @@ const THEIR_NAME_TOOL = {
   type: "function",
   function: {
     name: "save_their_name",
-    description: "Save the name they go by, when they tell you or change it: it is how you and the app address them from then on. Never say it is saved unless this succeeded.",
+    description: "Save the name they go by, when they tell you or change it: it is how you and the app address them from then on. Never for a name they give you in answer to what to call you: that one is yours (rename_yourself). Never say it is saved unless this succeeded.",
     parameters: {
       type: "object",
       properties: {
         first_name: { type: "string", description: "Their first name, or the name they go by." },
         last_name: { type: "string", description: "Their last name, when they gave it." },
+        sure: { type: "boolean", description: "Only after you were asked whose name it is: true when they plainly said it is their own." },
       },
       required: ["first_name"],
     },
@@ -1444,6 +1445,7 @@ export async function POST(request: NextRequest, context: Context) {
   // How it is with them in their one chat: what it has learned of how to be, and, while they are new
   // to each other, what they are still finding out.
   const theirTexts = history.filter((one) => one.role === "user").length;
+  let met: { name: string | null; tensorName: string | null } | null = null;
   const [manner, meeting, mailLine] =
     home && oneChat && !schedule && !firstHello
       ? await Promise.all([
@@ -1451,7 +1453,10 @@ export async function POST(request: NextRequest, context: Context) {
           theirTexts < 10 && !checkingIn
             ? oneChat
                 .whoTheyAre(admin, user, chat.id, projects)
-                .then((known) => oneChat.gettingToKnowNote(known, history.find((one) => one.role === "assistant" && one.content)?.content ?? null, theirTexts + 1))
+                .then((known) => {
+                  met = known;
+                  return oneChat.gettingToKnowNote(known, history.find((one) => one.role === "assistant" && one.content)?.content ?? null, theirTexts + 1);
+                })
                 .catch(() => "")
             : Promise.resolve(""),
           import("@/lib/tensor-mail-alerts").then(({ mailWishLine }) => mailWishLine(admin, user.id)).catch(() => ""),
@@ -1875,7 +1880,7 @@ export async function POST(request: NextRequest, context: Context) {
           conversation.push({
             role: "system",
             content: begun.ok
-              ? "Tensor has just started the academic version they asked for (a deep research run, shown by its card under your answer). Say so in one or two short lines: what it is and that it lands in its card. Do not call deep_research, do not write any of the report, and say nothing about quotas or limits."
+              ? "Tensor has just started the academic version they asked for (a deep research run, shown by its card). Say so in one or two short lines: what it is and that it lands in its card. Do not call deep_research, do not write any of the report, and say nothing about quotas or limits."
               : `Tensor tried to start the academic version they asked for and it was refused with: "${begun.error}". Tell them that in your own words, in a line or two, with what they can do. Do not invent any other reason, and do not write the report.`,
           });
         }
@@ -2346,7 +2351,7 @@ export async function POST(request: NextRequest, context: Context) {
                     : await docs.createDocument(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title, body: action.input.body });
                   // Kept on the message: the document's id and title, for its card (never its text).
                   step = { type: "action", name: action.name, input: { documentId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
-                  result = { written: true, document: written.id, title: written.title, note: "A card for it shows under your message; say in a line what it is, do not paste it." };
+                  result = { written: true, document: written.id, title: written.title, note: "A card for it shows by itself; say in a line what it is, do not paste it." };
                 }
               } catch (error) {
                 const message = error instanceof docs.DocumentError ? error.message : "The document could not be saved just now.";
@@ -2434,7 +2439,7 @@ export async function POST(request: NextRequest, context: Context) {
                     ...(await (await import("@/lib/tensor-sheet-jobs")).sheetJob("check", written.sheets, before)),
                     ...(looks?.charts.length ? { charts: looks.charts } : {}),
                     ...(looks?.problems.length ? { not_done: looks.problems, tell_them: "What is in not_done was not done: put it right and try those again, or say so. Never say it was done." } : {}),
-                    note: "A card for it shows under your message; say in a line what it is, do not paste it.",
+                    note: "A card for it shows by itself; say in a line what it is, do not paste it.",
                   };
                 }
               } catch (error) {
@@ -2562,7 +2567,7 @@ export async function POST(request: NextRequest, context: Context) {
                   }
                   if (changed || basket) {
                     owedBasket = wanted && basket ? basketCard(basket, { app: connection.name, minor: basketShop.minor, shown: cardsShown(), evidence }) : null;
-                    if (owedBasket) basketNext = "They see this basket as a card under your answer by itself: do not call show_basket. If there is more to change in it, change it; otherwise write one short line, without the items, prices, delivery or paying, and stop. How to pay is looked at once they check out.";
+                    if (owedBasket) basketNext = "They see this basket as a card by itself: do not call show_basket. If there is more to change in it, change it; otherwise write one short line, without the items, prices, delivery or paying, and stop. How to pay is looked at once they check out.";
                     else if (wanted && (!basket || basket.lines.length)) {
                       basketNext = "Show them the basket now with show_basket, before anything about delivery or paying: they check out from it, and that is when you look at how to pay.";
                       console.warn("[Tensor Chats] A basket could not be made into a card", { chat: chat.id, action: tool.operation.name, read: Boolean(basket), lines: basket?.lines.length ?? 0, total: basket?.total !== null });
@@ -2819,7 +2824,7 @@ export async function POST(request: NextRequest, context: Context) {
                   input: { title: made.row.title, task: made.row.task, when, first, timeZone: made.row.time_zone, scheduleId: made.row.id },
                 };
                 result = {
-                  scheduled: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${first}. The person sees this as a line under your answer. If you have not yet said what will happen and when, say it in one line; if you already have, write nothing more. Do not do the task now unless they asked.`,
+                  scheduled: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${first}. The person sees this as a line of its own. If you have not yet said what will happen and when, say it in one line; if you already have, write nothing more. Do not do the task now unless they asked.`,
                 };
                 schedules = [...schedules, { ...made.row, chat_title: chat.title }];
               }
@@ -2846,7 +2851,7 @@ export async function POST(request: NextRequest, context: Context) {
                     started: chatBot
                       ? // A bot's research goes on in the background, with no card while it runs: the report comes back here, with a card that opens it.
                         "The research has started, in the background. When it is done its report comes back in this conversation, with a card that opens the whole of it. Say so in one short line, in your own words; there is nothing for them to watch meanwhile, so never point them to a card or a progress bar. Do not write the report yourself."
-                      : "The research has started. The person sees its progress in a card under your answer, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself.",
+                      : "The research has started. The person sees its progress in a card, and the report will be posted in this chat when it is done. Say so in one short line; do not write the report yourself.",
                   }
                 : { error: begun.error };
             } else if (action.name === "work_on_computer" && action.input.on === "web") {
@@ -2896,7 +2901,7 @@ export async function POST(request: NextRequest, context: Context) {
                   }
                 : { type: "action", ...action, status: "failed", error: started.error };
               result = started.ok
-                ? { started: "You are on it, on your computer, in the background; they see it as a card under your answer, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }
+                ? { started: "You are on it, on your computer, in the background; they see it as a card, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }
                 : { error: started.error };
             } else if (action.name === "send_voice_note") {
               const made: { ok: true; note: VoiceNote } | { ok: false; error: string } = voiceNote
@@ -2963,7 +2968,13 @@ export async function POST(request: NextRequest, context: Context) {
               const tensorNew = renaming ? cleanTensorName(action.input.name) : null;
               const first = renaming ? null : cleanName(action.input.first_name);
               const last = renaming ? null : cleanName(action.input.last_name);
-              const problem = renaming ? (tensorNew === undefined ? "A name for you is up to 24 letters, numbers and spaces, starting with a letter or number." : null) : first ? null : "Their name is missing.";
+              const problem = renaming
+                ? tensorNew === undefined
+                  ? "A name for you is up to 24 letters, numbers and spaces, starting with a letter or number."
+                  : null
+                : first
+                  ? (oneChat?.whoseName(met, first, action.input.sure) ?? null)
+                  : "Their name is missing.";
               const written = problem
                 ? { error: problem }
                 : await writeProfile(admin, user.id, renaming ? { tensor_name: tensorNew ?? null } : { first_name: first!, ...(last ? { last_name: last } : {}) });
@@ -2971,6 +2982,7 @@ export async function POST(request: NextRequest, context: Context) {
                 step = { type: "action", ...action, input: { ...action.input, action: renaming ? "profile.tensor_name" : "profile.name" }, status: "failed", error: written.error };
                 result = { error: written.error };
               } else {
+                if (renaming) met = null;
                 const shown = renaming ? (tensorNew ?? "") : [first, last].filter(Boolean).join(" ");
                 step = { type: "action", name: action.name, input: { name: shown, action: renaming ? "profile.tensor_name" : "profile.name" }, status: "done" };
                 result = renaming
@@ -3521,7 +3533,7 @@ async function githubNames(admin: Parameters<typeof readPlainMessages>[0], userI
   const { githubRepositories } = await import("@/lib/tensor-github-work");
   const found = await githubRepositories(admin, userId).catch(() => null);
   if (!found) return {};
-  if (!found.connected) return { github: "GitHub is not connected. Connect it for them here (GitHub, by name, as any app): a card to connect it shows under your message." };
+  if (!found.connected) return { github: "GitHub is not connected. Connect it for them here (GitHub, by name, as any app): a card to connect it shows by itself." };
   return { github_repositories: found.repositories.slice(0, 40).map((repo) => repo.fullName) };
 }
 

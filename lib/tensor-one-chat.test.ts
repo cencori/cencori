@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { cleanManner, gettingToKnowNote, helloInstructions, homeGreetingNote, mannerLine } = await import("@/lib/tensor-one-chat");
+const { cleanManner, gettingToKnowNote, helloInstructions, homeGreetingNote, mannerLine, whoseName } = await import("@/lib/tensor-one-chat");
 const { cleanTensorName } = await import("@/lib/tensor-profile");
 
 const today = new Date("2026-12-16T12:00:00Z");
@@ -78,6 +78,17 @@ describe("getting to know someone", () => {
   it("saves a name it does not have yet, and does not ask to be named again once it is", () => {
     expect(gettingToKnowNote({ ...roy, name: null }, null, 1)).toContain("save_their_name");
     expect(gettingToKnowNote({ ...roy, tensorName: "Ada" }, null, 2)).not.toContain("rename_yourself");
+  });
+
+  it("takes a name given to its own question as its own, never as theirs", () => {
+    expect(gettingToKnowNote(roy, "Hello, Roy. What should I go by?", 1)).toContain("is YOUR name, not theirs");
+    expect(gettingToKnowNote({ ...roy, name: null }, null, 1)).not.toContain("YOUR name");
+    expect(whoseName(roy, "Ted", undefined)).toContain("rename_yourself");
+    expect(whoseName(roy, "Ted", true)).toBeNull();
+    expect(whoseName(roy, "roy", undefined)).toBeNull();
+    expect(whoseName({ ...roy, tensorName: "Ada" }, "Ted", undefined)).toBeNull();
+    expect(whoseName({ ...roy, name: null }, "Ted", undefined)).toBeNull();
+    expect(whoseName(null, "Ted", undefined)).toBeNull();
   });
 
   it("is over after a few texts, and never treats someone who knows Tensor as a stranger", () => {

@@ -414,7 +414,7 @@ const ACTIONS: Action[] = [
     name: "connection.start",
     area: "connections",
     description:
-      "Connect an app for them (Gmail, Slack, GitHub, Stripe, Paystack…), by its name. Say nothing about connecting until this answers: an app may not be available. An app they sign in to gives back a link: their app shows it as a card with a Connect button under your message, so do not paste the link; tell them in a line to tap Connect. An app that is not there to connect: say so plainly, once. An app that takes keys (an API key, a token) gives back what it needs: their app shows them a field for each above their message box, and the keys go straight to the app, never through this conversation; tell them in a line to fill them in there. Never ask them to type a key in a message.",
+      "Connect an app for them (Gmail, Slack, GitHub, Stripe, Paystack…), by its name. Say nothing about connecting until this answers: an app may not be available. An app they sign in to gives back a link: their app shows it as a card with a Connect button, so do not paste the link; ask them in one short line to connect it, without saying where the button is. An app that is not there to connect: say so plainly, once. An app that takes keys (an API key, a token) gives back what it needs: their app shows them a field for each above their message box, and the keys go straight to the app, never through this conversation; tell them in a line to fill them in there. Never ask them to type a key in a message.",
     params: { app: { type: "string", description: "The app, by name." } },
     required: ["app"],
     run: async (context, input) => {
@@ -458,7 +458,7 @@ const ACTIONS: Action[] = [
           ...(found.slug === "github" ? { note: "GitHub is connected already. A repository Tensor cannot reach is added on GitHub, from GitHub's page in Connections." } : {}),
         };
       }
-      return { app: found.name, link: started.authorize_url, logo: found.logo_url ?? undefined, note: "Their app shows this as a card with a Connect button under your message; it is connected once they have signed in." };
+      return { app: found.name, link: started.authorize_url, logo: found.logo_url ?? undefined, note: "Their app shows this as a card with a Connect button; it is connected once they have signed in." };
     },
   },
   {

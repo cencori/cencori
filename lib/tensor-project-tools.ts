@@ -333,7 +333,7 @@ export async function callProjectTool(caller: ProjectCaller, tool: string, input
         return { isError: true, text: `${why} No card shows here: say in your answer that GitHub needs connecting for this project, so that it is offered to them in their conversation (connecting GitHub, by name).` };
       }
       return {
-        text: `${why} A card under your message lets them ${need === "signin" ? "connect GitHub and choose the repository" : "choose or create the repository"} right here; you are told the moment it is done, and go on from there. End your turn now with one short line. Do not send them to settings, and do not list steps.`,
+        text: `${why} A card in the chat lets them ${need === "signin" ? "connect GitHub and choose the repository" : "choose or create the repository"} right here; you are told the moment it is done, and go on from there. End your turn now with one short line. Do not send them to settings, and do not list steps.`,
         structured: { github: { need, ...(repository ? { repository } : {}), ...(on ? { project: on } : {}) } },
       };
     };
