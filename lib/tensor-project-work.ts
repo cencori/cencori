@@ -383,7 +383,7 @@ export async function settleStalledProjectWork(admin: Admin, job: BotJob, why: s
   const { data } = await admin.from("tensor_cloud_tasks").select("project_name, kind").eq("id", job.task_id ?? "").maybeSingle();
   const task = data as { project_name: string | null; kind?: string | null } | null;
   const project = task?.kind === "computer" ? null : (task?.project_name ?? "the project");
-  const said = await tellThem(job, project, { failed: `${why} Offer to try it again; do not say it is still going.` });
+  const said = await tellThem(job, project, { failed: `${why} Offer to try it again; do not say it is still going. You have not looked at what it left: files it saved before it stopped are still ${project ? "in the project" : "where it was working"} and may be finished or half done. Never say that nothing was made or changed; say they can look, and that you can check it.` });
   if (!said) return;
   const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
   const botId = await chatBotOf(admin, job.plain_chat_id);
