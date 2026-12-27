@@ -335,7 +335,48 @@ const hide = (isHidden: boolean) => (tag: string) => {
   return isHidden ? `${plain} hidden="1"` : plain
 }
 
-function sizedColumns(xml: string, change: Extract<Change, { kind: 'size' }>): string {
+const FITTED_ROWS = 5_000
+const WIDEST = 60
+/** About how many figures wide some words are: capitals and ₦ are wider than a figure. */
+const lengthOf = (text: string): number =>
+  [...text].reduce(
+    (sum, one) => sum + (/[A-ZMW₦%@]/.test(one) ? 1.25 : /[.,:;'il| ]/.test(one) ? 0.6 : 1),
+    0,
+  )
+
+/** How wide columns must be to show what is in them, in Excel's own measure. */
+function widthsNeeded(book: Workbook, sheet: WorkbookSheet, from: number, to: number) {
+  const needed = new Map<number, number>()
+  const alone = new Map<number, number>()
+  for (const [row, line] of sheet.cells) {
+    if (row >= FITTED_ROWS) continue
+    const filled = [...line].filter(([, cell]) => cell.value !== null && cell.value !== '')
+    for (const [column, cell] of filled) {
+      if (column < from || column > to) continue
+      if (
+        sheet.merges.some((one) =>
+          meets(one, { bottom: row, left: column, right: column, top: row }),
+        )
+      )
+        continue
+      const style = book.styles[cell.style]
+      const text = cellText(book, cell)
+      const lines = text.split(style?.wrap ? /\s+/ : '\n').map(lengthOf)
+      const wide = Math.max(...lines) * ((style?.size ?? 11) / 11) * (style?.bold ? 1.08 : 1) + 2
+      // A title over a table runs on past its column, and does not widen it.
+      const into = filled.length === 1 && typeof cell.value === 'string' ? alone : needed
+      into.set(column, Math.min(WIDEST, Math.max(into.get(column) ?? 0, wide)))
+    }
+  }
+  for (const [column, wide] of alone) if (!needed.has(column)) needed.set(column, wide)
+  return needed
+}
+
+function sizedColumns(
+  xml: string,
+  change: Extract<Change, { kind: 'size' }>,
+  widths: ReadonlyMap<number, number> = new Map(),
+): string {
   const [from, to] = [change.from + 1, change.to + 1]
   const runs = runsOf(xml).flatMap((run): Run[] =>
     run.max < from || run.min > to
@@ -374,7 +415,20 @@ function sizedColumns(xml: string, change: Extract<Change, { kind: 'size' }>): s
         ]
       if (size === 'fit') {
         const tag = withoutAttribute(withoutAttribute(seen, 'width'), 'customWidth')
-        return attribute(tag, 'style') ? [{ ...run, tag }] : []
+        const out: Run[] = []
+        let next = run.min
+        const rest = (max: number) => {
+          if (attribute(tag, 'style') && next <= max) out.push({ max, min: next, tag })
+        }
+        const measured = [...widths].filter(([at]) => at + 1 >= run.min && at + 1 <= run.max)
+        for (const [at, wide] of measured.sort(([one], [other]) => one - other)) {
+          rest(at)
+          const sized = withAttribute(tag, 'width', String(Number(Math.max(8.43, wide).toFixed(2))))
+          out.push({ max: at + 1, min: at + 1, tag: withAttribute(sized, 'customWidth', '1') })
+          next = at + 2
+        }
+        rest(run.max)
+        return out
       }
       const width = Math.max(0, (size / 1.15 - 5) / 7)
       return [
@@ -619,8 +673,11 @@ export function changeWorkbook(
   }
 
   if (change.kind === 'size') {
-    if (change.of === 'columns') parts.put(path, sizedColumns(parts.text(path), change))
-    else {
+    if (change.of === 'columns') {
+      const widths =
+        change.size === 'fit' ? widthsNeeded(book, sheet, change.from, change.to) : undefined
+      parts.put(path, sizedColumns(parts.text(path), change, widths))
+    } else {
       const { size } = change
       const tags = new Map<number, (tag: string) => string>()
       for (let row = change.from; row <= Math.min(change.to, change.from + MOST_CELLS); row += 1)

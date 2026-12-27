@@ -13,6 +13,7 @@ import { readCompoundFile } from './compoundFile'
 import { columnName, computeSheets, literal } from './calc'
 import { type Drawing, readDrawings } from './drawings'
 import { type Extras, readExtras } from './extras'
+import { quotedFormat } from './formats'
 import { type Names, readNames } from './names'
 import { type Area, areaOf } from './refs'
 import { type Rule, readRuleLooks, readRules } from './rules'
@@ -527,6 +528,16 @@ export function readWorkbook(bytes: Uint8Array): Workbook {
   }
 }
 
+/** Files hold formats with bare words in them, ₦#,##0, which Excel itself shows well enough. */
+function shownIn(format: number | string, value: number | string, date1904: boolean): string {
+  try {
+    return SSF.format(format, value, { date1904 })
+  } catch (error) {
+    if (typeof format === 'number') throw error
+    return SSF.format(quotedFormat(format), value, { date1904 })
+  }
+}
+
 /** A cell as Excel shows it: ₦1,200.00, 24%, 31 Jan 2026. */
 export function cellText(book: Workbook, cell: SheetCell | undefined): string {
   if (!cell) return ''
@@ -542,7 +553,7 @@ export function cellText(book: Workbook, cell: SheetCell | undefined): string {
   )
     return value
   try {
-    return SSF.format(format, value, { date1904: book.date1904 })
+    return shownIn(format, value, book.date1904)
   } catch {
     return String(value)
   }
@@ -551,7 +562,7 @@ export function cellText(book: Workbook, cell: SheetCell | undefined): string {
 /** A figure as a format shows it: an axis of a chart takes its cells' own. */
 export function shownAs(format: number | string, value: number, date1904: boolean): string {
   try {
-    return SSF.format(format, value, { date1904 })
+    return shownIn(format, value, date1904)
   } catch {
     return String(value)
   }

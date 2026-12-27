@@ -1,6 +1,7 @@
 // Copied from the desktop app by its scripts/sync-sheets-server.mjs. Change it there.
 /** Gives a workbook's styles the looks its cells are dressed in, leaving those it has as they are. */
 
+import { quotedFormat } from './formats'
 import { EditError, escaped, itemsOf, withAttribute, withoutAttribute } from './write'
 import { attribute } from './xml'
 
@@ -79,7 +80,8 @@ export function looksOf(source: string): Looks {
     list.isChanged = true
     return list.items.push(item) - 1
   }
-  const formatId = (code: string): number => {
+  const formatId = (asked: string): number => {
+    const code = quotedFormat(asked)
     const known = KNOWN[code] ?? formats.find((one) => one.code === code)?.id
     if (known !== undefined) return known
     const id = Math.max(163, ...formats.map((one) => one.id)) + 1
