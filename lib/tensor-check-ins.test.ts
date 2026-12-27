@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { answered, beatenNote, decide, decideFollowUp, exploredLines, isSkip, nextMorning, readLocalTime, rhythmFrom, rhythmLine } = await import("@/lib/tensor-check-ins");
+const { answered, beatenNote, decide, decideFollowUp, exploredLines, isSkip, lastSaidLines, nextMorning, readLocalTime, recallFor, rhythmFrom, rhythmLine } = await import("@/lib/tensor-check-ins");
 const { dailyCheckInNote } = await import("@/lib/tensor-one-chat");
 
 const LAGOS = "Africa/Lagos";
@@ -24,9 +24,20 @@ describe("when Tensor texts first", () => {
     expect(decide(base)).toEqual({ kind: "later" });
   });
 
+  it("picks up the conversation before showing them anything new, once", () => {
+    expect(decide({ ...base, lesson: true })).toEqual({ kind: "later" });
+    // Six quiet hours, and it had nothing to say to that conversation: the lesson comes.
+    expect(decide({ ...base, lesson: true, now: at("2026-12-18T16:05:00Z") })).toEqual({ kind: "learn" });
+    // Said once already today, and answered.
+    expect(decide({ ...base, lesson: true, now: at("2026-12-18T17:30:00Z"), lastAt: "2026-12-18T14:10:00Z", theirLastAt: "2026-12-18T14:10:00Z", checkIns: [{ at: "2026-12-18T14:00:00Z", kind: "later" }] })).toEqual({ kind: "learn" });
+  });
+
+  it("never follows one they left unanswered with another", () => {
+    expect(decide({ ...base, now: at("2026-12-18T17:30:00Z"), lastAt: "2026-12-18T14:01:00Z", checkIns: [{ at: "2026-12-18T14:01:00Z", kind: "later" }] })).toMatchObject({ why: "waiting for them" });
+  });
+
   it("shows them something it can do once a day, from noon", () => {
-    expect(decide({ ...base, lesson: true })).toEqual({ kind: "learn" });
-    expect(decide({ ...base, lesson: true, now: at("2026-12-18T10:30:00Z"), lastAt: "2026-12-18T07:00:00Z", theirLastAt: "2026-12-18T07:00:00Z" })).toMatchObject({ why: "later today", next: at("2026-12-18T11:00:00Z") });
+    expect(decide({ ...base, lesson: true, now: at("2026-12-18T10:30:00Z"), lastAt: "2026-12-18T04:00:00Z", theirLastAt: "2026-12-18T04:00:00Z" })).toMatchObject({ why: "later today", next: at("2026-12-18T11:00:00Z") });
     expect(decide({ ...base, lesson: true, now: at("2026-12-18T17:30:00Z"), lastAt: "2026-12-18T14:01:00Z", checkIns: [{ at: "2026-12-18T14:01:00Z", kind: "learn" }] })).toMatchObject({ why: "waiting for them" });
   });
 
@@ -62,8 +73,8 @@ describe("when Tensor texts first", () => {
     expect(decide({ ...week, now: at("2027-01-30T08:05:00Z") })).toMatchObject({ why: "not active" });
   });
 
-  it("speaks first at most twice a day", () => {
-    const verdict = decide({ ...base, now: at("2026-12-18T19:00:00Z"), lastAt: "2026-12-18T15:00:00Z", theirLastAt: "2026-12-18T15:00:00Z", checkIns: [{ at: "2026-12-18T14:00:00Z", kind: "later" }, { at: "2026-12-18T08:00:00Z", kind: "later" }] });
+  it("speaks first at most three times a day", () => {
+    const verdict = decide({ ...base, now: at("2026-12-18T19:00:00Z"), lastAt: "2026-12-18T15:00:00Z", theirLastAt: "2026-12-18T15:00:00Z", checkIns: [{ at: "2026-12-18T14:00:00Z", kind: "later" }, { at: "2026-12-18T11:00:00Z", kind: "learn" }, { at: "2026-12-18T08:00:00Z", kind: "morning" }] });
     expect(verdict).toMatchObject({ why: "enough today" });
   });
 });
@@ -204,6 +215,23 @@ describe("the note for a follow-up or an event", () => {
   });
   it("never says SKIP when they opened the chat themselves", () => {
     expect(dailyCheckInNote(known, now, LAGOS)).not.toContain("SKIP");
+  });
+});
+
+describe("where they really are", () => {
+  const said = [
+    { role: "assistant", content: "Morning!", created_at: "2026-12-18T08:05:00Z" },
+    { role: "user", content: "Interview at 2, I'm scared", created_at: "2026-12-18T08:10:00Z" },
+    { role: "assistant", content: "You'll do well.", created_at: "2026-12-18T08:11:00Z" },
+  ];
+  it("says when each thing was said, on their clock", () => {
+    expect(lastSaidLines(said, LAGOS, 2)).toBe("- Fri 18 Dec, 09:10, them: Interview at 2, I'm scared\n- Fri 18 Dec, 09:11, you: You'll do well.");
+    const note = dailyCheckInNote({ name: "Ada", returning: true, latest: null, tensorName: null }, at("2026-12-18T17:00:00Z"), LAGOS, { mode: "later", explored: [], recent: [], lastSaid: lastSaidLines(said, LAGOS), elsewhere: "- a project" });
+    expect(note).toContain("Interview at 2");
+    expect(note).toContain("elsewhere");
+  });
+  it("looks up in memory what they talked about, never the note", () => {
+    expect(recallFor(said, "how the interview went")).toBe("how the interview went\nInterview at 2, I'm scared");
   });
 });
 

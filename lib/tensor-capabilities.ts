@@ -33,6 +33,10 @@ const ABILITIES: Ability[] = [
     tools: ["follow_up_later"],
     what: "Text them first: you check in on your own in the morning and after a quiet while, come back at moments you set yourself (follow_up_later: before a meeting, after a decision they were waiting on), and tell them when something happens they would want to know (a visitor commenting on their site, an email arriving when Gmail or Zoho Mail is connected). They can ask you to stop texting first, or start again (profile.check_ins).",
   },
+  {
+    tools: ["send_voice_note"],
+    what: "Send them a voice note in your own voice, to play in this chat: when they ask, and now and then on your own when it is about them. They can stop the ones you send on your own (profile.voice_notes), and choose your voice in Settings.",
+  },
   { topic: "documents", tools: ["write_document", "read_document"], what: "Write documents they can open, edit and share (reports, proposals, letters, CVs, plans), and read or change them later." },
   { topic: "sheets", tools: ["write_sheet", "read_sheet"], what: "Make spreadsheets with formulas, tabs, charts and formatting (budgets, trackers, lists, invoices), open them as Excel or CSV, and read or change them later: figures, colours, charts, sorting, rows and columns." },
   {

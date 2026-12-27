@@ -132,7 +132,7 @@ function readInfoFrame(bytes: Uint8Array, offset: number, length: number): { del
     return null;
 }
 
-function readFrame(bytes: Uint8Array, offset: number): { length: number; seconds: number; sampleRate: number } | null {
+export function readFrame(bytes: Uint8Array, offset: number): { length: number; seconds: number; sampleRate: number } | null {
     const b1 = bytes[offset + 1];
     const b2 = bytes[offset + 2];
     if (bytes[offset] !== 0xff || (b1 & 0xe0) !== 0xe0) return null;

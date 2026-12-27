@@ -501,6 +501,7 @@ export type ChatAction =
   | "choose_model"
   | "watch_email"
   | "follow_up_later"
+  | "send_voice_note"
   | "react"
   | "open_panel"
   | "ask_bot"
@@ -578,6 +579,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `opened the panel beside the conversation on ${action.input.name ? `"${action.input.name}"` : "your computer"} (${action.input.view ?? "preview"})`;
       case "check_usage":
         return "checked the person's usage";
+      case "send_voice_note":
+        return `sent ${action.input.words && action.input.words.length < 200 ? `"${action.input.words}"` : "that"} as a voice note, in your voice (they can play it or read it)`;
       case "link_whatsapp":
         return "gave them a link to text you from their WhatsApp (it works for 30 minutes)";
       case "use_app": {

@@ -7,9 +7,9 @@ import { dayWhere } from "@/lib/tensor-one-chat";
 /*
  * Tensor texts first (database/brimble/9360_tensor_check_ins.sql). In their one chat Tensor does not
  * only answer, it comes in, the way a friend who works for them would:
- * - every day, in the morning, with something it could do for them that day; and once more later,
- *   showing them one thing it can do that they have not tried (nextLesson in
- *   lib/tensor-capabilities.ts), or picking up what was left open (decide());
+ * - every day, in the morning, with something it could do for them that day; about three hours
+ *   after they went quiet, picking up where the two of them were; and once a day, showing them one
+ *   thing it can do that they have not tried (nextLesson in lib/tensor-capabilities.ts) (decide());
  * - at a moment it set itself (follow_up_later): something they left open, the hour before a
  *   meeting it saw on their calendar, after payday; these are its list of open loops;
  * - when something happens they would want to hear about (queueEvent): someone leaving a comment
@@ -22,7 +22,7 @@ import { dayWhere } from "@/lib/tensor-one-chat";
  * Kept welcome: only in their own waking hours (rhythm(), from when they really write), unprompted
  * at most PER_DAY a day and never sooner than QUIET_MS after the last message, follow-ups and events
  * at most FOLLOW_UPS_PER_DAY and EVENTS_PER_DAY. The morning text comes every day whether or not the last was answered; the
- * second one stops after a couple of days of silence. Someone who has not written, in any chat, in
+ * others stop after a couple of days of silence. Someone who has not written, in any chat, in
  * ACTIVE_DAYS hears once a week, and after LAPSED_DAYS not at all. They can turn it all off by
  * telling Tensor (profile.check_ins).
  *
@@ -32,7 +32,7 @@ import { dayWhere } from "@/lib/tensor-one-chat";
  */
 
 const QUIET_MS = 3 * 60 * 60_000;
-const PER_DAY = 2;
+const PER_DAY = 3;
 const FOLLOW_UPS_PER_DAY = 4;
 const EVENTS_PER_DAY = 8;
 /** Email they asked to be told of as it comes. */
@@ -157,6 +157,10 @@ export function decide(input: {
   const quietUntil = Date.parse(input.lastAt ?? input.theirLastAt) + QUIET_MS;
   if (quietUntil > now.getTime()) return { next: new Date(quietUntil), why: "not quiet long enough" };
   const unanswered = unprompted.filter((one) => Date.parse(one.at) > Date.parse(input.theirLastAt!));
+  // They were here today and have just gone quiet: that conversation comes before anything new. Once,
+  // and only soon after, so on a day Tensor had nothing to add to it the lesson still comes.
+  const quietMs = now.getTime() - Date.parse(input.lastAt ?? input.theirLastAt);
+  if (!unanswered.length && dayWhere(new Date(input.theirLastAt), timeZone) === today && quietMs < 2 * QUIET_MS && !saidToday.some((one) => one.kind === "later")) return { kind: "later" };
   if (input.lesson && unanswered.length <= UNANSWERED_MAX && silentMs <= ACTIVE_DAYS * DAY_MS && !saidToday.some((one) => one.kind === "learn")) {
     return hourWhere(now, timeZone) >= LEARN_FROM ? { kind: "learn" } : { next: nextMorning(now, timeZone, LEARN_FROM), why: "later today" };
   }
@@ -341,6 +345,58 @@ export async function recentCheckIns(admin: SupabaseClient, userId: string, chat
     .order("created_at", { ascending: true })
     .limit(500);
   return answered(spoke, ((theirs ?? []) as Array<{ created_at: string }>).map((row) => row.created_at));
+}
+
+type Said = { role: string; content: string | null; created_at: string };
+
+/** When something was said, on their clock: "Fri 19 Dec, 14:05". */
+function saidAt(at: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(at));
+}
+
+const brief = (text: string | null, max: number) => {
+  const line = (text ?? "").replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+};
+
+/** The last things said in their one chat with when: the conversation itself carries no times. */
+export function lastSaidLines(history: Said[], timeZone: string, count = 10): string {
+  return history
+    .filter((one) => one.content?.trim())
+    .slice(-count)
+    .map((one) => `- ${saidAt(one.created_at, timeZone)}, ${one.role === "user" ? "them" : "you"}: ${brief(one.content, 160)}`)
+    .join("\n");
+}
+
+/**
+ * What they were doing with Tensor elsewhere these days (other chats, projects), oldest first. Read
+ * from the same record search_chats reads, which is empty for someone with memory turned off.
+ */
+export async function elsewhereLines(admin: SupabaseClient, userId: string, chatId: string, timeZone: string, now = new Date()): Promise<string> {
+  const { memoryEnabled } = await import("@/lib/tensor-memory");
+  if (!(await memoryEnabled(admin, userId))) return "";
+  const { data, error } = await admin
+    .from("tensor_memory_turns")
+    .select("plain_chat_id, prompt, answer, created_at")
+    .eq("user_id", userId)
+    .or(`plain_chat_id.is.null,plain_chat_id.neq.${chatId}`)
+    .gte("created_at", new Date(now.getTime() - 4 * DAY_MS).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(8);
+  if (error) {
+    console.error("[Tensor Check-in] Reading their other chats failed", error.message);
+    return "";
+  }
+  return ((data ?? []) as Array<{ plain_chat_id: string | null; prompt: string; answer: string; created_at: string }>)
+    .reverse()
+    .map((turn) => `- ${saidAt(turn.created_at, timeZone)}, in ${turn.plain_chat_id ? "another chat" : "a project"}, them: ${brief(turn.prompt, 220)} / you: ${brief(turn.answer, 160)}`)
+    .join("\n");
+}
+
+/** What to look up in memory for a check-in: what they last talked about, not the note it reads. */
+export function recallFor(history: Said[], about?: string | null): string {
+  const theirs = history.filter((one) => one.role === "user" && one.content?.trim()).slice(-4).map((one) => brief(one.content, 400));
+  return [about?.trim(), ...theirs].filter(Boolean).join("\n").slice(0, 2000);
 }
 
 /** Their waking hours, from their messages these two months. */

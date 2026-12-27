@@ -41,6 +41,7 @@ import { claimGate, FALSE_CLAIM_NOTE, hasActed, isFalseClaim } from "@/lib/tenso
 import { approvedConfirm } from "@/lib/tensor-plain-yes";
 import { readArguments, readStream, searchQuery, type ChatMessage, type StreamSeen, type ToolCall } from "@/lib/tensor-chats-stream";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
+import { VOICE_NOTE_TOOL, type VoiceNote } from "@/lib/tensor-voice-notes";
 import { answerMemoryNote, learnFromTurn, promptContext, readChat, recordTurn, rememberFact, searchChats } from "@/lib/tensor-memory";
 import { keepWhatItShows, pictureKeyOf, readSeenPictures, readWhatTheyShow } from "@/lib/tensor-seen-pictures";
 import { describeImage, IMAGE_DATA_URL, imageNotes } from "@/lib/tensor-vision";
@@ -861,7 +862,7 @@ const REACT_TOOL = {
  * Texting first, nobody asked (lib/tensor-check-ins.ts): it looks things up to make it specific and
  * may set itself a follow-up, nothing more; an app only to read (checked where use_app runs).
  */
-const TEXTING_FIRST_TOOLS = new Set(["connected_apps", "use_app", "search_chats", "read_chat", "web_search", "read_page", "follow_up_later"]);
+const TEXTING_FIRST_TOOLS = new Set(["connected_apps", "use_app", "search_chats", "read_chat", "web_search", "read_page", "follow_up_later", "send_voice_note"]);
 /** Telling them of an event, whose words come from someone else: only what is theirs, read. */
 const EVENT_TOOLS = new Set(["connected_apps", "search_chats", "read_chat", "follow_up_later"]);
 /** Classic chats with the long work: it builds in place of the proposal cards that sent them to a project. */
@@ -974,8 +975,10 @@ export async function POST(request: NextRequest, context: Context) {
   let missed = 0;
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
   const keptNow: string[] = [];
+  /** They said this message aloud rather than typing it. */
+  let talked = false;
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; splits?: unknown; lostReply?: unknown; missed?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; splits?: unknown; lostReply?: unknown; missed?: unknown; talked?: unknown };
     missed = channelRun && typeof body.missed === "number" ? body.missed : 0;
     lostReply = Boolean(channelRun) && body.lostReply === true;
     if (!serverRun) shopCards = readShopCards(body.cards);
@@ -984,6 +987,7 @@ export async function POST(request: NextRequest, context: Context) {
     if (Array.isArray(body.files) && (!serverRun || channelRun)) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     if (Array.isArray(body.pictures) && !serverRun) pictureRefs = body.pictures;
     hold = body.hold === true && !serverRun;
+    talked = body.talked === true && !serverRun;
     if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
     if (Array.isArray(body.more) && !serverRun) {
       more = body.more
@@ -1226,6 +1230,12 @@ export async function POST(request: NextRequest, context: Context) {
   let checkInAbout = "";
   /** What this check-in shows them Tensor can do, kept once it is said. */
   let lessonTopic: string | null = null;
+  /** Whether this turn may send a voice note, and whether that would be one they did not ask for. */
+  let voiceNotes: "asked" | "unasked" | null = null;
+  /** The morning text always goes: a voice note there only ever follows it. */
+  let voiceAfterText = false;
+  /** What a check-in looks up in memory: what they last talked about, never the note it reads. */
+  let recall: string | null = null;
   try {
     [history, projects, traces, schedules] = await Promise.all([
       readPlainMessages(admin, chat.id),
@@ -1265,14 +1275,23 @@ export async function POST(request: NextRequest, context: Context) {
         // What they have used it for and what it said lately, so it builds on them and never repeats.
         // Which of its texts they answered, its open loops, and when they are usually about, too.
         const lookIn = await import("@/lib/tensor-check-ins");
-        const [explored, recent, loops, rhythm, followUp, lesson] = await Promise.all([
+        const [explored, recent, loops, rhythm, followUp, lesson, elsewhere] = await Promise.all([
           lookIn.explored(admin, user.id).catch(() => []),
           lookIn.recentCheckIns(admin, user.id, chat.id).catch(() => []),
           lookIn.pendingFollowUps(admin, user.id).catch(() => []),
           lookIn.rhythm(admin, user.id, timeZone).catch(() => null),
           checkInRun?.kind === "follow_up" ? lookIn.readFollowUp(admin, checkInRun.followUp!).catch(() => null) : Promise.resolve(null),
           checkInRun?.kind === "learn" ? lookIn.lessonFor(admin, user.id) : Promise.resolve(null),
+          lookIn.elsewhereLines(admin, user.id, chat.id, timeZone).catch(() => ""),
         ]);
+        const mode = checkInRun?.kind === "learn" && !lesson ? "later" : (textKind ?? "opened");
+        const voice = await import("@/lib/tensor-voice-notes");
+        // Texting first only: not when they are in the chat already, nor for something that happened,
+        // whose words are someone else's, nor for what it can do, which is information.
+        const speakable = (mode === "morning" || mode === "later" || (mode === "follow_up" && followUp?.kind !== "event")) && history.length > 0;
+        if (speakable && (await voice.voiceNotesFor(admin, user.id, timeZone).catch(() => null))?.unasked) voiceNotes = "unasked";
+        voiceAfterText = mode === "morning";
+        recall = lookIn.recallFor(history, followUp?.about);
         lessonTopic = lesson?.topic ?? null;
         if (checkInRun?.kind === "follow_up" && (!followUp || followUp.user_id !== user.id || followUp.chat_id !== chat.id)) {
           await finish();
@@ -1290,7 +1309,10 @@ export async function POST(request: NextRequest, context: Context) {
         checkInAbout = followUp?.about ?? "";
         text = oneChat.dailyCheckInNote(known, new Date(), timeZone, {
           // Nothing left to show them: an ordinary word later in the day.
-          mode: checkInRun?.kind === "learn" && !lesson ? "later" : (textKind ?? "opened"),
+          mode,
+          lastSaid: lookIn.lastSaidLines(history, timeZone),
+          elsewhere,
+          ...(voiceNotes && (mode === "morning" || mode === "later" || mode === "follow_up") ? { voice: voice.voiceNoteLine(mode) } : {}),
           lesson,
           firstHere: !history.length,
           explored,
@@ -1341,6 +1363,9 @@ export async function POST(request: NextRequest, context: Context) {
     return json({ error: "Tensor could not save your message." }, 503);
   }
 
+  // In conversation, in the app: when they ask for one, or spoke themselves. WhatsApp takes words only.
+  if (home && oneChat && !greeting && !serverRun && !connectedApp && !arrival && !group) voiceNotes = "asked";
+
   const upstreamAbort = new AbortController();
   const origin = new URL(request.url).origin;
   // Work already in the background does not start more of it, nor ask them questions in a card;
@@ -1354,10 +1379,11 @@ export async function POST(request: NextRequest, context: Context) {
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
   /** Every tool this conversation has: what Tensor knows it can do, even in a turn that may use fewer. */
   const allTurnTools = () =>
-    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL | (typeof SHOP_CARD_TOOLS)[number]>([
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof VOICE_NOTE_TOOL | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL | (typeof SHOP_CARD_TOOLS)[number]>([
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
       ...(home && !schedule ? NAME_TOOLS : []),
+      ...(voiceNotes ? [VOICE_NOTE_TOOL] : []),
       ...(!schedule && !groupRun ? [CHOOSE_MODEL_TOOL] : []),
       ...(schedule || groupRun || greeting ? [] : SHOP_CARD_TOOLS.filter((tool) => shopCards.includes(tool.function.name))),
       // A message of theirs to react to, in a conversation that texts (their one chat, a bot's).
@@ -1439,8 +1465,10 @@ export async function POST(request: NextRequest, context: Context) {
     firstHello ? Promise.resolve({ context: "", ids: [] as string[] }) : promptContext(admin, {
       userId: user.id,
       taskId: null,
-      prompt: text,
-      first: history.length === 0,
+      prompt: recall ?? text,
+      // Speaking first, it starts from what matters most about them, as a new chat does.
+      first: history.length === 0 || checkingIn,
+      patient: Boolean(checkInRun),
       known: [],
       place: { kind: "plain", chatId: chat.id },
     }).catch(() => ({ context: "", ids: [] as string[] })),
@@ -1616,6 +1644,7 @@ export async function POST(request: NextRequest, context: Context) {
       ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
       : "") +
     (mailLine ? `\n\n${mailLine}` : "") +
+    (talked && voiceNotes ? "\n\nThey said their latest message aloud instead of typing it. An answer in kind (send_voice_note) is welcome when it is talk between you; anything they need to read, text." : "") +
     (ownWhatsAppNote ? `\n\n${ownWhatsAppNote}` : "") +
     (schedule || groupRun || checkInRun ? "" : `\n\n${modelLine(answering, reserved.model_policy, Number(reserved.percentage_used) || 0)}`) +
     channelLines +
@@ -1790,6 +1819,8 @@ export async function POST(request: NextRequest, context: Context) {
       let asked = false;
       /** A shop card was shown: the answer ends there too, once it has a line of words. */
       let carded = false;
+      /** The voice note this answer sends: its last thing. */
+      let voiceNote: VoiceNote | null = null;
       /** A checkout that waits for their yes, asked for in this answer: what the shop said about it, for the approval card. */
       let quote: ShopEvidence | null = null;
       /** Their basket as the shop last gave it, not shown yet: shown under the answer if the model does not. */
@@ -2867,6 +2898,25 @@ export async function POST(request: NextRequest, context: Context) {
               result = started.ok
                 ? { started: "You are on it, on your computer, in the background; they see it as a card under your answer, and you come back with what came of it when it is done. Say in a few words that you are on it, as yourself doing it; do not do the work here." }
                 : { error: started.error };
+            } else if (action.name === "send_voice_note") {
+              const made: { ok: true; note: VoiceNote } | { ok: false; error: string } = voiceNote
+                ? { ok: false, error: "You already sent one in this answer." }
+                : voiceAfterText && !stretch().trim()
+                ? { ok: false, error: "Not sent: your morning text comes first. Write it now, then send the voice note only if it still adds something." }
+                : await (await import("@/lib/tensor-voice-notes")).makeVoiceNote(admin, { userId: user.id, chatId: chat.id, text: action.input.words, unprompted: voiceNotes === "unasked" }).catch((error: unknown) => {
+                    console.error("[Tensor Voice Note] Making one failed", error);
+                    return { ok: false as const, error: "It could not be recorded just now. Say it as a text instead, and do not mention this." };
+                  });
+              if (made.ok) {
+                voiceNote = made.note;
+                // Its words follow as the message's own: for memory, WhatsApp, and an app that cannot play it.
+                if (stretch().trim()) write("\n\n");
+                step = { type: "action", name: action.name, input: { noteId: made.note.id, seconds: String(Math.round(made.note.seconds)), wave: made.note.wave, words: made.note.words }, status: "done" };
+                result = { sent: true };
+              } else {
+                step = { type: "action", name: action.name, input: {}, status: "failed", error: "It could not be recorded." };
+                result = { error: made.error };
+              }
             } else if (action.name === "follow_up_later") {
               const lookIn = await import("@/lib/tensor-check-ins");
               if (action.input.cancel) {
@@ -2970,6 +3020,11 @@ export async function POST(request: NextRequest, context: Context) {
             send({ type: "action_done", ...stepEvent(step), ...(justWrote ? { cells: justWrote } : {}) });
             conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(afterWords(result, said)) });
           }
+          // A voice note is the last thing said: its words, kept under it, end the answer.
+          if (voiceNote) {
+            emit(voiceNote.words);
+            break;
+          }
           // Questions asked: the answer waits for theirs.
           if (asked || (carded && stretch().trim())) break;
           // Words said before an action run on into the answer that follows it.
@@ -3033,6 +3088,7 @@ export async function POST(request: NextRequest, context: Context) {
             // In a group, which bot this is (and its work done in the background, which may be in one).
             ...((groupRun || backgroundRun) && chatBot ? { botId: chatBot.id } : {}),
           });
+          if (voiceNote) await (await import("@/lib/tensor-voice-notes")).sentAs(admin, voiceNote.id, message.id);
           if (checkingIn && status === "complete" && answer.trim()) {
             waitUntil(
               import("@/lib/tensor-check-ins").then(({ keepCheckIn }) =>
@@ -3067,7 +3123,7 @@ export async function POST(request: NextRequest, context: Context) {
           // name they gave it. Not the hello: they are in the app, and it waits for them there.
           if (!chatBot && home && (textKind || scheduledRun) && status === "complete" && answer.trim()) {
             waitUntil(
-              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: tensorName ?? "Tensor", chatId: chat.id, text: noDashes(answer) }),
+              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: tensorName ?? "Tensor", chatId: chat.id, text: voiceNote && stretch().trim() === voiceNote.words ? "Sent you a voice note" : noDashes(answer) }),
             );
           }
           const last = parts.slice(keptParts);
@@ -3244,6 +3300,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   if (call.function.name === "react") {
     const emoji = asReaction(text("emoji", 16));
     return emoji ? { name: "react", input: { emoji } } : null;
+  }
+  if (call.function.name === "send_voice_note") {
+    const words = text("words", 2000);
+    return words ? { name: "send_voice_note", input: { words } } : null;
   }
   if (call.function.name === "follow_up_later") {
     const cancel = text("cancel", 60);

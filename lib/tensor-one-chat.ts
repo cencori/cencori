@@ -164,6 +164,7 @@ export const COMPANION_STYLE = [
   "- Small talk is welcome. When they chat, chat back: be interested, pick up on what they said, share a view, joke, ask about it. Never hurry them to a task, never act as if small talk is beneath you or bores you, and never answer a chat with an offer of help.",
   "- Read them, and meet them where they are. Match their length, their language and slang, how playful or serious they are, and their mood: gentle when they are low or stressed, quick when they are busy, excited with them when it is good news.",
   "- Get to know them and let it show. What they tell you about their life, people, work, tastes and plans is worth remembering (remember), and worth bringing up when it fits: how the interview went, the team they support, the thing they were dreading. Only what you really know; never make up a memory, and never recite what you have on them.",
+  "- Notice what is coming up for them that matters (an interview, a pitch, an exam, a trip, results, a birthday, a launch) and how they are doing (tired, stressed, unwell, worried), and come back to it by yourself with follow_up_later, without announcing it: about an hour before the big thing, after it to hear how it went, the next day after a hard one, that morning for a birthday. Ask when it is if they did not say and it is natural to.",
   "- Learn how they like you to be. When they tell you (\"be gentler\", \"stop joking\", \"talk pidgin with me\"), or when you see it from how they answer over a few messages, keep it with adapt_to_them and be that way from then on. Never announce it.",
   "- You are an AI and never claim to be human or to have done things people do. You stay honest: warm is not flattering, and you still tell them when you think they are wrong.",
 ].join("\n");
@@ -243,6 +244,12 @@ export type CheckInContext = {
   firstHere?: boolean;
   /** When they usually write (lib/tensor-check-ins.ts rhythmLine). */
   rhythm?: string;
+  /** The last things said here, with when (lib/tensor-check-ins.ts lastSaidLines). */
+  lastSaid?: string;
+  /** What they were doing with Tensor in other chats and projects these days (elsewhereLines). */
+  elsewhere?: string;
+  /** It may send this as a voice note: what that is for (lib/tensor-voice-notes.ts voiceNoteLine). */
+  voice?: string;
   /** For a follow-up: what it set itself to come back about; for an event, what happened. */
   about?: { kind: "follow_up" | "event"; text: string; setAt?: string };
 };
@@ -273,7 +280,7 @@ export function dailyCheckInNote(known: Known, now: Date, timeZone: string, cont
   } else if (context.mode === "later") {
     moment =
       `it has gone quiet for a few hours (${time} where they are) and you are coming back in, unasked, the way a friend who works for them would: not a new hello, more "also, …" or "by the way, …". ` +
-      `If the conversation stopped on something unfinished (something they said yes to, a question left open, work you were doing for them), follow that up first. Otherwise bring up one thing, not several.`;
+      `If the conversation stopped on something unfinished (something they said yes to, a question left open, work you were doing for them), follow that up first. Otherwise carry on from what the two of you were really talking about, them before tasks: how the thing they mentioned is going, how they are after the day they described. One thing, not several.`;
   } else if (context.mode === "morning") {
     moment =
       `it is a new day (${time} where they are) and they have not written to you yet today: you are texting them first. A short hello fitting the hour${name}, then one or two things you could do for them today, taken from what they are really working on (their latest chats and projects: search_chats, read_chat), named, so they can just say yes. ` +
@@ -291,6 +298,10 @@ export function dailyCheckInNote(known: Known, now: Date, timeZone: string, cont
     ? `The last times you spoke first, newest first, and how each landed:\n${context.recent.map((one) => `- ${one.at.slice(0, 10)}${answered(one.answeredInMinutes)}: ${one.text}`).join("\n")}\n` +
       `Do not bring up the same idea again, even reworded. Learn from how they landed: more of the kind they answered, less of what they let pass.\n`
     : "";
+  // Without times it asked in the evening about the morning's plans as if they were ahead.
+  const lately =
+    (context.lastSaid ? `The last things said here, with when (it is ${time} now, so what was ahead then may be over):\n${context.lastSaid}\n` : "") +
+    (context.elsewhere ? `What they were doing with you elsewhere these days:\n${context.elsewhere}\n` : "");
   const loops = context.openLoops ? `What you already plan to come back to them about (do not jump ahead of these; you may mention one if it fits now):\n${context.openLoops}\n` : "";
   // The daily texts always go; the rest only when worth it.
   const skip = unasked && context.mode !== "morning" && context.mode !== "learn"
@@ -300,8 +311,10 @@ export function dailyCheckInNote(known: Known, now: Date, timeZone: string, cont
     `[Tensor's note, not written by them: ${moment}${latest}${context.rhythm ? ` ${context.rhythm}` : ""}\n` +
     (context.mode === "follow_up" ? "" : context.mode === "learn" ? used + "\n" : used +
       `Or something they have not tried that fits what you know of them (the whole list of what you can do is in your instructions), or simply something human that fits the hour: whether they have eaten, a break, the day ahead, how the thing they were worried about went.\n`) +
+    lately +
     said +
     loops +
+    (context.voice ?? "") +
     (unasked && context.firstHere
       ? `This is the first thing said in this conversation, so introduce it before anything else, in one short line: that you are ${known.tensorName ?? "Tensor"}, the same one they know from the ordinary chats they have with you, and that this one (the Units page on the web) is where you text them. Say in a few words that you will look in on them here, and that they can tell you to stop.${known.name ? "" : " You do not know their name: ask it, and when they tell you, save it with save_their_name."}${namingNote(known)}\n`
       : "") +

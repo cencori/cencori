@@ -62,6 +62,7 @@ const PINNED_ABOUT_YOU = 12;
 const PINNED_ABOUT_PROJECT = 15;
 /** How long each part of a message's memory may take before the message goes without it. */
 const PROMPT_BUDGET_MS = 1200;
+const PATIENT_BUDGET_MS = 8000;
 /** Facts recalled for what was just asked, from each store. */
 const RELEVANT_PER_SCOPE = 6;
 /** Other chats a new chat is pointed at. */
@@ -217,7 +218,7 @@ export async function recallFacts(
  */
 export async function promptContext(
   admin: Admin,
-  input: { userId: string; taskId: string | null; prompt: string; first: boolean; known: string[]; place: TurnPlace | null },
+  input: { userId: string; taskId: string | null; prompt: string; first: boolean; known: string[]; place: TurnPlace | null; /** Nobody is waiting (Tensor speaking first): memory may take longer than a message lets it. */ patient?: boolean },
 ): Promise<{ context: string; ids: string[] }> {
   const began = Date.now();
   if (!(await memoryEnabled(admin, input.userId))) return { context: "", ids: [] };
@@ -236,7 +237,7 @@ export async function promptContext(
         setTimeout(() => {
           if (!(name in took)) took[name] = "late";
           resolve(fallback);
-        }, PROMPT_BUDGET_MS),
+        }, input.patient ? PATIENT_BUDGET_MS : PROMPT_BUDGET_MS),
       ),
     ]).catch(() => fallback);
   };
@@ -270,16 +271,16 @@ export async function promptContext(
 
 // ─── Learning ────────────────────────────────────────────────────────────
 
-const EXTRACTION_PROMPT = `You keep the long-term memory of Tensor, an AI agent that builds software with a person. From one exchange, extract the facts worth knowing in future chats.
+const EXTRACTION_PROMPT = `You keep the long-term memory of Tensor, a person's own AI: company, a personal assistant, and an agent that builds software with them. From one exchange, extract the facts worth knowing in future chats.
 
 Two kinds, each fact starting with its tag:
-- [you] the person: their name, role, skills, preferences (stack, tools, style, tone), how they like to work, corrections they gave Tensor, their goals and constraints.
+- [you] the person: their name, role, skills, preferences (stack, tools, style, tone), how they like to work, corrections they gave Tensor, their goals and constraints. Their life counts as much as their work: the people who matter to them, birthdays, what they love and dread, what is coming up that matters to them (an interview, an exam, a trip, results they wait for), and how it went.
 - [project] the project being worked on: what it is and is for, decisions taken and why, its stack, structure, services, names, domains, conventions, what was built or changed, what is still to do, known problems.
 
 Rules:
-- Only what will still be true and useful in a later chat. Skip greetings, one-off requests, step-by-step progress, and anything only this exchange needs.
+- Only what will still be true and useful in a later chat, or is coming up for them and worth asking about afterwards. Skip greetings, one-off requests, step-by-step progress, and anything only this exchange needs.
 - [you] facts come from what the person said or confirmed, never from Tensor's words alone: when Tensor states something about them, it may be repeating an old note that is wrong. If the person corrects it ("I don't...", "that's wrong", "I was testing you"), the correction is the fact, stated plainly as the truth.
-- Keep the when for dated decisions and changes.
+- Keep the when for dated decisions, changes and plans, written as a date (never "tomorrow" or "on Friday").
 - Never include secrets, passwords, API keys or tokens, nor personal data such as emails or phone numbers.
 - Each fact is one self-contained sentence that makes sense without the conversation. Name things; never write "it" or "the file".
 - Prefer few, solid facts over many thin ones. Most exchanges have zero to three.
@@ -321,7 +322,7 @@ export async function learnFromTurn(
       organizationId: place.organizationId,
       tier: "enterprise",
       settings: place.settings,
-      extractOverride: { prompt: EXTRACTION_PROMPT },
+      extractOverride: { prompt: `${EXTRACTION_PROMPT}\n\nToday is ${new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date())}.` },
       userText: input.prompt.slice(0, LEARN_PROMPT_MAX),
       assistantText: input.answer.slice(-LEARN_ANSWER_MAX),
     });

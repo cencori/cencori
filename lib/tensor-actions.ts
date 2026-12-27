@@ -709,7 +709,7 @@ const ACTIONS: Action[] = [
     name: "profile.check_ins",
     area: "profile",
     description:
-      "Turn your texting first on or off: in the morning, and after a few quiet hours (at most twice a day, only while they are awake), you text them first in this chat (and on their phone) with a follow-up or something you could do for them. On for everyone who uses Tensor; turn it off when they ask you to stop texting first, on again when they want it back.",
+      "Turn your texting first on or off: in the morning, and after about three quiet hours (at most three times a day, only while they are awake), you text them first in this chat (and on their phone) with a follow-up or something you could do for them. On for everyone who uses Tensor; turn it off when they ask you to stop texting first, on again when they want it back.",
     params: { on: { type: "boolean", description: "On (true) or off (false)." } },
     required: ["on"],
     run: async (context, input) => {
@@ -717,6 +717,19 @@ const ACTIONS: Action[] = [
       const { error } = await context.admin.from("user_profiles").update({ check_ins_off: !on, updated_at: new Date().toISOString() }).eq("id", context.userId);
       if (error) throw new ActionError("That could not be saved just now.");
       return { texting_first: on ? "on" : "off" };
+    },
+  },
+  {
+    name: "profile.voice_notes",
+    area: "profile",
+    description:
+      "Turn the voice notes you send them on your own on or off (texting them first stays as it is). On for everyone; turn it off when they ask you not to send voice notes, on again when they want them back.",
+    params: { on: { type: "boolean", description: "On (true) or off (false)." } },
+    required: ["on"],
+    run: async (context, input) => {
+      const { setVoiceNotes } = await import("@/lib/tensor-voice-notes");
+      if (!(await setVoiceNotes(context.admin, context.userId, input.on === true))) throw new ActionError("That could not be saved just now.");
+      return { voice_notes: input.on === true ? "on" : "off" };
     },
   },
   {
