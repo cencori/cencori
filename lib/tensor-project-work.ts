@@ -28,6 +28,29 @@ export async function chatWorkFor(userId: string): Promise<boolean> {
   return checkInternalAccess(userId, data?.user?.email ?? undefined);
 }
 
+/**
+ * The chat each of their projects was last worked on from, by project: opening the project goes back
+ * to that conversation. Only chats they still have; a project never worked on from one is not in it.
+ */
+export async function chatsWorkedFrom(admin: Admin, userId: string): Promise<Map<string, string>> {
+  const { data } = await admin
+    .from(TABLE)
+    .select("task_id, plain_chat_id")
+    .eq("user_id", userId)
+    .is("bot_id", null)
+    .not("task_id", "is", null)
+    .order("started_at", { ascending: false })
+    .limit(500);
+  const jobs = (data ?? []) as Array<{ task_id: string; plain_chat_id: string | null }>;
+  const ids = [...new Set(jobs.flatMap((job) => job.plain_chat_id ?? []))];
+  if (!ids.length) return new Map();
+  const { data: chats } = await admin.from("tensor_chats").select("id").eq("user_id", userId).is("archived_at", null).in("id", ids);
+  const there = new Set(((chats ?? []) as Array<{ id: string }>).map((chat) => chat.id));
+  const from = new Map<string, string>();
+  for (const { task_id: task, plain_chat_id: chat } of jobs) if (chat && there.has(chat) && !from.has(task)) from.set(task, chat);
+  return from;
+}
+
 /** A project's chat that the work goes into: its business's chat when it is one, else its latest. */
 export async function projectChatFor(admin: Admin, taskId: string): Promise<string | null> {
   const { data: business } = await admin.from("tensor_project_businesses").select("project_id").eq("task_id", taskId).maybeSingle();

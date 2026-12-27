@@ -8,7 +8,7 @@ vi.mock("@/lib/tensor-chats", () => ({ addPlainMessage: ran.said, updatePlainCha
 vi.mock("@/lib/tensor-cloud-tasks", () => ({ touchProject: async () => undefined }));
 vi.mock("@/lib/tensor-models", () => ({ projectModelFor: async () => "maximo-atlas-1.5" }));
 
-import { adoptLeftWork } from "@/lib/tensor-project-work";
+import { adoptLeftWork, chatsWorkedFrom } from "@/lib/tensor-project-work";
 
 type Row = Record<string, unknown>;
 /** As much of the database as this work asks of it. */
@@ -25,6 +25,7 @@ function database(tables: Record<string, Row[]>) {
       eq: (key: string, value: unknown) => keep((row) => row[key] === value),
       is: (key: string, value: unknown) => keep((row) => (row[key] ?? null) === value),
       lt: (key: string, value: string) => keep((row) => typeof row[key] === "string" && (row[key] as string) < value),
+      in: (key: string, values: unknown[]) => keep((row) => values.includes(row[key])),
       not: () => query, limit: () => query, order: () => query, select: () => query,
       maybeSingle: async () => ({ data: result()[0] ?? null, error: null }),
       then: (done: (value: unknown) => unknown) => Promise.resolve({ data: result(), error: null }).then(done),
@@ -73,5 +74,17 @@ describe("work from a chat whose server went away", () => {
     expect(await adoptLeftWork(database(world(job({ heartbeat_at: ago(1) }))))).toBe(0);
     expect(await adoptLeftWork(database(world(job({ heartbeat_at: null }))))).toBe(0);
     expect(ran.turn).not.toHaveBeenCalled();
+  });
+});
+
+describe("the chat a project was worked on from", () => {
+  it("is the latest they still have, and only theirs", async () => {
+    // As the database gives them: newest first.
+    const from = (task: string, chat: string | null, more: Row = {}) => ({ bot_id: null, plain_chat_id: chat, task_id: task, user_id: "u1", ...more });
+    const admin = database({
+      tensor_bot_jobs: [from("t1", "gone"), from("t1", "archived"), from("t1", "c2"), from("t1", "c1"), from("t2", "c1"), from("t3", null), from("t4", "c9", { user_id: "u2" }), from("t5", "c1", { bot_id: "b1" })],
+      tensor_chats: [{ archived_at: null, id: "c1", user_id: "u1" }, { archived_at: null, id: "c2", user_id: "u1" }, { archived_at: "2026-12-01", id: "archived", user_id: "u1" }],
+    });
+    expect(Object.fromEntries(await chatsWorkedFrom(admin, "u1"))).toEqual({ t1: "c2", t2: "c1" });
   });
 });

@@ -31,6 +31,7 @@ import {
   updateTask,
 } from "@/lib/tensor-cloud-tasks";
 import { createProject, prepareSpare, STILL_WORKING } from "@/lib/tensor-cloud-projects";
+import { chatsWorkedFrom } from "@/lib/tensor-project-work";
 import { person, sharedWith } from "@/lib/tensor-teams";
 import { SandboxMachines } from "@/lib/tensor-agent37";
 
@@ -46,11 +47,13 @@ export async function GET(request: NextRequest) {
   if (!config) return json({ error: "Tensor on the web is not available yet." }, 503);
 
   try {
-    const [own, listed, shared] = await Promise.all([
+    const [own, listed, shared, workedFrom] = await Promise.all([
       readCloudAccess(session.admin, session.user.id),
       // Their own projects and those shared with them (lib/tensor-teams.ts).
       listAccessibleTasks(session.admin, session.user.id),
       sharedWith(session.admin, session.user.id),
+      // Best effort: without it a project opens on its own page.
+      chatsWorkedFrom(session.admin, session.user.id).catch(() => new Map<string, string>()),
     ]);
     const tasks = await reconcileTasks(session.admin, new SandboxMachines(config), listed);
     const chats = await listChats(session.admin, session.user.id, tasks);
@@ -71,6 +74,7 @@ export async function GET(request: NextRequest) {
       // last, so it cannot be worked out from the chats.
       projects: projectsAmong(tasks).map((task) => ({
         ...projectJson(task),
+        chatId: workedFrom.get(task.id) ?? null,
         team: task.user_id === session.user.id ? null : { id: task.user_id, name: names.get(task.user_id) ?? "Someone", role: roles.get(task.id) ?? "member" },
       })),
       chats: chats.map(({ chat, task }) => chatJson(chat, task)),
