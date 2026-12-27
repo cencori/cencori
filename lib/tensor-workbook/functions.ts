@@ -254,6 +254,53 @@ function where(pairs: Maybe[]): { at: number[]; size: number } {
   return { at: kept!.flatMap((yes, at) => (yes ? [at] : [])), size: kept!.length }
 }
 
+type Spot = { row: number | null; col: number | null }
+/** What SUMIF and AVERAGEIF are handed: the ranges themselves, unread, or a value. */
+type Ref = { ref?: Partial<Spot> & { sheet?: string; from?: Spot; to?: Spot } } | null | unknown
+type Refs = { utils: { extractRefValue: (of: unknown) => { val: unknown; isArray: boolean } } }
+
+/**
+ * The figures SUMIF adds up. Excel takes the first cell of the figures and goes on as far as the
+ * range tested does, however they were written. The parser's own lost the sheet they are on in
+ * doing so, and could not do it for a whole column (Ledger!F:F).
+ */
+function chosen(reader: Refs, range: Ref, wanted: Ref, values?: Ref): number[] {
+  const rowsOf = (of: Ref): unknown[][] => {
+    const { isArray, val } = reader.utils.extractRefValue(of)
+    noError(val)
+    return isArray || Array.isArray(val) ? (val as unknown[][]) : [[val]]
+  }
+  const tested = rowsOf(range)
+  const holds = meets(one({ value: reader.utils.extractRefValue(wanted).val }))
+  let figures = tested
+  if (values !== undefined && values !== null) {
+    const { ref } = values as { ref?: Partial<Spot> & { sheet?: string; from?: Spot } }
+    const from = ref?.from ?? (ref as Spot | undefined)
+    figures =
+      from?.row && from.col
+        ? rowsOf({
+            ref: {
+              from: { col: from.col, row: from.row },
+              sheet: ref?.sheet,
+              to: {
+                col: from.col + (tested[0]?.length ?? 1) - 1,
+                row: from.row + tested.length - 1,
+              },
+            },
+          })
+        : rowsOf(values)
+  }
+  const out: number[] = []
+  tested.forEach((line, row) => {
+    line.forEach((value, column) => {
+      if (!holds(value)) return
+      const figure = noError(figures[row]?.[column])
+      if (typeof figure === 'number') out.push(figure)
+    })
+  })
+  return out
+}
+
 function picked(values: Maybe, pairs: Maybe[]): number[] {
   const { at, size } = where(pairs)
   const from = list(values)
@@ -440,6 +487,10 @@ export const SHEET_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
   },
 
   COUNTIF: (range: Arg, wanted: Arg) => where([range, wanted]).at.length,
+  SUMIF: (reader: Refs, range: Ref, wanted: Ref, values?: Ref) =>
+    sum(chosen(reader, range, wanted, values)),
+  AVERAGEIF: (reader: Refs, range: Ref, wanted: Ref, values?: Ref) =>
+    mean(chosen(reader, range, wanted, values)),
   COUNTIFS: (...pairs: Arg[]) => where(pairs).at.length,
   SUMIFS: (values: Arg, ...pairs: Arg[]) => sum(picked(values, pairs)),
   AVERAGEIFS: (values: Arg, ...pairs: Arg[]) => mean(picked(values, pairs)),
@@ -703,6 +754,14 @@ export function mendOperators(parser: unknown): void {
   const { utils } = parser as {
     utils: { _applyInfix: Apply; _applyPrefix: (signs: string[], value: unknown) => unknown }
   }
+  // A column or row held still, $F:$F, was read with its $ as a letter: a column that is not there.
+  const names = utils as unknown as {
+    columnNameToNumber: (name: string) => number
+    parseRow: (row: string) => unknown
+  }
+  const [columnOf, rowOf] = [names.columnNameToNumber.bind(utils), names.parseRow.bind(utils)]
+  names.columnNameToNumber = (name) => columnOf(name.replaceAll('$', ''))
+  names.parseRow = (row) => rowOf(String(row).replaceAll('$', ''))
   const { functions } = parser as { functions: Record<string, Call | undefined> }
   for (const [names, blank] of [
     [OF_WORDS, ''],

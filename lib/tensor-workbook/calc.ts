@@ -143,6 +143,8 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
 
   /** A cell for the parser. One not worked out goes to `found`; one that waits for this very formula is #REF!. */
   const read = (at: Place, found: Place[]): unknown => {
+    // Nowhere on a sheet: that formula's mistake, and never a reason not to open the file.
+    if (at.row < 0 || at.col < 0) return FormulaError.REF
     if (figures) {
       const raw = figures[at.sheet]?.rows[at.row]?.[at.col] ?? ''
       return /^#[A-Z0-9/]+[!?]?$/.test(raw) ? new FormulaError(raw) : literal(raw)
@@ -241,7 +243,13 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
     return done
   }
 
-  const parsed = (at: Place, formula: string): Computed => {
+  const parsed = (at: Place, written: string): Computed => {
+    // Rows held still, $2:$3, which the parser cannot read; the words in quotes are left alone.
+    const formula = /\$\d+:/.test(written)
+      ? written.replace(/"[^"]*"|(?<![A-Za-z\d$])\$?(\d+):\$?(\d+)(?!\d)/g, (all, one, other) =>
+          one ? `${one}:${other}` : all,
+        )
+      : written
     const subtotal = /^\s*SUBTOTAL\(\s*(\d+)\s*,[^()]*\)\s*$/i.exec(formula)
     passes = subtotal ? (Number(subtotal[1]) > 100 ? 'all' : 'filtered') : null
     try {

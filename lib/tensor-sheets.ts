@@ -514,7 +514,7 @@ export function afterWriting(sheets: Sheet[], before: Sheet[] = []): Record<stri
     ...(problems.length ? { formula_errors: problems, fix: "These formulas came to errors: fix them with changes before you tell them it is done." } : {}),
     ...(empty.length ? { empty_cells_used: empty, look: "These formulas use an empty cell. Unless it is left for them to fill in, it is the wrong row or column: fix it with changes." } : {}),
     came_to: workedOut(shown, computed),
-    check: "Read came_to before you answer: each figure should be what its row and column say it is, and sensible for what they asked. A figure that is wrong, or is another row's, means its formula points at the wrong cell: fix it with changes, by the row numbers here.",
+    check: "Read came_to before you answer: each figure should be what its row and column say it is, and sensible for what they asked. A figure that is wrong, or is another row's, means its formula points at the wrong cell: fix it with changes, by the row numbers here. Before you say which is the most, least, first or last, compare every figure in that column here and name the right one the first time.",
   };
 }
 

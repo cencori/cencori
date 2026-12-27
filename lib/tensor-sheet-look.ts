@@ -67,6 +67,8 @@ const MONEY = /₦|\$|£|€|\b(?:naira|ngn|usd|prices?|amounts?|costs?|sales|re
 const MAYBE_MONEY = /\b(?:totals?|sub-?totals?|gross|net|value|figure)\b/i;
 const COUNTED = /\b(?:qty|quantity|units?|hours?|orders?|staff|headcount|days?|count|number|no|bags|pieces|pcs|stock|reorder|score|grade|marks?|age|rank|position|invoices|customers)\b/i;
 const PERIOD = /\b(?:months?|years?|weeks?|terms?|periods?|quarters?)\b/i;
+/** How many of them there are, beside a "Reducing balance" too; "Month 1" over figures is not. */
+const PERIODS = /\b(?:months|years|weeks|quarters)\b/i;
 /** Numbers that are names: shown as typed, never 1,234,567. */
 const NAMED = /\b(?:id|code|phone|mobile|tel|account (?:no|number)|ref|reference|serial|sku|invoice (?:no|number)|year|bvn|nin|tin|rc)\b/i;
 const RATE = /%|\b(?:percent|percentage|rate|growth|margin|share)\b/i;
@@ -82,7 +84,7 @@ function kindOf(heading: string, label: string, value: number, raw: string): Kin
   if (rated && (/%/.test(heading) || /%/.test(label))) return null;
   if (NAMED.test(heading) && !MONEY.test(heading)) return "named";
   if (MONEY.test(heading) && !/\b(?:no|number|month|date)\W*$/i.test(heading)) return "money";
-  if (COUNTED.test(heading)) return "count";
+  if (COUNTED.test(heading) || PERIODS.test(heading)) return "count";
   if (NAMED.test(label) && !MONEY.test(label)) return "named";
   if (MONEY.test(label) && !COUNTED.test(label)) return "money";
   if (PERIOD.test(heading) && !label) return "count";
