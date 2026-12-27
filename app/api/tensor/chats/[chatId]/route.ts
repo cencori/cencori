@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { forgetSaid } from "@/lib/tensor-said-notes";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { normalizeTaskTitle } from "@/lib/tensor-cloud";
@@ -90,7 +91,9 @@ export async function DELETE(request: NextRequest, context: Context) {
   try {
     const chat = await readPlainChat(session.admin, session.user.id, (await context.params).chatId);
     if (!chat) return json({ error: "That chat does not exist." }, 404);
+    const forgetAudio = await forgetSaid(session.admin, session.user.id, { chatId: chat.id });
     await deletePlainChat(session.admin, chat.id);
+    await forgetAudio();
     return json({ ok: true });
   } catch (error) {
     console.error("[Tensor Chats] Deleting a chat failed", error);

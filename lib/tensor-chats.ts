@@ -1,6 +1,7 @@
 import { shopCardNote } from "@/lib/tensor-shop-cards";
 import { filesJson, filesNote, type ChatFile } from "@/lib/tensor-chat-files";
 import { imagesNote } from "@/lib/tensor-chat-images";
+import { keepSaid, saidIn, type SaidNote } from "@/lib/tensor-said-notes";
 import { MAKING_BOTS } from "@/lib/tensor-bots";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -40,6 +41,8 @@ export type PlainChatMessageRow = {
   reactions?: ChatReaction[];
   /** Where it was said when not in the app (9380): whatsapp. */
   via?: MessageVia | null;
+  /** They said it (9870, lib/tensor-said-notes.ts): shown as a voice note, its words being the content. */
+  voice?: SaidNote;
 };
 
 /** The channels a message can be said on besides the app. */
@@ -82,6 +85,7 @@ export function plainMessageJson(row: PlainChatMessageRow) {
     ...(row.images?.length ? { images: row.images } : {}),
     ...(row.reactions?.length ? { reactions: row.reactions } : {}),
     ...(row.via ? { via: row.via } : {}),
+    ...(row.voice ? { voice: row.voice } : {}),
   };
 }
 
@@ -159,7 +163,11 @@ export async function readPlainMessages(
   if (error) throw error;
   const rows = ((data ?? []) as PlainChatMessageRow[]).reverse();
   // Their reactions, on the messages they are on. Best effort: a chat reads without them.
-  const { data: reactions } = await admin.from("tensor_chat_reactions").select("message_id, by, emoji").eq("chat_id", chatId).limit(2000);
+  const [{ data: reactions }, said] = await Promise.all([
+    admin.from("tensor_chat_reactions").select("message_id, by, emoji").eq("chat_id", chatId).limit(2000),
+    saidIn(admin, chatId).catch(() => new Map<string, SaidNote>()),
+  ]);
+  for (const row of rows) if (said.has(row.id)) row.voice = said.get(row.id);
   if (reactions?.length) {
     const on = new Map<string, ChatReaction[]>();
     for (const one of reactions as Array<{ message_id: string; by: "tensor" | "user"; emoji: string }>) {
@@ -212,6 +220,8 @@ export async function addPlainMessage(
     createdAt?: string;
     /** Said on WhatsApp (theirs from there, or Tensor's answer going there). */
     via?: MessageVia | null;
+    /** Said aloud: the voice note it is, its words being the content. */
+    voice?: SaidNote | null;
   },
 ): Promise<PlainChatMessageRow> {
   const { data, error } = await admin
@@ -232,6 +242,10 @@ export async function addPlainMessage(
     .select(MESSAGE_COLUMNS)
     .single();
   if (error) throw error;
+  const { voice } = message;
+  if (voice && (await keepSaid(admin, { userId: message.userId, chatId: message.chatId, messageId: (data as PlainChatMessageRow).id, note: voice }))) {
+    (data as PlainChatMessageRow).voice = voice;
+  }
   if (message.notify && message.role === "assistant" && message.botId && message.content.trim()) {
     const { data: bot } = await admin.from("tensor_bots").select("id, name, kind").eq("id", message.botId).maybeSingle();
     const said = bot as { id: string; name: string; kind: string } | null;

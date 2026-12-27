@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { readPlainChat } from "@/lib/tensor-chats";
+import { forgetSaid } from "@/lib/tensor-said-notes";
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { headers: noStoreHeaders(), status });
@@ -18,6 +19,7 @@ export async function DELETE(request: NextRequest, context: Context) {
   if (!UUID.test(chatId) || !UUID.test(messageId)) return json({ error: "That message was not found." }, 404);
   const chat = await readPlainChat(session.admin, session.user.id, chatId).catch(() => null);
   if (!chat) return json({ error: "That chat does not exist." }, 404);
+  const forgetAudio = await forgetSaid(session.admin, session.user.id, { messageId });
   const { data, error } = await session.admin
     .from("tensor_chat_messages")
     .delete()
@@ -31,5 +33,6 @@ export async function DELETE(request: NextRequest, context: Context) {
     return json({ error: "Tensor could not delete that message." }, 503);
   }
   if (!data) return json({ error: "That message was not found." }, 404);
+  await forgetAudio();
   return json({ deleted: true });
 }

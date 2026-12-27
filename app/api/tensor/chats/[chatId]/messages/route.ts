@@ -9,6 +9,7 @@ import { noDashes, noDashesStreaming } from "@/lib/tensor-no-dashes";
 import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { readSaid, type SaidNote } from "@/lib/tensor-said-notes";
 import { botInstructions, botsPreview, botsPreviewFor, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, VIBES, type Bot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
@@ -978,8 +979,10 @@ export async function POST(request: NextRequest, context: Context) {
   const keptNow: string[] = [];
   /** They said this message aloud rather than typing it. */
   let talked = false;
+  /** The voice note this message is (lib/tensor-said-notes.ts): its words are the content. */
+  let spoken: SaidNote | null = null;
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; splits?: unknown; lostReply?: unknown; missed?: unknown; talked?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; splits?: unknown; lostReply?: unknown; missed?: unknown; talked?: unknown; voice?: unknown };
     missed = channelRun && typeof body.missed === "number" ? body.missed : 0;
     lostReply = Boolean(channelRun) && body.lostReply === true;
     if (!serverRun) shopCards = readShopCards(body.cards);
@@ -988,7 +991,8 @@ export async function POST(request: NextRequest, context: Context) {
     if (Array.isArray(body.files) && (!serverRun || channelRun)) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
     if (Array.isArray(body.pictures) && !serverRun) pictureRefs = body.pictures;
     hold = body.hold === true && !serverRun;
-    talked = body.talked === true && !serverRun;
+    spoken = serverRun ? null : readSaid(body.voice);
+    talked = (body.talked === true && !serverRun) || Boolean(spoken);
     if (Array.isArray(body.follow) && !serverRun) followIds = body.follow.filter((one): one is string => typeof one === "string" && isUuid(one)).slice(0, 10);
     if (Array.isArray(body.more) && !serverRun) {
       more = body.more
@@ -1142,7 +1146,7 @@ export async function POST(request: NextRequest, context: Context) {
     if ((count ?? 0) >= 20) return json({ error: "That is a lot at once. Give it a moment." }, 429);
     try {
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel });
+      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel, voice: spoken });
       noteArrived(chat.id);
       await updatePlainChat(admin, chat.id, { touch: true });
       return json({ held: true, message: plainMessageJson(kept) });
@@ -1351,7 +1355,7 @@ export async function POST(request: NextRequest, context: Context) {
     } else if (!schedule && !greeting && !connectedApp && !arrival && !groupRun && !backgroundRun) {
       // Their pictures kept too, so one can go into a project (lib/tensor-chat-images.ts).
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel });
+      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel, voice: spoken });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
       // A scheduled run brings its chat to the top of their list, as a message from them would.
