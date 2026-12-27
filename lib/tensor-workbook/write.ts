@@ -88,7 +88,9 @@ export function partsOf(zip: Package): Parts {
   return {
     bytes: () => {
       for (const [path, text] of written) files[path] = strToU8(text)
-      return zipSync(files, { level: 6 })
+      // Packed lightly when long: every change makes the whole file again.
+      const size = Object.values(files).reduce((sum, file) => sum + file.length, 0)
+      return zipSync(files, { level: size > 2_000_000 ? 1 : 6 })
     },
     drop: (path) => {
       delete files[path]

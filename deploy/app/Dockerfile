@@ -39,6 +39,9 @@ RUN --mount=type=secret,id=buildenv,required=true \
     GITHUB_APP_CLIENT_SECRET=build-placeholder \
     NODE_OPTIONS=--max-old-space-size=8192 npx next build --webpack
 
+# What long spreadsheets are worked on with, off the main thread (lib/tensor-sheet-jobs.ts).
+RUN node scripts/build-sheet-worker.mjs
+
 RUN npm prune --omit=dev --ignore-scripts && rm -rf .next/cache
 
 # Set the big directories aside so the runtime stage can copy each as a layer
@@ -79,7 +82,7 @@ COPY --from=build /layers/cache /app/.cache
 COPY --from=build /layers/next /app/.next
 COPY --from=build /app /app
 # Fail the build here, not the deploy, if the pieces didn't come back together.
-RUN test -x node_modules/.bin/next && test -f .next/BUILD_ID && test -f scripts/brimble-apply-sql.mjs \
+RUN test -x node_modules/.bin/next && test -f .next/BUILD_ID && test -f scripts/brimble-apply-sql.mjs && test -f .sheet-worker/worker.mjs \
     && node -e "require.resolve('next'); require.resolve('@next/env'); require.resolve('pg')"
 
 EXPOSE 3000

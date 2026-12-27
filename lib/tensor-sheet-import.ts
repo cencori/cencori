@@ -228,7 +228,8 @@ export async function sheetsOfFile(admin: Admin, chatId: string, asked: string):
   const { getFile } = await import("@/lib/storage/files");
   const kept = await getFile("tensor-files", file.key);
   if (!kept?.ok) throw new SheetError(`${file.name} could not be opened just now. Try again.`);
-  const read = await readWorkbook(file.name, file.type, new Uint8Array(await kept.arrayBuffer()));
+  const { sheetJob } = await import("@/lib/tensor-sheet-jobs");
+  const read = await sheetJob("read", file.name, file.type, new Uint8Array(await kept.arrayBuffer()));
   if (!read?.sheets.length) throw new SheetError(`${file.name} has nothing in it to open.`);
   if (read.sheets.length > MAX_SHEETS) throw new SheetError(`${file.name} has ${read.sheets.length} sheets; a spreadsheet here holds ${MAX_SHEETS}.`);
   // Never cut short in silence: totals of part of it would look like totals of all of it.

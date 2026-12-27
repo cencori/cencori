@@ -91,6 +91,24 @@ function settle(result: unknown): Computed {
   return { error: '#VALUE!' }
 }
 
+/** A formula worked out before: the single cells it read, what each held then, and what it came to. */
+type Known = {
+  read: { row: number; col: number; sheet: string; value: unknown }[]
+  result: Computed
+}
+/**
+ * Formulas worked out before, by where they are and what they say. In a long list nearly every one
+ * comes to what it did before the last change, and reading it again is most of the work: one whose
+ * cells all hold what they held is not. One that reads a range, or changes by itself, is never kept.
+ */
+const known = new Map<string, Known>()
+const MOST_KNOWN = 150_000
+const CHANGES_ALONE = /\b(?:TODAY|NOW|RAND|RANDBETWEEN|INDIRECT|OFFSET|SUBTOTAL)\s*\(/i
+const alike = (one: unknown, other: unknown): boolean =>
+  one instanceof FormulaError || other instanceof FormulaError
+    ? one instanceof FormulaError && other instanceof FormulaError && one.error === other.error
+    : Object.is(one, other)
+
 /**
  * Every cell of a spreadsheet worked out, in the shape of its rows: a formula's result, or the
  * value typed. A formula that leads back to itself is #REF!, a function it does not know #NAME?,
@@ -139,6 +157,8 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
 
   /** Which hidden rows the formula being read passes over. */
   let passes: 'all' | 'filtered' | null = null
+  /** The single cells the formula being read has read; null once it reads a range. */
+  let trail: Known['read'] | null = null
   const parser = new FormulaParser({
     functions: SHEET_FUNCTIONS,
     onCell: ({ sheet, row, col }) => {
@@ -147,9 +167,11 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
       const found: Place[] = []
       const value = read({ sheet: index, row: row - 1, col: col - 1 }, found)
       if (!missing.length) missing = found
+      trail?.push({ col: col - 1, row: row - 1, sheet: sheet.toLowerCase(), value })
       return value
     },
     onRange: (range) => {
+      trail = null
       const index = byName.get(range.sheet.toLowerCase())
       if (index === undefined) return [[FormulaError.REF]]
       // A whole column (A:A) or row reaches to the end of the sheet as it is, not a million rows.
@@ -173,7 +195,36 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
   mendOperators(parser)
 
   const workOut = (at: Place): Computed => {
+    const { name } = sheets[at.sheet]!
     const formula = sheets[at.sheet]!.rows[at.row]![at.col]!.slice(1)
+    const key = `${name}\n${at.row}:${at.col}\n${formula}`
+    const before = known.get(key)
+    if (before) {
+      const found: Place[] = []
+      const isSame = before.read.every((one) => {
+        const index = byName.get(one.sheet)
+        if (index === undefined) return false
+        const value = read({ sheet: index, row: one.row, col: one.col }, found)
+        // Not worked out yet: that one first, then this is looked at again.
+        return found.length > 0 || alike(value, one.value)
+      })
+      if (found.length) {
+        missing = found
+        return before.result
+      }
+      if (isSame) return before.result
+    }
+    trail = []
+    const done = parsed(at, formula)
+    if (missing.length) return done
+    if (trail && !CHANGES_ALONE.test(formula)) {
+      if (known.size >= MOST_KNOWN) known.clear()
+      known.set(key, { read: trail, result: done })
+    } else known.delete(key)
+    return done
+  }
+
+  const parsed = (at: Place, formula: string): Computed => {
     const subtotal = /^\s*SUBTOTAL\(\s*(\d+)\s*,[^()]*\)\s*$/i.exec(formula)
     passes = subtotal ? (Number(subtotal[1]) > 100 ? 'all' : 'filtered') : null
     try {

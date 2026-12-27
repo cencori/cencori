@@ -6,7 +6,7 @@
  * goes into the same file, cell by cell (lib/tensor-sheet-download.ts).
  */
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import { readExcel } from "@/lib/tensor-sheet-import";
+import { sheetJob } from "@/lib/tensor-sheet-jobs";
 import { cleanSheets, sheetFileName, SheetError, SheetMoved, updateSpreadsheet, type TensorSpreadsheet } from "@/lib/tensor-sheets";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -24,8 +24,8 @@ export async function keepSpreadsheetFile(admin: Admin, userId: string, sheet: T
   if (sheet.updated_at !== was) throw new SheetMoved();
   if (bytes.byteLength > MAX_FILE_BYTES) throw new SheetError("That spreadsheet is too large to keep here.", 413);
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new SheetError("That is not an Excel file.");
-  const read = await readExcel(bytes);
-  const sheets = cleanSheets(read.sheets);
+  const read = await sheetJob("read", "sheet.xlsx", TYPES.xlsx, bytes);
+  const sheets = cleanSheets(read!.sheets);
   const extension = /\.xlsm$/i.test(sheet.source?.name ?? "") ? "xlsm" : "xlsx";
   const name = sheetFileName(sheet.title, extension);
   const { putFile, removeFiles } = await import("@/lib/storage/files");

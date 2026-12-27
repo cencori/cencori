@@ -224,8 +224,8 @@ describe("spreadsheets", () => {
 
   it("refuses what is beyond a spreadsheet's limits, saying which", () => {
     expect(() => cleanSheets([])).toThrow(SheetError);
-    expect(() => cleanSheets(Array.from({ length: 11 }, () => ({ rows: [] })))).toThrow(/at most 10 sheets/);
-    expect(() => cleanSheets([{ name: "S", rows: Array.from({ length: 2001 }, () => []) }])).toThrow(/2,000 rows/);
+    expect(() => cleanSheets(Array.from({ length: 31 }, () => ({ rows: [] })))).toThrow(/at most 30 sheets/);
+    expect(() => cleanSheets([{ name: "S", rows: Array.from({ length: 25_001 }, () => []) }])).toThrow(/25,000 rows/);
     expect(() => cleanSheets([{ name: "S", rows: [Array.from({ length: 53 }, () => "x")] }])).toThrow(/A to AZ/);
     expect(() => cleanSheets([{ name: "S", rows: [[{ a: 1 }]] }])).toThrow(/S!A1/);
   });
@@ -249,7 +249,7 @@ describe("spreadsheets", () => {
   it("tells the bot which formulas came to errors, and what each came to when it reads", () => {
     const sheet = book([{ name: "S", rows: [["4", "0", "=A1/B1", "=A1*2"]] }]);
     expect(formulaProblems(sheet.sheets)).toEqual(["S!C1 =A1/B1 is #DIV/0!"]);
-    expect(spreadsheetForBot(sheet).sheets[0]).toEqual({ name: "S", rows: [["4", "0", "=A1/B1", "=A1*2"]], formula_results: { C1: "#DIV/0!", D1: "8" } });
+    expect(spreadsheetForBot(sheet).sheets[0]).toEqual({ name: "S", rows_in_all: 1, rows: [["4", "0", "=A1/B1", "=A1*2"]], formula_results: { C1: "#DIV/0!", D1: "8" } });
     expect(spreadsheetJson(sheet).values).toEqual([[["4", "0", "#DIV/0!", "8"]]]);
     expect(spreadsheetsLine([sheet])).toContain('"Shop budget" (spreadsheet 6f1c1f9e-1111-4c4c-8888-000000000001)');
   });
@@ -314,7 +314,7 @@ describe("filling across and down", () => {
     expect(() => filled(two, [{ sheet: "Orders", from: "A1", to: "A2:A3" }])).toThrow(/Orders!A2 already holds "7"/);
     expect(() => filled(two, [{ from: "A1", to: "A3" }])).toThrow(/must name its sheet/);
     expect(() => filled(two, [{ sheet: "Orders", from: "D1", to: "D2" }])).toThrow(/nothing to fill from/);
-    expect(() => filled(two, [{ sheet: "Orders", from: "A1", to: "A2:A3000" }])).toThrow(/beyond/);
+    expect(() => filled(two, [{ sheet: "Orders", from: "A1", to: "A2:A30000" }])).toThrow(/beyond/);
     expect(two[0]!.rows).toEqual([["=B1", "5"], ["7"]]);
   });
 });

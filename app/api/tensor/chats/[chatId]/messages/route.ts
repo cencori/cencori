@@ -694,10 +694,16 @@ const READ_SHEET_TOOL = {
   type: "function",
   function: {
     name: "read_sheet",
-    description: "Read one of the spreadsheets you made for them, as it is now (with their edits): each sheet's cells as typed, and what its formulas come to. By its spreadsheet id, or its title.",
+    description: "Read one of the spreadsheets you made for them, as it is now (with their edits): each sheet's cells as typed, and what its formulas come to. By its spreadsheet id, or its title. A long sheet is given its first 300 rows at a time: go on with from and to, or find the rows with some words in them. Totals and counts over a long sheet come from a formula written into it, never from adding up the rows you read.",
     parameters: {
       type: "object",
-      properties: { spreadsheet: { type: "string", description: "Its spreadsheet id, or its title." } },
+      properties: {
+        spreadsheet: { type: "string", description: "Its spreadsheet id, or its title." },
+        sheet: { type: "string", description: "Only this sheet, by its name." },
+        from: { type: "number", description: "The first row to read, by its number." },
+        to: { type: "number", description: "The last row to read." },
+        find: { type: "string", description: "Only the rows with these words or this figure in them." },
+      },
       required: ["spreadsheet"],
     },
   },
@@ -2325,7 +2331,9 @@ export async function POST(request: NextRequest, context: Context) {
                   step = found
                     ? { type: "action", name: action.name, input: { sheetId: found.id, title: found.title }, status: "done" }
                     : { type: "action", name: action.name, input: { spreadsheet: action.input.spreadsheet ?? "" }, status: "failed", error: "There is no such spreadsheet." };
-                  result = found ? sheets.spreadsheetForBot(found) : { error: `There is no spreadsheet called ${action.input.spreadsheet}.` };
+                  const row = (key: "from" | "to") => (Number(action.input[key]) > 0 ? { [key]: Number(action.input[key]) } : {});
+                  const part = { ...(action.input.sheet ? { sheet: action.input.sheet } : {}), ...(action.input.find ? { find: action.input.find } : {}), ...row("from"), ...row("to") };
+                  result = found ? await (await import("@/lib/tensor-sheet-jobs")).sheetJob("look", found, part) : { error: `There is no spreadsheet called ${action.input.spreadsheet}.` };
                 } else {
                   const given = (key: "sheets" | "changes" | "fill" | "format") => {
                     if (!action.input[key]) return undefined;
@@ -2392,7 +2400,7 @@ export async function POST(request: NextRequest, context: Context) {
                     spreadsheet: written.id,
                     title: written.title,
                     ...(sent?.fixed ? { kept_as_figures: `${sent.fixed} formulas in ${sent.name} use something this spreadsheet does not work out, so they are kept as the figures Excel had: they will not change with the rest. Tell them if it matters to what they asked.` } : {}),
-                    ...sheets.afterWriting(written.sheets),
+                    ...(await (await import("@/lib/tensor-sheet-jobs")).sheetJob("check", written.sheets)),
                     ...(looks?.charts.length ? { charts: looks.charts } : {}),
                     ...(looks?.problems.length ? { not_done: looks.problems, tell_them: "What is in not_done was not done: put it right and try those again, or say so. Never say it was done." } : {}),
                     note: "A card for it shows under your message; say in a line what it is, do not paste it.",
@@ -3296,7 +3304,9 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "read_sheet") {
     const spreadsheet = text("spreadsheet", 200);
-    return spreadsheet ? { name: "read_sheet", input: { spreadsheet } } : null;
+    const row = (key: string) => (Number(args[key]) >= 1 ? { [key]: String(Math.floor(Number(args[key]))) } : {});
+    const [sheet, find] = [text("sheet", 100), text("find", 200)];
+    return spreadsheet ? { name: "read_sheet", input: { spreadsheet, ...(sheet ? { sheet } : {}), ...(find ? { find } : {}), ...row("from"), ...row("to") } } : null;
   }
   // Connecting an app (connect_app): tensor_do's connection.start, and only that.
   if (call.function.name === "connect_app") {

@@ -6,6 +6,7 @@
  */
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { keepSpreadsheetFile } from "@/lib/tensor-sheet-file";
+import { sheetJob } from "@/lib/tensor-sheet-jobs";
 import { readSpreadsheet, SheetError, SheetMoved, spreadsheetFile, type TensorSpreadsheet } from "@/lib/tensor-sheets";
 import type { Change } from "@/lib/tensor-workbook/change";
 import type { Chart } from "@/lib/tensor-workbook/drawings";
@@ -162,7 +163,7 @@ export async function dressed(bytes: Uint8Array, asked: unknown): Promise<Dresse
 /** Does it to a spreadsheet of theirs, over whatever they change in it meanwhile. */
 export async function dressSpreadsheet(admin: Admin, userId: string, sheet: TensorSpreadsheet, asked: unknown): Promise<Omit<Dressed, "bytes"> & { sheet: TensorSpreadsheet }> {
   for (let one = sheet, tries = 0; ; tries += 1) {
-    const { bytes, ...rest } = await dressed(new Uint8Array((await spreadsheetFile(one)).bytes), asked);
+    const { bytes, ...rest } = await sheetJob("dress", new Uint8Array((await spreadsheetFile(one)).bytes), asked);
     if (!rest.done) return { ...rest, sheet: one };
     try {
       return { ...rest, sheet: await keepSpreadsheetFile(admin, userId, one, bytes, one.updated_at) };

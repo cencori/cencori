@@ -118,7 +118,7 @@ export type Workbook = {
 }
 
 /** Past this many cells with figures missing, working them out would hold the window up. */
-const MAX_WORKED_OUT_CELLS = 100_000
+const MAX_WORKED_OUT_CELLS = 300_000
 
 export const LINES: Record<string, Omit<CellLine, 'color'>> = {
   dashDot: { style: 'dashed', width: 1 },

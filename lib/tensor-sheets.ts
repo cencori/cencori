@@ -4,6 +4,9 @@
  * there into the panel, edited by the person, and downloaded as Excel or CSV. Each cell is kept as
  * typed, formulas included; lib/tensor-sheet-calc.ts works them out.
  */
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
+
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import {
   cellName,
@@ -28,11 +31,15 @@ const COLUMNS = "id, user_id, bot_id, chat_id, title, sheets, source, created_at
 
 export const MAX_TITLE_CHARS = 200;
 /** The most a spreadsheet's cells may come to, as stored. */
-export const MAX_SHEETS_CHARS = 1_500_000;
+export const MAX_SHEETS_CHARS = 5_000_000;
 /** The most cells one write_sheet may change at once. */
 export const MAX_CHANGES = 500;
 /** The rows of each sheet a bot is given back when it reads one. */
 const ROWS_READ = 300;
+/** Longer than this, the cells are kept packed: every save writes all of them. */
+const PACKED_FROM_CHARS = 200_000;
+/** The most the packed cells may come to: the table takes no more (database/brimble/9110). */
+const MAX_PACKED_CHARS = 3_900_000;
 
 export type SheetSource = { key: string; name: string };
 
@@ -281,6 +288,24 @@ export function startedFrom(file: Sheet[], added: unknown, changes: unknown): Sh
   return changes === undefined ? all : applyChanges(all, changes);
 }
 
+/** Cells as the table keeps them: a long spreadsheet's packed, in a list of one, as the table asks for a list. */
+export async function packed(sheets: Sheet[]): Promise<unknown[]> {
+  const text = JSON.stringify(sheets);
+  if (text.length <= PACKED_FROM_CHARS) return sheets;
+  const small = (await promisify(gzip)(text)).toString("base64");
+  if (small.length > MAX_PACKED_CHARS) throw new SheetError("That spreadsheet is too large to keep. Split it into smaller ones.");
+  return [{ packed: small }];
+}
+
+/** Cells as they are worked with, from how the table keeps them. */
+export async function unpacked(kept: unknown): Promise<Sheet[]> {
+  const small = Array.isArray(kept) ? (kept[0] as { packed?: unknown } | undefined)?.packed : undefined;
+  if (typeof small !== "string") return (kept ?? []) as Sheet[];
+  return JSON.parse((await promisify(gunzip)(Buffer.from(small, "base64"))).toString("utf8")) as Sheet[];
+}
+
+const opened = async (row: unknown): Promise<TensorSpreadsheet> => ({ ...(row as TensorSpreadsheet), sheets: await unpacked((row as TensorSpreadsheet).sheets) });
+
 export async function createSpreadsheet(
   admin: Admin,
   input: { userId: string; botId: string | null; chatId: string | null; title: unknown; sheets: unknown; source?: SheetSource | null },
@@ -288,18 +313,18 @@ export async function createSpreadsheet(
   const sheets = cleanSheets(input.sheets);
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title: cleanTitle(input.title), sheets, ...(input.source ? { source: input.source } : {}) })
+    .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title: cleanTitle(input.title), sheets: await packed(sheets), ...(input.source ? { source: input.source } : {}) })
     .select(COLUMNS)
     .single();
   if (error) throw error;
-  return data as TensorSpreadsheet;
+  return opened(data);
 }
 
 export async function readSpreadsheet(admin: Admin, userId: string, id: string): Promise<TensorSpreadsheet | null> {
   if (!UUID.test(id)) return null;
   const { data, error } = await admin.from(TABLE).select(COLUMNS).eq("id", id).eq("user_id", userId).is("archived_at", null).maybeSingle();
   if (error) throw error;
-  return (data as TensorSpreadsheet | null) ?? null;
+  return data ? opened(data) : null;
 }
 
 /** Their spreadsheets, newest first: of one conversation, or all of theirs (without their cells). */
@@ -342,7 +367,7 @@ export async function updateSpreadsheet(
   // A new name alone is no change to the cells: what is being typed in it still goes over this revision.
   const patch: Record<string, unknown> = change.sheets !== undefined || change.source !== undefined ? { updated_at: new Date().toISOString() } : {};
   if (change.title !== undefined) patch.title = cleanTitle(change.title);
-  if (change.sheets !== undefined) patch.sheets = cleanSheets(change.sheets);
+  if (change.sheets !== undefined) patch.sheets = await packed(cleanSheets(change.sheets));
   if (change.source !== undefined) patch.source = change.source;
   let query = admin.from(TABLE).update(patch).eq("id", id).eq("user_id", userId).is("archived_at", null);
   if (was !== undefined) query = query.eq("updated_at", was);
@@ -352,7 +377,7 @@ export async function updateSpreadsheet(
     if (was !== undefined && (await readSpreadsheet(admin, userId, id))) throw new SheetMoved();
     throw new SheetError("That spreadsheet does not exist.", 404);
   }
-  return data as TensorSpreadsheet;
+  return opened(data);
 }
 
 /** Puts a spreadsheet away; it no longer opens or shows. */
@@ -462,28 +487,53 @@ export function afterWriting(sheets: Sheet[]): Record<string, unknown> {
   };
 }
 
+/** Which part of a spreadsheet a bot asks to read: a sheet, its rows from one to another, or the rows with some words in them. */
+export type Part = { sheet?: string; from?: number; to?: number; find?: string };
+
 /**
  * A spreadsheet as a bot reads it: each sheet's cells as typed, and what each formula came to. A
- * long sheet is cut at its first rows, and says so.
+ * long sheet is given a part at a time, the part it asks for, each row under its real number.
  */
-export function spreadsheetForBot(sheet: TensorSpreadsheet) {
+export function spreadsheetForBot(sheet: TensorSpreadsheet, part: Part = {}) {
+  const wanted = part.sheet?.trim().toLowerCase();
+  if (wanted && !sheet.sheets.some((one) => one.name.toLowerCase() === wanted)) {
+    throw new SheetError(`There is no sheet called ${part.sheet}. Its sheets: ${sheet.sheets.map((one) => one.name).join(", ")}.`);
+  }
   const computed = computeSheets(sheet.sheets);
+  const find = part.find?.trim().toLowerCase();
+  const start = Math.max(1, Math.floor(part.from ?? 1));
+  const end = Math.floor(part.to ?? Number.POSITIVE_INFINITY);
+  const isPart = Boolean(find) || start > 1 || end !== Number.POSITIVE_INFINITY;
   return {
     spreadsheet: sheet.id,
     title: sheet.title,
-    sheets: sheet.sheets.map((one, s) => {
+    sheets: sheet.sheets.flatMap((one, s) => {
+      if (wanted && one.name.toLowerCase() !== wanted) return [];
+      const shown = (r: number, c: number) => shownValue(computed[s]?.[r]?.[c]);
+      const rows: number[] = [];
+      let matches = 0;
+      for (let r = start - 1; r < Math.min(one.rows.length, end); r += 1) {
+        if (find && !one.rows[r]!.some((raw, c) => raw.toLowerCase().includes(find) || shown(r, c).toLowerCase().includes(find))) continue;
+        matches += 1;
+        if (rows.length < ROWS_READ) rows.push(r);
+      }
       const results: Record<string, string> = {};
-      one.rows.slice(0, ROWS_READ).forEach((row, r) =>
-        row.forEach((raw, c) => {
-          if (isFormula(raw)) results[cellName(r, c)] = shownValue(computed[s]?.[r]?.[c]);
-        }),
-      );
-      return {
-        name: one.name,
-        rows: one.rows.slice(0, ROWS_READ),
-        ...(Object.keys(results).length ? { formula_results: results } : {}),
-        ...(one.rows.length > ROWS_READ ? { note: `Only its first ${ROWS_READ} of ${one.rows.length} rows are shown.` } : {}),
-      };
+      for (const r of rows) one.rows[r]!.forEach((raw, c) => isFormula(raw) && (results[cellName(r, c)] = shown(r, c)));
+      const isCut = matches > rows.length;
+      return [
+        {
+          name: one.name,
+          rows_in_all: one.rows.length,
+          ...(isPart ? { headings: one.rows[0] ?? [], rows: Object.fromEntries(rows.map((r) => [r + 1, one.rows[r]!])) } : { rows: rows.map((r) => one.rows[r]!) }),
+          ...(Object.keys(results).length ? { formula_results: results } : {}),
+          ...(find ? { rows_found: matches } : {}),
+          ...(isCut
+            ? {
+                note: `Only ${rows.length} of ${matches} rows are here, up to row ${rows[rows.length - 1]! + 1}. Read on with from, or look for rows with find. For a total, a count or an average over all of them, never add up what you see here: put a formula in the spreadsheet (SUMIFS, COUNTIFS, AVERAGEIFS) and read what it comes to.`,
+              }
+            : {}),
+        },
+      ];
     }),
   };
 }
@@ -522,8 +572,8 @@ export async function spreadsheetFile(sheet: TensorSpreadsheet): Promise<{ bytes
     const { getFile } = await import("@/lib/storage/files");
     const kept = await getFile("tensor-files", sheet.source.key).catch(() => null);
     if (kept?.ok) {
-      const { intoTheirFile } = await import("@/lib/tensor-sheet-download");
-      const bytes = await intoTheirFile(new Uint8Array(await kept.arrayBuffer()), sheet.title, sheet.sheets);
+      const { sheetJob } = await import("@/lib/tensor-sheet-jobs");
+      const bytes = await sheetJob("into", new Uint8Array(await kept.arrayBuffer()), sheet.title, sheet.sheets);
       // One with macros opens only under its own kind of name.
       if (bytes) return { bytes, extension: /\.xlsm$/i.test(sheet.source.name) ? "xlsm" : "xlsx" };
     } else await kept?.body?.cancel().catch(() => undefined);
@@ -531,7 +581,8 @@ export async function spreadsheetFile(sheet: TensorSpreadsheet): Promise<{ bytes
     // the looks and charts in it, and the next change made to that one would lose them for good.
     if (sheet.source.key.startsWith("sheets/")) throw new SheetError("The spreadsheet could not be opened just now. Try again shortly.", 503);
   }
-  return { bytes: await spreadsheetXlsx(sheet), extension: "xlsx" };
+  const { sheetJob } = await import("@/lib/tensor-sheet-jobs");
+  return { bytes: await sheetJob("make", sheet), extension: "xlsx" };
 }
 
 /** A new Excel file: every sheet, formulas kept as formulas (Excel works them out again on opening), dressed by lib/tensor-sheet-look.ts. */

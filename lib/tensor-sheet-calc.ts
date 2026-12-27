@@ -14,8 +14,8 @@ export type Value = number | string | boolean | null;
 /** A worked-out cell: its value, or the error it came to ("#DIV/0!"). */
 export type Computed = { value: Value } | { error: string };
 
-export const MAX_SHEETS = 10;
-export const MAX_ROWS = 2000;
+export const MAX_SHEETS = 30;
+export const MAX_ROWS = 25_000;
 /** A to AZ. */
 export const MAX_COLUMNS = 52;
 export const MAX_CELL_CHARS = 2000;

@@ -67,11 +67,10 @@ async function wordsOf(name: string, type: string, bytes: Uint8Array): Promise<s
     const mammoth = await import("mammoth");
     return (await mammoth.extractRawText({ buffer: Buffer.from(bytes) })).value.trim() || null;
   }
-  const { isCsv, isExcel, readWorkbook, workbookWords } = await import("@/lib/tensor-sheet-import");
+  const { isCsv, isExcel } = await import("@/lib/tensor-sheet-import");
   // A short CSV is read as it is; a long one, as an Excel file, by its rows' numbers and its columns' totals.
   if (isExcel(name, type) || (isCsv(name, type) && bytes.byteLength > TEXT_KEPT)) {
-    const book = await readWorkbook(name, type, bytes);
-    return book ? workbookWords(book.sheets, TEXT_KEPT) : null;
+    return (await import("@/lib/tensor-sheet-jobs")).sheetJob("words", name, type, bytes, TEXT_KEPT);
   }
   if (TEXT_TYPES.test(type) || TEXT_EXTENSIONS.test(lower)) {
     return new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim() || null;

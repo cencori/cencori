@@ -39,7 +39,7 @@ export type CellEdit = {
 export { EditError } from './write'
 
 /** Past this many formulas, working them out again after each change would hold the window up. */
-const MAX_FORMULAS = 60_000
+const MAX_FORMULAS = 120_000
 
 /** Functions newer than Excel 2007, which its files name with this prefix: without it Excel shows #NAME?. */
 const NEWER =

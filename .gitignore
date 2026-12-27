@@ -97,3 +97,6 @@ temp_interactive_push.bat
 
 # One-off exports and scratch output: never commit these (repo is public).
 /output/
+
+# What a long spreadsheet runs on (scripts/build-sheet-worker.mjs)
+/.sheet-worker/
