@@ -2433,7 +2433,7 @@ export async function POST(request: NextRequest, context: Context) {
                   let linked = 0;
                   const linkedUp = async (made: unknown, was: TensorSpreadsheet["sheets"]) => {
                     const clean = sheets.cleanSheets(filled(made));
-                    const done = await (await import("@/lib/tensor-sheet-jobs")).sheetJob("link", clean, was).catch((error: unknown) => {
+                    const done = await (await import("@/lib/tensor-sheet-jobs")).sheetJob("link", clean, was, text).catch((error: unknown) => {
                       console.error("[Tensor Chats] Linking typed figures failed", error);
                       return { sheets: clean, linked: 0 };
                     });
@@ -2493,7 +2493,7 @@ export async function POST(request: NextRequest, context: Context) {
                     note: "A card for it shows by itself; say in a line what it is, do not paste it.",
                   };
                   // Its Excel file is made while Tensor goes on, so it opens at once when they tap the card.
-                  void import("@/lib/tensor-sheet-file").then(({ openSpreadsheetFile }) => openSpreadsheetFile(admin, written)).catch((error: unknown) => console.error("[Tensor Sheets] A file was not made ahead", error));
+                  void import("@/lib/tensor-sheet-file").then(({ makeAhead }) => makeAhead(admin, written)).catch((error: unknown) => console.error("[Tensor Sheets] A file was not made ahead", error));
                 }
               } catch (error) {
                 const message = error instanceof sheets.SheetError ? error.message : "The spreadsheet could not be saved just now.";

@@ -93,6 +93,23 @@ export async function openSpreadsheetFile(admin: Admin, sheet: TensorSpreadsheet
   return made;
 }
 
+/** Longer than between two changes of one piece of work. */
+const SETTLED_MS = 8_000;
+const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Makes the file to open before it is asked for, once Tensor has stopped changing it: made at every change, it slowed the very work it was for. */
+export function makeAhead(admin: Admin, sheet: TensorSpreadsheet): void {
+  if (!isLongSheet(sheet.sheets)) return;
+  clearTimeout(waiting.get(sheet.id));
+  waiting.set(
+    sheet.id,
+    setTimeout(() => {
+      waiting.delete(sheet.id);
+      openSpreadsheetFile(admin, sheet).catch((error: unknown) => console.error("[Tensor Sheets] A file was not made ahead", error));
+    }, SETTLED_MS),
+  );
+}
+
 /** Keeps a file made from the spreadsheet as it stands, which is no change to it: its revision stays. */
 async function keepMade(admin: Admin, sheet: TensorSpreadsheet, { bytes, extension }: SheetFile): Promise<void> {
   if (bytes.byteLength > MAX_FILE_BYTES) return;

@@ -18,6 +18,8 @@ const isTelling = (value: number) => Math.abs(value) >= LEAST && !isYear(value);
 const key = (value: number) => Math.round(Math.abs(value) * 100);
 /** Numbers that are names. */
 const NAMED = /\b(?:id|code|phone|mobile|tel|account (?:no|number)|ref|reference|serial|sku|(?:invoice|receipt|cheque|check|order|staff)(?: (?:no|number))?|no|bvn|nin|tin|rc|date|month|year)\b\W*$/i;
+/** "Invoice" is a number that names one; "Invoice (₦)" is money. */
+const isNamed = (heading: string) => NAMED.test(heading) && !/[₦$£€]|\b(?:NGN|USD|GBP|EUR)\b/.test(heading);
 const PLAIN = /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
 /** The most different names a column of groups may have: past that it names rows, not groups. */
 const MOST_GROUPS = 200;
@@ -28,6 +30,14 @@ const TOTALLED = /\b(?:totals?|sub-?totals?|sum|balance|net|gross|altogether|ove
 const telling = (value: number) => String(key(value)).replace(/0+$/, "").length;
 
 const inFormula = (name: string) => (/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) && !/^[A-Za-z]{1,3}\d+$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
+
+/** What they plan or suppose is theirs to set, though it is the same as last year's: never tied to it. */
+const SUPPOSED = /\b(?:budget(?:ed)?|plan(?:ned)?|targets?|forecasts?|projected|projections?|assum\w*|proposed|quotes?|quotations?|estimates?|estimated|scenarios?|limits?|expected)\b/i;
+const isSupposed = (sheet: Sheet, r: number, c: number) => SUPPOSED.test(sheet.name) || SUPPOSED.test(headingOf(sheet, r, c)) || (sheet.rows[r] ?? []).some((raw) => !isFormula(raw) && SUPPOSED.test(raw));
+const isTotal = (sheet: Sheet, r: number) => (sheet.rows[r] ?? []).some((raw) => !isFormula(raw) && TOTALLED.test(raw));
+
+/** The figures in what they wrote: put in because they said so, and theirs to change. */
+export const figuresSaid = (text: string): Set<number> => new Set((text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((one) => key(Number(one.replace(/,/g, "")))));
 
 type Looked = { typed: Figure[]; inside: Figure[] };
 
@@ -49,7 +59,7 @@ function writtenFigures(cells: Sheet[], sheets: Sheet[]): Looked {
         }
         if (!PLAIN.test(raw.trim())) return;
         const value = Number(raw.replace(/,/g, ""));
-        if (isTelling(value) && !NAMED.test(headingOf(sheets[s]!, r, c))) typed.push({ s, r, c, value });
+        if (isTelling(value) && !isNamed(headingOf(sheets[s]!, r, c)) && !isSupposed(sheets[s]!, r, c)) typed.push({ s, r, c, value });
       }),
     ),
   );
@@ -67,7 +77,7 @@ function homesOf(cells: Sheet[], sheets: Sheet[], computed: Computed[][][], thei
         const done = computed[s]?.[r]?.[c];
         const value = done && "value" in done ? done.value : null;
         if (typeof value !== "number" || !wanted.has(key(value))) return;
-        if (!isFormula(raw) && NAMED.test(headingOf(sheet, r, c))) return;
+        if (!isFormula(raw) && isNamed(headingOf(sheet, r, c))) return;
         const list = homes.get(key(value));
         if (!list) homes.set(key(value), [{ s, r, c, value }]);
         else if (list.length < 50) list.push({ s, r, c, value });
@@ -86,10 +96,11 @@ const MOST_LOOKING = 8_000_000;
 /**
  * The spreadsheet with what was typed by hand made formulas. `cells`: what was written now, the
  * rest left empty. `before`: the names of the sheets that were there already. `workOut` works out
- * the figures of some sheets. Every formula put in comes to the figure it replaced, or is taken out.
+ * the figures of some sheets. `said`: figures they gave in their own words, left as they gave them.
+ * Every formula put in comes to the figure it replaced, or is taken out.
  */
-export function linkTyped(cells: Sheet[], sheets: Sheet[], before: Set<string>, workOut: (sheets: Sheet[]) => Computed[][][]): { sheets: Sheet[]; linked: number } {
-  const { typed } = writtenFigures(cells, sheets);
+export function linkTyped(cells: Sheet[], sheets: Sheet[], before: Set<string>, workOut: (sheets: Sheet[]) => Computed[][][], said: Set<number> = new Set()): { sheets: Sheet[]; linked: number } {
+  const typed = writtenFigures(cells, sheets).typed.filter((one) => !said.has(key(one.value)));
   if (!typed.length) return { sheets, linked: 0 };
   const computed = workOut(sheets);
   const wanted = new Set(typed.map((one) => key(one.value)));
@@ -102,7 +113,7 @@ export function linkTyped(cells: Sheet[], sheets: Sheet[], before: Set<string>, 
   };
   const found = typed.map((one) => ({
     one,
-    home: nearest(one, (homes.get(key(one.value)) ?? []).filter((at) => (at.s !== one.s || at.r !== one.r || at.c !== one.c) && !leadsTo(at, one, sheets)), sheets, before),
+    home: nearest(one, (homes.get(key(one.value)) ?? []).filter((at) => isHome(one, at, sheets, before) && !leadsTo(at, one, sheets)), sheets, before),
   }));
   const copied = new Map<string, number>();
   const listOf = (one: Place, home: Place) => `${one.s}:${one.c}>${home.s}:${home.c}`;
@@ -116,9 +127,10 @@ export function linkTyped(cells: Sheet[], sheets: Sheet[], before: Set<string>, 
     let times = counted.get(`${s}:${c}`);
     if (!times) {
       counted.set(`${s}:${c}`, (times = new Map()));
-      for (const row of sheets[s]!.rows) if (row[c]) times.set(row[c]!.toLowerCase(), (times.get(row[c]!.toLowerCase()) ?? 0) + 1);
+      for (const row of sheets[s]!.rows) if (row[c]) times.set(isFormula(row[c]!) ? "=" : asMatched(row[c]!), (times.get(isFormula(row[c]!) ? "=" : asMatched(row[c]!)) ?? 0) + 1);
     }
-    return times.get(name.toLowerCase()) ?? 0;
+    // A name worked out by a formula may turn out to be this one too.
+    return times.has("=") ? Number.POSITIVE_INFINITY : (times.get(asMatched(name)) ?? 0);
   };
   const done: Figure[] = [];
   /** Looked up under a name that stands there once: known to come to the same, so not worked out to see. */
@@ -131,9 +143,7 @@ export function linkTyped(cells: Sheet[], sheets: Sheet[], before: Set<string>, 
         ? copied.get(listOf(one, home))! * sheets[home.s]!.rows.length > MOST_LOOKING ? null : lookedUp(one, home, sheets, isWritten, timesIn)
         : home
           ? refer(sheets, one, home, Math.sign(home.value) !== Math.sign(one.value))
-          : telling(one.value) >= 3
-            ? totals.get(key(one.value))?.find((total) => total.s !== one.s && Math.sign(total.value) === Math.sign(one.value))?.formula
-            : null);
+          : totals.get(key(one.value))?.find((total) => total.s !== one.s && Math.sign(total.value) === Math.sign(one.value) && isSameTotal(one, total.of, sheets))?.formula);
     if (!formula) continue;
     const typedAs = sheets[one.s]!.rows[one.r]![one.c]!;
     put(one, formula);
@@ -157,6 +167,24 @@ export function linkTyped(cells: Sheet[], sheets: Sheet[], before: Set<string>, 
 }
 
 /**
+ * Whether a cell can be where a typed figure comes from. Not on its own sheet: the price typed in
+ * one row is not another row's total, though they are the same today. On a sheet made now, only a
+ * total is taken from its total: the rest there is as new as the figure itself.
+ */
+const isHome = (one: Place, at: Place, sheets: Sheet[], theirs: Set<string>) => at.s !== one.s && (theirs.has(sheets[at.s]!.name) || (isTotal(sheets[one.s]!, one.r) && isTotal(sheets[at.s]!, at.r)));
+
+/** Whether a typed figure is that total, and not one that happens to be the same: its row names what is added up, or says it is a total, or the figure is too exact for chance. */
+function isSameTotal(one: Figure, of: string | null, sheets: Sheet[]): boolean {
+  if (telling(one.value) >= 5) return true;
+  const row = (sheets[one.s]!.rows[one.r] ?? []).filter((raw) => !isFormula(raw)).join(" ");
+  return of === null ? TOTALLED.test(row) : ` ${bare(row)} `.includes(` ${bare(of)} `);
+}
+const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** A name as MATCH reads it: 007 and 7 are the same one. */
+const asMatched = (raw: string) => (PLAIN.test(raw.trim()) ? String(Number(raw.replace(/,/g, ""))) : raw.trim().toLowerCase());
+
+/**
  * A figure of a copied list, looked up by what names its row (an invoice's number, a customer), so
  * that sorting the sheet it came from does not put one row's figure beside another's name. Null
  * when nothing in the row names it alone.
@@ -170,7 +198,7 @@ function lookedUp(one: Figure, home: Figure, sheets: Sheet[], isWritten: (s: num
   const [top, end] = [Math.max(head, 0) + 1, from.rows.length];
   const row = sheets[one.s]!.rows[one.r]!;
   for (const [k, name] of (from.rows[home.r] ?? []).entries()) {
-    if (k === home.c || name === "" || isFormula(name) || /^\d{4}-\d{2}-\d{2}|[*?~]/.test(name)) continue;
+    if (k === home.c || name === "" || isFormula(name) || /^\d{4}-\d{2}-\d{2}|[*?~%]/.test(name) || name.length > 200) continue;
     const here = row.findIndex((raw, c) => c !== one.c && raw === name);
     if (here < 0 || timesIn(home.s, k, name) !== 1) continue;
     const column = (c: number) => `${inFormula(from.name)}!$${columnName(c)}$${top + 1}:$${columnName(c)}$${end}`;
@@ -186,7 +214,7 @@ export function typedInFormulas(cells: Sheet[], sheets: Sheet[], computed: Compu
   const homes = homesOf(cells, sheets, computed, before, new Set(inside.map((one) => key(one.value))));
   return inside
     .flatMap((one) => {
-      const home = nearest(one, (homes.get(key(one.value)) ?? []).filter((at) => (at.s !== one.s || at.r !== one.r || at.c !== one.c) && !leadsTo(at, one, sheets)), sheets, before);
+      const home = nearest(one, (homes.get(key(one.value)) ?? []).filter((at) => isHome(one, at, sheets, before) && !leadsTo(at, one, sheets)), sheets, before);
       return home ? [`${sheets[one.s]!.name}!${cellName(one.r, one.c)} has ${one.value} typed in its formula, which is ${refer(sheets, one, home, false).slice(1)}`] : [];
     })
     .slice(0, most);
@@ -236,7 +264,7 @@ function nearest(one: Figure, places: Figure[], sheets: Sheet[], theirs: Set<str
   // Its words, its dates, and its other figures: a row of a list copied by hand may have no words at all.
   const words = ({ s, r, c }: Place) =>
     new Set(
-      (sheets[s]!.rows[r] ?? []).flatMap((raw, col): string[] => {
+      [...(sheets[s]!.rows[r] ?? [])].flatMap((raw, col): string[] => {
         if (raw === "" || isFormula(raw)) return [];
         if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return [raw.slice(0, 10)];
         if (PLAIN.test(raw.trim())) return col === c || Number(raw.replace(/,/g, "")) < 10 ? [] : [raw.replace(/,/g, "")];
@@ -245,7 +273,11 @@ function nearest(one: Figure, places: Figure[], sheets: Sheet[], theirs: Set<str
     );
   const here = words(one);
   const alike = (place: Figure) => [...words(place)].filter((word) => here.has(word)).length;
-  const best = places.reduce((most, place) => (alike(place) > alike(most) ? place : most));
+  // Of two in rows that say the same, the one under the same heading: a price, not that row's total.
+  const over = ({ s, r, c }: Place) => bare(headingOf(sheets[s]!, r, c)).split(" ").filter((word) => word.length > 2);
+  const mine = new Set(over(one));
+  const near = (place: Figure) => alike(place) * 10 + Math.min(9, over(place).filter((word) => mine.has(word)).length);
+  const best = places.reduce((most, place) => (near(place) > near(most) ? place : most));
   return alike(best) > 0 || (theirs.has(sheets[best.s]!.name) && telling(one.value) >= 4) ? best : null;
 }
 
@@ -268,10 +300,13 @@ function sumAbove({ r, c, value }: Figure, sheet: Sheet, computed: Computed[][])
   return null;
 }
 
+/** `of`: the name whose figures are added up, or null for the whole column. */
+type Total = { s: number; value: number; of: string | null; formula: string };
+
 /** The totals of their columns, whole and by each name in another column, among the figures looked for. */
-function totalsOf(sheets: Sheet[], computed: Computed[][][], theirs: Set<string>, wanted: Set<number>): Map<number, { s: number; value: number; formula: string }[]> {
-  const out = new Map<number, { s: number; value: number; formula: string }[]>();
-  const keep = (s: number, value: number, formula: string) => out.set(key(value), [...(out.get(key(value)) ?? []), { s, value, formula }]);
+function totalsOf(sheets: Sheet[], computed: Computed[][][], theirs: Set<string>, wanted: Set<number>): Map<number, Total[]> {
+  const out = new Map<number, Total[]>();
+  const keep = (s: number, value: number, of: string | null, formula: string) => out.set(key(value), [...(out.get(key(value)) ?? []), { s, value, of, formula }]);
   let left = MOST_CELLS;
   sheets.forEach((sheet, s) => {
     if (!theirs.has(sheet.name)) return;
@@ -285,7 +320,7 @@ function totalsOf(sheets: Sheet[], computed: Computed[][][], theirs: Set<string>
     const groups: number[] = [];
     for (let c = 0; c < wide; c += 1) {
       const some = sheet.rows.slice(head + 1, head + 40).map((row) => row[c] ?? "").filter(Boolean);
-      if (!some.length || NAMED.test(sheet.rows[head]![c] ?? "")) continue;
+      if (!some.length || isNamed(sheet.rows[head]![c] ?? "")) continue;
       if (some.every((raw) => isFormula(raw) || PLAIN.test(raw.trim()))) figures.push(c);
       else if (!some.some((raw) => isFormula(raw) || /^\d{4}-\d{2}-\d{2}/.test(raw))) groups.push(c);
     }
@@ -302,11 +337,11 @@ function totalsOf(sheets: Sheet[], computed: Computed[][][], theirs: Set<string>
           if (name && by[n]!.size <= MOST_GROUPS) by[n]!.set(name, (by[n]!.get(name) ?? 0) + figure);
         });
       }
-      if (wanted.has(key(all))) keep(s, all, `=SUM(${at(c)})`);
+      if (wanted.has(key(all))) keep(s, all, null, `=SUM(${at(c)})`);
       by.forEach((names, n) => {
         if (names.size < 2 || names.size > MOST_GROUPS) return;
         for (const [name, value] of names) {
-          if (wanted.has(key(value))) keep(s, value, `=SUMIFS(${at(c)},${at(groups[n]!)},"${name.replace(/^'/, "").replace(/"/g, '""')}")`);
+          if (wanted.has(key(value))) keep(s, value, name, `=SUMIFS(${at(c)},${at(groups[n]!)},"${name.replace(/^'/, "").replace(/"/g, '""')}")`);
         }
       });
     }

@@ -23,7 +23,7 @@ import {
   type Computed,
   type Sheet,
 } from "@/lib/tensor-sheet-calc";
-import { linkTyped, typedInFormulas } from "@/lib/tensor-sheet-typed";
+import { figuresSaid, linkTyped, typedInFormulas } from "@/lib/tensor-sheet-typed";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -504,11 +504,11 @@ function writtenSince(sheets: Sheet[], before: Sheet[]): { cells: Sheet[]; place
 const FEW_ROWS = 5_000;
 const isFew = (sheets: Sheet[]) => sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0) <= FEW_ROWS;
 
-/** The spreadsheet with the figures typed by hand now linked to where it already has them (lib/tensor-sheet-typed.ts). */
-export function withLinks(sheets: Sheet[], before: Sheet[] = []): { sheets: Sheet[]; linked: number } {
+/** The spreadsheet with the figures typed by hand now linked to where it already has them (lib/tensor-sheet-typed.ts). `said`: what they wrote, whose figures stay as they gave them. */
+export function withLinks(sheets: Sheet[], before: Sheet[] = [], said = ""): { sheets: Sheet[]; linked: number } {
   const { cells, places } = writtenSince(sheets, before);
   const only = isFew(sheets) ? undefined : new Set(places);
-  return linkTyped(cells, sheets, new Set(before.map((sheet) => sheet.name)), (now) => computeSheets(now, undefined, only));
+  return linkTyped(cells, sheets, new Set(before.map((sheet) => sheet.name)), (now) => computeSheets(now, undefined, only), figuresSaid(said));
 }
 
 /**

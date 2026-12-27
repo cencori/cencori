@@ -11,7 +11,7 @@ vi.mock("@/lib/storage/files", () => ({
   removeFiles: vi.fn(async (_bucket: string, keys: string[]) => keys.forEach((key) => files.delete(key))),
 }));
 
-import { keepSpreadsheetFile, openSpreadsheetFile } from "@/lib/tensor-sheet-file";
+import { keepSpreadsheetFile, makeAhead, openSpreadsheetFile } from "@/lib/tensor-sheet-file";
 import { SheetMoved, spreadsheetFile, updateSpreadsheet, type TensorSpreadsheet } from "@/lib/tensor-sheets";
 
 const ID = "6f1c1f9e-1111-4c4c-8888-000000000001";
@@ -117,6 +117,25 @@ describe("a spreadsheet kept as its Excel file", () => {
     await making;
     await vi.waitFor(() => expect([...files.keys()].filter((key) => key.startsWith("sheets/"))).toEqual([old.source!.key, `${old.source!.key}.sheets.gz`]));
     expect((await open((await openSpreadsheetFile(admin, row)).bytes)).getCell("B2101").value).toBe(2);
+  });
+
+  it("is made ahead once Tensor has stopped changing it, not at every change", async () => {
+    const { putFile } = await import("@/lib/storage/files");
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: new Date("2026-12-27T10:00:00Z") });
+    vi.mocked(putFile).mockClear();
+    const rows = Array.from({ length: 2_100 }, (_, at) => [`Item ${at}`, String(at)]);
+    for (const last of ["1", "2", "3"]) {
+      row = { ...row, updated_at: new Date().toISOString(), sheets: [{ name: "Shop", rows: [...rows, ["Last", last]] }] };
+      makeAhead(admin, row);
+      vi.advanceTimersByTime(3_000);
+    }
+    expect(putFile).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(8_000);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await vi.waitFor(() => expect(row.source?.key).toMatch(/^sheets\//), 5_000);
+    // One file, and what it holds beside it.
+    expect(putFile).toHaveBeenCalledTimes(2);
+    expect((await open(files.get(row.source!.key)!)).getCell("B2101").value).toBe(3);
   });
 
   it("goes on taking changes under a new name", async () => {
