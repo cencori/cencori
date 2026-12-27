@@ -47,6 +47,9 @@ export function findTool(connection: ServedConnection, action: string): ServedTo
   return operation ? { name: operation.name, connection, operation } : null;
 }
 
+/** Said with every list of their apps: a short list was once told to someone as all Tensor can connect (2026-12-27). */
+const NOT_ALL = "These are only the apps they have connected so far, not all they could: there are close to 2,000. Never say these are the only ones; whether another can be connected is known only by trying connect_app with its name.";
+
 /**
  * What connected_apps answers: with no app, their apps and a few of each one's most-used actions;
  * with an app, all its actions in a line each; with an action too, exactly what it takes.
@@ -65,18 +68,19 @@ export function describeApps(connections: ServedConnection[], app?: string, acti
         };
       }),
       ...out,
-      note: "Ask with an app for all its actions, and with an action too for what it takes.",
+      note: `Ask with an app for all its actions, and with an action too for what it takes. ${NOT_ALL}`,
     };
   }
   const connection = findConnection(connections, app);
   if (!connection) {
     const gone = signedOut.find((name) => same(name, app));
     if (gone) return { error: signedOutNote(gone) };
-    return { error: `${app} is not connected. Their apps: ${connections.map((one) => one.name).join(", ") || "none"}. To connect it: connect_app (in a scheduled run, with nobody here, tell them it needs connecting).` };
+    return { error: `${app} is not connected. Connected so far: ${connections.map((one) => one.name).join(", ") || "none"}. ${NOT_ALL} To connect it: connect_app (in a scheduled run, with nobody here, tell them it needs connecting).` };
   }
   if (!action?.trim()) {
     return {
       app: connection.name,
+      ...(connection.about ? { about: connection.about } : {}),
       actions: connection.operations.map((one) => ({
         action: one.name,
         does: (one.description ?? "").replace(/\s+/g, " ").slice(0, 160),

@@ -53,6 +53,9 @@ describe("connected apps in a conversation", () => {
     expect(describeApps([])).toMatchObject({ apps: [] });
   });
 
+  it("never passes their connected apps off as all there are", () => {
+    for (const answer of [describeApps([gmail]), describeApps([gmail], "X")]) expect(JSON.stringify(answer)).toContain("not all they could");
+  });
   it("says an app signed them out, not that it was never connected", () => {
     const asked = describeApps([gmail], "chowdeck", undefined, ["Chowdeck"]) as { error: string };
     expect(asked.error).toContain("Chowdeck was connected, but it has signed them out");

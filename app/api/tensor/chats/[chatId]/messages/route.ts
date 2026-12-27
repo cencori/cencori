@@ -10,6 +10,7 @@ import { TENSOR_TURN_HEADER } from "@/lib/tensor-entitlement";
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { readSaid, type SaidNote } from "@/lib/tensor-said-notes";
+import { beforeX, X_SLUG } from "@/lib/tensor-x";
 import { botInstructions, botsPreview, botsPreviewFor, makeBot, TEXTING_STYLE, TOOLS_UNSEEN, VIBES, type Bot } from "@/lib/tensor-bots";
 import { waitUntil } from "@vercel/functions";
 import { POST as inference } from "@/app/api/tensor/inference/v1/[...path]/route";
@@ -490,7 +491,7 @@ const CONNECT_APP_TOOL = {
   function: {
     name: "connect_app",
     description:
-      "Connect an app for them (Gmail, Google Calendar, Slack, GitHub, Notion, Chowdeck, Paystack…), by its name, when they ask to connect one or ask for something only an app of theirs can do. Say nothing about connecting until this answers: an app may not be available. An app they sign in to shows them a card with a Connect button: do not paste a link; ask them in one short line to connect it, without saying where the button is, and once they have, you carry on with what they wanted. An app that is not there to connect: say so plainly, once. An app that takes keys (an API key, a token) shows them a field for each above their message box, and the keys go straight to the app, never through this conversation: tell them in a line to fill them in there. Never ask them to type a key in a message.",
+      "Connect an app for them (Gmail, Google Calendar, Slack, GitHub, Notion, Chowdeck, Paystack…), by its name, when they ask to connect one or ask for something only an app of theirs can do. Say nothing about connecting until this answers: an app may not be available. An app they sign in to shows them a card with a Connect button: do not paste a link; ask them in one short line to connect it, without saying where the button is, and once they have, you carry on with what they wanted. An app that is not there to connect: say so plainly, once, about that app alone (close to 2,000 others can be connected, not only the ones they have). An app that takes keys (an API key, a token) shows them a field for each above their message box, and the keys go straight to the app, never through this conversation: tell them in a line to fill them in there. Never ask them to type a key in a message.",
     parameters: {
       type: "object",
       properties: { app: { type: "string", description: "The app, by name." } },
@@ -2484,6 +2485,7 @@ export async function POST(request: NextRequest, context: Context) {
                 let refused: string | null = null;
                 let approved = false;
                 let sealed: string | null = null;
+                let showFirst: string | null = null;
                 if (action.input.confirm) {
                   const pending = confirms.openAppPending(action.input.confirm);
                   if (!pending || pending.chat !== chat.id || pending.exp < Date.now()) {
@@ -2502,6 +2504,11 @@ export async function POST(request: NextRequest, context: Context) {
                   const needs = (tool.operation.parameters as { required?: unknown } | undefined)?.required;
                   const missing = (Array.isArray(needs) ? needs : []).filter((name): name is string => typeof name === "string" && given[name] === undefined);
                   if (missing.length) refused = `It also needs: ${missing.join(", ")}. Call it again with everything it takes.`;
+                  else if (connection.slug === X_SLUG) {
+                    const checked = beforeX(tool.operation.name, given);
+                    if ("problem" in checked) refused = checked.problem;
+                    else showFirst = checked.note;
+                  }
                   sealed = refused ? null : confirms.sealAppPending({
                     connection: connection.id,
                     action: tool.operation.name,
@@ -2612,7 +2619,9 @@ export async function POST(request: NextRequest, context: Context) {
                   ? {
                       asks_first: true,
                       confirm: sealed,
-                      note: "Not done yet: this one waits for their yes. Tell them plainly what it will do (for an order: what, from where, the total, and how it is paid). When they say yes in their next message, call use_app with only this confirm.",
+                      note: showFirst
+                        ? `Not done yet: this one waits for their yes. ${showFirst} When they say yes in their next message, call use_app with only this confirm. If they change anything, get it ready again as they want it.`
+                        : "Not done yet: this one waits for their yes. Tell them plainly what it will do (for an order: what, from where, the total, and how it is paid). When they say yes in their next message, call use_app with only this confirm.",
                       ...(shopCards.includes("show_approval") && connection && tool && orders.placesOrder(connection.slug, tool.operation.name) ? { show: "They approve it on a card: call show_approval now, in place of telling them the amounts in words." } : {}),
                     }
                   : ran.ok
@@ -3394,7 +3403,8 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const input = args.input && typeof args.input === "object" ? JSON.stringify(args.input).slice(0, 20000) : "{}";
     const app = text("app", 60);
     const what = text("action", 80);
-    const confirm = text("confirm", 8000);
+    // A thread for X is sealed whole in its confirmation.
+    const confirm = text("confirm", 40_000);
     if (confirm) return { name: "use_app", input: { app, action: what, input: "{}", confirm } };
     return app && what ? { name: "use_app", input: { app, action: what, input } } : null;
   }

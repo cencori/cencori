@@ -40,5 +40,5 @@ export async function keepChatImages(chatId: string, images: string[]): Promise<
 export function imagesNote(urls: string[]): string {
   if (!urls.length) return "";
   const list = urls.map((url, index) => `${urls.length > 1 ? `picture ${index + 1}: ` : ""}${url}`).join("\n");
-  return `[Tensor's note, not written by them: the picture${urls.length > 1 ? "s" : ""} they sent with this message ${urls.length > 1 ? "are" : "is"} kept at:\n${list}\nTo use one in a project (a site's image, a logo), put its address in work_on_computer's job and say where it goes; your computer downloads it. Do not mention this note.]`;
+  return `[Tensor's note, not written by them: the picture${urls.length > 1 ? "s" : ""} they sent with this message ${urls.length > 1 ? "are" : "is"} kept at:\n${list}\nTo use one in a project (a site's image, a logo), put its address in work_on_computer's job and say where it goes; your computer downloads it. To send one with an app of theirs (a post on X, say), give its address as the picture there. Do not mention this note.]`;
 }

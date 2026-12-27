@@ -1,5 +1,6 @@
 import "server-only";
 
+import { X_SLUG, xApp } from "@/lib/tensor-x";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
@@ -402,7 +403,7 @@ const ACTIONS: Action[] = [
   {
     name: "connections.list",
     area: "connections",
-    description: "The apps they have connected to Tensor (Gmail, Slack, GitHub and the like).",
+    description: "The apps they have connected to Tensor so far (Gmail, Slack, GitHub and the like). Not all they could connect: there are close to 2,000, and connection.start says whether one is there.",
     params: {},
     run: async (context) => {
       const r = await routes();
@@ -438,7 +439,16 @@ const ACTIONS: Action[] = [
         .or(`slug.eq.${slugish},name.ilike.${asked.replace(/[%,()]/g, "")}`)
         .limit(5);
       const found = ((data ?? []) as Array<{ slug: string; name: string; logo_url: string | null }>)[0];
-      if (!found) throw new ActionError(`There is no app called "${asked}" to connect. connections.list shows theirs; the catalog may call it something else.`);
+      if (slugish === X_SLUG && !(found && xApp())) {
+        throw new ActionError(
+          "X (Twitter) cannot be connected yet; it is being worked on, with no date. Close to 2,000 other apps can be, so never say their connected ones are the only ones. What you can do now is write their posts with them, for them to post."
+        );
+      }
+      if (!found) {
+        throw new ActionError(
+          `There is no app called "${asked}" to connect; the catalog may call it something else, so try its other name if it has one. Only this app is missing: close to 2,000 others can be connected, so never say the ones they have connected are the only ones.`
+        );
+      }
       const { tensorConnectorKeys } = await import("@/lib/tensor-connectors");
       const keys = await tensorConnectorKeys(context.admin, found.slug).catch(() => null);
       if (keys) return { app: found.name, needs_keys: keys };
@@ -807,6 +817,8 @@ const ACTIONS: Action[] = [
 /** What people call an app, when the catalog knows it by another name. */
 const APP_ALIASES: Record<string, string> = {
   x: "twitter",
+  "twitter/x": "twitter",
+  "x/twitter": "twitter",
   "x (twitter)": "twitter",
   "x.com": "twitter",
   "google mail": "gmail",

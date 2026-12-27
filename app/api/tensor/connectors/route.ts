@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { tensorSiteOrigin, tensorSitePath } from "@/lib/tensor-cloud";
 import { CONNECTOR_COLUMNS, publicConnector } from "@/lib/connectors/catalog-view";
+import { X_SLUG, xApp } from "@/lib/tensor-x";
 import { listTensorConnections, startTensorConnection, TensorConnectorError } from "@/lib/tensor-connectors";
 
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -24,6 +25,8 @@ export async function GET(req: NextRequest) {
   const limit = Math.max(1, Math.min(PAGE, Number.parseInt(params.get("limit") ?? "", 10) || PAGE));
   try {
     let query = session.admin.from("connectors").select(CONNECTOR_COLUMNS).eq("status", "active").eq("connectable", true);
+    // X once Cencori's own app there is set, not before: it could not be connected.
+    if (!xApp()) query = query.neq("slug", X_SLUG);
     if (q) query = query.or(`name.ilike.%${q}%,slug.ilike.%${q}%`);
     if (category) query = query.contains("categories", [category]);
     if (slugs.length) query = query.in("slug", slugs);

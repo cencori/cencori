@@ -28,6 +28,8 @@ export interface ServedConnection {
     remote?: { url: string; organizationId: string };
     /** Its actions that wait for the person's yes (connectors.asks_first_tools), such as paying. */
     asksFirst?: string[];
+    /** What to know before using it: its prices, what it does not let apps do. */
+    about?: string;
 }
 
 export interface ServedTool {

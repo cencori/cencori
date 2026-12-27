@@ -14,6 +14,7 @@ import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { decryptApiKey, encryptApiKey } from "@/lib/encryption";
 import type { ConnectorOperation } from "@/lib/embedded/connector-ops";
 import type { DiscoveredTool } from "@/lib/embedded/mcp";
+import { isX, X_API, X_TOKEN_ENDPOINT, xApp, xAuthorizeUrl } from "@/lib/tensor-x";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -120,10 +121,12 @@ export async function startRemoteConnection(
  */
 export async function prepareRemoteSignIn(opts: { url: string; name: string; organizationId: string; returnUrl: string | null; custom?: CustomRemote | null }): Promise<{
   remote: RemoteState;
-  discovery: import("@/lib/embedded/mcp-oauth").McpAuthDiscovery;
+  /** Null for X, whose sign-in is known (lib/tensor-x.ts). */
+  discovery: import("@/lib/embedded/mcp-oauth").McpAuthDiscovery | null;
   authorizeUrl: (connectionId: string) => string;
 }> {
   const { discoverMcpAuth, registerMcpClient, pkcePair, mcpAuthorizeUrl } = await import("@/lib/embedded/mcp-oauth");
+  if (isX(opts.url) && !opts.custom) return prepareXSignIn(opts, pkcePair());
   const discovery = await discoverMcpAuth(opts.url);
   if (!discovery) throw new Error(`${opts.name} sign-in could not be found.`);
   const redirectUri = remoteRedirectUri();
@@ -148,6 +151,33 @@ export async function prepareRemoteSignIn(opts: { url: string; name: string; org
     discovery,
     authorizeUrl: (connectionId) => mcpAuthorizeUrl(discovery, { clientId: client.clientId, redirectUri, challenge, state: `${connectionId}.${nonce}` }),
   };
+}
+
+/** X: Cencori's own app there, not one registered on the way (lib/tensor-x.ts). */
+function prepareXSignIn(opts: { name: string; organizationId: string; returnUrl: string | null }, pair: { verifier: string; challenge: string }) {
+  const app = xApp();
+  if (!app) throw new Error(`${opts.name} cannot be connected yet.`);
+  const redirectUri = remoteRedirectUri();
+  const nonce = randomBytes(16).toString("hex");
+  const remote: RemoteState = {
+    url: X_API,
+    resource: "",
+    token_endpoint: X_TOKEN_ENDPOINT,
+    client_id: app.clientId,
+    client_secret_encrypted: null,
+    redirect_uri: redirectUri,
+    verifier_encrypted: encryptApiKey(pair.verifier, opts.organizationId),
+    nonce,
+    started_at: new Date().toISOString(),
+    return_url: opts.returnUrl,
+  };
+  return { remote, discovery: null, authorizeUrl: (connectionId: string) => xAuthorizeUrl({ clientId: app.clientId, redirectUri, challenge: pair.challenge, state: `${connectionId}.${nonce}` }) };
+}
+
+/** The app's secret for this sign-in: X's is Cencori's own and lives in the environment, so it can be changed there. */
+function secretOf(remote: RemoteState, organizationId: string): string | null {
+  if (isX(remote.url) && !remote.custom) return xApp()?.clientSecret ?? null;
+  return remote.client_secret_encrypted ? decryptApiKey(remote.client_secret_encrypted, organizationId) : null;
 }
 
 export type RemoteFinish =
@@ -188,8 +218,8 @@ export async function finishRemoteConnection(
       redirect_uri: remote.redirect_uri,
       client_id: remote.client_id,
       code_verifier: decryptApiKey(verifierEncrypted!, organizationId),
-      resource: remote.resource,
-    }, remote.client_secret_encrypted ? decryptApiKey(remote.client_secret_encrypted, organizationId) : null);
+      ...(remote.resource ? { resource: remote.resource } : {}),
+    }, secretOf(remote, organizationId));
     await admin.from("tool_connections").update({
       status: "active",
       last_error: null,
@@ -246,8 +276,8 @@ async function renew(admin: Admin, row: TokenRow, remote: NonNullable<ReturnType
       grant_type: "refresh_token",
       refresh_token: decryptApiKey(row.encrypted_refresh_ref, organizationId),
       client_id: remote.client_id,
-      resource: remote.resource,
-    }, remote.client_secret_encrypted ? decryptApiKey(remote.client_secret_encrypted, organizationId) : null);
+      ...(remote.resource ? { resource: remote.resource } : {}),
+    }, secretOf(remote, organizationId));
   } catch (error) {
     const why = error instanceof Error ? error.message.slice(0, 300) : "Refresh failed";
     if (!refusedForGood(error)) {

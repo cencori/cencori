@@ -11,6 +11,7 @@ import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { memoryHome } from "@/lib/tensor-memory";
 import { signedOutNote } from "@/lib/tensor-chat-apps";
 import type { ServedConnection, ServedTool } from "@/lib/connectors/mcp-endpoint";
+import { isX, revokeX, runX, X_ABOUT, X_ASKS_FIRST, X_SLUG, xOperations, type XAccount } from "@/lib/tensor-x";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -212,6 +213,12 @@ export async function removeTensorConnection(admin: Admin, userId: string, conne
   if (!row) return false;
   const { remoteStateOf, revokeRemoteConnection } = await import("@/lib/tensor-remote-connectors");
   if (remoteStateOf((row as { metadata?: unknown }).metadata)) {
+    // X is told as well, so Tensor is gone from the apps their account lists.
+    if (isX(remoteStateOf((row as { metadata?: unknown }).metadata)?.url)) {
+      const { remoteAccessToken } = await import("@/lib/tensor-remote-connectors");
+      const token = await remoteAccessToken(admin, connectionId, (await homeOf(admin)).organizationId).catch(() => null);
+      if (token) await revokeX(token);
+    }
     await revokeRemoteConnection(admin, connectionId);
     return true;
   }
@@ -264,14 +271,16 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
   const servedRemote = await Promise.all(remoteRows.map(async ({ row, remote }): Promise<ServedConnection | null> => {
     try {
       const slug = row.connector_slug as string;
-      const operations = await remoteOperations(admin, row.id as string, organizationId, remote.url, row.tool_snapshot);
+      const x = isX(remote.url) && !remote.custom;
+      const operations = x ? xOperations() : await remoteOperations(admin, row.id as string, organizationId, remote.url, row.tool_snapshot);
       return {
         id: row.id as string, slug, name: remote.custom?.name ?? names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }),
         // Named by the app for everything that reads a connection's toolkit (a bot's use_app).
         state: { toolkit: slug, account_id: null }, version: null, operations,
         remote: { url: remote.url, organizationId },
         // A server of their own (custom MCP) is not the catalog's app, whatever its name.
-        asksFirst: remote.custom ? undefined : asksFirst.get(slug),
+        asksFirst: x ? X_ASKS_FIRST : remote.custom ? undefined : asksFirst.get(slug),
+        ...(x ? { about: X_ABOUT } : {}),
       };
     } catch (error) {
       console.error("[Tensor Connectors] Listing an app's own tools failed", (error as Error)?.message);
@@ -346,6 +355,8 @@ export async function runTensorTool(
     if (done.ok) return done;
     return { ok: false, error: done.signedOut ? signedOutNote("GitHub") : done.error };
   }
+  // X: at its own prices, each charged to their turn as X charges it (lib/tensor-x.ts).
+  if (tool.connection.remote && isX(tool.connection.remote.url) && tool.connection.slug === X_SLUG) return runTensorX(admin, userId, tool, args, turn);
   // An app with its own MCP server: called there, and nothing charged (it costs Tensor nothing).
   if (tool.connection.remote) {
     const { runRemoteTool, RemoteSignedOut } = await import("@/lib/tensor-remote-connectors");
@@ -384,6 +395,28 @@ export async function runTensorTool(
     if (status === 401 || status === 403) return { ok: false, error: signedOutNote(tool.connection.name) };
     return { ok: false, error: (error instanceof Error ? error.message : "The app did not answer.").slice(0, 300) };
   }
+}
+
+async function runTensorX(admin: Admin, userId: string, tool: ServedTool, args: Record<string, unknown>, turn: { p_turn_key?: string }): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const { remoteAccessToken } = await import("@/lib/tensor-remote-connectors");
+  const { id, remote } = tool.connection;
+  const { data: row } = await admin.from("tool_connections").select("metadata").eq("id", id).maybeSingle();
+  const metadata = ((row as { metadata?: unknown } | null)?.metadata ?? {}) as { x_account?: XAccount };
+  const done = await runX({
+    userId,
+    token: (force) => remoteAccessToken(admin, id, remote!.organizationId, { force }),
+    account: metadata.x_account ?? null,
+    keepAccount: async (account) => {
+      await admin.from("tool_connections").update({ metadata: { ...metadata, x_account: account } }).eq("id", id);
+    },
+    charge: async (cost) => {
+      if (cost <= 0) return;
+      const { error } = await admin.rpc("basecode_record_gateway_usage", { p_user_id: userId, p_gateway_request_id: `connector:x:${randomUUID()}`, p_cost_microusd: cost, ...turn });
+      if (error) console.error("[Tensor X] Recording what a call cost failed", { cost, error });
+    },
+  }, tool.operation.name, args);
+  if (done.ok) return done;
+  return { ok: false, error: done.signedOut ? signedOutNote(tool.connection.name) : done.error };
 }
 
 export class TensorConnectorError extends Error {

@@ -261,8 +261,8 @@ async function signInFor(url: string, name: string, home: Home, returnUrl: strin
     if (error instanceof Error && /sign-in could not be found/.test(error.message)) return null;
     throw new CustomMcpError(error instanceof Error ? error.message.slice(0, 300) : "The server's sign-in did not work.", 502);
   }
-  const endpoints = [prepared.discovery.server.authorizationEndpoint, prepared.discovery.server.tokenEndpoint];
-  if (!endpoints.every((endpoint) => endpoint.startsWith("https://"))) {
+  const endpoints = [prepared.discovery?.server.authorizationEndpoint, prepared.discovery?.server.tokenEndpoint];
+  if (!endpoints.every((endpoint) => endpoint?.startsWith("https://"))) {
     throw new CustomMcpError("This server's sign-in is not on https, so Tensor will not use it.", 400);
   }
   return prepared;
