@@ -18,9 +18,9 @@ type Admin = ReturnType<typeof createAdminClient>;
 
 const TABLE = "tensor_bot_jobs";
 
-/** Who has it while it is tried out: Cencori's staff, everyone ("all"), or nobody ("off"). */
+/** Who has it: everyone (since 2026-12-27), only Cencori's staff ("staff"), or nobody ("off"). Building still needs a plan (newProject). */
 export async function chatWorkFor(userId: string): Promise<boolean> {
-  const setting = (process.env.TENSOR_CHAT_WORK ?? "staff").trim().toLowerCase();
+  const setting = (process.env.TENSOR_CHAT_WORK ?? "all").trim().toLowerCase();
   if (setting === "all") return true;
   if (setting === "off") return false;
   const [{ adminUsers }, { checkInternalAccess }] = await Promise.all([import("@/lib/auth/admin-users"), import("@/lib/internal-access")]);

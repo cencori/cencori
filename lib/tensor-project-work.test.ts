@@ -15,6 +15,8 @@ describe("who has Tensor's long work in classic chats", () => {
   it("everyone when it is on for all", async () => {
     process.env.TENSOR_CHAT_WORK = "all";
     expect(await chatWorkFor("someone")).toBe(true);
+    delete process.env.TENSOR_CHAT_WORK;
+    expect(await chatWorkFor("someone")).toBe(true);
   });
 
   it("nobody when it is off", async () => {
