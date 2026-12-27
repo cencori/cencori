@@ -22,8 +22,10 @@ export function waitlistFirstName(name: string | null | undefined): string | nul
 }
 
 /**
- * The email that tells the waitlist Tensor is open. Laid out as Cencori's other launch emails are
- * (launchTemplate). An entry without a name is greeted without one.
+ * The email that says Tensor is open. Laid out as Cencori's other launch emails are
+ * (launchTemplate). Someone without a name is greeted without one.
+ *
+ * One wording for everyone it goes to, Cencori's users and the people who were on the waitlist.
  */
 export function tensorLaunchEmail(input: {
   firstName: string | null;
@@ -34,10 +36,10 @@ export function tensorLaunchEmail(input: {
     html: launchTemplate({
       bannerUrl: "https://www.tensorade.app/static/og-image.png",
       bannerAlt: "Tensor",
-      preheader: "You joined the waitlist. Tensor is open today, on Mac, Windows and the web.",
+      preheader: "Tensor, from Cencori, is live on Mac, Windows and the web.",
       greeting: input.firstName ? `Hi ${escapeHtml(input.firstName)},` : "Hi there,",
       paragraphs: [
-        "You joined the Tensor waitlist. Tensor is open today.",
+        "Tensor is live. It is a new product from Cencori, and it is open to everyone.",
         "Tensor is an agentic development environment. You describe what you want built, and AI agents plan, write, run and ship the code with you. It runs on Mac, Windows and the web.",
         "You can start on the free trial. Plans start at $2 (₦2,000) a month.",
       ],
@@ -53,7 +55,7 @@ export function tensorLaunchEmail(input: {
       // Most of the waitlist has no account to manage preferences on, so both links unsubscribe.
       preferencesUrl: input.unsubscribeUrl,
       unsubscribeUrl: input.unsubscribeUrl,
-      footerContext: "You received this because you joined the Tensor waitlist.",
+      footerContext: "You received this because you signed up for Cencori or Tensor.",
     }),
   };
 }

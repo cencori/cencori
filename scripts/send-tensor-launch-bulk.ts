@@ -45,6 +45,9 @@ interface Recipient {
 async function main() {
     const listPath = process.argv[2];
     const send = process.argv.includes('--send');
+    // --at <ISO time>: hand the emails to the mail service now, for it to deliver then.
+    const atIndex = process.argv.indexOf('--at');
+    const scheduledAt = atIndex === -1 ? undefined : new Date(process.argv[atIndex + 1] ?? '').toISOString();
     if (!listPath || listPath.startsWith('--')) throw new Error('Give the recipients JSON file.');
 
     const apiKey = process.env.SENDBYTE_API_KEY || process.env.RESEND_API_KEY;
@@ -86,6 +89,7 @@ async function main() {
     console.log(`To send now: ${recipients.length} (${recipients.filter((r) => r.userId).length} with an account, ${recipients.filter((r) => !r.userId).length} waitlist only)`);
     console.log(`Named: ${recipients.filter((r) => waitlistFirstName(r.name)).length}`);
     console.log(`From: ${from}`);
+    console.log(scheduledAt ? `Scheduled for: ${scheduledAt}` : 'Delivery: immediately');
     if (!send) {
         console.log('Dry run. No emails sent.');
         return;
@@ -107,6 +111,7 @@ async function main() {
                     subject: email.subject,
                     html: email.html,
                     list_unsubscribe: { url: link },
+                    ...(scheduledAt ? { scheduled_at: scheduledAt } : {}),
                 });
                 fs.appendFileSync(sentPath, `${recipient.email}\n`);
                 sent += 1;
