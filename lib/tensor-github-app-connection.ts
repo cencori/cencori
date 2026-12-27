@@ -1,5 +1,6 @@
 import "server-only";
 
+import { listFiles, readFiles, searchCode, MAX_FILES_AT_ONCE, type AskGithub, type Read } from "@/lib/tensor-github-files";
 import type { ConnectorOperation } from "@/lib/embedded/connector-ops";
 import type { ServedConnection } from "@/lib/connectors/mcp-endpoint";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
@@ -10,7 +11,7 @@ type Admin = ReturnType<typeof createAdminClient>;
  * One GitHub for a person: Tensor's own GitHub App (lib/tensor-cloud-github.ts), connected once.
  * It is what projects push through and what git on a bot's computer signs in with; here it is also
  * one of their connected apps, so it is listed, connected and disconnected as the others are, and
- * a bot can work with issues and pull requests through it in a conversation.
+ * a bot can read the code and work with issues and pull requests through it in a conversation.
  *
  * What it can do is what GitHub lets this person do, on the repositories they gave the app.
  */
@@ -99,9 +100,26 @@ const NUMBER = { number: count("Its number.") };
 const LABELS = { type: "array", items: { type: "string" }, description: "Labels, by name." };
 const ASSIGNEES = { type: "array", items: { type: "string" }, description: "Who it is assigned to, by GitHub username." };
 
+const REF = { ref: text("A branch, tag or commit; the default branch when left out.") };
+
 /** GitHub's own REST API, the parts people ask a bot for. Nothing here deletes or merges. */
 export const GITHUB_OPERATIONS: ConnectorOperation[] = [
   operation("GET", "list_repositories", "/user/installations/repositories", "The repositories Tensor can reach, newest change first."),
+  // The code itself: answered in plain text (lib/tensor-github-files.ts), not as GitHub's API gives it.
+  operation("GET", "list_files", "/repos/{owner}/{repo}/git/trees", "The files in a repository, by path. Start here to look at its code.", { path: text("Only this folder; the whole repository when left out."), ...REF }),
+  operation(
+    "GET",
+    "read_files",
+    "/repos/{owner}/{repo}/contents",
+    "Read source files, as they are: one, or several at once.",
+    {
+      paths: { type: "array", items: { type: "string" }, maxItems: MAX_FILES_AT_ONCE, description: `The files' whole paths, as list_files gives them; at most ${MAX_FILES_AT_ONCE}. Ask for the ones you need together.` },
+      start_line: count("With one file: the line to start from, to go on with a long one."),
+      ...REF,
+    },
+    ["paths"],
+  ),
+  operation("GET", "search_code", "/search/code", "Find where something is in a repository's code (its default branch).", { ...REPOSITORY, query: text("The words to look for: a function's name, a message.") }, ["owner", "repo", "query"]),
   operation("GET", "list_issues", "/repos/{owner}/{repo}/issues", "A repository's issues (pull requests are among them, marked pull_request).", {
     state: STATE,
     labels: text("Only with these labels, separated by commas."),
@@ -136,6 +154,7 @@ export async function githubAppConnection(admin: Admin, userId: string, projectI
     state: { toolkit: "github", account_id: null },
     version: null,
     operations: GITHUB_OPERATIONS,
+    about: "You can read the code itself here: list_files, then read_files (several at once) or search_code. When they ask about their code, read it before you answer; commit messages alone are not the code.",
   };
 }
 
@@ -159,14 +178,25 @@ export function githubRequest(action: ConnectorOperation, args: Record<string, u
   return { path: query.size ? `${path}?${query}` : path, body: null };
 }
 
-/** Does one of them, as the person. */
+/** Why GitHub did not do it, in words Tensor can pass on. */
+function refusal(status: number, said?: string): { ok: false; error: string; signedOut?: boolean } {
+  if (status === 401) return { ok: false, error: "GitHub has signed them out.", signedOut: true };
+  if (status === 403 || status === 404) {
+    return { ok: false, error: `GitHub did not allow that${said ? ` (${said.slice(0, 200)})` : ""}. Tensor's GitHub app may not be on that repository, or may not be allowed to do this there.` };
+  }
+  return { ok: false, error: `GitHub did not do that: ${said ? said.slice(0, 300) : `it answered ${status}`}.` };
+}
+
+const READING: Record<string, (ask: AskGithub, repository: string, args: Record<string, unknown>) => Promise<Read>> = { list_files: listFiles, read_files: readFiles, search_code: searchCode };
+
+/** Does one of them, as the person. `whole`: the answer is text to pass on as it is, already cut to size. */
 export async function runGithubAction(
   admin: Admin,
   userId: string,
   action: ConnectorOperation,
   args: Record<string, unknown>,
   fetcher: typeof fetch = fetch,
-): Promise<{ ok: true; data: unknown } | { ok: false; error: string; signedOut?: boolean }> {
+): Promise<{ ok: true; data: unknown; whole?: boolean } | { ok: false; error: string; signedOut?: boolean }> {
   const token = await accountToken(admin, userId);
   if (!token) return { ok: false, error: "GitHub has signed them out.", signedOut: true };
   if (action.name === "list_repositories") {
@@ -176,13 +206,29 @@ export async function runGithubAction(
   }
   const request = githubRequest(action, args);
   if ("missing" in request) return { ok: false, error: `${action.name} needs ${request.missing}.` };
+  const headers = { authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28" };
+  const reading = READING[action.name];
+  if (reading) {
+    const parts = [args.owner, args.repo].map((part) => String(part).trim());
+    if (!parts.every((part) => /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/.test(part))) return { ok: false, error: `${action.name} needs the repository's owner and name.` };
+    const ask: AskGithub = async (path, accept = "application/vnd.github+json") => {
+      const response = await fetcher(`https://api.github.com${path}`, { headers: { ...headers, accept }, signal: AbortSignal.timeout(20_000) });
+      return { status: response.status, value: (await response.json().catch(() => null)) as unknown };
+    };
+    try {
+      const done = await reading(ask, parts.join("/"), args);
+      if (done.ok) return { ok: true, data: done.data, whole: true };
+      return done.status ? refusal(done.status, done.said) : { ok: false, error: done.error };
+    } catch {
+      return { ok: false, error: "GitHub could not be reached. Try again shortly." };
+    }
+  }
   try {
     const response = await fetcher(`https://api.github.com${request.path}`, {
       method: action.method,
       headers: {
-        authorization: `Bearer ${token}`,
+        ...headers,
         accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
         ...(request.body ? { "content-type": "application/json" } : {}),
       },
       ...(request.body ? { body: JSON.stringify(request.body) } : {}),
@@ -190,12 +236,8 @@ export async function runGithubAction(
     });
     const answer = (await response.json().catch(() => null)) as unknown;
     if (response.ok) return { ok: true, data: answer };
-    if (response.status === 401) return { ok: false, error: "GitHub has signed them out.", signedOut: true };
     const said = (answer as { message?: unknown } | null)?.message;
-    if (response.status === 403 || response.status === 404) {
-      return { ok: false, error: `GitHub did not allow that${typeof said === "string" ? ` (${said.slice(0, 200)})` : ""}. Tensor's GitHub app may not be on that repository, or may not be allowed to do this there.` };
-    }
-    return { ok: false, error: `GitHub did not do that: ${typeof said === "string" ? said.slice(0, 300) : `it answered ${response.status}`}.` };
+    return refusal(response.status, typeof said === "string" ? said : undefined);
   } catch {
     return { ok: false, error: "GitHub could not be reached. Try again shortly." };
   }

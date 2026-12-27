@@ -4,12 +4,15 @@
  * what there is (the apps, then an app's actions, then what one action takes), use_app does it.
  * Each call is charged to the turn like any connector call (lib/tensor-connectors.ts runTensorTool).
  */
+import { decodedText } from "@/lib/tensor-github-files";
 import type { ServedConnection, ServedTool } from "@/lib/connectors/mcp-endpoint";
 
 /** The longest an app's answer goes back to the model, once made compact (compactResult). */
 export const MAX_RESULT_CHARS = 40_000;
 /** Each text in it at most this long: an email's body, a page's content. */
 const MAX_TEXT_CHARS = 1_500;
+/** A file's own text, when it comes whole. */
+const MAX_FILE_CHARS = 30_000;
 /** Each list in it at most this many: 50 emails, 50 events. */
 const MAX_ITEMS = 50;
 
@@ -117,6 +120,14 @@ export function compactResult(value: unknown, depth = 0): unknown {
     return value.length > MAX_ITEMS ? [...kept, `… and ${value.length - MAX_ITEMS} more`] : kept;
   }
   const out: Record<string, unknown> = {};
+  // A file from a GitHub connected the earlier way: its text, which comes encoded, not the start of the encoding.
+  const file = value as { encoding?: unknown; content?: unknown };
+  if (file.encoding === "base64" && typeof file.content === "string") {
+    const text = decodedText(file.content);
+    const { content: _encoded, ...rest } = value as Record<string, unknown>;
+    void _encoded;
+    return { ...(compactResult(rest, depth + 1) as object), encoding: "text", content: text === null ? "[not text, left out]" : text.length > MAX_FILE_CHARS ? `${text.slice(0, MAX_FILE_CHARS)}… (cut)` : text };
+  }
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = compactResult(item, depth + 1);
   return out;
 }
@@ -141,9 +152,9 @@ function compactText(text: string): string {
   return plain.length > MAX_TEXT_CHARS ? `${plain.slice(0, MAX_TEXT_CHARS)}… (cut)` : plain;
 }
 
-/** An app's answer, compact, then cut to what the model can take in. */
-export function resultText(data: unknown): string {
-  const text = typeof data === "string" ? compactText(data) : JSON.stringify(compactResult(data ?? null));
+/** An app's answer, compact, then cut to what the model can take in. `whole`: text that has to stay as it is, like code. */
+export function resultText(data: unknown, whole = false): string {
+  const text = whole && typeof data === "string" ? data : typeof data === "string" ? compactText(data) : JSON.stringify(compactResult(data ?? null));
   return text.length > MAX_RESULT_CHARS ? `${text.slice(0, MAX_RESULT_CHARS)}… (cut short: ask for fewer, or narrower)` : text;
 }
 

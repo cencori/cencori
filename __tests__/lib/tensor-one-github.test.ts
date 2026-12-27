@@ -147,4 +147,17 @@ describe("a bot's GitHub actions", () => {
     state.account = null;
     expect(await runGithubAction(admin, "user-1", action("get_issue"), { owner: "ada", repo: "shop", number: 1 })).toMatchObject({ ok: false, signedOut: true });
   });
+
+  it("read the code, whole, and only in a repository named properly", async () => {
+    const answering = vi.fn(async () => new Response(JSON.stringify({ type: "file", size: 5, encoding: "base64", content: Buffer.from("<b>a</b>\n").toString("base64") }), { status: 200 }));
+    const done = await runGithubAction(admin, "user-1", action("read_files"), { owner: "ada", repo: "shop", paths: ["a.html"] }, answering as never);
+    expect(done).toMatchObject({ ok: true, whole: true, data: expect.stringContaining("<b>a</b>") });
+    expect(answering).toHaveBeenCalledWith("https://api.github.com/repos/ada/shop/contents/a.html", expect.anything());
+    for (const name of ["list_files", "read_files", "search_code"]) {
+      expect(action(name).method).toBe("GET");
+      expect(await runGithubAction(admin, "user-1", action(name), { owner: "ada", repo: "../x", paths: ["a"], query: "a" }, answering as never)).toMatchObject({ ok: false });
+    }
+    const gone = vi.fn(async () => new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 }));
+    expect(await runGithubAction(admin, "user-1", action("list_files"), { owner: "ada", repo: "shop" }, gone as never)).toMatchObject({ ok: false, signedOut: true });
+  });
 });

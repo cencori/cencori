@@ -333,7 +333,7 @@ export async function runTensorTool(
   turnKey?: string,
   /** Their yes to an action that waits for it, checked by the conversation (use_app's confirm). */
   approved = false,
-): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+): Promise<{ ok: true; data: unknown; /** Text to pass on as it is (a file's code), already cut to size. */ whole?: boolean } | { ok: false; error: string }> {
   // Paying, and the like: only from a conversation, once they have said yes there. Never from
   // anywhere that can't ask them (the MCP endpoint a computer uses).
   if (asksFirst(tool) && !approved) {

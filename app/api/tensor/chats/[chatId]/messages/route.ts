@@ -2603,7 +2603,7 @@ export async function POST(request: NextRequest, context: Context) {
                 };
                 step = ran.ok ? { type: "action", name: action.name, input: kept, status: "done" } : { type: "action", name: action.name, input: kept, status: "failed", error: ran.error };
                 if (tool?.operation.method === "GET") lookedOnly.add(step);
-                const shown = ran.ok && !sealed ? apps.resultText(ran.data) : "";
+                const shown = ran.ok && !sealed ? apps.resultText(ran.data, "whole" in ran && ran.whole) : "";
                 if (ran.ok && !sealed) evidence.add(ran.data);
                 // The basket was built, changed or read: its card is made here from the shop's own
                 // answer, and shown whether or not the model remembers to (after the loop).
