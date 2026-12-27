@@ -1632,7 +1632,7 @@ export async function POST(request: NextRequest, context: Context) {
     (groupFraming ? `${groupFraming}\n\n` : "") +
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${withoutVoice(botInstructions(chatBot, true, "conversation"))}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
-    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, home && chatWork) +
+    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, chatWork ? (home ? "home" : "chat") : false) +
     // Tensor's own chats: everything it can do, from the tools it has now.
     (chatBot?.kind === "bot" || schedule ? "" : `\n\n${capabilitiesNote(allTurnTools().map((tool) => tool.function.name))}`) +
     // Tensor's conversation on the bots layout: its own computer, and texting short.
@@ -2734,7 +2734,7 @@ export async function POST(request: NextRequest, context: Context) {
                 ? { type: "action", ...action, input: { projectId: target.id!, name: target.name, view }, status: "done" }
                 : { type: "action", ...action, status: "failed", error: "No project by that name." };
               result = target
-                ? { opened: `${target.name} is open in the panel beside the chat, on its ${view === "code" ? "files" : "preview"}; its computer wakes if it was asleep, which can take a few seconds. Say so in a few words of your own; no link.` }
+                ? { opened: `${target.name} is open in the panel beside the chat, on its ${view === "code" ? "files" : "preview"}; it can take a few seconds to show. Say so in a few words of your own; no link.` }
                 : { error: `No project called "${action.input.project}". Theirs: ${live.slice(0, 12).map((item) => item.name).join(", ") || "none yet"}.` };
             } else if (action.name === "project_status") {
               const project = projects.find((item) => sameName(item.name, action.input.project));
@@ -2888,12 +2888,12 @@ export async function POST(request: NextRequest, context: Context) {
                         console.error("[Tensor Chats] Starting work on a website failed", failure);
                         return { ok: false as const, error: "It could not be started just now." };
                       })
-                  : { ok: false as const, error: "This chat has no computer." };
+                  : { ok: false as const, error: "Doing things on websites is not switched on for them yet." };
               step = started.ok
                 ? { type: "action", name: action.name, input: { job: started.job.job.slice(0, 300), jobId: started.job.id, on: "web" }, status: "done" }
                 : { type: "action", name: action.name, input: { job: (action.input.job ?? "").slice(0, 300), on: "web" }, status: "failed", error: started.error };
               result = started.ok
-                ? { started: "You are on it, in the browser on your computer, in the background; you come back here with what came of it. Nothing has been sent to the site yet, so do not say it has. Say in a few words that you are on it; they can open your computer to watch." }
+                ? { started: "You are on it, in the background; you come back here with what came of it. Nothing has been sent to the site yet, so do not say it has. Say in a few words that you are on it." }
                 : { error: started.error };
             } else if (action.name === "work_on_computer") {
               const { startJob } = await import("@/lib/tensor-bot-jobs");

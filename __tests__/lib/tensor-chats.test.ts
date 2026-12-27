@@ -53,6 +53,17 @@ describe("plain chats", () => {
     expect(text).toContain("never claim the project exists");
   });
 
+  it("builds from the chat itself where it can: nothing offered, nobody sent to a project", () => {
+    for (const where of ["home", "chat"] as const) {
+      for (const bots of [true, false]) {
+        const text = plainChatInstructions([], new Date(), "", { kind: "available" }, [], bots, null, where);
+        expect(text).toContain("work_on_computer");
+        expect(text).not.toMatch(/propose_project|continue_in_project|Create project|Continue button|you cannot run code/);
+        expect(text.includes("never ends")).toBe(where === "home");
+      }
+    }
+  });
+
   it("only accepts real ids", () => {
     expect(isUuid("76c33eff-f412-44ae-98b1-4ce0cdc3656b")).toBe(true);
     expect(isUuid("not-an-id")).toBe(false);
