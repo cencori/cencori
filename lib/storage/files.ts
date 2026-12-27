@@ -104,10 +104,32 @@ export async function putFile(
  * size and path (event banners, 2026-10-31). The difference is the app's
  * global fetch, which Next.js wraps: aws4fetch hands it a Request, whose body
  * is a stream, so its length can go missing. Sent here with an explicit
- * Content-Length instead. One retry on a 5xx or a dropped connection, as the
- * client does for the other calls.
+ * Content-Length instead.
+ *
+ * Storage now and then refuses everything for a short while, good keys and all
+ * (401 NobusFosRequestFailed, 2026-12-27: someone's ledger was turned away and
+ * went up minutes later). That, a 5xx and a dropped connection are tried again
+ * after longer and longer waits, signed afresh each time, for under a minute
+ * in all: the request the file came in on is still held open.
  */
-async function putObject(url: string, body: Uint8Array, contentType: string, attempt = 0): Promise<{ ok: boolean; status: number; body: string }> {
+/** Shortened by its tests. */
+export const PUT_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const PUT_TRIES_FOR_MS = 45_000;
+
+const isPassing = ({ status, body }: { status: number; body: string }) =>
+    status === 0 || status === 429 || status >= 500 || body.includes("NobusFosRequestFailed");
+
+async function putObject(url: string, body: Uint8Array, contentType: string): Promise<{ ok: boolean; status: number; body: string }> {
+    const started = Date.now();
+    for (let attempt = 0; ; attempt += 1) {
+        const result = await putOnce(url, body, contentType);
+        const wait = PUT_WAITS_MS[attempt];
+        if (result.ok || !isPassing(result) || wait === undefined || Date.now() - started + wait > PUT_TRIES_FOR_MS) return result;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+}
+
+async function putOnce(url: string, body: Uint8Array, contentType: string): Promise<{ ok: boolean; status: number; body: string }> {
     const { credentials } = s3Config();
     const signed = await new AwsV4Signer({
         url, method: "PUT", body: body as Uint8Array<ArrayBuffer>, headers: { "content-type": contentType },
@@ -129,7 +151,6 @@ async function putObject(url: string, body: Uint8Array, contentType: string, att
         request.on("error", () => resolve({ ok: false, status: 0, body: "" }));
         request.end(Buffer.from(body.buffer, body.byteOffset, body.byteLength));
     });
-    if (!result.ok && (result.status === 0 || result.status >= 500) && attempt === 0) return putObject(url, body, contentType, 1);
     return result;
 }
 
@@ -190,11 +211,15 @@ export async function getFile(bucket: FileBucket, key: string): Promise<Response
             clearTimeout(timer);
         }
     };
-    let response = await get().catch(() => null);
-    if (!response || response.status >= 500) {
+    let response: Response | null = await get().catch(() => null);
+    // Refused for a moment (see putObject), or busy: twice more. A missing file is missing at once.
+    for (const wait of [500, 2_000]) {
+        if (response && (response.ok || response.status === 404)) break;
         void response?.body?.cancel().catch(() => undefined);
-        response = await get();
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        response = await get().catch(() => null);
     }
+    if (!response) throw new Error("Storage did not answer.");
     if (response.ok) return response;
     // A missing file is a 404 here too, so say when it was storage failing instead.
     if (response.status !== 404) console.error(`[files] GET ${bucket}/${key} failed: ${response.status}`);

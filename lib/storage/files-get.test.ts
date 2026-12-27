@@ -8,8 +8,21 @@ vi.mock("@/lib/auth/flags", () => ({ isBetterAuthEnabled: () => true }));
 
 /** Storage, as far as reading goes: one file, its words, and one read that fails once. */
 let broken = 1;
+let refused = 2;
+const puts: { path: string; body: string }[] = [];
 const server = http.createServer((request, response) => {
   const path = decodeURIComponent(request.url ?? "");
+  if (request.method === "PUT") {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      puts.push({ path, body: Buffer.concat(chunks).toString() });
+      if (path.endsWith("wrong-key.csv")) return void response.writeHead(403).end("<Code>InvalidAccessKeyId</Code>");
+      if (path.endsWith("ledger.csv") && refused-- > 0) return void response.writeHead(401).end("<Code>NobusFosRequestFailed</Code>");
+      response.writeHead(200).end();
+    });
+    return;
+  }
   if (path.endsWith("flaky.txt") && broken-- > 0) return void response.writeHead(503).end("busy");
   if (path.endsWith("missing.xlsx")) return void response.writeHead(404).end();
   response.writeHead(200, { "content-type": path.endsWith(".txt") ? "text/plain" : "application/xlsx" });
@@ -54,3 +67,16 @@ describe("reading a stored file under Next's fetch", () => {
   });
 });
 
+describe("keeping a file while storage refuses for a moment", () => {
+  it("tries again until it is taken, with all of the file each time", async () => {
+    const { putFile } = await import("@/lib/storage/files");
+    expect(await putFile("tensor-files", "ledger.csv", new TextEncoder().encode("a,1"), "text/csv")).toEqual({ error: null });
+    expect(puts.filter((one) => one.path.endsWith("ledger.csv")).map((one) => one.body)).toEqual(["a,1", "a,1", "a,1"]);
+  });
+
+  it("does not keep on when the refusal is a real one", async () => {
+    const { putFile } = await import("@/lib/storage/files");
+    expect((await putFile("tensor-files", "wrong-key.csv", new Uint8Array([1]), "text/csv")).error).toContain("403 InvalidAccessKeyId");
+    expect(puts.filter((one) => one.path.endsWith("wrong-key.csv"))).toHaveLength(1);
+  });
+});

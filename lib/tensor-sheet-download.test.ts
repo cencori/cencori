@@ -60,6 +60,29 @@ const parts = async (bytes: Uint8Array | Buffer) => {
 };
 
 describe("a download of their own file", () => {
+  it("opens on the sheet Tensor added, the only one chosen", async () => {
+    const bytes = await theirFile();
+    const sheets = cleanSheets((await readExcel(bytes)).sheets);
+    const added = { name: "Summary", rows: [["Total"], ["=SUM(Orders!E2:E7)"]] };
+    const chosen = async (file: Uint8Array) => {
+      const now = await parts(file);
+      const marked = Object.entries(now).filter(([path, xml]) => path.startsWith("xl/worksheets/sheet") && /tabSelected="1"/.test(xml));
+      return { front: /activeTab="(\d+)"/.exec(now["xl/workbook.xml"]!)?.[1], marked: marked.map(([path]) => path) };
+    };
+    expect(await chosen((await intoTheirFile(bytes, "Orders", [...sheets, added]))!)).toEqual({ front: "2", marked: ["xl/worksheets/sheet3.xml"] });
+    // As Excel saves one: the first sheet marked chosen, and one that never said how it was looked at.
+    const zip = await JSZip.loadAsync(bytes);
+    zip.file("xl/worksheets/sheet1.xml", (await zip.file("xl/worksheets/sheet1.xml")!.async("string")).replace("<sheetView ", '<sheetView tabSelected="1" '));
+    zip.file("xl/workbook.xml", (await zip.file("xl/workbook.xml")!.async("string")).replace(/<bookViews>.*?<\/bookViews>/, ""));
+    const saved = await zip.generateAsync({ type: "uint8array" });
+    const file = (await intoTheirFile(saved, "Orders", [...sheets, added]))!;
+    expect(await chosen(file)).toEqual({ front: "2", marked: ["xl/worksheets/sheet3.xml"] });
+    expect((await open(file)).getWorksheet("Orders")!.getCell("B2").value).toBe("Ada & Sons");
+    // Nothing added: left on the sheet they left it on.
+    const same = await parts((await intoTheirFile(saved, "Orders", sheets))!);
+    expect(same["xl/worksheets/sheet1.xml"]).toContain('tabSelected="1"');
+  });
+
   it("changes only the cells that changed, and keeps all else as they sent it", async () => {
     const bytes = await theirFile();
     const sheets = cleanSheets((await readExcel(bytes)).sheets);

@@ -270,6 +270,19 @@ function widened(xml: string, before: Sheet, after: Sheet, now: Computed[][]): s
   return has ? xml.replace(has[0], () => cols) : xml.replace(/<sheetData\b/, () => `${cols}<sheetData`);
 }
 
+/** Takes a sheet's mark of being the chosen one off, in its bytes: a long one is slow to read as text. */
+async function unchosen(zip: JSZip, path: string): Promise<void> {
+  const bytes = await zip.file(path)?.async("uint8array");
+  if (!bytes) return;
+  // Before its cells, so near the top.
+  const top = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 16_384)).toString("latin1");
+  const mark = /(<(?:\w+:)?sheetView\b[^>]*\stabSelected=["'])(?:1|true)(?=["'])/.exec(top);
+  if (!mark) return;
+  const from = mark.index + mark[1]!.length;
+  const to = mark.index + mark[0].length;
+  zip.file(path, Buffer.concat([bytes.subarray(0, from), Buffer.from("0"), bytes.subarray(to)]));
+}
+
 /** A sheet Tensor added, whole. */
 function newSheet(sheet: Sheet, now: Computed[][], styles: Styles, days: number, currency: string | null, realDates: boolean): string {
   const look = sheetLook(sheet, now, currency, realDates);
@@ -401,6 +414,8 @@ async function written(bytes: Uint8Array, title: string, sheets: Sheet[], known?
   const listed: string[] = [];
   let sheetId = Math.max(0, ...entries.map((one) => Number(attribute(one.tag, "sheetId")) || 0));
   const usedLinks = new Set(links.map((one) => one.id));
+  /** The first sheet Tensor added: what the file opens on, as it is what they asked for. */
+  let front: { at: number; path: string } | null = null;
   for (const [index, sheet] of sheets.entries()) {
     const from = paired[index];
     if (from === null || from === undefined) {
@@ -414,6 +429,7 @@ async function written(bytes: Uint8Array, title: string, sheets: Sheet[], known?
       types = types.replace("</Types>", `<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`);
       bookLinks = bookLinks.replace("</Relationships>", `<Relationship Id="${link}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n}.xml"/></Relationships>`);
       sheetId += 1;
+      front ??= { at: listed.length, path: `xl/worksheets/sheet${n}.xml` };
       listed.push(`<sheet name="${escaped(sheet.name)}" sheetId="${sheetId}" ${entries[0]!.idName}="${link}"/>`);
       continue;
     }
@@ -464,6 +480,15 @@ async function written(bytes: Uint8Array, title: string, sheets: Sheet[], known?
   });
   book = book.replace(/<definedNames\b[^>]*>\s*<\/definedNames>/, "");
   book = book.replace(/\sactiveTab="(\d+)"/, (_, at: string) => ` activeTab="${place.get(Number(at)) ?? 0}"`).replace(/\sfirstSheet="\d+"/, "");
+  if (front) {
+    const { at, path } = front;
+    book = /<workbookView\b/.test(book)
+      ? book.replace(/<workbookView\b[^>]*>/, (tag) => withAttribute(tag, "activeTab", String(at)))
+      : book.replace(/<sheets\b/, `<bookViews><workbookView activeTab="${at}"/></bookViews><sheets`);
+    // Only one may be marked chosen: Excel takes two as a group, and types into both.
+    for (const entry of entries) await unchosen(zip, entry.path);
+    zip.file(path, (await part(path)).replace("<sheetView ", '<sheetView tabSelected="1" '));
+  }
   // Worked out afresh as it opens; the order Excel last did it in may name cells that are gone.
   if (/<calcPr\b/.test(book)) book = book.replace(/<calcPr\b[^>]*>/, (tag) => withAttribute(tag, "fullCalcOnLoad", "1"));
   else {

@@ -49,11 +49,12 @@ describe("putFile to Lagos", () => {
         expect(request.body.equals(bytes)).toBe(true);
     });
 
-    it("tries once more when storage stumbles, and says what it said when it keeps failing", async () => {
-        const { putFile } = await import("@/lib/storage/files");
+    it("tries again when storage stumbles, and says what it said when it keeps failing", async () => {
+        const { putFile, PUT_WAITS_MS } = await import("@/lib/storage/files");
+        PUT_WAITS_MS.splice(0, PUT_WAITS_MS.length, 1, 1);
         failNext = 1;
         expect(await putFile("avatars", "user/2.png", new Uint8Array([1, 2, 3]), "image/png")).toEqual({ error: null });
-        failNext = 2;
+        failNext = 3;
         expect(await putFile("avatars", "user/3.png", new Uint8Array([1, 2, 3]), "image/png")).toEqual({ error: "Upload failed (503 SlowDown)" });
     });
 });

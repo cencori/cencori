@@ -110,6 +110,8 @@ export type Workbook = {
   date1904: boolean
   /** Every sheet, the hidden ones too, which formulas and charts may read from. */
   all: WorkbookSheet[]
+  /** The sheet the file was left on, which it opens on. */
+  front?: string
   /** An .xls: shown, but not written. */
   isOld: boolean
   names: Names
@@ -517,9 +519,13 @@ export function readWorkbook(bytes: Uint8Array): Workbook {
   )
   const shown = sheets.filter(({ hidden }) => !hidden).map(({ sheet }) => sheet)
   if (!shown.length) throw new WorkbookError('This workbook has no sheets to show.')
+  // Counted among all the file's sheets, one that is only a chart too.
+  const at = Number(child(child(book, 'bookViews'), 'workbookView')?.getAttribute('activeTab') ?? 0)
+  const left = children(child(book, 'sheets'), 'sheet')[at]?.getAttribute('name')
   return {
     all: sheets.map(({ sheet }) => sheet),
     date1904: ['1', 'true'].includes(child(book, 'workbookPr')?.getAttribute('date1904') ?? ''),
+    front: shown.find((one) => one.name === left)?.name,
     isOld: false,
     names,
     sheets: shown,
