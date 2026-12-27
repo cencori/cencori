@@ -22,6 +22,15 @@ afterAll(() => {
 });
 
 describe("a long spreadsheet", () => {
+  it("tells the bot only of what it wrote itself", async () => {
+    const checked = await sheetJob("check", [...sheets, { name: "Totals", rows: [["All", "=SUM(Ledger!C:C)"], ["Gap", "=Ledger!Z9+1"]] }], sheets);
+    expect(checked.came_to).toContain("[Totals]");
+    expect(checked.came_to).not.toContain("[Ledger]");
+    expect(checked.empty_cells_used).toEqual(["Totals!B2 =Ledger!Z9+1 uses Ledger!Z9, which is empty"]);
+    // A row of a ledger with nothing in its credit column is as it should be.
+    expect(await sheetJob("check", sheets, sheets)).not.toHaveProperty("empty_cells_used");
+  });
+
   it("is kept packed, small enough for the table, and comes back as it was", async () => {
     const kept = await packed(cleanSheets(sheets));
     expect(JSON.stringify(kept).length).toBeLessThan(1_000_000);

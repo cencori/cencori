@@ -17,6 +17,9 @@ const TEXT_KEPT = 30_000;
 
 export type ChatFile = { name: string; url: string; type: string; size: number; key: string; text?: string; cut?: boolean };
 
+/** A spreadsheet they sent, as it was read when it came (lib/tensor-sheet-jobs.ts, open): kept beside it under its key and this. */
+export const SHEETS_READ = ".sheets.gz";
+
 /** Where a conversation's files are kept: a key under it is one of its own. */
 const folderOf = (chatId: string) => `chats/${chatId}/`;
 
@@ -52,7 +55,7 @@ const TEXT_TYPES = /^(text\/|application\/(json|xml|x-yaml|yaml|csv|x-ndjson|jav
 const TEXT_EXTENSIONS = /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|html?|css|js|jsx|ts|tsx|py|rb|go|rs|java|kt|swift|c|h|cpp|sql|sh|log|ini|toml|env\.example)$/i;
 
 /** The words in a file, if it is one Tensor reads: PDF, Word, Excel, or plain text of any kind. */
-async function wordsOf(name: string, type: string, bytes: Uint8Array): Promise<string | null> {
+async function wordsOf(name: string, type: string, bytes: Uint8Array, keepRead: (read: Uint8Array) => void): Promise<string | null> {
   const lower = name.toLowerCase();
   if (type === "application/pdf" || lower.endsWith(".pdf")) {
     const { PDFParse } = await import("pdf-parse");
@@ -70,7 +73,9 @@ async function wordsOf(name: string, type: string, bytes: Uint8Array): Promise<s
   const { isCsv, isExcel } = await import("@/lib/tensor-sheet-import");
   // A short CSV is read as it is; a long one, as an Excel file, by its rows' numbers and its columns' totals.
   if (isExcel(name, type) || (isCsv(name, type) && bytes.byteLength > TEXT_KEPT)) {
-    return (await import("@/lib/tensor-sheet-jobs")).sheetJob("words", name, type, bytes, TEXT_KEPT);
+    const opened = await (await import("@/lib/tensor-sheet-jobs")).sheetJob("open", name, type, bytes, TEXT_KEPT);
+    if (opened) keepRead(opened.read);
+    return opened?.words ?? null;
   }
   if (TEXT_TYPES.test(type) || TEXT_EXTENSIONS.test(lower)) {
     return new TextDecoder("utf-8", { fatal: false }).decode(bytes).trim() || null;
@@ -84,17 +89,22 @@ export async function keepChatFile(chatId: string, file: { name: string; type: s
   const name = cleanName(file.name);
   const type = file.type || "application/octet-stream";
   const key = `${folderOf(chatId)}${crypto.randomUUID()}/${storedName(name)}`;
-  const stored = await putFile("tensor-files", key, file.bytes, type);
-  if (stored.error) throw new Error(stored.error);
   // A file whose words cannot be read (a scanned PDF, a broken one) is still kept: its computer can open it.
-  const words = await wordsOf(name, type, file.bytes).catch((error: unknown) => {
+  const beside = async (ending: string, body: Uint8Array, as: string) => {
+    const saved = await putFile("tensor-files", `${key}${ending}`, body, as);
+    if (saved.error) console.error(`[Tensor Chats] Keeping a file's ${ending} failed`, saved.error);
+  };
+  let read: Uint8Array | null = null;
+  const words = wordsOf(name, type, file.bytes, (one) => (read = one)).catch((error: unknown) => {
     console.error("[Tensor Chats] Reading a file's words failed", error instanceof Error ? error.message : error);
     return null;
   });
-  if (words) {
-    const saved = await putFile("tensor-files", `${key}.txt`, new TextEncoder().encode(words.slice(0, TEXT_KEPT + 1)), "text/plain; charset=utf-8");
-    if (saved.error) console.error("[Tensor Chats] Keeping a file's words failed", saved.error);
-  }
+  // Stored while it is read: each takes a while for a long one.
+  const [stored] = await Promise.all([
+    putFile("tensor-files", key, file.bytes, type),
+    words.then((text) => Promise.all([text ? beside(".txt", new TextEncoder().encode(text.slice(0, TEXT_KEPT + 1)), "text/plain; charset=utf-8") : null, read ? beside(SHEETS_READ, read, "application/gzip") : null])),
+  ]);
+  if (stored.error) throw new Error(stored.error);
   return { name, url: fileUrl("tensor-files", key), type, size: file.bytes.byteLength, key };
 }
 

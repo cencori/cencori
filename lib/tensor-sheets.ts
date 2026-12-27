@@ -125,8 +125,12 @@ function quotedNames(sheets: Sheet[]): Sheet[] {
   return sheets.map((sheet) => ({ ...sheet, rows: sheet.rows.map((row) => row.map((raw) => (isFormula(raw) && raw.includes("!") ? quoted(raw) : raw))) }));
 }
 
+/** Sheets gone over already, and not changed since: a long one is not gone over three times on its way in. */
+const cleaned = new WeakSet<object>();
+
 /** A spreadsheet's sheets as kept, from what a bot or the panel sent; within every limit, or a SheetError saying which. */
 export function cleanSheets(value: unknown): Sheet[] {
+  if (Array.isArray(value) && cleaned.has(value)) return value as Sheet[];
   if (!Array.isArray(value) || value.length === 0) throw new SheetError("Give the spreadsheet at least one sheet, each with its name and rows.");
   if (value.length > MAX_SHEETS) throw new SheetError(`A spreadsheet can have at most ${MAX_SHEETS} sheets.`);
   const sheets = value.map((given, index): Sheet => {
@@ -145,6 +149,7 @@ export function cleanSheets(value: unknown): Sheet[] {
   });
   const kept = quotedNames(uniqueNames(sheets));
   if (JSON.stringify(kept).length > MAX_SHEETS_CHARS) throw new SheetError("That spreadsheet is too large to keep. Split it into smaller ones.");
+  cleaned.add(kept);
   return kept;
 }
 
@@ -435,15 +440,15 @@ function cellsNamed(raw: string): { sheet: string | null; cell: string }[] {
  * which is empty". Counting rows wrong is its commonest slip, and the sheet then works out to
  * figures that look right.
  */
-export function emptyCellsUsed(sheets: Sheet[], most = 10): string[] {
-  const byName = new Map(sheets.map((sheet) => [sheet.name.toLowerCase(), sheet]));
+export function emptyCellsUsed(sheets: Sheet[], most = 10, all: Sheet[] = sheets): string[] {
+  const byName = new Map(all.map((sheet) => [sheet.name.toLowerCase(), sheet]));
   const found: string[] = [];
   for (const sheet of sheets) {
     sheet.rows.forEach((row, r) =>
       row.forEach((raw, c) => {
         if (found.length >= most || !isFormula(raw)) return;
         for (const named of cellsNamed(raw)) {
-          const from = named.sheet ? byName.get(named.sheet.toLowerCase()) : sheet;
+          const from = byName.get((named.sheet ?? sheet.name).toLowerCase());
           const at = parseCell(named.cell);
           if (!from || !at || (from.rows[at.row]?.[at.col] ?? "") !== "") continue;
           found.push(`${sheet.name}!${cellName(r, c)} ${raw} uses ${named.sheet ? `${from.name}!` : ""}${named.cell}, which is empty`);
@@ -473,16 +478,41 @@ export function workedOut(sheets: Sheet[], computed: Computed[][][] = computeShe
     .join("\n");
 }
 
-/** What a bot is told once its spreadsheet is written: formulas that broke, ones that use empty cells, and what it all came to. */
-export function afterWriting(sheets: Sheet[]): Record<string, unknown> {
-  const computed = computeSheets(sheets);
-  const problems = formulaProblems(sheets, computed);
-  const empty = emptyCellsUsed(sheets);
+/** The cells written since `before`, the rest left empty, and the sheets that have any: what was there already is not the bot's to answer for. */
+function writtenSince(sheets: Sheet[], before: Sheet[]): { cells: Sheet[]; places: number[] } {
+  const places: number[] = [];
+  const cells = sheets.map((sheet, s) => {
+    const was = before.find((one) => one.name === sheet.name)?.rows ?? [];
+    let any = false;
+    const rows = sheet.rows.map((row, r) =>
+      row.map((raw, c) => {
+        if (raw === (was[r]?.[c] ?? "")) return "";
+        any = true;
+        return raw;
+      }),
+    );
+    if (any) places.push(s);
+    return { name: sheet.name, rows };
+  });
+  return { cells, places };
+}
+
+/**
+ * What a bot is told once its spreadsheet is written: formulas that broke, ones that use empty
+ * cells, and what it all came to. `before`: what was there already, which it is not told of again.
+ */
+export function afterWriting(sheets: Sheet[], before: Sheet[] = []): Record<string, unknown> {
   if (!sheets.some((sheet) => sheet.rows.some((row) => row.some(isFormula)))) return {};
+  const all = computeSheets(sheets);
+  const { cells, places } = writtenSince(sheets, before);
+  const problems = formulaProblems(cells, all);
+  const empty = emptyCellsUsed(cells, 10, sheets);
+  const told = places.length ? places : sheets.map((_, s) => s);
+  const [shown, computed] = [told.map((s) => sheets[s]!), told.map((s) => all[s]!)];
   return {
     ...(problems.length ? { formula_errors: problems, fix: "These formulas came to errors: fix them with changes before you tell them it is done." } : {}),
     ...(empty.length ? { empty_cells_used: empty, look: "These formulas use an empty cell. Unless it is left for them to fill in, it is the wrong row or column: fix it with changes." } : {}),
-    came_to: workedOut(sheets, computed),
+    came_to: workedOut(shown, computed),
     check: "Read came_to before you answer: each figure should be what its row and column say it is, and sensible for what they asked. A figure that is wrong, or is another row's, means its formula points at the wrong cell: fix it with changes, by the row numbers here.",
   };
 }

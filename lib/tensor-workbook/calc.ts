@@ -9,6 +9,7 @@
 import FormulaParser from 'fast-formula-parser'
 
 import { mendOperators, SHEET_FUNCTIONS } from './functions'
+import { quickOf } from './quick'
 
 /** One sheet (a tab): its name, and its cells row by row, as typed. */
 export type Sheet = {
@@ -102,7 +103,7 @@ type Known = {
  * cells all hold what they held is not. One that reads a range, or changes by itself, is never kept.
  */
 const known = new Map<string, Known>()
-const MOST_KNOWN = 150_000
+const MOST_KNOWN = 60_000
 const CHANGES_ALONE = /\b(?:TODAY|NOW|RAND|RANDBETWEEN|INDIRECT|OFFSET|SUBTOTAL)\s*\(/i
 const alike = (one: unknown, other: unknown): boolean =>
   one instanceof FormulaError || other instanceof FormulaError
@@ -197,6 +198,22 @@ export function computeSheets(sheets: Sheet[], figures?: Sheet[]): Computed[][][
   const workOut = (at: Place): Computed => {
     const { name } = sheets[at.sheet]!
     const formula = sheets[at.sheet]!.rows[at.row]![at.col]!.slice(1)
+    const quick = quickOf(formula)
+    if (quick) {
+      const found: Place[] = []
+      const figures: number[] = []
+      for (const cell of quick.cells) {
+        const value = read({ sheet: at.sheet, row: cell.row, col: cell.col }, found)
+        if (value === null) figures.push(0)
+        else if (typeof value === 'number') figures.push(value)
+      }
+      if (found.length) {
+        missing = found
+        return { value: 0 }
+      }
+      const result = figures.length === quick.cells.length ? quick.run(figures) : Number.NaN
+      if (Number.isFinite(result)) return { value: result }
+    }
     const key = `${name}\n${at.row}:${at.col}\n${formula}`
     const before = known.get(key)
     if (before) {

@@ -2,10 +2,12 @@
  * The heavy work on a long spreadsheet: reading an Excel file, working out its formulas, writing it
  * again. One server answers everybody, and a file of 25,000 rows holds it for seconds, so work that
  * long is done on a thread of its own (scripts/build-sheet-worker.mjs builds what it runs), one at a
- * time, for the memory it takes. Short work is quicker done where it is asked for.
+ * time, for the memory it takes. The thread stays for a while after: the next job, which is often
+ * the same spreadsheet's, then finds it warm. Short work is quicker done where it is asked for.
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { Worker } from "node:worker_threads";
 
 import type { Sheet } from "@/lib/tensor-sheet-calc";
@@ -14,14 +16,15 @@ import { SheetError, type TensorSpreadsheet } from "@/lib/tensor-sheets";
 /** What there is to do. Each runs the same here or on the thread. */
 export const JOBS = {
   read: async (name: string, type: string, bytes: Uint8Array) => (await import("@/lib/tensor-sheet-import")).readWorkbook(name, type, bytes),
-  words: async (name: string, type: string, bytes: Uint8Array, limit: number) => {
+  /** A file they sent: its words for the conversation, and all of it as read, packed, so it is read this once. */
+  open: async (name: string, type: string, bytes: Uint8Array, limit: number) => {
     const { readWorkbook, workbookWords } = await import("@/lib/tensor-sheet-import");
     const book = await readWorkbook(name, type, bytes);
-    return book ? workbookWords(book.sheets, limit) : null;
+    return book ? { read: new Uint8Array(gzipSync(JSON.stringify(book))), words: workbookWords(book.sheets, limit) } : null;
   },
   into: async (bytes: Uint8Array, title: string, sheets: Sheet[]) => (await import("@/lib/tensor-sheet-download")).intoTheirFile(bytes, title, sheets),
   make: async (sheet: TensorSpreadsheet) => (await import("@/lib/tensor-sheets")).spreadsheetXlsx(sheet),
-  check: async (sheets: Sheet[]) => (await import("@/lib/tensor-sheets")).afterWriting(sheets),
+  check: async (sheets: Sheet[], before?: Sheet[]) => (await import("@/lib/tensor-sheets")).afterWriting(sheets, before),
   look: async (sheet: TensorSpreadsheet, asked: unknown) => (await import("@/lib/tensor-sheets")).spreadsheetForBot(sheet, asked as never),
   dress: async (bytes: Uint8Array, asked: unknown) => (await import("@/lib/tensor-sheet-dress")).dressed(bytes, asked),
 } as const;
@@ -55,28 +58,61 @@ export async function sheetJob<K extends keyof Jobs>(name: K, ...given: Paramete
   return (await turn) as Awaited<ReturnType<Jobs[K]>>;
 }
 
+/** How long the thread waits for more before it goes, with its memory. */
+const IDLE_MS = 60_000;
+let thread: { leaving?: NodeJS.Timeout; worker: Worker } | null = null;
+
+function startThread(): NonNullable<typeof thread> {
+  const mine = { worker: new Worker(WORKER, { resourceLimits: { maxOldGenerationSizeMb: MOST_MEMORY_MB } }) };
+  const gone = () => {
+    if (thread === mine) thread = null;
+  };
+  // Heard between jobs too: an error nobody listens for would end the server, and a thread that went is not asked again.
+  mine.worker.on("error", gone).on("exit", gone);
+  return mine;
+}
+
 function onThread(name: string, given: unknown[]): Promise<unknown> {
   return new Promise((done, fail) => {
-    const worker = new Worker(WORKER, { workerData: { given, name }, resourceLimits: { maxOldGenerationSizeMb: MOST_MEMORY_MB } });
-    const tooLarge = () => fail(new SheetError("That spreadsheet is too large to work on here.", 413));
-    const late = setTimeout(() => {
-      tooLarge();
-      void worker.terminate();
-    }, MOST_MS);
-    worker.once("message", (answer: JobAnswer) => {
+    const mine = (thread ??= startThread());
+    const { worker } = mine;
+    clearTimeout(mine.leaving);
+    worker.ref();
+    const began = performance.now();
+    const over = (isGone: boolean) => {
       clearTimeout(late);
+      worker.off("message", onAnswer).off("error", onError).off("exit", onExit);
+      console.info(`[Tensor Sheets] ${name} took ${Math.round(performance.now() - began)} ms`);
+      if (isGone) {
+        if (thread === mine) thread = null;
+        void worker.terminate();
+        return;
+      }
+      worker.unref();
+      mine.leaving = setTimeout(() => {
+        if (thread === mine) thread = null;
+        void worker.terminate();
+      }, IDLE_MS).unref();
+    };
+    const tooLarge = () => new SheetError("That spreadsheet is too large to work on here.", 413);
+    const onAnswer = (answer: JobAnswer) => {
+      over(false);
       if ("done" in answer) done(answer.done instanceof Uint8Array ? Buffer.from(answer.done.buffer, answer.done.byteOffset, answer.done.byteLength) : answer.done);
       else fail("refused" in answer ? new SheetError(answer.refused, answer.status) : new Error(answer.failed));
-      void worker.terminate();
-    });
-    worker.once("error", (error: NodeJS.ErrnoException) => {
-      clearTimeout(late);
-      if (error.code === "ERR_WORKER_OUT_OF_MEMORY") tooLarge();
-      else fail(error);
-    });
-    worker.once("exit", () => {
-      clearTimeout(late);
+    };
+    const onError = (error: NodeJS.ErrnoException) => {
+      over(true);
+      fail(error.code === "ERR_WORKER_OUT_OF_MEMORY" ? tooLarge() : error);
+    };
+    const onExit = () => {
+      over(true);
       fail(new Error("The spreadsheet's thread ended before it answered."));
-    });
+    };
+    const late = setTimeout(() => {
+      over(true);
+      fail(tooLarge());
+    }, MOST_MS);
+    worker.on("message", onAnswer).on("error", onError).on("exit", onExit);
+    worker.postMessage({ given, name });
   });
 }

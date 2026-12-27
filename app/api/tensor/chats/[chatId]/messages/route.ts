@@ -2400,7 +2400,7 @@ export async function POST(request: NextRequest, context: Context) {
                     spreadsheet: written.id,
                     title: written.title,
                     ...(sent?.fixed ? { kept_as_figures: `${sent.fixed} formulas in ${sent.name} use something this spreadsheet does not work out, so they are kept as the figures Excel had: they will not change with the rest. Tell them if it matters to what they asked.` } : {}),
-                    ...(await (await import("@/lib/tensor-sheet-jobs")).sheetJob("check", written.sheets)),
+                    ...(await (await import("@/lib/tensor-sheet-jobs")).sheetJob("check", written.sheets, before)),
                     ...(looks?.charts.length ? { charts: looks.charts } : {}),
                     ...(looks?.problems.length ? { not_done: looks.problems, tell_them: "What is in not_done was not done: put it right and try those again, or say so. Never say it was done." } : {}),
                     note: "A card for it shows under your message; say in a line what it is, do not paste it.",

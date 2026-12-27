@@ -4,7 +4,7 @@
  * every spreadsheet has it whatever the model wrote.
  */
 import { isFormula, literal, parseCell, shownValue, type Computed, type Sheet } from "@/lib/tensor-sheet-calc";
-import { dayOf } from "@/lib/tensor-sheet-functions";
+import { dayOf } from "@/lib/tensor-workbook/functions";
 
 export type CellLook = { role?: "title" | "heading" | "total"; format?: string; right?: boolean };
 export type SheetLook = { cells: Map<string, CellLook>; widths: number[]; frozen: number };

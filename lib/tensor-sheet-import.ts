@@ -3,11 +3,15 @@
  * formulas kept as formulas, so Tensor works on their own file and never copies its figures out by
  * hand. And the same file as words, for the conversation (lib/tensor-chat-files.ts).
  */
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
+
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import type { ChatFile } from "@/lib/tensor-chat-files";
+import { SHEETS_READ, type ChatFile } from "@/lib/tensor-chat-files";
 import { columnName, computeSheets, isFormula, literal, MAX_COLUMNS, MAX_ROWS, MAX_SHEETS, shownValue, type Computed, type Sheet } from "@/lib/tensor-sheet-calc";
-import { dayOf } from "@/lib/tensor-sheet-functions";
+import { dayOf } from "@/lib/tensor-workbook/functions";
 import { SheetError } from "@/lib/tensor-sheets";
+import type { SheetCell, Workbook } from "@/lib/tensor-workbook/workbook";
 
 const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -44,28 +48,29 @@ function typedWords(text: string): string {
 }
 
 const two = (value: number) => String(value).padStart(2, "0");
-function typedDate(date: Date): string {
+/** A day of Excel's (45000.5) as it is typed: its date, its time of day, or both. */
+function typedDate(day: number, date1904: boolean): string {
+  // Excel's own count has a 29 February 1900 in it, which there never was.
+  const date = new Date(Math.round(((date1904 ? day + 1462 : day) - 25_569) * 86_400) * 1000);
   if (Number.isNaN(date.getTime())) return "";
-  const day = `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`;
   const time = date.getUTCHours() || date.getUTCMinutes() ? `${two(date.getUTCHours())}:${two(date.getUTCMinutes())}` : "";
   // A time of day alone is kept by Excel on its day nought.
-  return time ? (date.getUTCFullYear() < 1901 ? time : `${day} ${time}`) : day;
+  if (time && date.getUTCFullYear() < 1901) return time;
+  const written = `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`;
+  return time ? `${written} ${time}` : written;
 }
 
-/** A value from the file as it would be typed here. */
-function typed(value: unknown, format: string | undefined): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "number") return /%/.test(format ?? "") ? `${Number((value * 100).toPrecision(12))}%` : String(Number(value.toPrecision(15)));
+const isDated = (format: string): boolean => /[ymdhs]/i.test(format.replace(/\[[^\]]*\]/g, "").replace(/"[^"]*"/g, "").replace(/\\./g, ""));
+
+/** What a cell of the file holds as it would be typed here. */
+function typed(cell: SheetCell, format: string, date1904: boolean): string {
+  const { value } = cell;
+  if (value === null) return "";
+  if (cell.error) return String(value);
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-  if (value instanceof Date) return typedDate(value);
-  if (typeof value === "object") {
-    const cell = value as { richText?: { text?: string }[]; text?: unknown; error?: string };
-    if (cell.richText) return typedWords(cell.richText.map((part) => part.text ?? "").join(""));
-    if (cell.error) return cell.error;
-    if ("text" in cell) return typed(cell.text, format);
-    return "";
-  }
-  return typedWords(String(value));
+  if (typeof value === "string") return typedWords(value);
+  if (format && format !== "General" && isDated(format)) return typedDate(value, date1904);
+  return format.includes("%") ? `${Number((value * 100).toPrecision(12))}%` : String(Number(value.toPrecision(15)));
 }
 
 /** A file as read: all of it, however long, and the formulas that had to be kept as their figures. */
@@ -73,31 +78,38 @@ export type ReadWorkbook = { sheets: Sheet[]; fixed: number };
 
 export async function readExcel(bytes: Uint8Array): Promise<ReadWorkbook> {
   if (unpackedSize(bytes) > MAX_UNPACKED) throw new SheetError("That Excel file is too large to open here.");
-  const ExcelJS = (await import("exceljs")).default;
-  const book = new ExcelJS.Workbook();
+  const { formatOf, readWorkbook: openWorkbook } = await import("@/lib/tensor-workbook/workbook");
+  let book: Workbook;
   try {
-    await book.xlsx.load(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as never);
+    book = openWorkbook(bytes);
   } catch {
     throw new SheetError("That Excel file could not be opened. It may be damaged or have a password.");
   }
+  const formats = new Map<number, string>();
+  const formatFor = (style: number) => {
+    let format = formats.get(style);
+    if (format === undefined) formats.set(style, (format = formatOf(book, style)));
+    return format;
+  };
   /** What Excel itself last worked each formula out to. */
   const was = new Map<string, string>();
-  const sheets = book.worksheets.map((page, s): Sheet => {
+  const sheets = book.all.map((page, s): Sheet => {
+    // A merged cell's words are its first cell's alone.
+    const covered = new Set(page.merges.flatMap(({ bottom, left, right, top }) => (bottom - top > 5_000 ? [] : Array.from({ length: bottom - top + 1 }, (_, r) => Array.from({ length: right - left + 1 }, (_, c) => `${top + r}:${left + c}`)).flat().slice(1))));
     const rows: string[][] = [];
-    page.eachRow({ includeEmpty: false }, (row, number) => {
-      while (rows.length < number) rows.push([]);
-      const cells = rows[number - 1]!;
-      row.eachCell({ includeEmpty: false }, (cell, column) => {
-        // A merged cell's words are its first cell's alone.
-        if (cell.isMerged && cell.master !== cell) return;
-        while (cells.length < column) cells.push("");
-        const formula = cell.formula;
-        if (formula) {
-          cells[column - 1] = `=${formula.replace(/_xlfn\.(?:_xlws\.)?/g, "")}`;
-          was.set(`${s}:${number - 1}:${column - 1}`, typed(cell.result, cell.numFmt));
-        } else cells[column - 1] = typed(cell.value, cell.numFmt);
-      });
-    });
+    for (const [r, line] of page.cells) {
+      const cells: string[] = [];
+      for (const [c, cell] of line) {
+        if ((cell.value === null && !cell.formula) || (covered.size && covered.has(`${r}:${c}`))) continue;
+        while (cells.length < c) cells.push("");
+        const holds = typed(cell, formatFor(cell.style), book.date1904);
+        if (cell.formula) was.set(`${s}:${r}:${c}`, cell.unknown ? "" : holds);
+        cells[c] = cell.formula ?? holds;
+      }
+      if (!cells.length) continue;
+      while (rows.length < r) rows.push([]);
+      rows[r] = cells;
+    }
     return { name: page.name, rows };
   });
   return keepExcelsFigures(sheets, was);
@@ -216,6 +228,7 @@ export async function readWorkbook(name: string, type: string, bytes: Uint8Array
 }
 
 type Admin = ReturnType<typeof createAdminClient>;
+const unzipped = promisify(gunzip);
 
 /** A file they sent in this conversation, by its name, opened as sheets a spreadsheet can start from. */
 export async function sheetsOfFile(admin: Admin, chatId: string, asked: string): Promise<ReadWorkbook & { name: string; key: string }> {
@@ -226,10 +239,17 @@ export async function sheetsOfFile(admin: Admin, chatId: string, asked: string):
   const file = files.find((one) => one.name.toLowerCase() === wanted) ?? files.find((one) => one.name.toLowerCase().includes(wanted));
   if (!file) throw new SheetError(files.length ? `There is no such file here. They sent: ${[...new Set(files.map((one) => one.name))].slice(0, 10).join(", ")}.` : "They have sent no Excel or CSV file in this conversation.");
   const { getFile } = await import("@/lib/storage/files");
-  const kept = await getFile("tensor-files", file.key);
-  if (!kept?.ok) throw new SheetError(`${file.name} could not be opened just now. Try again.`);
-  const { sheetJob } = await import("@/lib/tensor-sheet-jobs");
-  const read = await sheetJob("read", file.name, file.type, new Uint8Array(await kept.arrayBuffer()));
+  // Read once already, when it came.
+  const before = await getFile("tensor-files", `${file.key}${SHEETS_READ}`).catch(() => null);
+  let read: ReadWorkbook | null = null;
+  if (before?.ok) read = await unzipped(Buffer.from(await before.arrayBuffer())).then((text) => JSON.parse(text.toString("utf8")) as ReadWorkbook, () => null);
+  else await before?.body?.cancel().catch(() => undefined);
+  if (!read) {
+    const kept = await getFile("tensor-files", file.key);
+    if (!kept?.ok) throw new SheetError(`${file.name} could not be opened just now. Try again.`);
+    const { sheetJob } = await import("@/lib/tensor-sheet-jobs");
+    read = await sheetJob("read", file.name, file.type, new Uint8Array(await kept.arrayBuffer()));
+  }
   if (!read?.sheets.length) throw new SheetError(`${file.name} has nothing in it to open.`);
   if (read.sheets.length > MAX_SHEETS) throw new SheetError(`${file.name} has ${read.sheets.length} sheets; a spreadsheet here holds ${MAX_SHEETS}.`);
   // Never cut short in silence: totals of part of it would look like totals of all of it.
