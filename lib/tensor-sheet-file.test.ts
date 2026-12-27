@@ -11,14 +11,15 @@ vi.mock("@/lib/storage/files", () => ({
   removeFiles: vi.fn(async (_bucket: string, keys: string[]) => keys.forEach((key) => files.delete(key))),
 }));
 
-import { keepSpreadsheetFile } from "@/lib/tensor-sheet-file";
+import { keepSpreadsheetFile, openSpreadsheetFile } from "@/lib/tensor-sheet-file";
 import { SheetMoved, spreadsheetFile, updateSpreadsheet, type TensorSpreadsheet } from "@/lib/tensor-sheets";
 
 const ID = "6f1c1f9e-1111-4c4c-8888-000000000001";
 let row: TensorSpreadsheet;
 /** The one row, as the database would change it: only when every condition holds. */
 const admin = {
-  from: () => {
+  from: (table: string) => {
+    if (table !== "tensor_sheets") throw new Error(`There is no table ${table}.`);
     let patch: Record<string, unknown> | null = null;
     const wanted: [string, unknown][] = [];
     const query = {
@@ -92,6 +93,30 @@ describe("a spreadsheet kept as its Excel file", () => {
     await keepSpreadsheetFile(admin, "u", first, await file({ A1: "Two" }), first.updated_at);
     expect([...files.keys()].filter((key) => key.startsWith("sheets/"))).toEqual([row.source!.key]);
     expect(files.has("chat/1/theirs.xlsx")).toBe(true);
+  });
+
+  it("makes a long file Tensor changed once, for everybody who opens it", async () => {
+    files.set("chat/1/theirs.xlsx", await file({ A1: "Sent" }, true));
+    const rows = Array.from({ length: 2_100 }, (_, at) => [`Item ${at}`, String(at)]);
+    row = { ...row, source: { key: "chat/1/theirs.xlsx", name: "theirs.xlsx" }, sheets: [{ name: "Shop", rows }] };
+    const was = row.updated_at;
+    const [one, two] = await Promise.all([openSpreadsheetFile(admin, row), openSpreadsheetFile(admin, row)]);
+    expect(one).toBe(two);
+    await vi.waitFor(() => expect(row.source!.key).toMatch(/^sheets\//));
+    expect(row.updated_at).toBe(was);
+    expect(files.has("chat/1/theirs.xlsx")).toBe(true);
+    // Opened again: the very file, not another made the same.
+    expect(Buffer.compare((await openSpreadsheetFile(admin, row)).bytes, Buffer.from(files.get(row.source!.key)!))).toBe(0);
+    // Changed by Tensor again while it is being made: what was made of the old one is not kept.
+    later();
+    await updateSpreadsheet(admin, "u", ID, { sheets: [{ name: "Shop", rows: [...rows, ["More", "1"]] }] });
+    const old = row;
+    const making = openSpreadsheetFile(admin, old);
+    later();
+    await updateSpreadsheet(admin, "u", ID, { sheets: [{ name: "Shop", rows: [...rows, ["More", "2"]] }] });
+    await making;
+    await vi.waitFor(() => expect([...files.keys()].filter((key) => key.startsWith("sheets/"))).toEqual([old.source!.key]));
+    expect((await open((await openSpreadsheetFile(admin, row)).bytes)).getCell("B2101").value).toBe(2);
   });
 
   it("goes on taking changes under a new name", async () => {

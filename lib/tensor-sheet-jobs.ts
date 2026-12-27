@@ -33,7 +33,7 @@ export type JobAnswer = { done: unknown } | { refused: string; status: number } 
 
 /** A file this large, or a spreadsheet this long, is worth the thread. */
 const LONG_BYTES = 200 * 1024;
-const LONG_ROWS = 2_000;
+export const LONG_ROWS = 2_000;
 const WORKER = path.join(process.cwd(), ".sheet-worker", "worker.mjs");
 const MOST_MS = 90_000;
 const MOST_MEMORY_MB = 1_200;

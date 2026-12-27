@@ -7,11 +7,10 @@ import {
   SheetError,
   sheetCsv,
   sheetFileName,
-  spreadsheetFile,
   spreadsheetJson,
   updateSpreadsheet,
 } from "@/lib/tensor-sheets";
-import { keepSpreadsheetFile, MAX_FILE_BYTES } from "@/lib/tensor-sheet-file";
+import { keepSpreadsheetFile, MAX_FILE_BYTES, openSpreadsheetFile } from "@/lib/tensor-sheet-file";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -42,7 +41,7 @@ export async function GET(request: NextRequest, context: Context) {
         headers: { ...noStoreHeaders(), "x-sheet-revision": sheet.updated_at, "content-disposition": `attachment; filename="${name}"`, "content-type": type },
       });
     if (format === "xlsx") {
-      const { bytes, extension } = await spreadsheetFile(sheet);
+      const { bytes, extension } = await openSpreadsheetFile(session.admin, sheet);
       return send(bytes, sheetFileName(sheet.title, extension), extension === "xlsm" ? "application/vnd.ms-excel.sheet.macroEnabled.12" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     }
     if (format === "csv") {

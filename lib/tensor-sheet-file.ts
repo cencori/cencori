@@ -7,8 +7,8 @@
  */
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { Sheet } from "@/lib/tensor-sheet-calc";
-import { sheetJob } from "@/lib/tensor-sheet-jobs";
-import { cleanSheets, sheetFileName, SheetError, SheetMoved, updateSpreadsheet, type TensorSpreadsheet } from "@/lib/tensor-sheets";
+import { LONG_ROWS, sheetJob } from "@/lib/tensor-sheet-jobs";
+import { cleanSheets, sheetFileName, SheetError, SheetMoved, SHEETS_TABLE, spreadsheetFile, updateSpreadsheet, type TensorSpreadsheet } from "@/lib/tensor-sheets";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
@@ -46,4 +46,51 @@ export async function keepSpreadsheetFile(admin: Admin, userId: string, sheet: T
   // The copy this one takes the place of. The file they sent in the conversation is theirs, and stays.
   if (sheet.source?.key.startsWith(folderOf(sheet.id))) await drop(sheet.source.key);
   return kept;
+}
+
+type SheetFile = Awaited<ReturnType<typeof spreadsheetFile>>;
+/** The long files being made now, by spreadsheet and revision: whoever else asks waits for the same one. */
+const making = new Map<string, Promise<SheetFile>>();
+
+/**
+ * The Excel file to open. After Tensor writes in a long one, putting the changes into their file
+ * takes the server up to half a minute, so what came of it is kept: only the first to open it waits.
+ */
+export async function openSpreadsheetFile(admin: Admin, sheet: TensorSpreadsheet): Promise<SheetFile> {
+  const { source } = sheet;
+  const isKept = Boolean(source?.at) && Date.parse(source!.at!) === Date.parse(sheet.updated_at);
+  const isLong = sheet.sheets.reduce((sum, one) => sum + one.rows.length, 0) > LONG_ROWS;
+  if (!source || isKept || !isLong) return spreadsheetFile(sheet);
+  const id = `${sheet.id} ${sheet.updated_at}`;
+  const under = making.get(id);
+  if (under) return under;
+  const made = spreadsheetFile(sheet);
+  making.set(id, made);
+  void made
+    .then((file) => keepMade(admin, sheet, file))
+    .catch((error: unknown) => console.error("[Tensor Sheets] A file made for opening was not kept", error))
+    .finally(() => making.delete(id));
+  return made;
+}
+
+/** Keeps a file made from the spreadsheet as it stands, which is no change to it: its revision stays. */
+async function keepMade(admin: Admin, sheet: TensorSpreadsheet, { bytes, extension }: SheetFile): Promise<void> {
+  if (bytes.byteLength > MAX_FILE_BYTES) return;
+  const { putFile, removeFiles } = await import("@/lib/storage/files");
+  const name = sheetFileName(sheet.title, extension);
+  const key = `${folderOf(sheet.id)}${crypto.randomUUID()}/${name}`;
+  const stored = await putFile("tensor-files", key, new Uint8Array(bytes), TYPES[extension]);
+  if (stored.error) throw new Error(stored.error);
+  const { data, error } = await admin
+    .from(SHEETS_TABLE)
+    .update({ source: { at: sheet.updated_at, key, name } })
+    .eq("id", sheet.id)
+    .eq("user_id", sheet.user_id)
+    .eq("updated_at", sheet.updated_at)
+    .select("id")
+    .maybeSingle();
+  // Changed meanwhile: this one is of no use, and the one it came from still is.
+  const spare = error || !data ? key : sheet.source!.key.startsWith(folderOf(sheet.id)) ? sheet.source!.key : null;
+  if (spare) await removeFiles("tensor-files", [spare]);
+  if (error) throw error;
 }

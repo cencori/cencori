@@ -26,7 +26,8 @@ import {
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-const TABLE = "tensor_sheets";
+export const SHEETS_TABLE = "tensor_sheets";
+const TABLE = SHEETS_TABLE;
 const COLUMNS = "id, user_id, bot_id, chat_id, title, sheets, source, created_at, updated_at";
 
 export const MAX_TITLE_CHARS = 200;
