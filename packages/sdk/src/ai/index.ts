@@ -531,7 +531,7 @@ export class AINamespace {
      * @example
      * const response = await cencori.ai.generateImage({
      *   prompt: 'A futuristic city at sunset',
-     *   model: 'gpt-image-1',
+     *   model: 'gpt-image-2',
      *   size: '1024x1024'
      * });
      * console.log(response.images[0].url);
@@ -546,7 +546,7 @@ export class AINamespace {
             },
             body: JSON.stringify({
                 prompt: request.prompt,
-                model: request.model ?? 'gpt-image-1',
+                model: request.model ?? 'gpt-image-2',
                 n: request.n,
                 size: request.size,
                 quality: request.quality,

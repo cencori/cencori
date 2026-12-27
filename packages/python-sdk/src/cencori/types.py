@@ -188,7 +188,7 @@ class ImageGenerationRequest:
     """Request for image generation."""
 
     prompt: str
-    model: str = "gpt-image-1"
+    model: str = "gpt-image-2"
     n: Optional[int] = None
     size: Optional[str] = None
     quality: Optional[str] = None

@@ -77,7 +77,7 @@ const cencori = new Cencori({
 });
 
 const result = await cencori.ai.generateImage({
-  model: "gpt-image-1.5",
+  model: "gpt-image-2",
   prompt: "A quiet data center at sunrise",
   size: "1024x1024",
 });

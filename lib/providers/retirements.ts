@@ -24,9 +24,6 @@ export const MODEL_RETIREMENTS: Record<string, ModelRetirement> = {
     'o1': { date: '2026-10-23', replacedBy: 'gpt-5.6-sol' },
     'o3-mini': { date: '2026-10-23', replacedBy: 'gpt-5.6-sol' },
     'o4-mini': { date: '2026-10-23', replacedBy: 'gpt-5.6-terra' },
-    'gpt-image-1': { date: '2026-10-23' },
-    'gpt-image-1-mini': { date: '2026-12-01' },
-    'gpt-image-1.5': { date: '2026-12-01' },
     'gpt-5': { date: '2026-12-11', replacedBy: 'gpt-6.1-sol' },
     'gpt-5-mini': { date: '2026-12-11', replacedBy: 'gpt-6.1-terra' },
     'gpt-5-nano': { date: '2026-12-11', replacedBy: 'gpt-6-luna' },
@@ -34,6 +31,7 @@ export const MODEL_RETIREMENTS: Record<string, ModelRetirement> = {
     'o3': { date: '2026-12-11', replacedBy: 'gpt-6.1-sol' },
     'gpt-5.4-nano': { date: '2027-04-01', replacedBy: 'gpt-6-luna' },
     'gpt-5.1': { date: '2027-04-01', replacedBy: 'gpt-6-sol' },
+    'gpt-image-2': { date: '2027-02-10', replacedBy: 'gpt-image-2.6-sunburst' },
     // Anthropic
     'claude-sonnet-4-5': { date: '2026-11-30', replacedBy: 'claude-sonnet-5-5' },
     // Google

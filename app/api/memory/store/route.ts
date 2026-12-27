@@ -6,7 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { gateEndUser } from '@/lib/end-user-billing';
-import OpenAI from 'openai';
+import { openAICaller } from '@/lib/providers/managed-openai';
 import { decryptApiKey } from '@/lib/encryption';
 import { getPricingFromDB } from '@/lib/providers/pricing';
 import { calculateProviderTokenCost } from '@/lib/providers/base';
@@ -200,7 +200,7 @@ export async function POST(req: NextRequest) {
             providerName = 'openai';
 
             // Get OpenAI API key (BYOK or managed default).
-            let openaiKey: string | null = null;
+            let customerKey: string | null = null;
             const { data: providerKey } = await supabase
                 .from('provider_keys')
                 .select('encrypted_key, is_active')
@@ -210,12 +210,11 @@ export async function POST(req: NextRequest) {
                 .single();
 
             if (providerKey?.encrypted_key) {
-                openaiKey = decryptApiKey(providerKey.encrypted_key, ctx.organizationId);
-            } else {
-                openaiKey = process.env.OPENAI_API_KEY ?? null;
+                customerKey = decryptApiKey(providerKey.encrypted_key, ctx.organizationId);
             }
+            const openai = openAICaller(customerKey);
 
-            if (!openaiKey) {
+            if (!openai) {
                 return addGatewayHeaders(
                     NextResponse.json(
                         {
@@ -229,9 +228,8 @@ export async function POST(req: NextRequest) {
             }
 
             const pricing = await getPricingFromDB('openai', model);
-            const client = new OpenAI({ apiKey: openaiKey, timeout: 55_000, maxRetries: 0 });
-            const embeddingResponse = await client.embeddings.create({
-                model,
+            const embeddingResponse = await openai.client.embeddings.create({
+                model: openai.upstreamModel(model),
                 input: guardedContent,
                 ...(model.startsWith('text-embedding-3') ? { dimensions: 1536 } : {}),
             });

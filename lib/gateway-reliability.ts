@@ -8,6 +8,7 @@ import {
     normalizeProviderError,
     PricingUnavailableError,
     ProviderError,
+    ProviderCreditsError,
     RateLimitError,
     ServiceUnavailableError,
 } from '@/lib/providers/errors';
@@ -177,6 +178,15 @@ export function mapProviderErrorToHttpResponse(
         return {
             status: 401,
             error: 'provider_auth_error',
+            message,
+            provider: label,
+        };
+    }
+
+    if (providerError instanceof ProviderCreditsError) {
+        return {
+            status: 503,
+            error: 'provider_out_of_credits',
             message,
             provider: label,
         };

@@ -88,7 +88,7 @@ describe('candidatesForTask', () => {
         });
         expect(candidatesForTask('image')[0]).toEqual({
             provider: 'openai',
-            model: 'gpt-image-1',
+            model: 'gpt-image-2',
         });
         expect(candidatesForTask('speech')[0]).toEqual({
             provider: 'openai',

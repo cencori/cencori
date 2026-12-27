@@ -213,7 +213,7 @@ async function byokVerdict(params: ByokParams): Promise<'byok' | 'managed' | 'un
         : pathname === '/api/ai/audio/speech'
             ? 'tts-1'
             : pathname === '/api/ai/images/generate'
-                ? 'gpt-image-1'
+                ? 'gpt-image-2'
                 : pathname.startsWith('/api/ai/vision')
                     ? 'gpt-4o-mini'
                 : params.defaultModel;

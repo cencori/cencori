@@ -54,9 +54,9 @@ for await (const chunk of stream) {
 ```typescript
 const response = await cencori.ai.generateImage({
   prompt: 'A futuristic city at sunset',
-  model: 'gpt-image-1.5',
+  model: 'gpt-image-2',
   size: '1024x1024',
-  quality: 'high',
+  quality: 'medium',
 });
 
 console.log(response.images[0].b64_json); // base64 image data

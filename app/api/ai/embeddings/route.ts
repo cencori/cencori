@@ -5,18 +5,15 @@
  * 
  * Generates vector embeddings using AI models:
  * - OpenAI: text-embedding-3-large, text-embedding-3-small, text-embedding-ada-002
- * - Google: text-embedding-004
  * - Cohere: embed-english-v3.0, embed-multilingual-v3.0
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { gateEndUser } from '@/lib/end-user-billing';
-import OpenAI from 'openai';
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { decryptApiKey } from '@/lib/encryption';
 import { getPricingFromDB } from '@/lib/providers/pricing';
 import { calculateProviderTokenCost } from '@/lib/providers/base';
-import { getGoogleApiKey } from '@/lib/providers/google-env';
+import { openAICaller, type OpenAICaller } from '@/lib/providers/managed-openai';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -36,7 +33,7 @@ import { safeProviderFetch } from '@/lib/security/outbound-url';
 import { withUsageMarkup } from '@/lib/billing/usage-markup';
 
 // Supported embedding providers
-type EmbeddingProvider = 'openai' | 'google' | 'cohere';
+type EmbeddingProvider = 'openai' | 'cohere';
 
 interface EmbeddingRequest {
     model?: string;
@@ -63,8 +60,6 @@ const EMBEDDING_MODELS = {
     'text-embedding-3-large': { provider: 'openai' as const, dimensions: 3072, description: 'Best quality' },
     'text-embedding-3-small': { provider: 'openai' as const, dimensions: 1536, description: 'Fast and efficient' },
     'text-embedding-ada-002': { provider: 'openai' as const, dimensions: 1536, description: 'Legacy model' },
-    'text-embedding-004': { provider: 'google' as const, dimensions: 768, description: 'Google embedding model' },
-    'embedding-001': { provider: 'google' as const, dimensions: 768, description: 'Legacy Google model' },
     'embed-english-v3.0': { provider: 'cohere' as const, dimensions: 1024, description: 'English optimized' },
     'embed-multilingual-v3.0': { provider: 'cohere' as const, dimensions: 1024, description: 'Multilingual' },
 } as const;
@@ -78,33 +73,18 @@ function getProviderForModel(model: string): EmbeddingProvider {
     }
     if (modelLower.includes('ada') || modelLower.includes('embedding-3')) return 'openai';
     if (modelLower.includes('embed-') && (modelLower.includes('english') || modelLower.includes('multilingual'))) return 'cohere';
-    if (modelLower.includes('embedding-00')) return 'google';
     return 'openai';
 }
 
-async function generateWithOpenAI(client: OpenAI, request: EmbeddingRequest, model: string): Promise<EmbeddingResponse> {
+async function generateWithOpenAI(openai: OpenAICaller, request: EmbeddingRequest, model: string): Promise<EmbeddingResponse> {
     const input = Array.isArray(request.input) ? request.input : [request.input];
-    const response = await client.embeddings.create({ model, input, dimensions: request.dimensions, encoding_format: request.encodingFormat });
+    const response = await openai.client.embeddings.create({ model: openai.upstreamModel(model), input, dimensions: request.dimensions, encoding_format: request.encodingFormat });
     return {
         data: response.data.map((item, idx) => ({ embedding: item.embedding, index: idx })),
-        model: response.model,
+        model,
         provider: 'openai',
         usage: { prompt_tokens: response.usage?.prompt_tokens ?? 0, total_tokens: response.usage?.total_tokens ?? 0 },
     };
-}
-
-async function generateWithGoogle(apiKey: string, request: EmbeddingRequest, model: string): Promise<EmbeddingResponse> {
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const embeddingModel = genAI.getGenerativeModel({ model });
-    const inputs = Array.isArray(request.input) ? request.input : [request.input];
-    const results: Array<{ embedding: number[]; index: number }> = [];
-    let totalTokens = 0;
-    for (let i = 0; i < inputs.length; i++) {
-        const result = await embeddingModel.embedContent(inputs[i]);
-        results.push({ embedding: result.embedding.values, index: i });
-        totalTokens += Math.ceil(inputs[i].length / 4);
-    }
-    return { data: results, model, provider: 'google', usage: { prompt_tokens: totalTokens, total_tokens: totalTokens } };
 }
 
 async function generateWithCohere(apiKey: string, request: EmbeddingRequest, model: string): Promise<EmbeddingResponse> {
@@ -285,6 +265,7 @@ export async function POST(req: NextRequest) {
 
         // Get provider API key (BYOK or default)
         let providerApiKey: string | null = null;
+        let openai: OpenAICaller | null = null;
 
         const { data: providerKey } = await ctx.supabase
             .from('provider_keys')
@@ -310,15 +291,12 @@ export async function POST(req: NextRequest) {
                 NextResponse.json({ error: failure.error, message: failure.message }, { status: failure.status }),
                 { requestId: ctx.requestId }
             );
-        } else {
-            switch (provider) {
-                case 'openai': providerApiKey = process.env.OPENAI_API_KEY ?? null; break;
-                case 'google': providerApiKey = getGoogleApiKey(); break;
-                case 'cohere': providerApiKey = process.env.COHERE_API_KEY ?? null; break;
-            }
+        } else if (provider === 'cohere') {
+            providerApiKey = process.env.COHERE_API_KEY ?? null;
         }
+        if (provider === 'openai') openai = openAICaller(providerApiKey);
 
-        if (!providerApiKey) {
+        if (provider === 'openai' ? !openai : !providerApiKey) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'provider_not_configured', message: `No API key configured for ${provider}` }, { status: 400 }),
                 { requestId: ctx.requestId }
@@ -332,16 +310,11 @@ export async function POST(req: NextRequest) {
         let result: EmbeddingResponse;
         switch (provider) {
             case 'openai': {
-                const client = new OpenAI({ apiKey: providerApiKey, timeout: 55_000, maxRetries: 0 });
-                result = await generateWithOpenAI(client, { input: providerInput, model, dimensions, encodingFormat }, model);
-                break;
-            }
-            case 'google': {
-                result = await generateWithGoogle(providerApiKey, { input: providerInput, model, dimensions }, model);
+                result = await generateWithOpenAI(openai!, { input: providerInput, model, dimensions, encodingFormat }, model);
                 break;
             }
             case 'cohere': {
-                result = await generateWithCohere(providerApiKey, { input: providerInput, model, dimensions }, model);
+                result = await generateWithCohere(providerApiKey!, { input: providerInput, model, dimensions }, model);
                 break;
             }
             default:

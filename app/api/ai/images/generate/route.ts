@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { gateEndUser } from '@/lib/end-user-billing';
-import OpenAI from 'openai';
 import { GoogleGenAI } from '@google/genai';
 import { decryptApiKey } from '@/lib/encryption';
-import { getGoogleApiKey } from '@/lib/providers/google-env';
+import { mapProviderErrorToHttpResponse } from '@/lib/gateway-reliability';
+import { openAICaller, type OpenAICaller } from '@/lib/providers/managed-openai';
 import {
     validateGatewayRequest,
     addGatewayHeaders,
@@ -48,52 +48,39 @@ interface ImageGenerationResponse {
 // Supported models with metadata
 const IMAGE_MODELS = {
     'gpt-image-2': { provider: 'openai' as const, apiModel: 'gpt-image-2', description: 'State-of-the-art image generation model' },
-    'gpt-image-1.5': { provider: 'openai' as const, apiModel: 'gpt-image-1.5', description: 'Best text rendering, top ELO rating' },
-    'gpt-image-1': { provider: 'openai' as const, apiModel: 'gpt-image-1', description: 'ChatGPT image generation' },
-    'gpt-image-1-mini': { provider: 'openai' as const, apiModel: 'gpt-image-1-mini', description: 'Fast, cost-effective' },
-    'gemini-3-pro-image': { provider: 'google' as const, apiModel: 'gemini-2.0-flash-preview-image-generation', description: 'High photorealism, fast' },
-    'nano-banana-pro': { provider: 'google' as const, apiModel: 'gemini-2.0-flash-preview-image-generation', description: 'Alias for Gemini 3 Pro Image' },
-    'gemini-3.1-flash-image': { provider: 'google' as const, apiModel: 'gemini-3.1-flash-image-generation', description: 'Nano Banana 2 — reasoning-guided, up to 4K' },
-    'nano-banana-2': { provider: 'google' as const, apiModel: 'gemini-3.1-flash-image-generation', description: 'Alias for Gemini 3.1 Flash Image' },
-    'imagen-3': { provider: 'google' as const, apiModel: 'imagen-3.0-generate-002', description: 'Google Imagen 3' },
+    'gemini-3-pro-image': { provider: 'google' as const, apiModel: 'gemini-3-pro-image', description: 'High photorealism' },
+    'gemini-3.1-flash-image': { provider: 'google' as const, apiModel: 'gemini-3.1-flash-image', description: 'Nano Banana 2 — reasoning-guided' },
 } as const;
+
+/**
+ * Other names for the models above. `gpt-image-1` is here because every published SDK sends it
+ * when the caller names no model, and OpenAI stopped serving it on 23 October 2026: the reply and
+ * the bill both say gpt-image-2.
+ */
+const IMAGE_ALIASES: Record<string, SupportedModel> = {
+    'gpt-image-1': 'gpt-image-2',
+    'gpt-image-2.0': 'gpt-image-2',
+    'gpt-image-2-2026-04-21': 'gpt-image-2',
+    'nano-banana-pro': 'gemini-3-pro-image',
+    'nano-banana-2': 'gemini-3.1-flash-image',
+};
 
 type SupportedModel = keyof typeof IMAGE_MODELS;
 
-function getProviderForModel(model: string): ImageProvider {
-    const modelLower = model.toLowerCase().replace(/\s+/g, '-');
-    if (modelLower in IMAGE_MODELS) return IMAGE_MODELS[modelLower as SupportedModel].provider;
-    if (modelLower.includes('gemini') || modelLower.includes('imagen') || modelLower.includes('nano-banana')) return 'google';
-    if (modelLower.includes('gpt-image')) return 'openai';
-    return 'openai';
-}
-
 function normalizeModelName(model: string): { normalized: string; apiModel: string } {
-    const modelLower = model.toLowerCase().replace(/\s+/g, '-');
-    if (modelLower in IMAGE_MODELS) {
-        const config = IMAGE_MODELS[modelLower as SupportedModel];
-        return { normalized: modelLower, apiModel: config.apiModel };
-    }
-    if (modelLower.includes('gpt') && modelLower.includes('image') && (modelLower.includes('2.0') || modelLower.endsWith('-2') || modelLower.includes('image-2'))) {
-        return { normalized: 'gpt-image-2', apiModel: 'gpt-image-2' };
-    }
-    if (modelLower.includes('gpt') && modelLower.includes('image') && modelLower.includes('1.5')) return { normalized: 'gpt-image-1.5', apiModel: 'gpt-image-1.5' };
-    if (modelLower.includes('gpt') && modelLower.includes('image') && modelLower.includes('mini')) return { normalized: 'gpt-image-1-mini', apiModel: 'gpt-image-1-mini' };
-    if (modelLower.includes('gpt') && modelLower.includes('image')) return { normalized: 'gpt-image-1', apiModel: 'gpt-image-1' };
-    if (modelLower.includes('gemini') && modelLower.includes('image')) return { normalized: 'gemini-3-pro-image', apiModel: 'gemini-2.0-flash-preview-image-generation' };
-    if (modelLower.includes('nano-banana-2') || modelLower.includes('nano banana 2')) return { normalized: 'nano-banana-2', apiModel: 'gemini-3.1-flash-image-generation' };
-    if (modelLower.includes('nano') || modelLower.includes('banana')) return { normalized: 'nano-banana-pro', apiModel: 'gemini-2.0-flash-preview-image-generation' };
-    if (modelLower.includes('imagen')) return { normalized: 'imagen-3', apiModel: 'imagen-3.0-generate-002' };
+    const requested = model.trim().toLowerCase().replace(/\s+/g, '-');
+    const name = IMAGE_ALIASES[requested] ?? requested;
+    if (name in IMAGE_MODELS) return { normalized: name, apiModel: IMAGE_MODELS[name as SupportedModel].apiModel };
     return { normalized: model, apiModel: model };
 }
 
-/** OpenAI removed DALL·E 2 and 3 from its API on 12 May 2026. */
+/** Removed by their providers: DALL·E 2 and 3, GPT Image 1.5 and 1 Mini, and Imagen 3. */
 function isRetiredImageModel(model: string): boolean {
-    return /^dall-?e/i.test(model.trim());
+    return /^(dall-?e|imagen-3|gpt-image-1\.5|gpt-image-1-mini)/i.test(model.trim().replace(/\s+/g, '-'));
 }
 
-async function generateWithOpenAI(client: OpenAI, request: ImageGenerationRequest, apiModel: string): Promise<ImageGenerationResponse> {
-    const response = await client.images.generate(openAIImageParams(request, apiModel) as never) as { data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }> };
+async function generateWithOpenAI(openai: OpenAICaller, request: ImageGenerationRequest, apiModel: string): Promise<ImageGenerationResponse> {
+    const response = await openai.client.images.generate({ ...openAIImageParams(request, apiModel), model: openai.upstreamModel(apiModel) } as never) as { data?: Array<{ url?: string; b64_json?: string; revised_prompt?: string }> };
     return {
         images: (response.data ?? []).map(item => ({
             url: item.url,
@@ -144,6 +131,8 @@ export async function POST(req: NextRequest) {
 
     // Kept outside the try so the failure path can still log what was sent.
     let promptForLog = '';
+    // Set once a provider is about to be called, so its refusals are reported as its own.
+    let attempted: { provider: ImageProvider; model: string } | null = null;
 
     try {
         const body = await req.json() as ImageGenerationRequest;
@@ -185,6 +174,18 @@ export async function POST(req: NextRequest) {
             && !['low', 'medium', 'high', 'standard', 'hd'].includes(body.quality)) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'Unsupported image quality' }, { status: 400 }),
+                { requestId: ctx.requestId }
+            );
+        }
+        // High quality takes GPT Image 2 over three minutes (208s measured 2026-12-27), and the network
+        // in front of this API closes a request long before that. Trying it would cost the caller or
+        // Cencori the full price of an image nobody receives.
+        if (mapOpenAIQuality(body.quality) === 'high') {
+            return addGatewayHeaders(
+                NextResponse.json({
+                    error: 'unsupported_quality',
+                    message: 'High quality images take longer than a request can stay open. Use quality "medium" or "low".',
+                }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
         }
@@ -237,7 +238,6 @@ export async function POST(req: NextRequest) {
         {
             const { isAutoRouterModel, resolveAutoModelForTask } = await import('@/lib/gateway/auto-router');
             if (typeof requestedModelResolved === 'string' && isAutoRouterModel(requestedModelResolved)) {
-                const { mapProviderErrorToHttpResponse } = await import('@/lib/gateway-reliability');
                 const requestedCount = body.n ?? 1;
                 const requestedSize = body.size || '1024x1024';
                 try {
@@ -289,19 +289,19 @@ export async function POST(req: NextRequest) {
             return addGatewayHeaders(
                 NextResponse.json({
                     error: 'model_retired',
-                    message: `${requestedModelResolved} was removed from OpenAI's API on 12 May 2026. Use gpt-image-1-mini, gpt-image-1, gpt-image-1.5 or gpt-image-2.`,
+                    message: `${requestedModelResolved} is no longer served by its provider. Use gpt-image-2.`,
                 }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
         }
-        const { normalized: model, apiModel } = normalizeModelName(requestedModelResolved || 'gpt-image-1');
+        const { normalized: model, apiModel } = normalizeModelName(requestedModelResolved || 'gpt-image-2');
         if (!(model in IMAGE_MODELS)) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'unsupported_model', message: `Unsupported image model: ${model}` }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
         }
-        const provider = getProviderForModel(model);
+        const provider: ImageProvider = IMAGE_MODELS[model as SupportedModel].provider;
         const size = body.size || '1024x1024';
         const quality = apiModel.startsWith('gpt-image')
             ? (mapOpenAIQuality(body.quality) || 'medium')
@@ -373,7 +373,6 @@ export async function POST(req: NextRequest) {
         } else if (autoRouted) {
             // Auto-router is BYOK-only: never fall back to a managed key.
             const { ByokRequiredError } = await import('@/lib/gateway/auto-router');
-            const { mapProviderErrorToHttpResponse } = await import('@/lib/gateway-reliability');
             const failure = mapProviderErrorToHttpResponse(
                 new ByokRequiredError(
                     `Auto-router resolved ${autoRouted.model} but no active BYOK key remains for ${provider}. Add your own key in project settings to use \`auto\`.`
@@ -385,12 +384,11 @@ export async function POST(req: NextRequest) {
                 NextResponse.json({ error: failure.error, message: failure.message }, { status: failure.status }),
                 { requestId: ctx.requestId }
             );
-        } else {
-            if (provider === 'openai') providerApiKey = process.env.OPENAI_API_KEY;
-            else if (provider === 'google') providerApiKey = getGoogleApiKey() || undefined;
         }
+        // OpenAI also runs on Cencori's account. Google's image models need the project's own key.
+        const openai = provider === 'openai' ? openAICaller(providerApiKey, 90_000) : null;
 
-        if (!providerApiKey) {
+        if (provider === 'openai' ? !openai : !providerApiKey) {
             return addGatewayHeaders(
                 NextResponse.json({
                     error: `No API key configured for ${provider}`,
@@ -405,17 +403,19 @@ export async function POST(req: NextRequest) {
 
         // Generate images
         let result: ImageGenerationResponse;
+        attempted = { provider, model };
         if (provider === 'openai') {
-            const client = new OpenAI({ apiKey: providerApiKey, timeout: 55_000, maxRetries: 0 });
-            result = await generateWithOpenAI(client, body, apiModel);
+            result = await generateWithOpenAI(openai!, body, apiModel);
         } else if (provider === 'google') {
-            result = await generateWithGoogle(providerApiKey, body, apiModel);
+            result = await generateWithGoogle(providerApiKey!, body, apiModel);
         } else {
             return addGatewayHeaders(
                 NextResponse.json({ error: `Unsupported provider: ${provider}` }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
         }
+
+        attempted = null;
 
         // Review the provider's raw revised prompt before restoring any
         // tokenized request values.
@@ -500,12 +500,22 @@ export async function POST(req: NextRequest) {
 
         await logGatewayRequest(ctx, {
             endpoint: 'images/generate',
-            model: 'unknown',
-            provider: 'unknown',
+            model: attempted?.model ?? 'unknown',
+            provider: attempted?.provider ?? 'unknown',
             status: 'error',
             errorMessage,
             requestPayload: promptPayload(promptForLog),
         });
+
+        if (attempted) {
+            const failure = mapProviderErrorToHttpResponse(error, attempted.provider, attempted.model);
+            const res = addGatewayHeaders(
+                NextResponse.json({ error: failure.error, message: failure.message, provider: failure.provider }, { status: failure.status }),
+                { requestId: ctx.requestId }
+            );
+            if (failure.retryAfter != null) res.headers.set('Retry-After', String(failure.retryAfter));
+            return res;
+        }
 
         return addGatewayHeaders(
             NextResponse.json({ error: 'Image generation failed', message: errorMessage }, { status: 500 }),
@@ -526,7 +536,7 @@ export async function GET() {
             { status: 503 },
         );
     }
-    const variants = (data || []).filter(row => row.model_name in IMAGE_MODELS);
+    const variants = (data || []).filter(row => row.model_name in IMAGE_MODELS && row.quality !== 'high');
     const modelNames = Array.from(new Set(variants.map(row => row.model_name)));
     const models = modelNames.map(name => ({
         name,

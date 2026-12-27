@@ -2,7 +2,7 @@ import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/data/supabase-js";
 import { createServerClient } from "@/lib/supabaseServer";
-import OpenAI from "openai";
+import { openAICaller } from "@/lib/providers/managed-openai";
 import {
     calculateTokenCharge,
     chargeProjectUsageCredits,
@@ -139,20 +139,19 @@ export async function GET(request: NextRequest, context: RouteParams) {
 
         // Get project's encrypted OpenAI key for embeddings.
         // Use project key or fallback to platform key
-        const openaiKey = providerKey?.encrypted_key
+        const openai = openAICaller(providerKey?.encrypted_key
             ? decryptApiKey(providerKey.encrypted_key, project.organization_id)
-            : process.env.OPENAI_API_KEY;
+            : null);
 
-        if (!openaiKey) {
+        if (!openai) {
             return NextResponse.json({ error: "No OpenAI API key configured" }, { status: 400 });
         }
 
         await getPricingFromDB('openai', 'text-embedding-3-small');
-        const openai = new OpenAI({ apiKey: openaiKey, timeout: 55_000, maxRetries: 0 });
 
         // Generate embedding for query
-        const embeddingResponse = await openai.embeddings.create({
-            model: "text-embedding-3-small",
+        const embeddingResponse = await openai.client.embeddings.create({
+            model: openai.upstreamModel("text-embedding-3-small"),
             input: guardedQuery,
         });
         const queryEmbedding = embeddingResponse.data[0].embedding;

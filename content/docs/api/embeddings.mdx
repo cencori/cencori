@@ -65,12 +65,11 @@ console.log(response.embeddings.length); // 3
 |-------|----------|------------|----------|
 | text-embedding-3-small | OpenAI | 1536 | General purpose |
 | text-embedding-3-large | OpenAI | 3072 | High accuracy |
-| text-embedding-004 | Google | 768 | Multilingual |
-| embed-english-v3.0 | Cohere | 1024 | English text |
+| embed-english-v3.0 | Cohere | 1024 | English text. Needs your own Cohere key |
 
 ## Auto-router (`auto` / `cencori-auto`)
 
-Pass `model: 'auto'` to resolve the cheapest priced BYOK embedding model for the project (`text-embedding-3-small` → `text-embedding-3-large` → Google → Cohere). BYOK-only: no usable key returns `402 byok_required`, and it never falls back to managed keys. Details: [BYOK auto-router](/docs/platform/byok#auto-router).
+Pass `model: 'auto'` to resolve the cheapest priced BYOK embedding model for the project (`text-embedding-3-small` → `text-embedding-3-large` → Cohere). BYOK-only: no usable key returns `402 byok_required`, and it never falls back to managed keys. Details: [BYOK auto-router](/docs/platform/byok#auto-router).
 
 ## HTTP API
 

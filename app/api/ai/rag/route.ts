@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { gateEndUser } from '@/lib/end-user-billing';
 import { chargePlatformUsageLater } from '@/lib/billing/platform-pricing';
-import OpenAI from 'openai';
+import { openAICaller } from '@/lib/providers/managed-openai';
 import { decryptApiKey } from '@/lib/encryption';
 import { executeGatewayChat } from '@/lib/gateway/chat-executor';
 import { runGatewayInputPipeline } from '@/lib/gateway/input-guard';
@@ -90,19 +90,18 @@ async function searchMemories(
         throw new Error(`Memory embedding credentials lookup failed: ${providerKeyError.message}`);
     }
 
-    const apiKey = providerKey?.encrypted_key
+    const openai = openAICaller(providerKey?.encrypted_key
         ? decryptApiKey(providerKey.encrypted_key, ctx.organizationId)
-        : process.env.OPENAI_API_KEY;
-    if (!apiKey) {
+        : null);
+    if (!openai) {
         throw new Error('No OpenAI API key configured for legacy memory embeddings');
     }
 
     // Pricing is intentionally resolved before the provider request. An
     // unpriced embedding model must never become a successful unbillable call.
     const pricing = await getPricingFromDB('openai', embeddingModel);
-    const openai = new OpenAI({ apiKey, timeout: 55_000, maxRetries: 0 });
-    const embeddingResponse = await openai.embeddings.create({
-        model: embeddingModel,
+    const embeddingResponse = await openai.client.embeddings.create({
+        model: openai.upstreamModel(embeddingModel),
         input: query,
         ...(embeddingModel.startsWith('text-embedding-3') ? { dimensions: 1536 } : {}),
     });

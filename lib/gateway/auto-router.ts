@@ -223,16 +223,14 @@ const FAST_CANDIDATES: AutoCandidate[] = [
 const EMBED_CANDIDATES: AutoCandidate[] = [
     { provider: 'openai', model: 'text-embedding-3-small' },
     { provider: 'openai', model: 'text-embedding-3-large' },
-    { provider: 'google', model: 'text-embedding-004' },
     { provider: 'cohere', model: 'embed-english-v3.0' },
     { provider: 'cohere', model: 'embed-multilingual-v3.0' },
 ];
 
 const IMAGE_CANDIDATES: AutoCandidate[] = [
-    { provider: 'openai', model: 'gpt-image-1' },
-    { provider: 'openai', model: 'gpt-image-1-mini' },
+    { provider: 'openai', model: 'gpt-image-2' },
     { provider: 'google', model: 'gemini-3-pro-image' },
-    { provider: 'google', model: 'imagen-3' },
+    { provider: 'google', model: 'gemini-3.1-flash-image' },
 ];
 
 const SPEECH_CANDIDATES: AutoCandidate[] = [

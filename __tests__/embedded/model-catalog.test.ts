@@ -71,6 +71,27 @@ const req = (url: string, headers?: Record<string, string>) => ({
 }) as never;
 
 describe('unified model registry', () => {
+    it('lists an image model as priced from the per-image table, and Google ones only with an own key', async () => {
+        vi.stubEnv('OPENAI_API_KEY', 'test');
+        vi.stubEnv('GEMINI_API_KEY', 'test');
+        const tables = {
+            provider_connections: [], custom_providers: [], model_pricing: [],
+            gateway_image_pricing: [
+                { provider: 'openai', model_name: 'gpt-image-2', is_active: true },
+                { provider: 'google', model_name: 'gemini-3-pro-image', is_active: true },
+            ],
+        };
+        const list = async (keys: Row[]) => (await buildUnifiedModelRegistry(
+            { from: makeDb({ ...tables, provider_keys: keys }).from } as never, { projectId: 'proj-1', query: {} },
+        )).models;
+        const without = await list([]);
+        expect(without.find((m) => m.id === 'gpt-image-2')).toMatchObject({ available: true, unavailable_reason: null, pricing_status: 'priced' });
+        expect(without.find((m) => m.id === 'gemini-3-pro-image')).toMatchObject({ available: false, unavailable_reason: 'provider_connection_required' });
+        const withKey = await list([{ provider: 'google', project_id: 'proj-1', is_active: true }]);
+        expect(withKey.find((m) => m.id === 'gemini-3-pro-image')).toMatchObject({ available: true });
+        vi.unstubAllEnvs();
+    });
+
     it('deduplicates cross-source model IDs keeping the managed row', async () => {
         const { from } = makeDb({
             provider_keys: [],

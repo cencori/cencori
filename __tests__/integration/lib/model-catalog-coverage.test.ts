@@ -25,16 +25,14 @@ import { getTestSupabaseClient } from '../utils/db-helpers';
 
 /**
  * Catalog entries known to have no pricing row, with the reason each one is
- * tolerated. Every entry here is a model users cannot call.
+ * tolerated. Apart from the image models, every entry here is a model users cannot call.
  */
 const KNOWN_UNPRICED: Record<string, string> = {
-    // Image generation is billed per image, not per token. These need per-image
-    // pricing support before they can be advertised as callable.
-    'openai:gpt-image-2': 'per-image billing not modelled',
-    'openai:gpt-image-1.5': 'per-image billing not modelled',
-    'openai:gpt-image-1': 'per-image billing not modelled',
-    'google:gemini-3.1-flash-image': 'per-image billing not modelled',
-    'google:gemini-3-pro-image': 'per-image billing not modelled',
+    // Image generation is billed per image, from gateway_image_pricing, so these have
+    // no model_pricing row and are callable without one.
+    'openai:gpt-image-2': 'priced per image in gateway_image_pricing',
+    'google:gemini-3.1-flash-image': 'priced per image in gateway_image_pricing',
+    'google:gemini-3-pro-image': 'priced per image in gateway_image_pricing',
 
     // Absent from both of Mistral's pricing pages. A devstral-medium-2507 rate
     // exists but is a different model id than the -latest alias in the catalog.

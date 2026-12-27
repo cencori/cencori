@@ -265,7 +265,7 @@ Generate images from text prompts across providers:
 ```typescript
 const response = await cencori.ai.generateImage({
   prompt: "A futuristic city at sunset",
-  model: "gpt-image-1.5",  // or "gpt-image-1-mini", "gemini-3-pro-image"
+  model: "gpt-image-2",
   size: "1024x1024",
 });
 

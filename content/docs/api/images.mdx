@@ -10,13 +10,10 @@ order: 4
 | Provider | Model | Description |
 |----------|-------|-------------|
 | OpenAI | `gpt-image-2` | State-of-the-art image generation |
-| OpenAI | `gpt-image-1.5` | Best text rendering, top ELO rating |
-| OpenAI | `gpt-image-1` | ChatGPT image generation |
-| OpenAI | `gpt-image-1-mini` | Fast, cost-effective |
-| Google | `gemini-3-pro-image` | High photorealism, fast |
-| Google | `imagen-3` | Google Imagen 3, high quality |
+| Google | `gemini-3-pro-image` | High photorealism. Needs your own Google key |
+| Google | `gemini-3.1-flash-image` | Fast. Needs your own Google key |
 
-OpenAI removed `dall-e-3` and `dall-e-2` from its API on 12 May 2026. A request for either returns `400 model_retired`.
+`dall-e-2`, `dall-e-3`, `gpt-image-1.5`, `gpt-image-1-mini` and `imagen-3` are no longer served by their providers. A request for one returns `400 model_retired`. OpenAI has also retired `gpt-image-1`: a request for it runs on `gpt-image-2`, at that model's price, and the response says so.
 
 ## Usage
 
@@ -24,9 +21,9 @@ OpenAI removed `dall-e-3` and `dall-e-2` from its API on 12 May 2026. A request 
 ```typescript
 const response = await cencori.ai.generateImage({
   prompt: "A futuristic city at sunset with flying cars",
-  model: "gpt-image-1",
+  model: "gpt-image-2",
   size: "1024x1024",
-  quality: "high"
+  quality: "medium"
 });
 
 console.log(response.images[0].b64_json);
@@ -38,7 +35,7 @@ POST https://api.cencori.com/v1/images/generations
 Headers: { "Cencori-Api-Key": "csk_..." }
 Body: {
   "prompt": "A futuristic city at sunset",
-  "model": "gpt-image-1",
+  "model": "gpt-image-2",
   "size": "1024x1024"
 }
 ```
@@ -48,10 +45,10 @@ Body: {
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `prompt` | string | Yes | Text description of the image |
-| `model` | string | No | Image model (default: `gpt-image-1`) |
+| `model` | string | No | Image model (default: `gpt-image-2`) |
 | `size` | string | No | `1024x1024`, `1536x1024`, `1024x1536`. Google models: `1024x1024` only |
 | `n` | number | No | `1`. One image per request |
-| `quality` | string | No | `low`, `medium` (default) or `high`. `standard` and `hd` are read as `medium` and `high` |
+| `quality` | string | No | `low` or `medium` (default). `standard` is read as `medium`. `high` and `hd` return `400 unsupported_quality`: they take longer than a request can stay open |
 
 OpenAI's image models always return the image as base64 in `b64_json`; there is no hosted URL.
 
@@ -64,11 +61,11 @@ OpenAI's image models always return the image as base64 in `b64_json`; there is 
       "b64_json": "iVBORw0KGgo..."
     }
   ],
-  "model": "gpt-image-1",
+  "model": "gpt-image-2",
   "provider": "openai"
 }
 ```
 
 ## Auto-router (`auto` / `cencori-auto`)
 
-Pass `model: 'auto'` to resolve a quality-ordered BYOK image model for the project (`gpt-image-1` → `gpt-image-1-mini` → Google), verified against image pricing for the requested size/quality. Google-incompatible options match OpenAI only. BYOK-only: no usable key returns `402 byok_required`, and it never falls back to managed keys. Details: [BYOK auto-router](/docs/platform/byok#auto-router).
+Pass `model: 'auto'` to resolve a quality-ordered BYOK image model for the project (`gpt-image-2` → Google), verified against image pricing for the requested size/quality. Google-incompatible options match OpenAI only. BYOK-only: no usable key returns `402 byok_required`, and it never falls back to managed keys. Details: [BYOK auto-router](/docs/platform/byok#auto-router).

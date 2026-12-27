@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { gateEndUser } from '@/lib/end-user-billing';
-import OpenAI from 'openai';
+import { openAICaller } from '@/lib/providers/managed-openai';
 import { decryptApiKey } from '@/lib/encryption';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import {
@@ -126,10 +126,10 @@ export async function POST(req: NextRequest) {
             .eq('provider', 'openai')
             .eq('is_active', true)
             .maybeSingle();
-        const openaiKey = providerKey?.encrypted_key
+        const openai = openAICaller(providerKey?.encrypted_key
             ? decryptApiKey(providerKey.encrypted_key, ctx.organizationId)
-            : process.env.OPENAI_API_KEY;
-        if (!openaiKey) {
+            : null);
+        if (!openai) {
             return respond(
                 { error: 'provider_not_configured', message: 'No OpenAI API key configured for embeddings' },
                 400,
@@ -137,9 +137,8 @@ export async function POST(req: NextRequest) {
         }
 
         const pricing = await getPricingFromDB('openai', model);
-        const client = new OpenAI({ apiKey: openaiKey, timeout: 55_000, maxRetries: 0 });
-        const embeddingResponse = await client.embeddings.create({
-            model,
+        const embeddingResponse = await openai.client.embeddings.create({
+            model: openai.upstreamModel(model),
             input: guardedQuery,
             ...(model.startsWith('text-embedding-3') ? { dimensions: 1536 } : {}),
         });

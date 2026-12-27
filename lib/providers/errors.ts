@@ -60,6 +60,22 @@ export class RateLimitError extends ProviderError {
     }
 }
 
+/**
+ * The account a call ran on has no money left. Providers send this as a 429 or 402, and it used to
+ * reach customers as "Rate limit exceeded", which told them to slow down. Still a RateLimitError,
+ * so retries and failover to another provider behave as before.
+ */
+export class ProviderCreditsError extends RateLimitError {
+    constructor(provider: string, originalError?: unknown) {
+        super(provider, undefined, originalError);
+        this.name = 'ProviderCreditsError';
+        this.message = `[${provider}] The provider account this request ran on is out of credits, so it was not a rate limit. `
+            + 'If you added your own key, top up that account. Otherwise this is on our side: try another model, or contact support.';
+    }
+}
+
+const OUT_OF_CREDITS = /no credits remaining|insufficient_quota|insufficient (credits|funds|balance)|credit balance is too low/i;
+
 export class InvalidRequestError extends ProviderError {
     constructor(provider: string, message: string, originalError?: unknown) {
         super(provider, `Invalid request: ${message}`, originalError, false);
@@ -148,6 +164,10 @@ export function normalizeProviderError(provider: string, error: unknown): Provid
         errorLower.includes('invalid api key') ||
         errorLower.includes('authentication')) {
         return new AuthenticationError(provider, error);
+    }
+
+    if (OUT_OF_CREDITS.test(errorMessage)) {
+        return new ProviderCreditsError(provider, error);
     }
 
     // Rate limit errors

@@ -185,6 +185,13 @@ export async function buildUnifiedModelRegistry(
         });
     }
 
+    // Images are charged per picture from their own table, by size and quality. Read only from
+    // model_pricing, every image model was listed as unpriced and unavailable.
+    const { data: imageRows, error: imageError } = await supabase
+        .from('gateway_image_pricing').select('provider, model_name').eq('is_active', true).limit(PRICING_ROWS_CAP + 1);
+    if (imageError || (imageRows ?? []).length > PRICING_ROWS_CAP) partial = true;
+    const pricedPerImage = new Set((imageRows ?? []).map((row) => `${row.provider}:${row.model_name}`));
+
     const models: UnifiedModelRow[] = [];
 
     for (const provider of SUPPORTED_PROVIDERS) {
@@ -196,8 +203,11 @@ export async function buildUnifiedModelRegistry(
                 provider: ownedBy,
                 model: model.id,
             });
-            const hasPricing = priced.has(`${ownedBy}:${model.id}`) || hasStaticPricing(ownedBy, model.id);
-            const managedAvailable = managedProviders.has(ownedBy);
+            const isImage = model.type.includes('image');
+            const perImage = isImage && pricedPerImage.has(`${ownedBy}:${model.id}`);
+            const hasPricing = perImage || priced.has(`${ownedBy}:${model.id}`) || hasStaticPricing(ownedBy, model.id);
+            // Google's image models run only on the project's own key (see the images route).
+            const managedAvailable = isImage && ownedBy === 'google' ? byokProviders.has('google') : managedProviders.has(ownedBy);
             const available = access.allowed && hasPricing && managedAvailable;
             let reason: ModelUnavailableReason | null = null;
             if (!available) {
@@ -225,8 +235,9 @@ export async function buildUnifiedModelRegistry(
                 reasoning_supported: types.includes('reasoning'),
                 byok_supported: true,
                 managed_access: managedAvailable,
-                pricing_status: price ? 'priced' : hasStaticPricing(ownedBy, model.id) ? 'priced' : 'unpriced',
+                pricing_status: price || perImage ? 'priced' : hasStaticPricing(ownedBy, model.id) ? 'priced' : 'unpriced',
                 pricing: price ? { input_per_million: price.inputPerM, output_per_million: price.outputPerM, currency: 'USD' } : null,
+                ...(perImage ? { pricing_note: 'Billed per image, by size and quality.' } : {}),
                 retires_at: modelRetirement(model.id)?.date ?? null,
                 replaced_by: modelRetirement(model.id)?.replacedBy ?? null,
                 description: model.description,
