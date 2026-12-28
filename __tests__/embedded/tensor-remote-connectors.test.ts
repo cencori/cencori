@@ -35,11 +35,12 @@ function fakeDb(rows: Row[] = []) {
         const filters: Array<[string, unknown]> = [];
         let patch: Row | null = null;
         let inserted: Row | null = null;
-        const matching = () => rows.filter((row) => filters.every(([key, value]) => row[key] === value));
+        const matching = () => rows.filter((row) => filters.every(([key, value]) => (Array.isArray(value) ? value.includes(row[key]) : row[key] === value)));
         const chain: Record<string, unknown> = {
             select: () => chain,
             eq: (key: string, value: unknown) => { filters.push([key, value]); return chain; },
             is: (key: string, value: unknown) => { filters.push([key, value]); return chain; },
+            in: (key: string, values: unknown[]) => { filters.push([key, values]); return chain; },
             order: () => chain,
             limit: () => chain,
             insert: (row: Row) => { inserted = { id: `00000000-0000-4000-8000-00000000000${rows.length + 1}`, ...row }; rows.push(inserted); return chain; },
@@ -48,7 +49,7 @@ function fakeDb(rows: Row[] = []) {
             single: async () => ({ data: inserted ?? matching()[0] ?? null, error: null }),
             then: (resolve: (value: unknown) => void) => {
                 if (patch) for (const row of matching()) Object.assign(row, patch);
-                resolve({ data: null, error: null });
+                resolve({ data: patch ? null : matching(), error: null });
             },
         };
         void name;
@@ -104,6 +105,20 @@ describe('apps with their own MCP server, for Tensor users', () => {
         // The same link cannot be used twice.
         const again = await finishRemoteConnection(db.client, 'org_t', { state, code: 'code_1', error: null });
         expect(again.ok).toBe(false);
+    });
+
+    it('renews a connection that ended instead of adding another, and never takes over one of their own servers', async () => {
+        const mine = { project_id: 'proj_t', owner_type: 'user', tenant_id: null, external_user_id: 'user_1', connector_slug: 'metrifox', status: 'expired' };
+        const remote = { url: metrifox.mcp_url, token_endpoint: 'https://t', client_id: 'c' };
+        const db = fakeDb([
+            { ...mine, id: 'own', metadata: { remote: { ...remote, custom: { name: 'Metrifox', auth: 'oauth' } } } },
+            { ...mine, id: 'ended', metadata: { remote }, encrypted_access_ref: 'old' },
+        ]);
+        const started = await startRemoteConnection(db.client, { projectId: 'proj_t', organizationId: 'org_t', userId: 'user_1', connector: metrifox, returnUrl: null });
+        expect(started.connectionId).toBe('ended');
+        expect(db.rows).toHaveLength(2);
+        expect(db.rows[1]).toMatchObject({ status: 'pending', encrypted_access_ref: null });
+        expect(db.rows[0]).toMatchObject({ status: 'expired' });
     });
 
     it('turns away a state with the wrong nonce', async () => {

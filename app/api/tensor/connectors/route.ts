@@ -1,12 +1,27 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import { tensorSiteOrigin, tensorSitePath } from "@/lib/tensor-cloud";
 import { CONNECTOR_COLUMNS, publicConnector } from "@/lib/connectors/catalog-view";
 import { X_SLUG, xApp } from "@/lib/tensor-x";
-import { listTensorConnections, startTensorConnection, TensorConnectorError } from "@/lib/tensor-connectors";
+import { settleAfterConnecting } from "@/lib/tensor-connection-doubles";
+import { listTensorConnections, startTensorConnection, tensorConnectorHome, TensorConnectorError } from "@/lib/tensor-connectors";
 
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const PAGE = 48;
+
+/** Doubled connections are put right after the answer, so nobody waits on it: the next look has them right. */
+function settleLater(admin: Parameters<typeof tensorConnectorHome>[0], userId: string): void {
+  const settle = async () => {
+    const home = await tensorConnectorHome(admin).catch(() => null);
+    if (home) await settleAfterConnecting(admin, home.projectId, userId);
+  };
+  try {
+    after(settle);
+  } catch {
+    // Asked from inside Tensor's own turn (lib/tensor-actions.ts), where there is no answer to wait for.
+    void settle();
+  }
+}
 
 /**
  * GET /api/tensor/connectors — the person's connected apps, and a page of the apps they can
@@ -42,6 +57,7 @@ export async function GET(req: NextRequest) {
       ordered,
       listTensorConnections(session.admin, session.user.id),
     ]);
+    settleLater(session.admin, session.user.id);
     const rows = (catalog.data ?? []) as Record<string, unknown>[];
     const page = rows.slice(0, slugs.length || limit);
     const more = !slugs.length && rows.length > limit;

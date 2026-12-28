@@ -10,6 +10,7 @@ import { randomUUID } from "crypto";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { memoryHome } from "@/lib/tensor-memory";
 import { signedOutNote } from "@/lib/tensor-chat-apps";
+import { accountOf } from "@/lib/tensor-connection-doubles";
 import type { ServedConnection, ServedTool } from "@/lib/connectors/mcp-endpoint";
 import { isX, revokeX, runX, X_ABOUT, X_ASKS_FIRST, X_SLUG, xOperations, type XAccount } from "@/lib/tensor-x";
 
@@ -25,6 +26,8 @@ export type TensorConnection = {
   logo_url: string | null;
   status: string;
   created_at: string;
+  /** Whose account it is, once there are two at one app to tell apart (lib/tensor-connection-doubles.ts). */
+  account?: string | null;
   /** Set for an MCP server the person added themselves (lib/tensor-custom-mcp.ts). */
   custom?: { url: string; host: string; auth: "oauth" | "header" | "none"; tools: number | null; error: string | null } | null;
 };
@@ -85,6 +88,7 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
       logo_url: custom ? null : catalog.get(row.connector_slug as string)?.logo_url ?? null,
       status: row.status as string,
       created_at: row.created_at as string,
+      account: accountOf(row.metadata),
       custom: custom
         ? { url, host: URL.canParse(url) ? new URL(url).host : "", auth: custom.auth, tools: Number.isFinite(count) ? count : null, error: (row.last_error as string | null) ?? null }
         : null,
@@ -92,9 +96,12 @@ export async function listTensorConnections(admin: Admin, userId: string): Promi
   })];
 }
 
+/** A connection that is not working: signing in again renews it, rather than adding another beside it. */
+export const RENEWABLE = ["pending", "expired", "error"];
+
 /**
- * A sign-in page for one app, for this user. Reuses a pending connection to the same app rather
- * than piling up abandoned ones. Afterwards the browser goes to `returnUrl`, or to a page that
+ * A sign-in page for one app, for this user. Reuses a connection to the same app that was never
+ * finished or has ended, rather than piling up dead ones. Afterwards the browser goes to `returnUrl`, or to a page that
  * closes itself (the desktop app's browser has nowhere to go back to).
  */
 export async function startTensorConnection(admin: Admin, userId: string, slug: string, returnUrl: string | null): Promise<{ connectionId: string; authorizeUrl: string | null; status: string }> {
@@ -132,10 +139,10 @@ export async function startTensorConnection(admin: Admin, userId: string, slug: 
     return { connectionId: (data as { id: string }).id, authorizeUrl: null, status: "active" };
   }
 
-  const { data: pending } = await admin.from("tool_connections").select("id, metadata")
+  const { data: ended } = await admin.from("tool_connections").select("id, metadata")
     .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
-    .eq("connector_slug", slug).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  let connectionId = (pending as { id?: string } | null)?.id ?? null;
+    .eq("connector_slug", slug).in("status", RENEWABLE).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  let connectionId = (ended as { id?: string } | null)?.id ?? null;
   if (!connectionId) {
     const { data, error } = await admin.from("tool_connections").insert({
       ...owner, connector_id: (connector as { id: string }).id, connector_slug: slug, status: "pending", metadata: {},
@@ -186,10 +193,10 @@ export async function connectTensorWithKeys(admin: Admin, userId: string, slug: 
   if (app.auth !== "key") throw new TensorConnectorError(`${connector.name} connects by signing in.`, 400);
   const { connectOwnerAppWithKey } = await import("@/lib/integrations/composio");
   const { accountId } = await connectOwnerAppWithKey({ projectId, externalUserId: userId }, app, values);
-  // Any half-started connection to it gives way to this one.
+  // Any half-started or ended connection to it gives way to this one.
   await admin.from("tool_connections").update({ status: "revoked" })
     .eq("project_id", projectId).eq("owner_type", "user").eq("external_user_id", userId).is("tenant_id", null)
-    .eq("connector_slug", slug).eq("status", "pending");
+    .eq("connector_slug", slug).in("status", RENEWABLE);
   const { data, error } = await admin.from("tool_connections").insert({
     project_id: projectId, owner_type: "user", tenant_id: null, external_user_id: userId,
     connector_id: connector.id, connector_slug: slug, status: "active",

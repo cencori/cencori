@@ -291,11 +291,15 @@ export async function syncMailWatches(admin: SupabaseClient, now = Date.now()): 
   const watches = new Map(((watched.data ?? []) as Watch[]).map((watch) => [watch.connection_id, watch]));
 
   const ids = new Set(active.map((one) => one.id));
+  const accounts = new Map(active.map((one) => [one.id, one.accountId]));
   // A full page may be missing some: nothing is taken as gone then.
   const whole = (connections.data ?? []).length < 1000;
-  for (const watch of watches.values()) {
-    if (off.has(watch.user_id) || (whole && !ids.has(watch.connection_id)) || process.env.TENSOR_MAIL_ALERTS?.trim().toLowerCase() === "off") {
+  for (const watch of [...watches.values()]) {
+    // Signed in again since: the watch is on the sign-in that ended, so it is started afresh below.
+    const renewed = accounts.has(watch.connection_id) && accounts.get(watch.connection_id) !== watch.account_id;
+    if (renewed || off.has(watch.user_id) || (whole && !ids.has(watch.connection_id)) || process.env.TENSOR_MAIL_ALERTS?.trim().toLowerCase() === "off") {
       await stop(admin, watch).catch((error: unknown) => console.error("[Tensor Mail] Stopping failed", String(error)));
+      if (renewed) watches.delete(watch.connection_id);
     }
   }
 

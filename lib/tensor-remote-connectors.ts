@@ -87,7 +87,7 @@ export function remoteRedirectUri(): string {
 }
 
 /**
- * Starts signing in to a remote app for this user: reuses their pending row for it, or makes one,
+ * Starts signing in to a remote app for this user: reuses their row for it that never finished or has ended, or makes one,
  * and returns the app's own sign-in page.
  */
 export async function startRemoteConnection(
@@ -98,12 +98,14 @@ export async function startRemoteConnection(
   const { remote } = prepared;
 
   const owner = { project_id: opts.projectId, owner_type: "user", tenant_id: null, external_user_id: opts.userId };
-  const { data: pending } = await admin.from("tool_connections").select("id")
+  const { RENEWABLE } = await import("@/lib/tensor-connectors");
+  const { data: ended } = await admin.from("tool_connections").select("id, metadata")
     .eq("project_id", opts.projectId).eq("owner_type", "user").eq("external_user_id", opts.userId).is("tenant_id", null)
-    .eq("connector_slug", opts.connector.slug).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  let connectionId = (pending as { id?: string } | null)?.id ?? null;
+    .eq("connector_slug", opts.connector.slug).in("status", RENEWABLE).order("created_at", { ascending: false }).limit(20);
+  // Never a server of their own that goes by the same name.
+  let connectionId = ((ended ?? []) as Array<{ id: string; metadata: unknown }>).find((row) => !remoteStateOf(row.metadata)?.custom)?.id ?? null;
   if (connectionId) {
-    await admin.from("tool_connections").update({ metadata: { remote }, last_error: null }).eq("id", connectionId);
+    await admin.from("tool_connections").update({ status: "pending", metadata: { remote }, last_error: null, encrypted_access_ref: null, encrypted_refresh_ref: null }).eq("id", connectionId);
   } else {
     const { data, error } = await admin.from("tool_connections").insert({
       ...owner, connector_id: opts.connector.id, connector_slug: opts.connector.slug, status: "pending", metadata: { remote },
