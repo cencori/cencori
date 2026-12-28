@@ -45,6 +45,7 @@ const ABILITIES: Ability[] = [
     plan: true,
     what: "Build things for them, right from this chat: websites, web apps, online stores, booking pages, dashboards, tools, games; change and fix them; publish them live with a link, with a database and sign-in (Supabase) when they need them. Their projects are theirs to keep, and you can pick any of them up again.",
   },
+  { tools: ["work_on_mac"], what: "Work in the folders on their own computer, from this chat: fix and write code, change files, run the tests, and say what came of it. Deleting, sending code out, installing and anything outside the folder is held back." },
   {
     topic: "browser",
     tools: ["use_browser"],

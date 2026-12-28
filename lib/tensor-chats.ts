@@ -540,6 +540,7 @@ export type ChatAction =
   | "scheduled_run"
   | "make_bot"
   | "work_on_computer"
+  | "work_on_mac"
   | "rename_yourself"
   | "save_their_name"
   | "adapt_to_them"
@@ -679,6 +680,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `ran their scheduled task "${action.input.title ?? ""}" on its own (they were not there; this answer was posted and emailed to them)`;
       case "work_on_computer":
         return `handed this job to your computer: "${(action.input.job ?? "").slice(0, 200)}" (a card follows it; its result comes into this conversation when it is done)`;
+      case "work_on_mac":
+        return `started this on their own computer, in the folder ${action.input.folder ?? ""}: "${(action.input.job ?? "").slice(0, 200)}" (a card follows it; its result comes into this conversation when it is done)`;
       case "rename_yourself":
         return action.input.name ? `took the name "${action.input.name}" they gave you (it shows over your face now)` : "went back to the name Tensor";
       case "choose_model":

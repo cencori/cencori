@@ -42,6 +42,10 @@ export type BotJob = {
   steps?: import("@/lib/tensor-work-steps").WorkStep[] | null;
   /** Whether they asked for its site to be put online (lib/tensor-may-publish.ts). */
   may_publish?: boolean | null;
+  /** Work on their own computer (lib/tensor-mac-work.ts): which, the folder there, and when it took it. */
+  mac_id?: string | null;
+  mac_folder?: string | null;
+  mac_taken_at?: string | null;
 };
 
 /** `projectId`: null once the project it was on is deleted, so its card offers no way into it. */
@@ -344,6 +348,11 @@ const STALLED_AFTER_MS = { computer: 10 * 60_000, background: 10 * 60_000 } as c
  */
 export async function settleIfStalled(admin: Admin, job: BotJob): Promise<boolean> {
   if (job.status !== "running") return false;
+  if (job.mac_id) {
+    const { finishMacJob, macWorkGone } = await import("@/lib/tensor-mac-work");
+    const gone = macWorkGone(job);
+    return gone ? finishMacJob(admin, job.user_id, job.id, { failed: gone }) : false;
+  }
   const background = job.job.startsWith(BACKGROUND_MARK);
   const projectWork = !job.bot_id;
   const limit = projectWork
@@ -413,7 +422,7 @@ export async function workLine(admin: Admin, bot: Bot): Promise<string> {
   const lines = jobs.map((job) => {
     const background = job.job.startsWith(BACKGROUND_MARK);
     const what = (background ? job.job.slice(BACKGROUND_MARK.length) : job.job).replace(/\s+/g, " ").slice(0, 160);
-    const where = background ? "in the background" : "on your computer";
+    const where = background ? "in the background" : job.mac_id ? "on their own computer" : "on your computer";
     const state =
       job.status === "running"
         ? `running for ${ago(job.started_at)}`

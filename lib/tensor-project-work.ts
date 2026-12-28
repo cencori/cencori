@@ -259,7 +259,7 @@ async function runProjectWork(admin: Admin, job: BotJob, place: Place): Promise<
  */
 export async function adoptLeftWork(admin: Admin, run: (job: BotJob, place: Place) => Promise<unknown> = (job, place) => runProjectWork(admin, job, place)): Promise<number> {
   const quiet = new Date(Date.now() - LEFT_AFTER_MS).toISOString();
-  const { data, error } = await admin.from(TABLE).select("*").eq("status", "running").is("bot_id", null).lt("heartbeat_at", quiet).order("started_at", { ascending: true }).limit(20);
+  const { data, error } = await admin.from(TABLE).select("*").eq("status", "running").is("bot_id", null).is("mac_id", null).lt("heartbeat_at", quiet).order("started_at", { ascending: true }).limit(20);
   if (error) throw error;
   let adopted = 0;
   for (const job of (data ?? []) as BotJob[]) {
@@ -345,13 +345,16 @@ const REPORT_MODEL = "maximo-atlas-1.5";
  * conversation came back with (or why it stopped). Null when it cannot be written.
  */
 async function tellThem(job: BotJob, project: string | null, outcome: { done: string } | { failed: string }): Promise<string | null> {
+  const mac = Boolean(job.mac_id);
   const { serverChatCall } = await import("@/lib/tensor-helper-call");
   const what =
     "done" in outcome
       ? `It is finished. What the work came back with:\n${outcome.done.slice(0, 12_000)}`
       : `It could not be finished. What stopped it: ${outcome.failed.slice(0, 1_000)}`;
-  const where = project ? `, in their project ${project}` : ", on a website";
-  const look = project
+  const where = mac ? ", in a folder on their own computer" : project ? `, in their project ${project}` : ", on a website";
+  const look = mac
+    ? "The work is in their own files on this computer, which they can open from the work just above: name the files that matter. If something was held back because it needs their yes (deleting, sending code out, installing, going outside the folder), it was NOT done: say exactly what and why it is needed, and that for now they do that part themselves in the coding side, where it can ask them. Say tests passed or a thing works only if what came back says it was run and seen."
+    : project
     ? `They see the work in the project's preview and files, never a terminal: leave out commands, installs, localhost, ports and file paths; when there is a site or app to look at, or a spreadsheet or another file, say it is ready to look at. It opens beside this chat, from the work just above: never send them anywhere else for it, and say nothing about a computer or how you went about it.`
     : "Say it was sent, submitted or booked only if what the work came back with says the site confirmed it. When it stopped for something of theirs, ask for exactly that, all of it at once; when it is a sign-in, a payment or a check that they are a person, tell them to press Open browser on this work, just above, then Take control, and do that part, then tell you to go on. Never ask them to send you a password or a card number.";
   const reply = await serverChatCall(
@@ -375,6 +378,17 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
   );
   const text = reply?.content?.trim();
   return text ? noDashes(text) : null;
+}
+
+/** Says in the chat what came of work done elsewhere (their own computer), in Tensor's words; `plain` when those cannot be written. */
+export async function tellInChat(admin: Admin, job: BotJob, outcome: { done: string } | { failed: string }, plain: string | null): Promise<void> {
+  const content = (await tellThem(job, null, outcome).catch(() => null)) ?? plain;
+  if (!content) return;
+  const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
+  const botId = await chatBotOf(admin, job.plain_chat_id);
+  const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content, status: "complete", notify: true, ...(botId ? { botId } : {}) });
+  await admin.from(TABLE).update({ result_message_id: message.id }).eq("id", job.id);
+  await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
 }
 
 /** How long project work may go without coming back before it is taken as stopped (a background turn stops at 30 minutes; before it, work on a site may wait for its screen and its turn). */

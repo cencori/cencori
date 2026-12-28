@@ -54,6 +54,14 @@ export function startBackgroundSweep(): void {
     } catch (error) {
       console.error("[Tensor Work] Sweep failed", error);
     }
+    // Work on their own computers that went to sleep or were closed (lib/tensor-mac-work.ts).
+    try {
+      const { settleQuietMacWork } = await import("@/lib/tensor-mac-work");
+      const quiet = await settleQuietMacWork(admin);
+      if (quiet) console.info(`[Tensor Mac] Settled ${quiet} job(s) whose computer went away`);
+    } catch (error) {
+      console.error("[Tensor Mac] Sweep failed", error);
+    }
     // Apart, so neither holds the other up when it fails.
     try {
       const ran = await runDueSchedules(admin);
