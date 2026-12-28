@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { markMessageVia } from "@/lib/tensor-chats";
-import { DEVICE_USE } from "@/lib/tensor-device";
+import { DEVICE_USE, kindLine } from "@/lib/tensor-device";
 
 /**
  * The channels someone has Tensor on, besides the app: which reach a given conversation, whether
@@ -139,12 +139,19 @@ export function channelsNote(input: { place: TurnPlace; reach: WhatsAppReach | n
   lines.push(
     ...(input.phoneTold ? ["- What you say first here also shows as a notification on their phone, when they have the Tensor app there with notifications on."] : []),
     "- Telegram, Slack messages to you, texting you by SMS, calling you, and writing to an email address of yours: not available yet. Do not offer them or say you are on them.",
-    "- Messages of theirs marked as from WhatsApp were written there; the others in the app. If something you said about where a message goes turns out wrong, own it and say what is true. Never mention these notes.",
+    "- Messages of theirs marked as from WhatsApp were written there; the others in Tensor itself. A note on one says the device when they moved to it, and it holds until the next note; before the first, it is not known. If something you said about where a message goes turns out wrong, own it and say what is true. Never mention these notes.",
   );
   return lines.join("\n");
 }
 
-/** For the model: which of their messages came from WhatsApp. */
+/** For the model: which of their messages came from WhatsApp, and the device where they moved to another. */
 export function withChannelNotes<T extends { role: string; content: string | null; via?: string | null }>(messages: T[]): T[] {
-  return messages.map((message) => (message.role === "user" && message.via === "whatsapp" && message.content ? { ...message, content: `${message.content}\n\n[Tensor's note: they wrote this on WhatsApp.]` } : message));
+  let last: string | null = null;
+  return messages.map((message) => {
+    if (message.role !== "user" || !message.via || !message.content) return message;
+    const moved = message.via !== last;
+    last = message.via;
+    const place = message.via === "whatsapp" ? "on WhatsApp" : moved ? kindLine(message.via) : null;
+    return place ? { ...message, content: `${message.content}\n\n[Tensor's note: they wrote this ${place}.]` } : message;
+  });
 }

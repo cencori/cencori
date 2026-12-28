@@ -1,4 +1,5 @@
 import { shopCardNote } from "@/lib/tensor-shop-cards";
+import type { DeviceKind } from "@/lib/tensor-device";
 import { filesJson, filesNote, type ChatFile } from "@/lib/tensor-chat-files";
 import { imagesNote } from "@/lib/tensor-chat-images";
 import { keepSaid, saidIn, type SaidNote } from "@/lib/tensor-said-notes";
@@ -40,14 +41,14 @@ export type PlainChatMessageRow = {
   files?: ChatFile[] | null;
   /** Emoji reactions on it (9370): Tensor's on theirs, one from each side. */
   reactions?: ChatReaction[];
-  /** Where it was said when not in the app (9380): whatsapp. */
+  /** Where it was said (9380): whatsapp, or the kind of device it was written on. */
   via?: MessageVia | null;
   /** They said it (9870, lib/tensor-said-notes.ts): shown as a voice note, its words being the content. */
   voice?: SaidNote;
 };
 
-/** The channels a message can be said on besides the app. */
-export type MessageVia = "whatsapp";
+/** Where a message can be said: on a channel besides the app, or in Tensor on a kind of device. */
+export type MessageVia = "whatsapp" | DeviceKind;
 
 export type ChatReaction = { by: "tensor" | "user"; emoji: string };
 
@@ -87,7 +88,8 @@ export function plainMessageJson(row: PlainChatMessageRow) {
     // Their pictures, where they are kept (lib/tensor-chat-images.ts), so they still show after a reload.
     ...(row.images?.length ? { images: row.images } : {}),
     ...(row.reactions?.length ? { reactions: row.reactions } : {}),
-    ...(row.via ? { via: row.via } : {}),
+    // The apps mark WhatsApp alone; the device is for Tensor to know.
+    ...(row.via === "whatsapp" ? { via: row.via } : {}),
     ...(row.voice ? { voice: row.voice } : {}),
   };
 }
@@ -221,7 +223,7 @@ export async function addPlainMessage(
     files?: ChatFile[];
     /** When it showed (an answer: its first words), when not now: its place in the conversation. */
     createdAt?: string;
-    /** Said on WhatsApp (theirs from there, or Tensor's answer going there). */
+    /** Said on WhatsApp (theirs from there, or Tensor's answer going there), or the device they wrote it on. */
     via?: MessageVia | null;
     /** Said aloud: the voice note it is, its words being the content. */
     voice?: SaidNote | null;

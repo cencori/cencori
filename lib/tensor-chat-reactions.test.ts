@@ -28,6 +28,8 @@ describe("Tensor's reactions", () => {
 
   it("say a message was said on WhatsApp, and nothing for the app", () => {
     expect(plainMessageJson(row({ via: "whatsapp" }))).toMatchObject({ via: "whatsapp" });
+    // The device is Tensor's to know: an app from before it would mark it as WhatsApp.
+    expect(plainMessageJson(row({ via: "iphone" }))).not.toHaveProperty("via");
     expect(plainMessageJson(row({ via: null }))).not.toHaveProperty("via");
   });
 });

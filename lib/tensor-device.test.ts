@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { desktopNote, deviceLine } from "@/lib/tensor-device";
-import { channelsNote } from "@/lib/tensor-channels";
+import { desktopNote, deviceKind, deviceLine, kindLine } from "@/lib/tensor-device";
+import { channelsNote, withChannelNotes } from "@/lib/tensor-channels";
 
 const from = (device: Record<string, string> | null, agent = "node") =>
   deviceLine(new Headers({ "user-agent": agent, ...(device ? { "x-tensor-device": new URLSearchParams(device).toString() } : {}) }));
@@ -32,8 +32,30 @@ describe("what they are using Tensor on", () => {
   it("knows the desktop app's system, and nothing it was not told", () => {
     expect(desktopNote("windows")).toContain("on their Windows computer");
     for (const unknown of ["toString", "web", undefined, 4]) expect(desktopNote(unknown)).toBe("");
+    expect(from({ app: "mac", os: "macOS 26.1" })).toBe("in the Tensor desktop app on their Mac (macOS 26.1)");
+    expect(from({ app: "windows", os: "Windows 11" })).toBe("in the Tensor desktop app on their Windows computer (Windows 11)");
+    expect(from({ app: "linux" })).toBe("in the Tensor desktop app on their Linux computer");
     expect(from(null)).toBeNull();
     expect(from({ app: "fridge" })).toBeNull();
+  });
+
+  it("has a kind to keep for every place, without its model or version", () => {
+    const kind = (device: Record<string, string>, agent = "node") => deviceKind(new Headers({ "user-agent": agent, "x-tensor-device": new URLSearchParams(device).toString() }));
+    expect(kind({ app: "ios", model: "iPhone 16 Pro", os: "iOS 26.1" })).toBe("iphone");
+    expect(kind({ app: "ios", tablet: "1" })).toBe("ipad");
+    expect(kind({ app: "android", model: "Pixel 9" })).toBe("android");
+    for (const system of ["mac", "windows", "linux"]) expect(kind({ app: system })).toBe(system);
+    expect(kind({ app: "web", agent: "Mozilla/5.0 (Windows NT 10.0) Chrome/143.0 Safari/537.36" })).toBe("web-windows");
+    expect(kind({ app: "web", agent: "" })).toBe("web");
+    expect(kind({ app: "toString" })).toBeNull();
+    expect(deviceKind(new Headers({ "user-agent": "okhttp/4.12.0" }))).toBe("android");
+    expect([kindLine("whatsapp"), kindLine("toString"), kindLine(null)]).toEqual([null, null, null]);
+  });
+
+  it("notes a device where they moved to it, once", () => {
+    const said = (via: string | null) => ({ role: "user", content: "Hi", via });
+    const notes = withChannelNotes([said(null), said("iphone"), { role: "assistant", content: "Hello", via: null }, said("iphone"), said("mac"), said("whatsapp"), said("mac")]).map((one) => one.content.split("they wrote this ")[1] ?? null);
+    expect(notes).toEqual([null, "in the Tensor app on their iPhone.]", null, null, "in the Tensor desktop app on their Mac.]", "on WhatsApp.]", "in the Tensor desktop app on their Mac.]"]);
   });
 
   it("keeps what a device calls itself to a plain name", () => {

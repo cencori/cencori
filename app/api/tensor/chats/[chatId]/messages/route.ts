@@ -75,7 +75,7 @@ import {
 import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
 import { missedNote } from "@/lib/tensor-whatsapp-sent";
 import { replyNote } from "@/lib/tensor-whatsapp-replies";
-import { deviceLine, onPhoneApp } from "@/lib/tensor-device";
+import { deviceKind, deviceLine, onPhoneApp } from "@/lib/tensor-device";
 import { CHOOSE_MODEL_TOOL, chooseModel, DEFAULT_TENSOR_MODEL, modelFor, modelLine, readChosenModel, tensorModel } from "@/lib/tensor-models";
 import type { TensorSpreadsheet } from "@/lib/tensor-sheets";
 
@@ -940,6 +940,8 @@ export async function POST(request: NextRequest, context: Context) {
   /** Which of its texts this is, when Tensor texts first. */
   const textKind = checkInRun && checkInRun.kind !== "hello" ? checkInRun.kind : null;
   const serverRun = scheduledRun ?? channelRun ?? groupRun ?? backgroundRun ?? checkInRun;
+  /** Where they wrote it, kept with the message: WhatsApp, or the kind of device. */
+  const wroteFrom = channelRun?.channel ?? (serverRun ? null : deviceKind(request.headers));
   const session = serverRun
     ? { admin: createAdminClient(), user: { id: serverRun.userId } }
     : await authenticateTensorDataRequest(authorization);
@@ -1159,7 +1161,7 @@ export async function POST(request: NextRequest, context: Context) {
     if ((count ?? 0) >= 20) return json({ error: "That is a lot at once. Give it a moment." }, 429);
     try {
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel, voice: spoken });
+      const kept = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: wroteFrom, voice: spoken });
       noteArrived(chat.id);
       await updatePlainChat(admin, chat.id, { touch: true });
       return json({ held: true, message: plainMessageJson(kept) });
@@ -1362,14 +1364,14 @@ export async function POST(request: NextRequest, context: Context) {
     } else if (more.length && !schedule && !groupRun && !backgroundRun) {
       // What they sent meanwhile, each kept as theirs, in order, after the answer it came during.
       for (const one of more) {
-        saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: one, via: channelRun?.channel });
+        saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: one, via: wroteFrom });
         keptNow.push(saved.id);
       }
       await updatePlainChat(admin, chat.id, { touch: true });
     } else if (!schedule && !greeting && !connectedApp && !arrival && !groupRun && !backgroundRun) {
       // Their pictures kept too, so one can go into a project (lib/tensor-chat-images.ts).
       const { keepChatImages } = await import("@/lib/tensor-chat-images");
-      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: channelRun?.channel, voice: spoken });
+      saved = await addPlainMessage(admin, { chatId: chat.id, userId: user.id, role: "user", content: text, images: [...pictures.map((one) => one.url), ...(await keepChatImages(chat.id, images))], files, via: wroteFrom, voice: spoken });
       await updatePlainChat(admin, chat.id, history.length === 0 && !chat.title ? { title: titleFromMessage(text) } : { touch: true });
     } else {
       // A scheduled run brings its chat to the top of their list, as a message from them would.
