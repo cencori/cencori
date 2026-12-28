@@ -403,7 +403,7 @@ const response = await cencori.ai.generateImage({
   quality: 'medium'
 });
 
-console.log(response.images[0].b64_json); // base64 image data
+console.log(response.images[0].b64Json); // base64 image data
 ```
 
 **Supported Models:**

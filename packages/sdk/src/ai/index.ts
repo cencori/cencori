@@ -534,7 +534,7 @@ export class AINamespace {
      *   model: 'gpt-image-2',
      *   size: '1024x1024'
      * });
-     * console.log(response.images[0].url);
+     * console.log(response.images[0].b64Json);
      */
     async generateImage(request: ImageGenerationRequest): Promise<ImageGenerationResponse> {
         const response = await fetchWithRetry(`${this.config.baseUrl}/api/ai/images/generate`, {

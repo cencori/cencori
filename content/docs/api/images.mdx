@@ -26,7 +26,7 @@ const response = await cencori.ai.generateImage({
   quality: "medium"
 });
 
-console.log(response.images[0].b64_json);
+console.log(response.images[0].b64Json);
 ```
 
 ### API Request
@@ -50,7 +50,7 @@ Body: {
 | `n` | number | No | `1`. One image per request |
 | `quality` | string | No | `low` or `medium` (default). `standard` is read as `medium`. `high` and `hd` return `400 unsupported_quality`: they take longer than a request can stay open |
 
-OpenAI's image models always return the image as base64 in `b64_json`; there is no hosted URL.
+OpenAI's image models always return the image as base64; there is no hosted URL. It is in `b64_json` in the API response and `b64Json` in the TypeScript SDK. To save it: `fs.writeFileSync('image.png', Buffer.from(response.images[0].b64Json, 'base64'))`.
 
 ## Response
 

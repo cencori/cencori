@@ -269,7 +269,7 @@ const response = await cencori.ai.generateImage({
   size: "1024x1024",
 });
 
-console.log(response.images[0].b64_json);
+console.log(response.images[0].b64Json);
 ```
 
 **Supported Models:**
