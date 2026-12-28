@@ -3295,7 +3295,7 @@ export async function POST(request: NextRequest, context: Context) {
           // name they gave it. Not the hello: they are in the app, and it waits for them there.
           if (!chatBot && texting && (textKind || scheduledRun) && status === "complete" && answer.trim()) {
             waitUntil(
-              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: `${tensorName ?? "Tensor"}${channel ? ` in ${channel.name}` : ""}`, chatId: chat.id, text: voiceNote && stretch().trim() === voiceNote.words ? "Sent you a voice note" : noDashes(answer) }),
+              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: `${tensorName ?? "Tensor"}${channel ? ` in ${channel.name}` : ""}`, channel: channel !== null, chatId: chat.id, text: voiceNote && stretch().trim() === voiceNote.words ? "Sent you a voice note" : noDashes(answer) }),
             );
           }
           const last = parts.slice(keptParts);
