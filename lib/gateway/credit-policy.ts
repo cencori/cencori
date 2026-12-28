@@ -46,6 +46,8 @@ export function settlesCreditsAtExecution(requestPath: string): boolean {
         || isVisionPath(pathname)
         || isDocumentsPath(pathname)
         || pathname === '/api/ai/completions'
+        // Holds each video's cost against the wallet itself (lib/video/jobs.ts).
+        || pathname === '/api/ai/videos'
         || pathname === '/api/v1/chat/completions'
         || pathname === '/api/v1/responses'
         || /^\/api\/v1\/sessions\/[^/]+\/(turns|approve)$/.test(pathname)

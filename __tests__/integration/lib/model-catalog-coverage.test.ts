@@ -34,6 +34,11 @@ const KNOWN_UNPRICED: Record<string, string> = {
     'google:gemini-3.1-flash-image': 'priced per image in gateway_image_pricing',
     'google:gemini-3-pro-image': 'priced per image in gateway_image_pricing',
 
+    // Videos are billed by length and resolution, from lib/video/models.ts.
+    'bai:seedance-2.6': 'priced per video in lib/video/models.ts',
+    'bai:seedance-2.6-flash': 'priced per video in lib/video/models.ts',
+    'bai:seedance-2.0-mini': 'priced per video in lib/video/models.ts',
+
     // Absent from both of Mistral's pricing pages. A devstral-medium-2507 rate
     // exists but is a different model id than the -latest alias in the catalog.
     'mistral:devstral-latest': 'no published rate for this alias',

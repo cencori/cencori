@@ -1,0 +1,121 @@
+---
+title: "Video Generation"
+description: "Generate videos with sound from a text prompt and reference images."
+section: "API Reference"
+order: 5
+---
+
+A video takes one to several minutes to make, so it is made in the background: start it, check on it, then download it.
+
+## Supported Models
+
+| Model | Length | Resolutions | Best for |
+|-------|--------|-------------|----------|
+| `seedance-2.6-flash` (default) | 4 to 30 s | `480p`, `720p`, `1080p` | Everyday clips |
+| `seedance-2.6` | 4 to 30 s | `720p`, `1080p`, `4k` | The best quality |
+| `seedance-2.0-mini` | 4 to 15 s | `480p`, `720p` | The lowest cost |
+
+## 1. Start a video
+
+```bash
+curl https://api.cencori.com/v1/videos \
+  -H "Authorization: Bearer $CENCORI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "seedance-2.6-flash",
+    "prompt": "Gentle waves on a Lagos beach at sunrise, fixed camera",
+    "seconds": 5,
+    "resolution": "720p"
+  }'
+```
+
+The answer is `202` with the video's `id`:
+
+```json
+{
+  "id": "video_4f0c...",
+  "object": "video",
+  "model": "seedance-2.6-flash",
+  "status": "in_progress",
+  "seconds": 5,
+  "resolution": "720p",
+  "ratio": "16:9",
+  "cost_usd": null,
+  "content_url": null,
+  "error": null
+}
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `prompt` | Required | What the video shows, up to 10,000 characters |
+| `model` | `seedance-2.6-flash` | A model from the table above |
+| `seconds` | `5` | Length, in whole seconds |
+| `resolution` | `720p` | A resolution the model supports |
+| `ratio` | `16:9` | `16:9`, `9:16`, `1:1`, `4:3`, `3:4` or `21:9` |
+| `audio` | `true` | Whether the video has sound |
+| `images` | None | Up to 10 images, each `{ "url": "https://...", "role": "first_frame" }`. The role is `first_frame`, `last_frame` or `reference_image` (the default) |
+
+Each request makes a new video. If you have an `id`, check on it instead of sending the request again.
+
+## 2. Check on it
+
+```bash
+curl https://api.cencori.com/v1/videos/$VIDEO_ID \
+  -H "Authorization: Bearer $CENCORI_API_KEY"
+```
+
+Ask every 5 to 10 seconds until `status` is `completed` or `failed`.
+
+## 3. Download it
+
+```bash
+curl https://api.cencori.com/v1/videos/$VIDEO_ID/content \
+  -H "Authorization: Bearer $CENCORI_API_KEY" \
+  --output video.mp4
+```
+
+Download the video soon after it is made and keep your own copy. Cencori does not store it.
+
+## Full example
+
+```typescript
+import { writeFile } from "node:fs/promises";
+
+const api = "https://api.cencori.com/v1/videos";
+const headers = {
+  Authorization: `Bearer ${process.env.CENCORI_API_KEY}`,
+  "Content-Type": "application/json",
+};
+
+const started = await fetch(api, {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ prompt: "Gentle waves on a Lagos beach at sunrise" }),
+});
+let video = await started.json();
+if (!started.ok) throw new Error(video.message);
+
+while (video.status !== "completed") {
+  if (video.status === "failed") throw new Error(video.error.message);
+  await new Promise((resolve) => setTimeout(resolve, 8000));
+  video = await (await fetch(`${api}/${video.id}`, { headers })).json();
+}
+
+const file = await fetch(`${api}/${video.id}/content`, { headers });
+await writeFile("video.mp4", Buffer.from(await file.arrayBuffer()));
+```
+
+## Pricing
+
+The price depends on the model, length and resolution. These are approximate prices per second at 16:9, before the 5% usage fee:
+
+| Model | 480p | 720p | 1080p | 4k |
+|-------|------|------|-------|----|
+| `seedance-2.6-flash` | $0.05 | $0.10 | $0.21 | - |
+| `seedance-2.6` | - | $0.25 | $0.63 | $1.02 |
+| `seedance-2.0-mini` | $0.04 | $0.08 | - | - |
+
+You are charged when the video is finished, and `cost_usd` is what it cost. A failed video costs nothing. While a video is being made, the most it can cost is held back from your credits, so starting more videos than your credits cover returns `402 insufficient_credits`.
+
+With your own B.AI key saved in the project, videos are billed to your B.AI account and cost no Cencori credits.

@@ -11,7 +11,7 @@
  */
 
 export const USAGE_CATEGORIES = [
-    'models', 'runtime', 'apps', 'memory', 'web', 'voice', 'vision', 'images', 'channels', 'observability', 'hosting', 'other',
+    'models', 'runtime', 'apps', 'memory', 'web', 'voice', 'vision', 'images', 'videos', 'channels', 'observability', 'hosting', 'other',
 ] as const;
 export type UsageCategory = typeof USAGE_CATEGORIES[number];
 
@@ -24,6 +24,7 @@ export const CATEGORY_LABELS: Record<UsageCategory, string> = {
     voice: 'Voice',
     vision: 'Vision & documents',
     images: 'Images',
+    videos: 'Videos',
     channels: 'Channels',
     observability: 'Observability',
     hosting: 'Hosting',
@@ -61,6 +62,7 @@ export const METERS = {
     'vision.images': { category: 'vision', label: 'Image analysis', unit: 'images' },
     'vision.documents': { category: 'vision', label: 'Documents', unit: 'documents' },
     'images.generations': { category: 'images', label: 'Image generation', unit: 'requests' },
+    'videos.generations': { category: 'videos', label: 'Video generation', unit: 'videos' },
     'channels.whatsapp': { category: 'channels', label: 'WhatsApp', unit: 'messages' },
     'observability.traces': { category: 'observability', label: 'Traces', unit: 'spans' },
     'hosting.cpu': { category: 'hosting', label: 'CPU', unit: 'vCPU-hours' },
@@ -125,6 +127,7 @@ export function meterForEndpoint(endpoint: string | null | undefined): MeterId {
     if (/(^|\/)documents(\/|$)/.test(path)) return 'vision.documents';
     if (/(^|\/)vision(\/|$)/.test(path)) return 'vision.images';
     if (/(^|\/)images\//.test(path)) return 'images.generations';
+    if (/(^|\/)videos(\/|$)/.test(path)) return 'videos.generations';
     if (/(^|\/)rag(\/|$)/.test(path)) return 'memory.rag';
     if (/(^|\/)memory\/(search|recall)/.test(path)) return 'memory.searches';
     if (/(^|\/)(memory|knowledge-bases)(\/|$)/.test(path)) return 'memory.writes';

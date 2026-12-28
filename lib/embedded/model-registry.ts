@@ -4,6 +4,7 @@ import { publicProviderLabel } from '@/lib/providers/branding';
 import { hasStaticPricing } from '@/lib/providers/pricing';
 import { modelRetirement } from '@/lib/providers/retirements';
 import { resolveApiKeyModelAccess } from '@/lib/gateway/model-access';
+import { VIDEO_MODELS } from '@/lib/video/models';
 import { getManagedProviderNames } from '@/lib/gateway/providers-setup';
 import { getManagedJudgmentProviderNames } from '@/lib/judgment/registry';
 import type { ModelSource, ModelUnavailableReason, UnifiedModelRow } from './types';
@@ -205,7 +206,9 @@ export async function buildUnifiedModelRegistry(
             });
             const isImage = model.type.includes('image');
             const perImage = isImage && pricedPerImage.has(`${ownedBy}:${model.id}`);
-            const hasPricing = perImage || priced.has(`${ownedBy}:${model.id}`) || hasStaticPricing(ownedBy, model.id);
+            // Priced per second in code (lib/video/models.ts).
+            const isVideo = Object.hasOwn(VIDEO_MODELS, model.id);
+            const hasPricing = perImage || isVideo || priced.has(`${ownedBy}:${model.id}`) || hasStaticPricing(ownedBy, model.id);
             // Google's image models run only on the project's own key (see the images route).
             const managedAvailable = isImage && ownedBy === 'google' ? byokProviders.has('google') : managedProviders.has(ownedBy);
             const available = access.allowed && hasPricing && managedAvailable;
@@ -235,9 +238,10 @@ export async function buildUnifiedModelRegistry(
                 reasoning_supported: types.includes('reasoning'),
                 byok_supported: true,
                 managed_access: managedAvailable,
-                pricing_status: price || perImage ? 'priced' : hasStaticPricing(ownedBy, model.id) ? 'priced' : 'unpriced',
+                pricing_status: price || perImage || isVideo ? 'priced' : hasStaticPricing(ownedBy, model.id) ? 'priced' : 'unpriced',
                 pricing: price ? { input_per_million: price.inputPerM, output_per_million: price.outputPerM, currency: 'USD' } : null,
                 ...(perImage ? { pricing_note: 'Billed per image, by size and quality.' } : {}),
+                ...(isVideo ? { pricing_note: 'Billed per video, by length and resolution.' } : {}),
                 retires_at: modelRetirement(model.id)?.date ?? null,
                 replaced_by: modelRetirement(model.id)?.replacedBy ?? null,
                 description: model.description,

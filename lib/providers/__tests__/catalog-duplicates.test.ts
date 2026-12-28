@@ -80,7 +80,9 @@ describe('catalog has no duplicate model ids', () => {
         // provider — `bai` — and route there, otherwise the row strands in the
         // wrong provider filter or 503s on missing pricing.
         const router = new ProviderRouter();
-        for (const id of ['glm-5.3-flash', 'qwen3.8-flash']) {
+        const bai = SUPPORTED_PROVIDERS.find(p => p.id === 'bai')!.models.map(m => m.id);
+        expect(bai).toEqual(expect.arrayContaining(['glm-5.3-flash', 'glm-5.4', 'kimi-k3.1-pro', 'qwen3.8-flash', 'qwen4-max', 'seedance-2.6']));
+        for (const id of bai) {
             const owners = SUPPORTED_PROVIDERS.filter(p => p.models.some(m => m.id === id)).map(p => p.id);
             expect(owners, id).toEqual(['bai']);
             expect(router.detectProvider(id), id).toBe('bai');

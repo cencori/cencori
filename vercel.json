@@ -234,6 +234,14 @@
             "destination": "/api/ai/moderation"
         },
         {
+            "source": "/v1/videos",
+            "destination": "/api/ai/videos"
+        },
+        {
+            "source": "/v1/videos/:path*",
+            "destination": "/api/ai/videos/:path*"
+        },
+        {
             "source": "/v1/images/generations",
             "destination": "/api/ai/images/generate"
         },

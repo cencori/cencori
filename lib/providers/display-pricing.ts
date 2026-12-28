@@ -9,10 +9,12 @@
  * `model_pricing` table — keep the two in sync when adding a model.
  */
 
+import { videoPricePerSecond } from '@/lib/video/models';
+
 export interface ModelDisplayPrice {
     /** "$0.20" / "$0.020" — display string, no denominator. */
     input: string;
-    /** "$0.50" or "per img" for image models. */
+    /** "$0.50" or "per img" for image models, "per sec" for video models. */
     output: string;
     /** Numeric USD per 1M tokens. Null for per-image pricing. */
     inputPerMillion: number | null;
@@ -55,6 +57,12 @@ export function getModelDisplayPrice(
 ): ModelDisplayPrice {
     const id = modelId.toLowerCase();
     const primaryType = Array.isArray(type) ? type[0] : type;
+
+    // Video models, by the second at 720p
+    const perSecond = videoPricePerSecond(id);
+    if (perSecond !== null) {
+        return { input: `$${perSecond.toFixed(2)}`, output: 'per sec', inputPerMillion: null, outputPerMillion: null, perImage: false, perImageUsd: null };
+    }
 
     // Image models
     if (
@@ -168,6 +176,10 @@ export function getModelDisplayPrice(
         // Qwen3.8 Flash via B.AI (2026-08-26, 1M context): $0.15 in / $0.47
         // out per 1M. Must precede the generic qwen catch-all ($0.10).
         if (id.includes('qwen3.8-flash') || id.includes('qwen3-8-flash')) return price(0.15, 0.47);
+        // Via B.AI, 2026-12-28.
+        if (id === 'qwen4-max') return price(1.5, 4.5);
+        if (id === 'qwen3.8-max') return price(2, 6);
+        if (id === 'qwen3.8-27b') return price(0.22, 1.6);
         if (id.includes('72b') || id.includes('max')) return price(0.4, 0.4);
         if (id.includes('32b') || id.includes('plus')) return price(0.2, 0.2);
         return price(0.1, 0.1);
@@ -206,10 +218,18 @@ export function getModelDisplayPrice(
     // Soltura 4 (Ordina): free, matches its $0 model_pricing row
     if (id === 'soltura-4') return price(0, 0);
 
+    // Kimi (Moonshot AI via B.AI, 2026-12-28)
+    if (id === 'kimi-k3.1-pro-highspeed') return price(4, 20);
+    if (id === 'kimi-k3.1-pro') return price(2, 10);
+    if (id === 'kimi-k3') return price(3, 15);
+    if (id === 'kimi-k2.8-preview') return price(1, 4);
+
     // GLM (Z.AI via B.AI)
     // GLM-5.3 Flash standard reference (effective 2026-09-10 UTC+8):
     // $0.15 in / $0.50 out / $0.03 cache-read per 1M. Must precede the
     // generic GLM catch-all (flagship-era $0.50/$1.50).
+    if (id === 'glm-5.3-flashx') return price(0.37, 1.25);
+    if (id === 'glm-5.4' || id === 'glm-5.3') return price(1.4, 4.4);
     if (id.includes('glm-5.3-flash')) return price(0.15, 0.5);
     if (id.includes('glm')) return price(0.5, 1.5);
 

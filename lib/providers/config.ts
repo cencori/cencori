@@ -442,7 +442,8 @@ export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
         keyPrefix: 'sk-',
         // Public catalog since 2026-10-15: Z.AI rows are hidden and GLM plus
         // DeepSeek plus Qwen flash tiers are served through B.AI under B.AI's
-        // own name. Previously this list stayed empty on purpose to avoid a
+        // own name. Since 2026-12-28 the full GLM, Kimi, Qwen and Seedance (video)
+        // line-ups are too. Previously this list stayed empty on purpose to avoid a
         // duplicate `glm-5.3-flash` row (shown under `zai`, routed via `bai`);
         // with `zai` emptied there is exactly one row per id again, so the
         // backend-only rule no longer applies. Each id needs an active
@@ -451,6 +452,20 @@ export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
         models: [
             { id: 'glm-5.3-flash', name: 'GLM-5.3 Flash', type: ['chat', 'reasoning'], contextWindow: 1000000, description: 'Fast GLM model, 1M context, economical reasoning, $0.15/$0.50 per 1M', capabilities: { tools: true }, addedAt: '2026-08-26' },
             { id: 'qwen3.8-flash', name: 'Qwen3.8 Flash', type: ['chat', 'reasoning', 'code'], contextWindow: 1000000, description: 'Fast Qwen flash tier, hybrid reasoning, 1M context, $0.15/$0.47 per 1M', capabilities: { tools: true, structuredOutput: true }, addedAt: '2026-08-26' },
+            { id: 'glm-5.4', name: 'GLM-5.4', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1000000, description: 'Z.AI flagship for software engineering and long multi-step work, reads images, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true }, addedAt: '2026-11-23' },
+            { id: 'glm-5.3', name: 'GLM-5.3', type: ['chat', 'reasoning', 'code'], contextWindow: 1000000, description: 'Z.AI model for complex coding and long agent tasks, text only, 1M context', capabilities: { tools: true, structuredOutput: true }, addedAt: '2026-08-14' },
+            { id: 'glm-5.3-flashx', name: 'GLM-5.3 FlashX', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1000000, description: 'Faster GLM-5.3 Flash, reads images, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true } },
+            { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1048576, description: 'Moonshot AI flagship for coding, research and multi-step agents, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true }, addedAt: '2026-10-23' },
+            { id: 'kimi-k3.1-pro-highspeed', name: 'Kimi K3.1 Pro Highspeed', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1048576, description: 'Kimi K3.1 Pro on faster serving, at twice the price, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true }, addedAt: '2026-10-23' },
+            { id: 'kimi-k3', name: 'Kimi K3', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1048576, description: 'Moonshot AI model for long coding and knowledge work, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true }, addedAt: '2026-07-16' },
+            { id: 'kimi-k2.8-preview', name: 'Kimi K2.8 Preview', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1048576, description: 'Lower-cost Kimi for everyday coding and agents, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true }, addedAt: '2026-09-11' },
+            { id: 'qwen4-max', name: 'Qwen4 Max', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1000000, description: 'Alibaba flagship for coding, professional work and visual understanding, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true }, addedAt: '2026-11-16' },
+            { id: 'qwen3.8-max', name: 'Qwen3.8 Max', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 1000000, description: 'Alibaba model for coding, knowledge work and long agent tasks, 1M context', capabilities: { tools: true, structuredOutput: true, videoInput: true }, addedAt: '2026-08-03' },
+            { id: 'qwen3.8-27b', name: 'Qwen3.8 27B', type: ['chat', 'reasoning', 'vision', 'code'], contextWindow: 262144, description: 'Open-weight Qwen that reads images, 262K context', capabilities: { tools: true, structuredOutput: true, videoInput: true } },
+            // Video: POST /v1/videos, priced per second in lib/video/models.ts, not in model_pricing.
+            { id: 'seedance-2.6', name: 'Seedance 2.6', type: ['video'], contextWindow: 0, description: 'ByteDance video model, 4 to 30 seconds with sound, up to 4K', addedAt: '2026-12-16' },
+            { id: 'seedance-2.6-flash', name: 'Seedance 2.6 Flash', type: ['video'], contextWindow: 0, description: 'Faster, cheaper Seedance 2.6, 4 to 30 seconds with sound, up to 1080p', addedAt: '2026-12-16' },
+            { id: 'seedance-2.0-mini', name: 'Seedance 2.0 Mini', type: ['video'], contextWindow: 0, description: 'Lowest-cost Seedance, 4 to 15 seconds with sound, up to 720p' },
         ],
     },
     {

@@ -112,6 +112,19 @@ const MODEL_PROVIDER_OVERRIDES: Record<string, string> = {
     'glm-5.3-flash': 'bai',
     'deepseek-v4.1-flash': 'deepseek',
     'qwen3.8-flash': 'bai',
+    'glm-5.4': 'bai',
+    'glm-5.3': 'bai',
+    'glm-5.3-flashx': 'bai',
+    'kimi-k3.1-pro': 'bai',
+    'kimi-k3.1-pro-highspeed': 'bai',
+    'kimi-k3': 'bai',
+    'kimi-k2.8-preview': 'bai',
+    'qwen4-max': 'bai',
+    'qwen3.8-max': 'bai',
+    'qwen3.8-27b': 'bai',
+    'seedance-2.6': 'bai',
+    'seedance-2.6-flash': 'bai',
+    'seedance-2.0-mini': 'bai',
 };
 
 /**

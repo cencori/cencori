@@ -197,7 +197,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
 // structured output, file/video/audio input, caching). A listed feature always
 // has data behind it; capabilities with no row-level signal stay out until the
 // catalog expansion lands them.
-type FeatureId = "reasoning" | "vision" | "code" | "search" | "image"
+type FeatureId = "reasoning" | "vision" | "code" | "search" | "image" | "video"
     | "tools" | "structuredOutput" | "fileInput" | "videoInput" | "audioInput" | "caching";
 
 interface FeatureFilter {
@@ -217,6 +217,7 @@ const FEATURE_FILTERS: FeatureFilter[] = [
     { id: "code", label: "Code", icon: Code, match: (m) => modelTypes(m).includes("code") },
     { id: "search", label: "Web Search", icon: Globe, match: (m) => modelTypes(m).includes("search") },
     { id: "image", label: "Image Generation", icon: Image, match: (m) => modelTypes(m).includes("image") },
+    { id: "video", label: "Video Generation", icon: Video, match: (m) => modelTypes(m).includes("video") },
     { id: "tools", label: "Tool Use", icon: Wrench, match: (m) => m.capabilities?.tools === true },
     { id: "structuredOutput", label: "Structured Output", icon: FileJson, match: (m) => m.capabilities?.structuredOutput === true },
     { id: "fileInput", label: "File Input", icon: FileInput, match: (m) => m.capabilities?.fileInput === true },

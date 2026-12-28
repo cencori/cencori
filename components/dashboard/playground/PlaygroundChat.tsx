@@ -98,7 +98,7 @@ const allCatalogModels: FlatModel[] = SUPPORTED_PROVIDERS.flatMap((provider) =>
 // models (TypeSafe Jev) are evaluation-only — no chat completions — so they
 // are excluded here and served by POST /v1/judgments instead.
 const chatCatalogModels = allCatalogModels.filter(
-    (m) => !m.type.includes("image") && !m.type.includes("embedding") && !m.type.includes("judgment")
+    (m) => !m.type.includes("image") && !m.type.includes("video") && !m.type.includes("embedding") && !m.type.includes("judgment")
 );
 
 // ─── Provider icon mapping ──────────────────────────────────────────────────

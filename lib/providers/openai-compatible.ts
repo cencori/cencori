@@ -216,6 +216,12 @@ export function openAICompatibleReasoningEffort(
         const effort = request.reasoningEffort;
         return effort && ['none', 'low', 'medium', 'high'].includes(effort) ? effort as OpenAI.ReasoningEffort : undefined;
     }
+    if (providerName === 'bai' && /^(glm-5|kimi-k|qwen[34])/.test(request.model)) {
+        // These always think, or think by default, and each takes both of these (checked 2026-12-28).
+        // Anything else (`none`, `medium`) is a level some of them lack, so it is left at their default.
+        const effort = request.reasoningEffort;
+        return effort && ['low', 'high'].includes(effort) ? effort as OpenAI.ReasoningEffort : undefined;
+    }
     if (providerName === 'maximo' && /^maximo-atlas-1\.[2-5]$/.test(request.model)) {
         // Maximo supports Low through Max; max extends the OpenAI SDK's enum.
         const effort = request.reasoningEffort;
