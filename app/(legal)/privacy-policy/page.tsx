@@ -9,7 +9,7 @@ export default function PrivacyPolicyPage() {
     <div className="container mx-auto py-12 px-4 max-w-4xl">
       <h1 className="text-4xl font-bold mb-6">Privacy Policy for Cencori by FohnAI</h1>
       <p className="text-zinc-400 mb-8">
-        Last updated: October 25, 2025
+        Last updated: December 28, 2026
       </p>
 
       <section className="mb-8">
@@ -123,8 +123,21 @@ export default function PrivacyPolicyPage() {
         </p>
       </section>
 
+      <section id="tensor" className="mb-8 scroll-mt-24">
+        <h2 className="text-2xl font-semibold mb-4">10. Tensor</h2>
+        <p className="text-zinc-300 leading-relaxed mb-4">
+          Tensor is Cencori&apos;s personal AI, on the web, on iPhone and on WhatsApp. This section says what is particular to it.
+        </p>
+        <ul className="list-disc list-inside text-zinc-300 leading-relaxed space-y-2">
+          <li><strong className="text-white">What Tensor collects:</strong> The messages, photos, files and voice recordings you send; what it writes for you; what it remembers about you; what it reads in apps you connect, such as your email or calendar; your purchases; and your phone&apos;s notification address and time zone.</li>
+          <li><strong className="text-white">AI companies:</strong> To answer you, Tensor sends what you share, and what it needs from your memory and connected apps, to AI companies. Maximo AI writes most answers. OpenAI, Anthropic, Google, DeepSeek, B.AI and Ordina write some. ElevenLabs turns voice into text and text into voice. The iPhone app asks for your permission before any of this is sent, and you can take it back in Settings.</li>
+          <li><strong className="text-white">Connected apps:</strong> Tensor reaches an app only after you connect it, and uses what it reads there to do what you ask. You can disconnect an app at any time.</li>
+          <li><strong className="text-white">Deleting your account:</strong> You can delete your account in Tensor under Settings, General. Your chats, memory, files, projects, published sites and connections are deleted with it. We keep records of payments and usage, which we need for our accounts.</li>
+        </ul>
+      </section>
+
       <section>
-        <h2 className="text-2xl font-semibold mb-4">10. Contact Us</h2>
+        <h2 className="text-2xl font-semibold mb-4">11. Contact Us</h2>
         <p className="text-zinc-300 leading-relaxed">
           If you have any questions about this Privacy Policy, please contact us at:
         </p>

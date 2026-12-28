@@ -133,6 +133,9 @@ export async function DELETE(request: NextRequest) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
+        // What Tensor holds about them goes with the account (as in /api/tensor/profile).
+        const { eraseTensorData } = await import("@/lib/tensor-erase");
+        await eraseTensorData(supabaseAdmin as never, user.id);
         await supabaseAdmin
             .from("user_profiles")
             .delete()

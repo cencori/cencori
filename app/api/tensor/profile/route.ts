@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminUsers } from "@/lib/auth/admin-users";
+import { eraseTensorData } from "@/lib/tensor-erase";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
 import {
@@ -11,6 +12,9 @@ import {
   validateUsername,
   writeProfile,
 } from "@/lib/tensor-profile";
+
+/** Deleting an account waits for its projects' computers to be removed. */
+export const maxDuration = 300;
 
 /**
  * The desktop's view of who you are.
@@ -130,6 +134,16 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
+  // Their chats, memory, projects and apps first: were the login gone and this not, nobody could ask again.
+  try {
+    await eraseTensorData(session.admin as never, session.user.id);
+  } catch (error) {
+    console.error("[Tensor Erase] Deleting an account's data failed", error instanceof Error ? error.message : "unknown");
+    return NextResponse.json(
+      { error: "Your account couldn't be deleted. Try again." },
+      { headers: noStoreHeaders(), status: 503 },
+    );
+  }
   await session.admin.from("user_profiles").delete().eq("id", session.user.id);
   const { error } = await adminUsers.deleteUser(session.user.id);
   if (error) {
