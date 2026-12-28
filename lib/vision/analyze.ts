@@ -18,6 +18,7 @@ import { defaultClaudeMaxTokens, defaultGeminiMaxTokens } from '@/lib/providers/
 import {
     OPENAI_COMPATIBLE_ENDPOINTS,
     openAICompatibleHeaders,
+    acceptsTemperature,
 } from '@/lib/providers/openai-compatible';
 import { getManagedOpenAICompatibleKey } from '@/lib/gateway/providers-setup';
 import { getPricingFromDB } from '@/lib/providers/pricing';
@@ -513,7 +514,7 @@ async function analyzeOpenAI(
         // No hidden cap: with no limit from the caller the model's own applies, as when calling
         // the provider directly. A 1,024 default cut OCR of a dense page short.
         ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
-        temperature: opts.temperature,
+        temperature: acceptsTemperature(model) ? opts.temperature : undefined,
         ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort as OpenAI.ReasoningEffort } : {}),
         response_format: opts.jsonMode ? { type: 'json_object' } : undefined,
         messages: [
@@ -644,7 +645,7 @@ async function* streamOpenAI(
         // No hidden cap: with no limit from the caller the model's own applies, as when calling
         // the provider directly. A 1,024 default cut OCR of a dense page short.
         ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
-        temperature: opts.temperature,
+        temperature: acceptsTemperature(model) ? opts.temperature : undefined,
         ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort as OpenAI.ReasoningEffort } : {}),
         stream: true,
         stream_options: { include_usage: true },

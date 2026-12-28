@@ -204,6 +204,16 @@ export function upstreamModel(providerName: string, model: string): string {
     return UPSTREAM_MODEL[providerName]?.[model] ?? model;
 }
 
+/**
+ * Kimi models that run at one fixed temperature: B.AI answers 400 to any other value, 0.7 included
+ * (checked live 2026-12-28). kimi-k3.1-pro takes any.
+ */
+const FIXED_TEMPERATURE_MODELS = new Set(['kimi-k3.1-pro-highspeed', 'kimi-k3', 'kimi-k2.8-preview']);
+
+export function acceptsTemperature(model: string): boolean {
+    return !FIXED_TEMPERATURE_MODELS.has(model);
+}
+
 /** Only providers and model families with a documented effort control receive it. */
 export function openAICompatibleReasoningEffort(
     providerName: string,
@@ -341,7 +351,7 @@ export class OpenAICompatibleProvider extends AIProvider {
                 messages: toOpenAIMessages(request.messages, {
                     echoReasoning: echoesReasoning(this.providerName),
                 }) as any,
-                temperature: request.temperature ?? 0.7,
+                temperature: acceptsTemperature(request.model) ? request.temperature ?? 0.7 : undefined,
                 max_tokens: request.maxTokens,
                 ...(openAICompatibleReasoningEffort(this.providerName, request) ? { reasoning_effort: openAICompatibleReasoningEffort(this.providerName, request) } : {}),
                 stream: false,
@@ -490,7 +500,7 @@ export class OpenAICompatibleProvider extends AIProvider {
                 messages: toOpenAIMessages(request.messages, {
                     echoReasoning: echoesReasoning(this.providerName),
                 }) as any,
-                temperature: request.temperature ?? 0.7,
+                temperature: acceptsTemperature(request.model) ? request.temperature ?? 0.7 : undefined,
                 max_tokens: request.maxTokens,
                 ...(openAICompatibleReasoningEffort(this.providerName, request) ? { reasoning_effort: openAICompatibleReasoningEffort(this.providerName, request) } : {}),
                 stream: true,
