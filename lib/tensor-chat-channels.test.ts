@@ -1,0 +1,97 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+const said: Array<{ chatId: string; content: string; role: string }> = [];
+vi.mock("@/lib/tensor-chats", () => ({ addPlainMessage: async (_: unknown, message: { chatId: string; content: string; role: string }) => void said.push(message) }));
+vi.mock("@/lib/tensor-chat-reads", () => ({ glanceChats: async (_: unknown, __: string, ids: string[]) => new Map(ids.map((id) => [id, { last: { text: "Found three papers", at: "2026-12-28T10:00:00Z", fromBot: true }, unread: 2 }])) }));
+
+const { channelNote, channelOf, cleanChannelIcon, cleanChannelName, findChannel, listChannels, makeChannel } = await import("@/lib/tensor-chat-channels");
+
+type Row = { id: string; title: string; channel_icon: string | null; created_at: string; updated_at: string; user_id: string };
+
+/** Their chats, as a table that answers the two things asked of it. */
+function table(rows: Row[] = []) {
+  const from = () => {
+    let theirs = "";
+    const read = {
+      select: () => read, not: () => read, is: () => read, order: () => read,
+      eq: (_: string, value: string) => ((theirs = value), read),
+      limit: async () => ({ data: rows.filter((row) => row.user_id === theirs && row.channel_icon), error: null }),
+      insert: (row: Partial<Row>) => ({
+        select: () => ({
+          single: async () => {
+            const made = { id: `c${rows.length}`, created_at: "2026-12-28T10:00:00Z", updated_at: "2026-12-28T10:00:00Z", ...row } as Row;
+            rows.push(made);
+            return { data: made, error: null };
+          },
+        }),
+      }),
+    };
+    return read;
+  };
+  return { rows, admin: { from } as never };
+}
+
+describe("a channel's name and icon", () => {
+  it("keeps a plain name, without the # some put before it", () => {
+    expect(cleanChannelName("  # Thesis\n research ")).toBe("Thesis research");
+    expect(cleanChannelName("   ")).toBeNull();
+    expect(cleanChannelName(7)).toBeNull();
+    expect([...cleanChannelName("🧪".repeat(60))!]).toHaveLength(40);
+  });
+  it("takes one emoji, however it is made up, and nothing else", () => {
+    for (const icon of ["🧪", "👩🏽‍🔬", "🇳🇬", "❤️"]) expect(cleanChannelIcon(icon)).toBe(icon);
+    for (const not of ["", "a", "7", "🧪🧪", "<b>", null]) expect(cleanChannelIcon(not)).toBeNull();
+  });
+  it("is only a chat that has an icon", () => {
+    const row = { id: "c", title: "Thesis", created_at: "", updated_at: "" };
+    expect(channelOf(row)).toBeNull();
+    expect(channelOf({ ...row, channel_icon: "🧪" })).toMatchObject({ name: "Thesis", icon: "🧪" });
+  });
+});
+
+describe("making one", () => {
+  it("says Tensor's opening in it, and lists it with what was said and what is unread", async () => {
+    const { admin } = table();
+    const made = await makeChannel(admin, "u", { name: "Thesis", icon: "🧪", opening: "Where we are: three papers in." });
+    expect(made).toMatchObject({ ok: true, existed: false, channel: { name: "Thesis", icon: "🧪" } });
+    expect(said.at(-1)).toMatchObject({ role: "assistant", content: "Where we are: three papers in." });
+    expect(await listChannels(admin, "u")).toMatchObject([{ name: "Thesis", unread: 2, last: { fromBot: true } }]);
+    expect(await listChannels(admin, "someone else")).toEqual([]);
+  });
+  it("gives back the one they have rather than a second of the same name", async () => {
+    const { admin, rows } = table();
+    await makeChannel(admin, "u", { name: "Thesis", icon: "🧪" });
+    said.length = 0;
+    expect(await makeChannel(admin, "u", { name: "thesis", opening: "Again" })).toMatchObject({ ok: true, existed: true });
+    expect(rows).toHaveLength(1);
+    expect(said).toHaveLength(0);
+  });
+  it("needs a name, and has an icon even when none is given", async () => {
+    const { admin } = table();
+    expect(await makeChannel(admin, "u", { name: "" })).toMatchObject({ ok: false });
+    expect(await makeChannel(admin, "u", { name: "Trip", icon: "nope" })).toMatchObject({ channel: { icon: "💬" } });
+  });
+});
+
+describe("what Tensor is told", () => {
+  const thesis = { id: "1", name: "Thesis", icon: "🧪", createdAt: "", updatedAt: "" };
+  const trip = { ...thesis, id: "2", name: "Trip", icon: "✈️" };
+  it("is where it is, in a channel, and never that it is someone else there", () => {
+    const note = channelNote([thesis, trip], thesis, true);
+    expect(note).toContain('in their channel "Thesis"');
+    expect(note).toContain("same memory");
+    expect(note).toContain("✈️ Trip");
+    expect(note).not.toContain("make_channel");
+  });
+  it("offers one only where the app can open it", () => {
+    expect(channelNote([], null, true)).toContain("make_channel");
+    expect(channelNote([], null, false)).toBe("");
+    expect(channelNote([thesis], null, false)).not.toContain("make_channel");
+  });
+  it("finds one by its name or its id", () => {
+    expect(findChannel([thesis, trip], " trip ")).toBe(trip);
+    expect(findChannel([thesis, trip], "1")).toBe(thesis);
+    expect(findChannel([thesis, trip], "Tri")).toBeNull();
+  });
+});

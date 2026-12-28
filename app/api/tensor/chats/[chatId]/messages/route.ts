@@ -873,6 +873,24 @@ const FOLLOW_UP_TOOL = {
     },
   },
 } as const;
+/** A conversation of its own for one topic (lib/tensor-chat-channels.ts). */
+const CHANNEL_TOOL = {
+  type: "function",
+  function: {
+    name: "make_channel",
+    description:
+      "Make a channel: a separate conversation with you for one topic, beside their main chat. Only when they asked for one or agreed to your offer. It opens with what you say in opening, so carry over what matters from here.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "What it is about, one to four words, in their words." },
+        icon: { type: "string", description: "One emoji that fits it." },
+        opening: { type: "string", description: "Your first message there, to them: where the topic stands (what they told you here, what was found or decided) and what comes next. Short when there is little to carry over." },
+      },
+      required: ["name", "icon", "opening"],
+    },
+  },
+} as const;
 const NAME_TOOLS = [RENAME_TOOL, THEIR_NAME_TOOL, ADAPT_TOOL, WATCH_EMAIL_TOOL, HOME_PANEL_TOOL, FOLLOW_UP_TOOL];
 /**
  * A reaction on their message, the way a person reacts in a chat (9370, lib/tensor-chats.ts). It
@@ -1004,6 +1022,8 @@ export async function POST(request: NextRequest, context: Context) {
   let splits = false;
   /** Whether questions asked in a card are seen: phone apps from before it drew nothing. */
   let seesQuestions = true;
+  /** The app they write from shows channels and opens them (lib/tensor-chat-channels.ts): older ones do not. */
+  let seesChannels = false;
   /** On WhatsApp, a reply to one earlier message that could not be read (lib/tensor-whatsapp-replies.ts). */
   let lostReply = false;
   /** On WhatsApp, how many of the things they sent with this could not be opened. */
@@ -1019,6 +1039,7 @@ export async function POST(request: NextRequest, context: Context) {
     missed = channelRun && typeof body.missed === "number" ? body.missed : 0;
     lostReply = Boolean(channelRun) && body.lostReply === true;
     if (!serverRun) shopCards = readShopCards(body.cards);
+    if (!serverRun) seesChannels = Array.isArray(body.cards) && body.cards.includes("make_channel");
     splits = !serverRun && body.splits === true;
     if (!serverRun && onPhoneApp(request.headers)) seesQuestions = Array.isArray(body.cards) && body.cards.includes("ask_questions");
     if (Array.isArray(body.files) && (!serverRun || channelRun)) fileRefs = body.files.slice(0, CHAT_FILES_MAX);
@@ -1135,6 +1156,12 @@ export async function POST(request: NextRequest, context: Context) {
   // A schedule set in their one chat runs there as it too: under the name they gave it, and told to their phone.
   const oneChat = !chatBot && !groupRun && !backgroundRun ? await import("@/lib/tensor-one-chat") : null;
   const home = oneChat ? await oneChat.isHomeChat(admin, user.id, chat.id).catch(() => false) : false;
+  // One of their channels (lib/tensor-chat-channels.ts): Tensor as in their one chat, texting and
+  // knowing them, on one topic. Saying hello and texting first stay with their one chat.
+  const channelsLib = oneChat ? await import("@/lib/tensor-chat-channels") : null;
+  const channel = channelsLib && !home ? channelsLib.channelOf(chat) : null;
+  const texting = home || channel !== null;
+  let channels = texting && !greeting ? await channelsLib!.theirChannels(admin, user.id).catch(() => []) : [];
   const tensorName = !chatBot && oneChat ? await oneChat.tensorNameFor(admin, user.id).catch(() => null) : null;
   // Saying hello first: in a bot's own conversation, and in their one chat.
   if (greeting && !chatBot && !home) return json({ error: "A bot says hello first only in its own conversation." }, 403);
@@ -1403,7 +1430,7 @@ export async function POST(request: NextRequest, context: Context) {
   }
 
   // In conversation, in the app: when they ask for one, or spoke themselves. WhatsApp takes words only.
-  if (home && oneChat && !greeting && !serverRun && !connectedApp && !arrival && !group) voiceNotes = "asked";
+  if (texting && oneChat && !greeting && !serverRun && !connectedApp && !arrival && !group) voiceNotes = "asked";
 
   const upstreamAbort = new AbortController();
   const origin = new URL(request.url).origin;
@@ -1418,16 +1445,16 @@ export async function POST(request: NextRequest, context: Context) {
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
   /** Every tool this conversation has: what Tensor knows it can do, even in a turn that may use fewer. */
   const allTurnTools = () =>
-    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof MAC_WORK_TOOL | typeof BROWSER_TOOL | (typeof NAME_TOOLS)[number] | typeof VOICE_NOTE_TOOL | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL | (typeof SHOP_CARD_TOOLS)[number]>([
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof MAC_WORK_TOOL | typeof BROWSER_TOOL | typeof CHANNEL_TOOL | (typeof NAME_TOOLS)[number] | typeof VOICE_NOTE_TOOL | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL | (typeof SHOP_CARD_TOOLS)[number]>([
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
-      ...(home && !schedule ? NAME_TOOLS : []),
+      ...(texting && !schedule ? [...NAME_TOOLS, ...(seesChannels ? [CHANNEL_TOOL] : [])] : []),
       ...(macHere ? [MAC_WORK_TOOL] : []),
       ...(voiceNotes ? [VOICE_NOTE_TOOL] : []),
       ...(!schedule && !groupRun ? [CHOOSE_MODEL_TOOL] : []),
       ...(schedule || groupRun || greeting ? [] : SHOP_CARD_TOOLS.filter((tool) => shopCards.includes(tool.function.name))),
       // A message of theirs to react to, in a conversation that texts (their one chat, a bot's).
-      ...((home || chatBot) && reactTarget() ? [REACT_TOOL] : []),
+      ...((texting || chatBot) && reactTarget() ? [REACT_TOOL] : []),
     ]);
   /** The message of theirs this answer answers: what a reaction goes on. */
   function reactTarget(): string | null {
@@ -1486,10 +1513,10 @@ export async function POST(request: NextRequest, context: Context) {
   const theirTexts = history.filter((one) => one.role === "user").length;
   let met: { name: string | null; tensorName: string | null } | null = null;
   const [manner, meeting, mailLine] =
-    home && oneChat && !schedule && !firstHello
+    texting && oneChat && !schedule && !firstHello
       ? await Promise.all([
           oneChat.mannerFor(admin, user.id).catch(() => null),
-          theirTexts < 10 && !checkingIn
+          home && theirTexts < 10 && !checkingIn
             ? oneChat
                 .whoTheyAre(admin, user, chat.id, projects)
                 .then((known) => {
@@ -1553,7 +1580,7 @@ export async function POST(request: NextRequest, context: Context) {
   const chatWork = chatWorkRead;
   // A project that just arrived beside their one chat: Tensor's note about it, by its name.
   if (arrival) {
-    const arrived = home ? projects.find((project) => project.id === arrival!.projectId) : undefined;
+    const arrived = texting ? projects.find((project) => project.id === arrival!.projectId) : undefined;
     if (!arrived) {
       await finish();
       return json({ error: "That project is not beside this chat." }, 404);
@@ -1636,7 +1663,7 @@ export async function POST(request: NextRequest, context: Context) {
       : "";
   // Their one chat: what Tensor plans to come back to them about (its open loops).
   const openLoops =
-    home && !schedule
+    texting && !schedule
       ? await import("@/lib/tensor-check-ins")
           .then(async (lookIn) => lookIn.followUpLines(await lookIn.pendingFollowUps(admin, user.id), timeZone))
           .catch(() => "")
@@ -1649,23 +1676,24 @@ export async function POST(request: NextRequest, context: Context) {
         place: channelRun ? "whatsapp" : scheduledRun || textKind ? "first" : "app",
         reach: whatsAppHere,
         clock: (at) => localTime(at, timeZone),
-        phoneTold: Boolean(chatBot || home),
+        phoneTold: Boolean(chatBot || texting),
         // The phone, browser or computer this message came from (lib/tensor-device.ts).
         device: serverRun ? null : deviceLine(request.headers),
       })}`;
+  const channelNote = texting ? channelsLib!.channelNote(channels, channel, seesChannels && !schedule) : "";
   const systemPrompt = (state: typeof research) =>
     // A group first: where it is and with whom, before anything written for a one-to-one conversation.
     (groupFraming ? `${groupFraming}\n\n` : "") +
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${withoutVoice(botInstructions(chatBot, true, "conversation"))}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
-    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, chatWork ? (home ? "home" : "chat") : false) +
+    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, chatWork ? (texting ? "home" : "chat") : false) +
     // Tensor's own chats: everything it can do, from the tools it has now.
     (chatBot?.kind === "bot" || schedule ? "" : `\n\n${capabilitiesNote(allTurnTools().map((tool) => tool.function.name))}`) +
     // Tensor's conversation on the bots layout: its own computer, and texting short.
     (chatBot?.kind === "tensor" ? `\n\n${botInstructions(chatBot, true, "conversation").split("\n").filter((line) => line.startsWith("You also have your own computer")).join("")}` : "") +
     // A bot's conversation shows only what it texts, never its tools working.
     // So does their one chat (Tensor 2.0), which shows Tensor's answers as texts.
-    (chatBot || home ? `\n\n${TOOLS_UNSEEN}` : "") +
+    (chatBot || texting ? `\n\n${TOOLS_UNSEEN}` : "") +
     workingLine() +
     // A chat without a bot's computer: its documents and spreadsheets all the same.
     (chatBot ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
@@ -1689,8 +1717,8 @@ export async function POST(request: NextRequest, context: Context) {
       : "") +
     (serverRun && !channelRun ? "" : replyNote(text, lostReply) + missedNote(missed)) +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
-    (home && !schedule
-      ? `\n\nYou come back to them on your own too (follow_up_later): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
+    (texting && !schedule
+      ? `\n\nYou come back to them on your own too (follow_up_later${channel ? ", in their main chat" : ""}): your open loops with them${openLoops ? `, what you will come back about and when:\n${openLoops}\nWhen one is settled in this conversation, cancel it.` : ": none yet."}`
       : "") +
     (mailLine ? `\n\n${mailLine}` : "") +
     (talked && voiceNotes ? "\n\nThey said their latest message aloud instead of typing it. An answer in kind (send_voice_note) is welcome when it is talk between you; anything they need to read, text." : "") +
@@ -1699,8 +1727,9 @@ export async function POST(request: NextRequest, context: Context) {
     channelLines +
     beatenLine +
     // Last, as the words closest to its answer: how it talks, then who they want it to be.
-    (bots || chatBot || home ? `\n\n${home ? TEXTING_STYLE.replace("save it as your personality (bot.update)", "keep it with adapt_to_them") : TEXTING_STYLE}` : "") +
-    (home ? `\n\n${oneChat!.COMPANION_STYLE}` : "") +
+    (bots || chatBot || texting ? `\n\n${texting ? TEXTING_STYLE.replace("save it as your personality (bot.update)", "keep it with adapt_to_them") : TEXTING_STYLE}` : "") +
+    (texting ? `\n\n${oneChat!.COMPANION_STYLE}` : "") +
+    (channelNote ? `\n\n${channelNote}` : "") +
     (meeting ? `\n\n${meeting}` : "") +
     (manner ? `\n\n${oneChat!.mannerLine(manner)}` : "") +
     (personality ? `\n\nWho they want you to be, in their words. This wins over everything above where they differ, in how you talk and how you work: ${personality}` : "");
@@ -2902,7 +2931,14 @@ export async function POST(request: NextRequest, context: Context) {
               result = { error: "This is a scheduled run with nobody here: do the task and answer, without asking, offering or changing anything." };
             } else if (action.name === "schedule_task") {
               const read = readScheduleInput(action.input, timeZone);
-              const made = "error" in read ? read : await createSchedule(admin, { userId: user.id, place: { kind: "plain", chatId: chat.id }, schedule: read });
+              // Kept in another of their channels when it names one: its results are posted there.
+              const into = action.input.channel ? (channelsLib?.findChannel(channels, action.input.channel) ?? null) : channel;
+              const made =
+                "error" in read
+                  ? read
+                  : action.input.channel && !into
+                    ? { error: `They have no channel called "${action.input.channel}". Make it first with make_channel, or leave channel out to schedule it here.` }
+                    : await createSchedule(admin, { userId: user.id, place: { kind: "plain", chatId: into?.id ?? chat.id }, schedule: read });
               if ("error" in made) {
                 step = { type: "action", ...action, status: "failed", error: made.error };
                 result = { error: made.error };
@@ -2918,7 +2954,7 @@ export async function POST(request: NextRequest, context: Context) {
                 result = {
                   scheduled: `Set up: "${made.row.title}", ${when} (${made.row.time_zone}). The first is ${first}. The person sees this as a line of its own. If you have not yet said what will happen and when, say it in one line; if you already have, write nothing more. Do not do the task now unless they asked.`,
                 };
-                schedules = [...schedules, { ...made.row, chat_title: chat.title }];
+                schedules = [...schedules, { ...made.row, chat_title: into?.name ?? chat.title }];
               }
             } else if (action.name === "manage_schedule") {
               const changed = await changeSchedule(admin, user.id, action.input.schedule_id, action.input.action as ScheduleChange);
@@ -3034,8 +3070,9 @@ export async function POST(request: NextRequest, context: Context) {
                 step = { type: "action", name: action.name, input: { cancel: action.input.cancel }, status: dropped ? "done" : "failed", ...(dropped ? {} : { error: "Not found" }) };
                 result = dropped ? { cancelled: true } : { error: "No follow-up of theirs with that id is waiting." };
               } else {
+                // It texts first in their one chat alone, so what it sets itself in a channel is said there.
                 const set = await lookIn
-                  .setFollowUp(admin, { userId: user.id, chatId: chat.id, when: action.input.when ?? "", about: action.input.about ?? "", timeZone })
+                  .setFollowUp(admin, { userId: user.id, chatId: channel ? await oneChat!.homeChat(admin, user.id) : chat.id, when: action.input.when ?? "", about: action.input.about ?? "", timeZone })
                   .catch((error: unknown) => {
                     console.error("[Tensor Chats] Setting a follow-up failed", error);
                     return { ok: false as const, error: "It could not be kept just now." };
@@ -3098,6 +3135,23 @@ export async function POST(request: NextRequest, context: Context) {
                         : "You are Tensor again, from this moment. Say so warmly, in your own words.",
                     }
                   : { saved: shown, now: "Call them by it from now on." };
+              }
+            } else if (action.name === "make_channel") {
+              const made = texting
+                ? await channelsLib!.makeChannel(admin, user.id, { name: action.input.name, icon: action.input.icon, opening: noDashes(action.input.opening ?? "") }).catch((error: unknown) => {
+                    console.error("[Tensor Chats] Making a channel failed", error);
+                    return { ok: false as const, error: "It could not be made just now." };
+                  })
+                : { ok: false as const, error: "Channels are made in their main chat." };
+              if (!made.ok) {
+                step = { type: "action", name: action.name, input: { name: action.input.name ?? "" }, status: "failed", error: made.error };
+                result = { error: made.error };
+              } else {
+                if (!made.existed) channels = [made.channel, ...channels];
+                step = { type: "action", name: action.name, input: { channelId: made.channel.id, name: made.channel.name, icon: made.channel.icon }, status: "done" };
+                result = made.existed
+                  ? { channel: made.channel.name, note: "They have this channel already; nothing new was made, and your opening was not said there. A card here opens it." }
+                  : { channel: made.channel.name, note: "Made, with your opening said in it. A card here opens it: say so in a few words and leave the topic to that channel. To schedule something there, call schedule_task with this channel's name." };
               }
             } else if (action.name === "make_bot" && !bots) {
               step = { type: "action", ...action, status: "failed", error: "Bots are not available on this account yet." };
@@ -3239,9 +3293,9 @@ export async function POST(request: NextRequest, context: Context) {
           }
           // Their one chat texting first, or doing what they scheduled: their phone is told, under the
           // name they gave it. Not the hello: they are in the app, and it waits for them there.
-          if (!chatBot && home && (textKind || scheduledRun) && status === "complete" && answer.trim()) {
+          if (!chatBot && texting && (textKind || scheduledRun) && status === "complete" && answer.trim()) {
             waitUntil(
-              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: tensorName ?? "Tensor", chatId: chat.id, text: voiceNote && stretch().trim() === voiceNote.words ? "Sent you a voice note" : noDashes(answer) }),
+              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: `${tensorName ?? "Tensor"}${channel ? ` in ${channel.name}` : ""}`, chatId: chat.id, text: voiceNote && stretch().trim() === voiceNote.words ? "Sent you a voice note" : noDashes(answer) }),
             );
           }
           const last = parts.slice(keptParts);
@@ -3438,6 +3492,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     const first = text("first_name", 80);
     return first ? { name: "save_their_name", input: { first_name: first, last_name: text("last_name", 80) } } : null;
   }
+  if (call.function.name === "make_channel") {
+    const name = text("name", 60);
+    return name ? { name: "make_channel", input: { name, icon: text("icon", 24), opening: text("opening", 4000) } } : null;
+  }
   if (call.function.name === "make_bot") {
     const name = text("name", 40);
     const brief = text("brief", 4000);
@@ -3564,6 +3622,8 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
     if (typeof args.day_of_month === "number" || typeof args.day_of_month === "string") input.day_of_month = String(args.day_of_month);
     const date = text("date", 20);
     if (date) input.date = date;
+    const channel = text("channel", 60);
+    if (channel) input.channel = channel;
     return input.title && input.task ? { name: "schedule_task", input } : null;
   }
   if (call.function.name === "manage_schedule") {

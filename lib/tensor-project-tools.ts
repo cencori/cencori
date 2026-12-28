@@ -100,7 +100,12 @@ PROJECT_TOOLS.push(
   ...SCHEDULE_TOOLS.map(({ function: tool }) => ({
     name: tool.name,
     description: tool.description,
-    inputSchema: { ...tool.parameters, additionalProperties: false } as Record<string, unknown>,
+    // A project's chat has no channels to post in: those are beside their main chat.
+    inputSchema: {
+      ...tool.parameters,
+      properties: Object.fromEntries(Object.entries(tool.parameters.properties).filter(([name]) => name !== "channel")),
+      additionalProperties: false,
+    } as Record<string, unknown>,
   })),
 );
 

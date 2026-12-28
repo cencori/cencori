@@ -23,6 +23,8 @@ export type PlainChatRow = {
   created_at: string;
   updated_at: string;
   read_at?: string | null;
+  /** A channel's icon (9920, lib/tensor-chat-channels.ts); null for any other chat. */
+  channel_icon?: string | null;
 };
 
 export type PlainChatMessageRow = {
@@ -60,7 +62,7 @@ export const PLAIN_CHAT_MESSAGE_MAX = 32_000;
 const CONTEXT_MESSAGES = 40;
 const CONTEXT_CHARACTERS = 120_000;
 
-const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at, read_at";
+const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at, read_at, channel_icon";
 const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id, images, files, via";
 
 export function plainChatJson(row: PlainChatRow) {
@@ -73,6 +75,7 @@ export function plainChatJson(row: PlainChatRow) {
     updatedAt: row.updated_at,
     // When they last read it, on any device: the desktop app's unread mark goes by it.
     readAt: row.read_at ?? null,
+    ...(row.channel_icon ? { channel: { name: row.title ?? "Channel", icon: row.channel_icon } } : {}),
   };
 }
 
@@ -99,6 +102,8 @@ export async function listPlainChats(admin: SupabaseClient, userId: string): Pro
     .from("tensor_chats")
     .select(CHAT_COLUMNS)
     .eq("user_id", userId)
+    // Channels are listed by themselves (GET /api/tensor/channels).
+    .is("channel_icon", null)
     .order("updated_at", { ascending: false })
     .limit(PLAIN_CHAT_LIST_LIMIT);
   if (error) throw error;
@@ -138,10 +143,11 @@ export async function createPlainChat(
 export async function updatePlainChat(
   admin: SupabaseClient,
   chatId: string,
-  change: { title?: string; archived?: boolean; projectTaskId?: string; touch?: boolean },
+  change: { title?: string; icon?: string; archived?: boolean; projectTaskId?: string; touch?: boolean },
 ): Promise<void> {
   const fields: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (change.title !== undefined) fields.title = change.title;
+  if (change.icon !== undefined) fields.channel_icon = change.icon;
   if (change.archived !== undefined) fields.archived_at = change.archived ? new Date().toISOString() : null;
   if (change.projectTaskId !== undefined) fields.project_task_id = change.projectTaskId;
   const { error } = await admin.from("tensor_chats").update(fields).eq("id", chatId);
@@ -539,6 +545,7 @@ export type ChatAction =
   | "manage_schedule"
   | "scheduled_run"
   | "make_bot"
+  | "make_channel"
   | "work_on_computer"
   | "work_on_mac"
   | "rename_yourself"
@@ -688,6 +695,8 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `switched the model you answer them with to ${action.input.name ?? "another"}`;
       case "save_their_name":
         return `saved their name, ${action.input.name ?? ""}`;
+      case "make_channel":
+        return `made the channel "${action.input.name ?? "a channel"}" (a card that opens it was shown)`;
       case "make_bot":
         return `made the bot "${action.input.name ?? "a bot"}" (it is with their bots now, and its first turn is setting it up)`;
       case "research_report":
