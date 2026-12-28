@@ -21,6 +21,7 @@ export type PlainChatRow = {
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+  read_at?: string | null;
 };
 
 export type PlainChatMessageRow = {
@@ -58,7 +59,7 @@ export const PLAIN_CHAT_MESSAGE_MAX = 32_000;
 const CONTEXT_MESSAGES = 40;
 const CONTEXT_CHARACTERS = 120_000;
 
-const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at";
+const CHAT_COLUMNS = "id, user_id, title, project_task_id, archived_at, created_at, updated_at, read_at";
 const MESSAGE_COLUMNS = "id, chat_id, role, content, status, model, created_at, bot_id, images, files, via";
 
 export function plainChatJson(row: PlainChatRow) {
@@ -69,6 +70,8 @@ export function plainChatJson(row: PlainChatRow) {
     archivedAt: row.archived_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    // When they last read it, on any device: the desktop app's unread mark goes by it.
+    readAt: row.read_at ?? null,
   };
 }
 
