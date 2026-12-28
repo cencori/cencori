@@ -9,7 +9,7 @@ export default function TermsOfServicePage() {
     <div className="container mx-auto py-12 px-4 max-w-4xl">
       <h1 className="text-4xl font-bold mb-6">Terms of Service for Cencori by FohnAI</h1>
       <p className="text-zinc-400 mb-8">
-        Last updated: December 13, 2026
+        Last updated: December 28, 2026
       </p>
 
       <section className="mb-8">
@@ -92,7 +92,14 @@ export default function TermsOfServicePage() {
       </section>
 
       <section className="mb-8">
-        <h2 className="text-2xl font-semibold mb-4">11. Contact Information</h2>
+        <h2 className="text-2xl font-semibold mb-4">11. Credits</h2>
+        <p className="text-zinc-300 leading-relaxed">
+          Weather in Tensor is based on data from <Link href="https://api.met.no/" className="text-blue-400 hover:underline">MET Norway</Link>, used under <Link href="https://creativecommons.org/licenses/by/4.0/" className="text-blue-400 hover:underline">CC BY 4.0</Link>.
+        </p>
+      </section>
+
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-4">12. Contact Information</h2>
         <p className="text-zinc-300 leading-relaxed">
           If you have any questions about these Terms, please contact us at:
         </p>
