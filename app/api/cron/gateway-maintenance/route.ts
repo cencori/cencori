@@ -3,7 +3,6 @@ import { createAdminClient } from '@/lib/supabaseAdmin';
 import { expireStaleSessions } from '@/lib/gateway/session-expiry';
 import { processUsageQueue } from '@/lib/queue';
 import { cronDisabled } from '@/lib/cron';
-import { settleOpenVideos } from '@/lib/video/jobs';
 
 async function run(req: NextRequest) {
     const off = cronDisabled();
@@ -21,8 +20,6 @@ async function run(req: NextRequest) {
 
     try {
         await expireStaleSessions(supabase);
-
-        const videosSettled = await settleOpenVideos(supabase);
 
         let usageRecordsProcessed = 0;
         for (let batch = 0; batch < 20; batch++) {
@@ -57,7 +54,6 @@ async function run(req: NextRequest) {
 
         return NextResponse.json({
             success: true,
-            videos_settled: videosSettled,
             usage_records_processed: usageRecordsProcessed,
             expired_responses_deleted: responsesDeleted ?? 0,
             expired_memories_deleted: memoriesDeleted ?? 0,

@@ -25,6 +25,7 @@ order: 6
 | `knowledge_source.queued` / `knowledge_source.ready` / `knowledge_source.failed` | A knowledge source is ingested |
 | `connection.active` | A tenant finishes connecting an app |
 | `tenant.deleted` | A tenant and its data are deleted |
+| `video.completed` / `video.failed` | A [video](/docs/api/videos) is ready, or could not be made |
 | `budget.pause` | A budget stops an agent |
 | `cost.threshold` | Project spend crosses a budget threshold |
 | `anomaly.detected` | Usage anomaly detection fires |
@@ -96,6 +97,7 @@ Ids in `data` are spelled the way the API returns them: `act_…`, `ten_…`, `r
 | `knowledge_source.failed` | `knowledge_base_id`, `source_id`, `error` |
 | `connection.active` | `connection_id`, `connector` |
 | `tenant.deleted` | `tenant_id` |
+| `video.completed`, `video.failed` | `video_id` and the video's other fields, as `GET /v1/videos/:id` returns them |
 | `budget.pause` | `scope` (`tenant` or `installation`), `tenant_id`, `installation_id`, `spent`, `budget` |
 
 `tenant_id`, `run_id` and `session_id` are `null` when the action isn't tied to one. A webhook carries ids, not the full object: fetch the action's arguments with `GET /v1/actions/:id`.

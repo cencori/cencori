@@ -210,7 +210,11 @@ export async function buildUnifiedModelRegistry(
             const isVideo = Object.hasOwn(VIDEO_MODELS, model.id);
             const hasPricing = perImage || isVideo || priced.has(`${ownedBy}:${model.id}`) || hasStaticPricing(ownedBy, model.id);
             // Google's image models run only on the project's own key (see the images route).
-            const managedAvailable = isImage && ownedBy === 'google' ? byokProviders.has('google') : managedProviders.has(ownedBy);
+            // Videos run on whichever provider makes them, not on the one they are listed under.
+            const managedAvailable = isVideo ? VIDEO_MODELS[model.id]!.providers.some(({ id }) => managedProviders.has(id))
+                : isImage && ownedBy === 'google' ? byokProviders.has('google') : managedProviders.has(ownedBy);
+            // A video runs on a project's own key only through B.AI (lib/video/jobs.ts).
+            const takesOwnKey = !isVideo || ownedBy === 'bai';
             const available = access.allowed && hasPricing && managedAvailable;
             let reason: ModelUnavailableReason | null = null;
             if (!available) {
@@ -228,7 +232,7 @@ export async function buildUnifiedModelRegistry(
                 owned_by: ownedBy,
                 name: model.name,
                 provider: provider.id,
-                source: byokProviders.has(provider.id) || byokProviders.has(ownedBy) ? 'byok' : 'cencori',
+                source: takesOwnKey && (byokProviders.has(provider.id) || byokProviders.has(ownedBy)) ? 'byok' : 'cencori',
                 connection_id: null,
                 types,
                 context_window: model.contextWindow,
@@ -236,7 +240,7 @@ export async function buildUnifiedModelRegistry(
                 available,
                 unavailable_reason: reason,
                 reasoning_supported: types.includes('reasoning'),
-                byok_supported: true,
+                byok_supported: takesOwnKey,
                 managed_access: managedAvailable,
                 pricing_status: price || perImage || isVideo ? 'priced' : hasStaticPricing(ownedBy, model.id) ? 'priced' : 'unpriced',
                 pricing: price ? { input_per_million: price.inputPerM, output_per_million: price.outputPerM, currency: 'USD' } : null,

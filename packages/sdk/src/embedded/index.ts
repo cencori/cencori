@@ -658,6 +658,7 @@ export const WEBHOOK_EVENTS = [
     'knowledge_source.queued', 'knowledge_source.ready', 'knowledge_source.failed',
     'connection.active',
     'tenant.deleted',
+    'video.completed', 'video.failed',
     'budget.pause',
     'cost.threshold',
     'anomaly.detected',

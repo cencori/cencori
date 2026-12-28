@@ -197,6 +197,10 @@ export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
             // publishes no paid rate for them, so they cannot be priced and are
             // gone from the catalog. Deliberately NOT re-added without pricing —
             // an unpriced row only trades a missing model for a 503.
+            // Video: POST /v1/videos, made through Vercel AI Gateway and priced in lib/video/models.ts.
+            { id: 'veo-3.1', name: 'Veo 3.1', type: ['video'], contextWindow: 0, description: 'Google video model, 4, 6 or 8 seconds with sound, up to 4K' },
+            { id: 'veo-3.1-fast', name: 'Veo 3.1 Fast', type: ['video'], contextWindow: 0, description: 'Faster, cheaper Veo 3.1, 4, 6 or 8 seconds with sound, up to 4K' },
+            { id: 'veo-3.1-lite', name: 'Veo 3.1 Lite', type: ['video'], contextWindow: 0, description: 'Lowest-cost Veo, from text only, 4, 6 or 8 seconds with sound, up to 1080p' },
         ],
     },
     {

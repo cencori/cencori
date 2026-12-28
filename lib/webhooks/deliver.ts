@@ -131,6 +131,9 @@ export const WEBHOOK_EVENTS = {
     END_USER_LIMIT_EXCEEDED: 'end_user.limit_exceeded',
     /** A customer's invoice was paid (lib/end-user-invoices.ts). */
     END_USER_INVOICE_PAID: 'end_user_invoice.paid',
+    /** A video from POST /v1/videos is ready, or could not be made (lib/video/jobs.ts). */
+    VIDEO_COMPLETED: 'video.completed',
+    VIDEO_FAILED: 'video.failed',
     // M1 Embedded Agents slice.
     RUN_QUEUED: 'run.queued',
     RUN_STARTED: 'run.started',

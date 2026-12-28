@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 type Row = Record<string, unknown>;
 const h = vi.hoisted(() => ({
     rows: [] as Record<string, unknown>[], balance: 100, own: null as null | { row: { encrypted_key: string } },
-    log: vi.fn<(...args: unknown[]) => Promise<null>>(async () => null), charge: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined), fetch: vi.fn(), ctx: {} as Record<string, unknown>,
+    log: vi.fn<(...args: unknown[]) => Promise<null>>(async () => null), charge: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined), emit: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined), fetch: vi.fn(), ctx: {} as Record<string, unknown>,
 }));
 
 /** Enough of the database client for the one table: filters, then insert, update, delete or select. */
@@ -40,9 +40,14 @@ vi.mock('@/lib/gateway/input-guard', () => ({ runGatewayInputPipeline: async ({ 
 vi.mock('@/lib/credits', () => ({ getCreditsBalanceForGate: async () => h.balance }));
 vi.mock('@/lib/encryption', () => ({ decryptApiKey: () => 'customer-key' }));
 vi.mock('@/lib/providers/byok-store', () => ({ resolveProviderKeyRow: async () => h.own }));
-vi.mock('@/lib/gateway/providers-setup', () => ({ getManagedOpenAICompatibleKey: () => 'cencori-key' }));
+vi.mock('@/lib/gateway/providers-setup', () => ({ getManagedOpenAICompatibleKey: (provider: string) => `cencori-${provider}` }));
+vi.mock('@/lib/embedded/runs', () => ({ emitEmbeddedEvent: h.emit }));
 
-const upstream = (status: string, extra: Row = {}) => Response.json({ id: 'task_1', status, metadata: { billing_status: 'settled', billing_details: { actual_usage: { quantities: { tokens: '40594' } }, calculation: { cost_usd: '0.142079' } } }, ...extra });
+const upstream = (status: string, extra: Row = {}) => Response.json({ id: 'task_1', status, metadata: { billing_status: 'settled', billing_details: { actual_usage: { quantities: { tokens: '40594' } }, calculation: { cost_usd: '0.142079', points: 113663 } } }, ...extra });
+/** Vercel's answers: a job is accepted, then checked. */
+const accepted = () => Response.json({ operation: { gatewayJobId: 'job_1' }, warnings: [] }, { status: 202 });
+const sent = (call: number) => ({ url: String(h.fetch.mock.calls[call]![0]), headers: h.fetch.mock.calls[call]![1].headers as Record<string, string>, body: JSON.parse(h.fetch.mock.calls[call]![1].body as string) });
+const clip = { videos: [{ url: 'https://x.com/a.mp4' }] };
 const start = async (body: Row = {}) => {
     const { POST } = await import('@/app/api/ai/videos/route');
     const response = await POST(new Request('http://localhost/v1/videos', { method: 'POST', body: JSON.stringify({ prompt: 'Waves', model: 'seedance-2.0-mini', seconds: 4, resolution: '480p', ...body }) }) as never);
@@ -57,15 +62,21 @@ const check = async (id: string) => {
 describe('videos', () => {
     beforeEach(() => {
         Object.assign(h, { rows: [], balance: 100, own: null, ctx: {} });
-        h.log.mockClear(); h.charge.mockClear();
+        h.log.mockClear(); h.charge.mockClear(); h.emit.mockClear();
         h.fetch.mockReset().mockImplementation(async () => upstream('queued'));
         vi.stubGlobal('fetch', h.fetch);
     });
 
     it('counts video tokens as the provider bills them', async () => {
         const { videoTokens, videoCostUsd } = await import('@/lib/video/models');
+        const clip = { model: 'seedance-2.0-mini', resolution: '480p', seconds: 4, audio: true, fromVideo: false } as const;
         expect(Math.abs(videoTokens('480p', 4) - 40594)).toBeLessThanOrEqual(1);
-        expect(videoCostUsd('seedance-2.0-mini', '480p', 40594)).toBeCloseTo(0.142079, 6);
+        expect(videoCostUsd(clip, 40594)).toBeCloseTo(0.142079, 6);
+        // 4 seconds made from a 5.005 second clip.
+        expect(Math.abs(videoTokens('480p', 9) - 90814)).toBeLessThanOrEqual(1);
+        expect(videoCostUsd({ ...clip, fromVideo: true }, 90814)).toBeCloseTo(0.190709, 6);
+        expect(videoCostUsd({ ...clip, model: 'veo-3.1-lite', resolution: '720p' })).toBeCloseTo(0.2, 6);
+        expect(videoCostUsd({ ...clip, model: 'veo-3.1-lite', resolution: '720p', audio: false })).toBeCloseTo(0.12, 6);
     });
 
     it('starts without a charge, then charges once when finished, however often it is asked', async () => {
@@ -81,6 +92,11 @@ describe('videos', () => {
         expect(h.charge).toHaveBeenCalledTimes(1);
         expect(h.charge.mock.calls[0]).toEqual([expect.objectContaining({ requestId: 'r', organizationId: 'o' }), expect.closeTo(0.142079 * 1.05, 6)]);
         expect(h.rows[0]!.request).toBeNull();
+        expect(h.log.mock.calls[0]![1]).toMatchObject({ provider: 'bai', providerCostUsd: 0.113663 });
+        // One webhook too, naming the video as the API does and nothing of who made it.
+        await vi.waitFor(() => expect(h.emit).toHaveBeenCalledTimes(1));
+        expect(h.emit.mock.calls[0]).toEqual(['p', 'video.completed', expect.objectContaining({ video_id: started.body.id, status: 'completed' })]);
+        expect(JSON.stringify(h.emit.mock.calls[0])).not.toMatch(/task_1|bai/);
     });
 
     it('waits until the provider has settled its price', async () => {
@@ -95,6 +111,7 @@ describe('videos', () => {
         h.fetch.mockImplementation(async () => upstream('failed', { error: { message: 'Unsafe' } }));
         expect((await check(body.id)).body).toMatchObject({ status: 'failed', cost_usd: 0, error: { message: 'Unsafe' } });
         expect(h.charge).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(h.emit).toHaveBeenCalledWith('p', 'video.failed', expect.objectContaining({ cost_usd: 0 })));
     });
 
     it('refuses a video the credits do not cover, counting the ones still being made', async () => {
@@ -118,6 +135,8 @@ describe('videos', () => {
     it('releases the hold when the provider refuses to start', async () => {
         h.fetch.mockImplementation(async () => Response.json({ error: { message: 'busy' } }, { status: 429 }));
         expect((await start()).status).toBe(429);
+        expect(h.fetch).toHaveBeenCalledTimes(2);
+        expect(h.emit).not.toHaveBeenCalled();
         expect(h.rows[0]).toMatchObject({ status: 'failed', charge_usd: 0, settled_at: expect.any(String) });
     });
 
@@ -136,9 +155,74 @@ describe('videos', () => {
         expect(h.charge).toHaveBeenCalledTimes(1);
     });
 
+    it('asks the next provider when the first is not taking jobs, then checks and charges there', async () => {
+        h.fetch.mockResolvedValueOnce(Response.json({ error: { message: 'insufficient video credits' } }, { status: 402 })).mockResolvedValueOnce(accepted());
+        const { status, body } = await start();
+        expect(status).toBe(202);
+        expect(sent(1)).toMatchObject({ url: expect.stringContaining('ai-gateway.vercel.sh'), headers: { Authorization: 'Bearer cencori-vercel', 'ai-model-id': 'bytedance/seedance-2.0-mini', 'idempotency-key': body.id }, body: { resolution: '864x496', aspectRatio: '16:9', duration: 4 } });
+        expect(h.rows[0]).toMatchObject({ provider: 'vercel' });
+        h.fetch.mockImplementation(async () => Response.json({ status: 'completed', videos: [], providerMetadata: { bytedance: { usage: { completion_tokens: 40594 } } } }));
+        expect((await check(body.id)).body).toMatchObject({ status: 'completed', cost_usd: expect.closeTo(0.142079 * 1.05, 6) });
+        expect(sent(2)).toMatchObject({ url: expect.stringMatching(/status$/), body: { operation: { gatewayJobId: 'job_1' } } });
+    });
+
+    it.each([['a refused request', async () => Response.json({ error: { message: 'bad' } }, { status: 400 })], ['a timeout', async () => { throw new DOMException('late', 'TimeoutError'); }]])('does not ask another provider after %s', async (_, answer) => {
+        h.fetch.mockImplementation(answer as () => Promise<Response>);
+        expect((await start()).status).toBeGreaterThanOrEqual(400);
+        expect(h.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("never falls back from a project's own key to Cencori's", async () => {
+        h.own = { row: { encrypted_key: 'x' } };
+        h.fetch.mockImplementation(async () => Response.json({ error: { message: 'busy' } }, { status: 429 }));
+        expect((await start()).status).toBe(429);
+        expect(h.fetch).toHaveBeenCalledTimes(1);
+        h.fetch.mockClear().mockImplementation(async () => upstream('queued'));
+        expect((await start(clip)).status).toBe(202);
+        expect(sent(0)).toMatchObject({ url: 'https://api.b.ai/v1/videos', body: { content: [{}, { type: 'video_url', role: 'reference_video' }] } });
+    });
+
+    it('holds the longest reference video allowed, and charges for the one it got', async () => {
+        h.fetch.mockImplementation(async () => accepted());
+        const { body } = await start(clip);
+        expect(sent(0)).toMatchObject({ url: expect.stringContaining('vercel'), body: { inputReferences: [{ type: 'url', url: 'https://x.com/a.mp4', mediaType: 'video/mp4' }] } });
+        const held = Number(h.rows[0]!.hold_usd);
+        h.fetch.mockImplementation(async () => Response.json({ status: 'completed', videos: [], providerMetadata: { bytedance: { usage: { completion_tokens: 90814 } } } }));
+        const cost = (await check(body.id)).body.cost_usd;
+        expect(cost).toBeCloseTo(0.190709 * 1.05, 5);
+        expect(held).toBeGreaterThan(cost * 3);
+        h.balance = held - 0.01;
+        expect(await start(clip)).toMatchObject({ status: 402, body: { message: expect.stringContaining('30 seconds') } });
+    });
+
+    it('makes Veo by the second, more with sound, and hands over the file', async () => {
+        h.fetch.mockImplementation(async () => accepted());
+        const { body } = await start({ model: 'veo-3.1-lite', resolution: '720p', audio: false });
+        h.fetch.mockImplementation(async () => Response.json({ status: 'completed', videos: [{ type: 'base64', data: Buffer.from('mp4!').toString('base64'), mediaType: 'video/mp4' }] }));
+        expect((await check(body.id)).body).toMatchObject({ audio: false, cost_usd: expect.closeTo(0.12 * 1.05, 6) });
+        expect(h.log.mock.calls[0]![1]).toMatchObject({ provider: 'google' });
+        const { GET } = await import('@/app/api/ai/videos/[id]/content/route');
+        const file = await GET(new Request('http://localhost') as never, { params: Promise.resolve({ id: body.id }) });
+        expect([file.status, file.headers.get('content-type'), await file.text()]).toEqual([200, 'video/mp4', 'mp4!']);
+    });
+
+    it('watches a video until it is over', async () => {
+        vi.useFakeTimers();
+        try {
+            await start();
+            h.fetch.mockImplementation(async () => upstream('completed'));
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(h.rows[0]).toMatchObject({ status: 'completed' });
+            const asked = h.fetch.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(h.fetch).toHaveBeenCalledTimes(asked);
+        } finally { vi.useRealTimers(); }
+    });
+
     it.each([
         [{ prompt: '' }], [{ model: 'seedance-9' }], [{ model: 'constructor' }], [{ seconds: 3 }], [{ seconds: 16 }], [{ seconds: 4.5 }], [{ resolution: '1080p' }],
-        [{ ratio: '2:1' }], [{ images: [{ url: 'http://x.com/a.png' }] }], [{ videos: ['https://x.com/a.mp4'] }], [{ audio: 'yes' }],
+        [{ ratio: '2:1' }], [{ images: [{ url: 'http://x.com/a.png' }] }], [{ videos: ['https://x.com/a.mp4'] }], [{ videos: [{ url: 'http://x.com/a.mp4' }] }], [{ ...clip, images: [{ url: 'https://x.com/a.png', role: 'first_frame' }] }],
+        [{ model: 'veo-3.1', seconds: 5, resolution: '720p' }], [{ model: 'veo-3.1', ...clip, resolution: '720p' }], [{ model: 'veo-3.1-lite', resolution: '720p', images: [{ url: 'https://x.com/a.png' }] }], [{ audio: 'yes' }],
     ])('refuses %j before spending anything', async (body) => {
         expect((await start(body)).status).toBe(400);
         expect(h.fetch).not.toHaveBeenCalled();

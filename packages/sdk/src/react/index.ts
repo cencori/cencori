@@ -53,6 +53,12 @@ export type { VisionFormatBannerProps, VisionProvider } from './vision/vision-fo
 export { VisionUploader } from './vision/vision-uploader';
 export type { VisionUploaderProps, VisionTask } from './vision/vision-uploader';
 
+// Video — type a prompt, wait, play
+export { VideoGenerator } from './video/video-generator';
+export type { VideoGeneratorProps } from './video/video-generator';
+export { useVideo } from './video/use-video';
+export type { UseVideoOptions, UseVideoResult, VideoError } from './video/use-video';
+
 // Voice — record + transcribe, and text-to-speech playback
 export { VoiceRecorder } from './voice/voice-recorder';
 export type { VoiceRecorderProps, VoiceTranscript } from './voice/voice-recorder';

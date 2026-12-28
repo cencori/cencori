@@ -18,6 +18,8 @@ export function isProjectSettingsTab(value: string | null): value is ProjectSett
 export const WEBHOOK_EVENTS = [
   { value: 'request.completed', label: 'Request Completed' },
   { value: 'request.failed', label: 'Request Failed' },
+  { value: 'video.completed', label: 'Video Ready' },
+  { value: 'video.failed', label: 'Video Failed' },
   { value: 'security.violation', label: 'Security Violation' },
   { value: 'rate_limit.exceeded', label: 'Rate Limit Exceeded' },
   { value: 'cost.threshold', label: 'Cost Threshold Reached' },

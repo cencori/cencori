@@ -131,6 +131,16 @@ export {
     type VisionCost,
 } from './vision';
 export {
+    VideosNamespace,
+    type CreateVideoParams,
+    type Video,
+    type VideoImageInput,
+    type VideoRatio,
+    type VideoResolution,
+    type VideoStatus,
+    type WaitForVideoOptions,
+} from './videos';
+export {
     VoiceNamespace,
     type TTSProvider,
     type STTProvider,

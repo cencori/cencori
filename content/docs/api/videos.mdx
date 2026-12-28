@@ -1,6 +1,6 @@
 ---
 title: "Video Generation"
-description: "Generate videos with sound from a text prompt and reference images."
+description: "Generate videos with sound from a text prompt, images and reference videos."
 section: "API Reference"
 order: 5
 ---
@@ -13,7 +13,10 @@ A video takes one to several minutes to make, so it is made in the background: s
 |-------|--------|-------------|----------|
 | `seedance-2.6-flash` (default) | 4 to 30 s | `480p`, `720p`, `1080p` | Everyday clips |
 | `seedance-2.6` | 4 to 30 s | `720p`, `1080p`, `4k` | The best quality |
-| `seedance-2.0-mini` | 4 to 15 s | `480p`, `720p` | The lowest cost |
+| `seedance-2.0-mini` | 4 to 15 s | `480p`, `720p` | Low-cost Seedance |
+| `veo-3.1` | 4, 6 or 8 s | `720p`, `1080p`, `4k` | Google's best quality |
+| `veo-3.1-fast` | 4, 6 or 8 s | `720p`, `1080p`, `4k` | Faster Veo |
+| `veo-3.1-lite` | 4, 6 or 8 s | `720p`, `1080p` | The lowest cost, from text only |
 
 ## 1. Start a video
 
@@ -40,6 +43,7 @@ The answer is `202` with the video's `id`:
   "seconds": 5,
   "resolution": "720p",
   "ratio": "16:9",
+  "audio": true,
   "cost_usd": null,
   "content_url": null,
   "error": null
@@ -50,11 +54,12 @@ The answer is `202` with the video's `id`:
 |-------|---------|-------------|
 | `prompt` | Required | What the video shows, up to 10,000 characters |
 | `model` | `seedance-2.6-flash` | A model from the table above |
-| `seconds` | `5` | Length, in whole seconds |
+| `seconds` | `5`, or `8` for Veo | Length, in whole seconds |
 | `resolution` | `720p` | A resolution the model supports |
-| `ratio` | `16:9` | `16:9`, `9:16`, `1:1`, `4:3`, `3:4` or `21:9` |
+| `ratio` | `16:9` | `16:9`, `9:16`, `1:1`, `4:3`, `3:4` or `21:9`. Veo makes `16:9` and `9:16` |
 | `audio` | `true` | Whether the video has sound |
-| `images` | None | Up to 10 images, each `{ "url": "https://...", "role": "first_frame" }`. The role is `first_frame`, `last_frame` or `reference_image` (the default) |
+| `images` | None | Up to 10 images (9 for `seedance-2.0-mini`, 3 for Veo), each `{ "url": "https://...", "role": "first_frame" }`. The role is `first_frame`, `last_frame` or `reference_image` (the default) |
+| `videos` | None | Reference videos, each `{ "url": "https://..." }`. Up to 5, or 3 for `seedance-2.0-mini` |
 
 Each request makes a new video. If you have an `id`, check on it instead of sending the request again.
 
@@ -77,45 +82,111 @@ curl https://api.cencori.com/v1/videos/$VIDEO_ID/content \
 
 Download the video soon after it is made and keep your own copy. Cencori does not store it.
 
-## Full example
+## Reference images and videos
+
+Use `images` to set the first or last frame, or to show the model a person, product or style. Use `videos` to give it a clip to follow, restyle or extend. In the prompt, call them `[Image 1]`, `[Video 1]` and so on, in the order you send them.
+
+```json
+{
+  "model": "seedance-2.6-flash",
+  "prompt": "The same flower as [Video 1], at night under moonlight",
+  "videos": [{ "url": "https://example.com/flower.mp4" }]
+}
+```
+
+- Links must be public `https://` addresses, and stay up until the video is done.
+- Reference videos may be up to 30 seconds in total. Seedance models take them, Veo models do not.
+- A first or last frame cannot be combined with reference images or videos.
+- You pay for the seconds of the reference video as well as the new one, at a lower rate. See [pricing](#pricing).
+
+## TypeScript SDK
+
+Needs `cencori` 1.24.0 or later.
 
 ```typescript
 import { writeFile } from "node:fs/promises";
+import { Cencori } from "cencori";
 
-const api = "https://api.cencori.com/v1/videos";
-const headers = {
-  Authorization: `Bearer ${process.env.CENCORI_API_KEY}`,
-  "Content-Type": "application/json",
-};
+const cencori = new Cencori({ apiKey: process.env.CENCORI_API_KEY });
 
-const started = await fetch(api, {
-  method: "POST",
-  headers,
-  body: JSON.stringify({ prompt: "Gentle waves on a Lagos beach at sunrise" }),
+const video = await cencori.videos.generate({
+  prompt: "Gentle waves on a Lagos beach at sunrise",
+  seconds: 5,
 });
-let video = await started.json();
-if (!started.ok) throw new Error(video.message);
+await writeFile("video.mp4", Buffer.from(await cencori.videos.download(video.id)));
+```
 
-while (video.status !== "completed") {
-  if (video.status === "failed") throw new Error(video.error.message);
-  await new Promise((resolve) => setTimeout(resolve, 8000));
-  video = await (await fetch(`${api}/${video.id}`, { headers })).json();
+`generate` starts the video and waits for it. To do the steps yourself, use `create`, `get`, `wait` and `download`. A video that could not be made throws an error with the code `video_failed`.
+
+## Webhooks
+
+Instead of checking, let Cencori tell you. Add a [webhook](/docs/embedded-agents/webhooks) for `video.completed` and `video.failed` in your project's settings, or in code:
+
+```typescript
+await cencori.webhooks.create({
+  name: "Videos",
+  url: "https://example.com/webhooks/cencori",
+  events: ["video.*"],
+});
+```
+
+It normally arrives within seconds of the video being ready, and can take longer if our servers restart. `data.video_id` is the video's id, and the rest of `data` is the video as `GET /v1/videos/{id}` returns it. Download it from there with your API key.
+
+## React component
+
+`<VideoGenerator />` is a prompt box that makes a video, shows progress, plays it and offers the download. It uses Tailwind CSS classes.
+
+```tsx
+"use client";
+
+import { VideoGenerator } from "cencori/react";
+
+export default function Page() {
+  return <VideoGenerator endpoint="/api/videos" seconds={5} />;
+}
+```
+
+It talks to a route in your app, so your API key stays on your server. In Next.js, save this as `app/api/videos/[[...path]]/route.ts`:
+
+```typescript
+const API = "https://api.cencori.com/v1/videos";
+
+async function forward(req: Request, { params }: { params: Promise<{ path?: string[] }> }) {
+  // Every POST makes a video you pay for: check who is signed in here first.
+  const { path = [] } = await params;
+  const res = await fetch([API, ...path.map(encodeURIComponent)].join("/"), {
+    method: req.method,
+    headers: { "Cencori-Api-Key": process.env.CENCORI_API_KEY!, "Content-Type": "application/json" },
+    body: req.method === "POST" ? await req.text() : undefined,
+  });
+  return new Response(res.body, {
+    status: res.status,
+    headers: { "Content-Type": res.headers.get("Content-Type") ?? "application/json" },
+  });
 }
 
-const file = await fetch(`${api}/${video.id}/content`, { headers });
-await writeFile("video.mp4", Buffer.from(await file.arrayBuffer()));
+export { forward as GET, forward as POST };
 ```
+
+The component also takes `model`, `resolution`, `ratio`, `audio`, `images`, `videos`, `onComplete` and `onError`. To build your own interface, use the `useVideo` hook, which gives you `generate`, `resume`, `status`, `src` and `error`.
 
 ## Pricing
 
-The price depends on the model, length and resolution. These are approximate prices per second at 16:9, before the 5% usage fee:
+The price depends on the model, length and resolution. These are approximate prices per second at 16:9 with sound, before the 5% usage fee:
 
 | Model | 480p | 720p | 1080p | 4k |
 |-------|------|------|-------|----|
 | `seedance-2.6-flash` | $0.05 | $0.10 | $0.21 | - |
 | `seedance-2.6` | - | $0.25 | $0.63 | $1.02 |
 | `seedance-2.0-mini` | $0.04 | $0.08 | - | - |
+| `veo-3.1` | - | $0.40 | $0.40 | $0.60 |
+| `veo-3.1-fast` | - | $0.15 | $0.15 | $0.35 |
+| `veo-3.1-lite` | - | $0.05 | $0.08 | - |
 
-You are charged when the video is finished, and `cost_usd` is what it cost. A failed video costs nothing. While a video is being made, the most it can cost is held back from your credits, so starting more videos than your credits cover returns `402 insufficient_credits`.
+Without sound, Veo costs less: $0.20, $0.20 and $0.40 for `veo-3.1`, $0.10, $0.10 and $0.30 for `veo-3.1-fast`, and $0.03 and $0.05 for `veo-3.1-lite`. Seedance costs the same either way.
 
-With your own B.AI key saved in the project, videos are billed to your B.AI account and cost no Cencori credits.
+With a reference video, Seedance counts its seconds and the new video's together, at about 60% of the price above. Very short clips may be billed as slightly longer ones.
+
+You are charged when the video is finished, and `cost_usd` is what it cost. A failed video costs nothing. While a video is being made, the most it can cost is held back from your credits, so starting more videos than your credits cover returns `402 insufficient_credits`. With a reference video, 30 seconds of input is held, because its real length is only known at the end.
+
+With your own B.AI key saved in the project, Seedance videos are billed to your B.AI account and cost no Cencori credits.

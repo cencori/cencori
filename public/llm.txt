@@ -673,7 +673,7 @@ Common endpoints:
 - `POST /api/ai/chat`
 - `POST /api/ai/embeddings`
 - `POST /api/ai/images/generate`
-- `POST /v1/videos`, `GET /v1/videos/{id}`, `GET /v1/videos/{id}/content` (video generation, made in the background: https://cencori.com/docs/api/videos)
+- `POST /v1/videos`, `GET /v1/videos/{id}`, `GET /v1/videos/{id}/content` (video generation with Seedance and Veo from text, images or reference videos, made in the background; `video.completed` / `video.failed` webhooks; SDK `cencori.videos.generate`; React `<VideoGenerator />`: https://cencori.com/docs/api/videos)
 - `POST /api/ai/vision/describe` · `POST /api/ai/vision/ocr` · `POST /api/ai/vision/classify`
 - `POST /api/ai/documents/extract` · `POST /api/ai/documents/summarize` · `POST /api/ai/documents/query`
 - `POST /api/ai/audio/speech` (text-to-speech) · `POST /api/ai/audio/transcriptions` (speech-to-text)

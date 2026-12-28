@@ -30,6 +30,7 @@ import { AINamespace } from './ai';
 import { AgentsNamespace } from './agents';
 import { VaultsNamespace } from './vaults';
 import { VisionNamespace } from './vision';
+import { VideosNamespace } from './videos';
 import { VoiceNamespace } from './voice';
 import { JudgmentNamespace } from './judgment';
 import { DocumentsNamespace } from './documents';
@@ -119,6 +120,15 @@ export class Cencori {
      * });
      */
     readonly vision: VisionNamespace;
+
+    /**
+     * Videos - Make videos from text, images and reference videos
+     *
+     * @example
+     * const video = await cencori.videos.generate({ prompt: 'Gentle waves on a Lagos beach at sunrise' });
+     * const mp4 = await cencori.videos.download(video.id);
+     */
+    readonly videos: VideosNamespace;
 
     /**
      * Voice - Text-to-speech and speech-to-text across providers
@@ -328,6 +338,7 @@ export class Cencori {
         this.ai = new AINamespace(this.config);
         this.chat = new ChatNamespace(this.config);
         this.vision = new VisionNamespace(this.config);
+        this.videos = new VideosNamespace(this.config);
         this.voice = new VoiceNamespace(this.config);
         this.judgment = new JudgmentNamespace(this.config);
         this.documents = new DocumentsNamespace(this.config);

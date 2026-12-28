@@ -317,6 +317,22 @@ import { VisionUploader } from 'cencori/react';
 
 Full API in [docs](https://cencori.com/docs/ai/endpoints/vision).
 
+### Videos
+
+Make videos from text, images and reference videos. They take one to several minutes.
+
+```typescript
+import { writeFile } from 'node:fs/promises';
+
+const video = await cencori.videos.generate({
+  prompt: 'Gentle waves on a Lagos beach at sunrise',
+  seconds: 5,
+});
+await writeFile('video.mp4', Buffer.from(await cencori.videos.download(video.id)));
+```
+
+Drop-in React component: `import { VideoGenerator } from 'cencori/react'`. Full API in [docs](https://cencori.com/docs/api/videos).
+
 ### Judgment (Structured Decisions)
 
 Yes/no, choice, and score answers with probabilities over any state — no generated text. Any `judgment` catalog model works here (TypeSafe's Jev, Cloudflare's Clef and Muken's Grayson today; see `cencori.judgment.listModels()`).

@@ -12,6 +12,8 @@ create table if not exists public.video_generations (
   seconds integer not null,
   resolution text not null,
   ratio text not null,
+  audio boolean not null default true,
+  from_video boolean not null default false,
   status text not null default 'queued' check (status in ('queued', 'in_progress', 'completed', 'failed')),
   hold_usd numeric not null default 0,
   charge_usd numeric,

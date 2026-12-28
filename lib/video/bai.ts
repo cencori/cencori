@@ -1,70 +1,38 @@
-import { APIError } from 'openai';
-import type { VideoResolution } from '@/lib/video/models';
+import { positive, videoFetch, type StartedVideo, type VideoInput, type VideoTask } from '@/lib/video/shared';
 
 const BASE_URL = 'https://api.b.ai/v1/videos';
+/** B.AI's credits to the dollar. */
+const POINTS_PER_USD = 1_000_000;
 
-export interface VideoImage { url: string; role: 'first_frame' | 'last_frame' | 'reference_image' }
-
-export interface VideoTask {
-    id: string;
-    status: 'in_progress' | 'completed' | 'failed';
-    /** Video tokens billed, once it is finished. */
-    tokens?: number;
-    /** What B.AI took for it, its discounts included. */
-    costUsd?: number;
-    error?: string;
-}
-
-async function request(apiKey: string, path: string, init: RequestInit = {}, timeoutMs = 45_000): Promise<Response> {
-    const response = await fetch(`${BASE_URL}${path}`, {
-        ...init,
-        headers: { Authorization: `Bearer ${apiKey}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
-        signal: AbortSignal.timeout(timeoutMs),
-        cache: 'no-store',
-    });
-    if (!response.ok) {
-        const body = await response.json().catch(() => undefined) as { error?: { message?: string } } | undefined;
-        // The same error the chat providers raise, so refusals are reported the same way.
-        throw APIError.generate(response.status, body, body?.error?.message ?? 'Video request failed', response.headers);
-    }
-    return response;
-}
-
-const positive = (value: unknown): number | undefined => {
-    const number = Number(value);
-    return Number.isFinite(number) && number > 0 ? number : undefined;
-};
-
-export function readVideoTask(raw: unknown): VideoTask {
+export function readTask(raw: unknown): VideoTask {
     const task = raw as {
-        id?: string; status?: string; error?: { message?: string } | null;
-        metadata?: { billing_status?: string; billing_details?: { actual_usage?: { quantities?: { tokens?: unknown } } | null; calculation?: { cost_usd?: unknown } | null } };
+        status?: string; error?: { message?: string } | null;
+        metadata?: { billing_status?: string; billing_details?: { actual_usage?: { quantities?: { tokens?: unknown } } | null; calculation?: { cost_usd?: unknown; points?: unknown } | null } };
     };
-    if (!task?.id) throw new Error('Video provider returned no task id');
-    const billing = task.metadata?.billing_details;
+    const billing = task?.metadata?.billing_details;
     // It can only be downloaded once B.AI has also settled its price. Until then, and for
     // `unknown`, B.AI says to keep asking.
-    const status = task.status === 'failed' ? 'failed'
-        : task.status === 'completed' && task.metadata?.billing_status === 'settled' ? 'completed' : 'in_progress';
+    const status = task?.status === 'failed' ? 'failed'
+        : task?.status === 'completed' && task.metadata?.billing_status === 'settled' ? 'completed' : 'in_progress';
+    const points = positive(billing?.calculation?.points);
     return {
-        id: task.id,
         status,
         tokens: positive(billing?.actual_usage?.quantities?.tokens),
-        costUsd: positive(billing?.calculation?.cost_usd),
+        // `points` is what left the balance; `cost_usd` is that before B.AI's discounts.
+        costUsd: points ? points / POINTS_PER_USD : positive(billing?.calculation?.cost_usd),
         ...(status === 'failed' ? { error: task.error?.message ?? 'The video could not be made.' } : {}),
     };
 }
 
-export async function createVideoTask(apiKey: string, input: {
-    model: string; prompt: string; images: VideoImage[]; seconds: number; resolution: VideoResolution; ratio: string; audio: boolean;
-}): Promise<VideoTask> {
-    const response = await request(apiKey, '', {
+export async function start(apiKey: string, model: string, input: VideoInput): Promise<StartedVideo> {
+    const response = await videoFetch(BASE_URL, apiKey, {
         method: 'POST',
         body: JSON.stringify({
-            model: input.model,
+            model,
             content: [
                 { type: 'text', text: input.prompt },
                 ...input.images.map(({ url, role }) => ({ type: 'image_url', image_url: { url }, role })),
+                ...input.videos.map((url) => ({ type: 'video_url', video_url: { url }, role: 'reference_video' })),
             ],
             duration: input.seconds,
             resolution: input.resolution,
@@ -73,14 +41,15 @@ export async function createVideoTask(apiKey: string, input: {
             watermark: false,
         }),
     });
-    return readVideoTask(await response.json());
+    const { id } = await response.json() as { id?: string };
+    if (!id) throw new Error('Video provider returned no task id');
+    return { upstreamId: id };
 }
 
-export async function getVideoTask(apiKey: string, id: string): Promise<VideoTask> {
-    return readVideoTask(await (await request(apiKey, `/${encodeURIComponent(id)}`, {}, 20_000)).json());
+export async function check(apiKey: string, _model: string, upstreamId: string): Promise<VideoTask> {
+    return readTask(await (await videoFetch(`${BASE_URL}/${encodeURIComponent(upstreamId)}`, apiKey, {}, 20_000)).json());
 }
 
-/** The finished MP4, streamed. */
-export async function getVideoContent(apiKey: string, id: string): Promise<Response> {
-    return request(apiKey, `/${encodeURIComponent(id)}/content`, {}, 300_000);
+export async function content(apiKey: string, _model: string, upstreamId: string): Promise<Response> {
+    return videoFetch(`${BASE_URL}/${encodeURIComponent(upstreamId)}/content`, apiKey, {}, 300_000);
 }

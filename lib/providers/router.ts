@@ -169,7 +169,7 @@ export class ProviderRouter {
         }
 
         // Google models
-        if (modelName.startsWith('gemini-')) {
+        if (modelName.startsWith('gemini-') || modelName.startsWith('veo-')) {
             return 'google';
         }
 

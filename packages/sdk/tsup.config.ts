@@ -8,6 +8,7 @@ export default defineConfig({
         'ai/index': 'src/ai/index.ts',
         'catalog/index': 'src/catalog/index.ts',
         'vision/index': 'src/vision/index.ts',
+        'videos/index': 'src/videos/index.ts',
         'voice/index': 'src/voice/index.ts',
         'judgment/index': 'src/judgment/index.ts',
         'documents/index': 'src/documents/index.ts',

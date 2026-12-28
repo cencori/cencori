@@ -193,6 +193,16 @@ const VISION_MODELS: Record<string, ModelInfo> = {
     // Atlas 1.2 retired 2026-11-07; 1.5 is its successor with image input,
     // and what Copilot uses to read attached images.
     'maximo-atlas-1.5': { provider: 'maximo', apiModel: 'maximo-atlas-1.5', description: 'Atlas 1.5 — agentic coding with text and image input, 1M context' },
+    // B.AI (OpenAI wire format)
+    'glm-5.4': { provider: 'bai', apiModel: 'glm-5.4', description: 'GLM-5.4 with image input' },
+    'glm-5.3-flashx': { provider: 'bai', apiModel: 'glm-5.3-flashx', description: 'GLM-5.3 FlashX with image input' },
+    'kimi-k3.1-pro': { provider: 'bai', apiModel: 'kimi-k3.1-pro', description: 'Kimi K3.1 Pro with image input' },
+    'kimi-k3.1-pro-highspeed': { provider: 'bai', apiModel: 'kimi-k3.1-pro-highspeed', description: 'Kimi K3.1 Pro Highspeed with image input' },
+    'kimi-k3': { provider: 'bai', apiModel: 'kimi-k3', description: 'Kimi K3 with image input' },
+    'kimi-k2.8-preview': { provider: 'bai', apiModel: 'kimi-k2.8-preview', description: 'Kimi K2.8 Preview with image input' },
+    'qwen4-max': { provider: 'bai', apiModel: 'qwen4-max', description: 'Qwen4 Max with image input' },
+    'qwen3.8-max': { provider: 'bai', apiModel: 'qwen3.8-max', description: 'Qwen3.8 Max with image input' },
+    'qwen3.8-27b': { provider: 'bai', apiModel: 'qwen3.8-27b', description: 'Qwen3.8 27B with image input' },
     // OpenRouter `:free` vision entries were removed 2026-09-23 with the
     // free-tier retirement (nemotron-3-nano-omni, ling-3.0-flash-vl,
     // nex-n2.5-pro/mini, dots-3-note-preview). They have no pricing rows, so
