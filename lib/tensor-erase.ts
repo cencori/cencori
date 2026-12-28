@@ -21,7 +21,7 @@ export const THEIR_TABLES = [
   // First what could still reach them, or act for them.
   "tensor_push_devices", "tensor_whatsapp_links", "tensor_whatsapp_link_codes", "tensor_own_whatsapp",
   "tensor_chat_schedules", "tensor_check_ins", "tensor_follow_ups", "tensor_mail_polls", "tensor_mail_watches",
-  "tensor_mail_wishes", "tensor_mail_seen", "tensor_mail_off", "tensor_bot_jobs",
+  "tensor_mail_wishes", "tensor_mail_seen", "tensor_mail_off", "tensor_bot_jobs", "tensor_macs",
   // The keys to their other accounts.
   "tensor_cloud_github_accounts", "tensor_supabase_accounts", "tensor_pawabase_accounts", "tensor_cencori_accounts",
   // What they said and what was made for them.
