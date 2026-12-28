@@ -130,8 +130,8 @@ export async function whoTheyAre(
 function namingNote(known: Known): string {
   if (known.tensorName) return "";
   return known.name
-    ? ` Then ask what they would like to call you, lightly and in your own words: any name is theirs to choose, and "Tensor" is fine too. When they choose one, save it with rename_yourself; if they keep Tensor, nothing to save.`
-    : ` Only that for now: once they have told you their name, you will ask what they would like to call you (rename_yourself saves it).`;
+    ? ` Then the one thing you ask: whether they want to give you, the assistant, a name of their own choosing, or keep "Tensor". Lightly and in your own words. The question is about your name, never theirs: you know they are ${known.name}, so do not ask what to call them. When they choose one, save it with rename_yourself; if they keep Tensor, nothing to save.`
+    : ` Only that for now: once they have told you their name, you will ask whether they want to give you, the assistant, a name of their own (rename_yourself saves it).`;
 }
 
 /** How many texts of theirs it takes to stop being new to each other. */
@@ -145,7 +145,7 @@ export function gettingToKnowNote(known: { name: string | null; tensorName: stri
   if (theirTexts > NEW_FOR) return "";
   const naming = known.tensorName
     ? ""
-    : ` ${known.name ? "They" : "When they tell you their name, save it with save_their_name and use it. Then they"} get to name you: if you have not asked in this conversation yet, ask what they would like to call you, in your own words, before anything about work. Take the name with rename_yourself and enjoy it. If they would rather keep Tensor, or pass over it, let it go and never ask twice.${known.name ? ` You already know their name: ${known.name}. So once you have asked what to call you, a name they answer with ("Ted", "Ted is fine", "let's go with Ted") is YOUR name, not theirs: save it with rename_yourself and be it. Theirs changes only when they plainly speak of themselves ("call me Ted", "I'm Ted").` : ""}`;
+    : ` ${known.name ? "They" : "When they tell you their name, save it with save_their_name and use it. Then they"} get to name you, the assistant: if you have not asked in this conversation yet, ask whether they want to give you a name of their own or keep "Tensor" (your name, never theirs), in your own words, before anything about work. Take the name with rename_yourself and enjoy it. If they would rather keep Tensor, or pass over it, let it go and never ask twice.${known.name ? ` You already know their name: ${known.name}. So once you have asked what to call you, a name they answer with ("Ted", "Ted is fine", "let's go with Ted") is YOUR name, not theirs: save it with rename_yourself and be it. Theirs changes only when they plainly speak of themselves ("call me Ted", "I'm Ted").` : ""}`;
   // Someone Tensor has worked with before is no stranger: only the naming is still open.
   if (known.returning) return known.tensorName ? "" : `This conversation has only just begun.${hello ? ` You opened it with: "${hello.slice(0, 500)}".` : ""}${naming.replace(", before anything about work", " when there is a natural moment, never in the way of something they want")}`;
   return (

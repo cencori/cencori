@@ -23,7 +23,10 @@ describe("the one chat's hello", () => {
     expect(note).toContain("ask their name");
     expect(note).toContain("Only that for now");
     expect(note).toContain("do not ask what they need");
-    expect(homeGreetingNote({ name: "Roy", returning: false, latest: null, tensorName: null }, today)).toContain("ask what they would like to call you");
+    // "What should I call you, or should I keep answering to Tensor?" was once asked of someone it had just greeted by name.
+    const met = homeGreetingNote({ name: "Roy", returning: false, latest: null, tensorName: null }, today);
+    expect(met).toContain("give you, the assistant, a name");
+    expect(met).toContain("you know they are Roy, so do not ask what to call them");
   });
 
   it("is written from short instructions, under the name they gave it", () => {
@@ -71,7 +74,7 @@ describe("getting to know someone", () => {
   it("remembers its own hello, asks to be named, and leaves work for later", () => {
     const note = gettingToKnowNote(roy, "Hey, I'm Tensor. What's your name?", 1);
     expect(note).toContain("Hey, I'm Tensor. What's your name?");
-    expect(note).toContain("ask what they would like to call you");
+    expect(note).toContain("ask whether they want to give you a name of their own");
     expect(note).toContain("Do not steer to work");
   });
 
