@@ -1,4 +1,4 @@
-import { positive, videoFetch, type StartedVideo, type VideoInput, type VideoTask } from '@/lib/video/shared';
+import { positive, VideoExpiredError, videoFetch, type StartedVideo, type VideoInput, type VideoTask } from '@/lib/video/shared';
 import type { VideoResolution } from '@/lib/video/models';
 
 /**
@@ -67,13 +67,14 @@ export async function check(apiKey: string, model: string, upstreamId: string): 
 
 export async function content(apiKey: string, model: string, upstreamId: string): Promise<Response> {
     const video = (await status(apiKey, model, upstreamId)).videos?.[0];
-    if (!video) throw new Error('The finished video is no longer available');
+    if (!video) throw new VideoExpiredError('No file in the finished job');
     if (video.type === 'base64') {
         const bytes = Buffer.from(video.data, 'base64');
         return new Response(bytes, { headers: { 'Content-Type': video.mediaType ?? 'video/mp4', 'Content-Length': String(bytes.length) } });
     }
     // The link is signed for this one video, so it is asked for without our key.
     const response = await fetch(video.url, { signal: AbortSignal.timeout(300_000), cache: 'no-store' });
+    if ([403, 404, 410].includes(response.status)) throw new VideoExpiredError(`The link answered ${response.status}`);
     if (!response.ok) throw new Error(`The finished video could not be read (${response.status})`);
     return response;
 }

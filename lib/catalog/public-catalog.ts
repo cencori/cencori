@@ -137,6 +137,7 @@ const CAPABILITY_MATCHERS: Record<string, (m: PublicCatalogModel) => boolean> = 
     code: (m) => m.types.includes('code'),
     search: (m) => m.types.includes('search'),
     image: (m) => m.types.includes('image'),
+    video: (m) => m.types.includes('video'),
     tools: (m) => m.capabilities?.tools === true,
     structuredOutput: (m) => m.capabilities?.structuredOutput === true,
     fileInput: (m) => m.capabilities?.fileInput === true,

@@ -26,6 +26,9 @@ export interface VideoTask {
 /** A provider's own id for a video, as kept in `upstream_id`. Never shown to callers. */
 export interface StartedVideo { upstreamId: string }
 
+/** The provider no longer has the file: they keep a finished video for about a day. */
+export class VideoExpiredError extends Error {}
+
 export async function videoFetch(url: string, apiKey: string, init: RequestInit = {}, timeoutMs = 45_000): Promise<Response> {
     const response = await fetch(url, {
         ...init,

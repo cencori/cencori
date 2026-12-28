@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CreateVideoParams, Video } from '../../videos';
+import { apiErrorCode, apiErrorMessage } from '../../utils';
 
 export interface UseVideoOptions {
     /** Your route in front of the Videos API. Default: `/api/videos`. */
@@ -83,8 +84,8 @@ export function useVideo(options: UseVideoOptions = {}): UseVideoResult {
             signal,
         });
         if (response.ok) return response;
-        const data = await response.json().catch(() => null) as { error?: unknown; message?: unknown } | null;
-        throw new RequestError(typeof data?.error === 'string' ? data.error : 'request_failed', typeof data?.message === 'string' ? data.message : `Request failed with status ${response.status}`, response.status);
+        const data: unknown = await response.json().catch(() => null);
+        throw new RequestError(apiErrorCode(data) ?? 'request_failed', apiErrorMessage(data, `Request failed with status ${response.status}`), response.status);
     }, []);
 
     const follow = useCallback(async (begin: (signal: AbortSignal) => Promise<Video>) => {

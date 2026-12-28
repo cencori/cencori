@@ -51,6 +51,7 @@ function readRequest(body: Record<string, unknown>): VideoRequest | { error: str
     }
     const frames = read.filter((image) => image.role !== 'reference_image').length;
     if (frames && (frames < read.length || links.length)) return bad('A first or last frame cannot be combined with reference images or videos.');
+    if (spec.referenceSeconds && read.length > frames && seconds !== spec.referenceSeconds) return bad(`${model} makes videos of ${spec.referenceSeconds} seconds from reference images.`);
     if (spec.providers[0]!.id === 'vercel' && read.reduce((sum, { url }) => sum + (url.startsWith('data:') ? url.length : 0), 0) > MAX_INLINE_CHARS) {
         return bad(`Images sent inline to ${model} may be 180 KB in total. Send https:// links instead.`);
     }

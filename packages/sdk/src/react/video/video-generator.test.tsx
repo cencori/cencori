@@ -47,6 +47,15 @@ describe('VideoGenerator', () => {
         expect(failed).toHaveBeenCalledWith({ code: 'insufficient_credits', message: 'Add credits.' });
     });
 
+    it('shows the message of an error that has only a code beside it', async () => {
+        fetcher.mockResolvedValueOnce(Response.json({ error: 'Missing API key.', code: 'missing_api_key' }, { status: 401 }));
+        const failed = vi.fn();
+        await act(async () => root.render(<VideoGenerator defaultPrompt="Waves" onError={failed} />));
+        await submit();
+        await settle();
+        expect(failed).toHaveBeenCalledWith({ code: 'missing_api_key', message: 'Missing API key.' });
+    });
+
     it('does not send an empty prompt', async () => {
         await act(async () => root.render(<VideoGenerator />));
         expect(box.querySelector('button')!.disabled).toBe(true);

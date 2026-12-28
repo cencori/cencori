@@ -187,13 +187,13 @@ export async function refreshVideo(supabase: AdminClient, row: VideoRow): Promis
 }
 
 /** Settle finished videos nobody came back for. Run every ten minutes by the agent-schedules job. */
-export async function settleOpenVideos(supabase: AdminClient): Promise<number> {
+export async function settleOpenVideos(supabase: AdminClient, deadline = Infinity): Promise<number> {
     const { data, error } = await supabase.from('video_generations').select('*')
         .is('settled_at', null).lt('created_at', new Date(Date.now() - 5 * 60_000).toISOString()).order('created_at').limit(200);
     if (error) throw new Error(`Could not read open videos: ${error.message}`);
     let settled = 0;
     const rows = (data ?? []) as VideoRow[];
-    for (let i = 0; i < rows.length; i += 10) {
+    for (let i = 0; i < rows.length && Date.now() < deadline; i += 10) {
         const done = await Promise.allSettled(rows.slice(i, i + 10).map((row) => refreshVideo(supabase, row)));
         settled += done.filter((item) => item.status === 'fulfilled' && item.value.settled_at).length;
         for (const item of done) if (item.status === 'rejected') console.error('[Videos] Could not check a video:', item.reason);

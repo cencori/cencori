@@ -206,6 +206,29 @@ describe('videos', () => {
         expect([file.status, file.headers.get('content-type'), await file.text()]).toEqual([200, 'video/mp4', 'mp4!']);
     });
 
+    it('asks B.AI when a request with inline images is too big for Vercel', async () => {
+        h.fetch.mockResolvedValueOnce(Response.json({ error: { message: 'too large' } }, { status: 413 })).mockResolvedValueOnce(upstream('queued'));
+        expect((await start({ ...clip, images: [{ url: 'data:image/png;base64,AAAA' }] })).status).toBe(202);
+        expect(sent(0).body.inputReferences).toEqual([{ type: 'file', mediaType: 'image/png', data: 'AAAA' }, { type: 'url', url: 'https://x.com/a.mp4', mediaType: 'video/mp4' }]);
+        expect(h.rows[0]).toMatchObject({ provider: 'bai' });
+    });
+
+    it('says so when a finished video is no longer kept', async () => {
+        const { body } = await start();
+        h.fetch.mockImplementation(async (url: string) => String(url).endsWith('/content') ? Response.json({}, { status: 404 }) : upstream('completed'));
+        const { GET } = await import('@/app/api/ai/videos/[id]/content/route');
+        const gone = await GET(new Request('http://localhost') as never, { params: Promise.resolve({ id: body.id }) });
+        expect([gone.status, (await gone.json()).error]).toEqual([410, 'video_expired']);
+    });
+
+    it('checks no more videos once its time is up', async () => {
+        await start();
+        h.rows[0]!.created_at = new Date(Date.now() - 3_600_000).toISOString();
+        const { settleOpenVideos } = await import('@/lib/video/jobs');
+        expect(await settleOpenVideos(db() as never, Date.now() - 1)).toBe(0);
+        expect(h.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it('watches a video until it is over', async () => {
         vi.useFakeTimers();
         try {
@@ -222,7 +245,7 @@ describe('videos', () => {
     it.each([
         [{ prompt: '' }], [{ model: 'seedance-9' }], [{ model: 'constructor' }], [{ seconds: 3 }], [{ seconds: 16 }], [{ seconds: 4.5 }], [{ resolution: '1080p' }],
         [{ ratio: '2:1' }], [{ images: [{ url: 'http://x.com/a.png' }] }], [{ videos: ['https://x.com/a.mp4'] }], [{ videos: [{ url: 'http://x.com/a.mp4' }] }], [{ ...clip, images: [{ url: 'https://x.com/a.png', role: 'first_frame' }] }],
-        [{ model: 'veo-3.1', seconds: 5, resolution: '720p' }], [{ model: 'veo-3.1', ...clip, resolution: '720p' }], [{ model: 'veo-3.1-lite', resolution: '720p', images: [{ url: 'https://x.com/a.png' }] }], [{ audio: 'yes' }],
+        [{ model: 'veo-3.1', seconds: 5, resolution: '720p' }], [{ model: 'veo-3.1', seconds: 4, resolution: '720p', images: [{ url: 'https://x.com/a.png' }] }], [{ model: 'veo-3.1', ...clip, resolution: '720p' }], [{ model: 'veo-3.1-lite', resolution: '720p', images: [{ url: 'https://x.com/a.png' }] }], [{ audio: 'yes' }],
     ])('refuses %j before spending anything', async (body) => {
         expect((await start(body)).status).toBe(400);
         expect(h.fetch).not.toHaveBeenCalled();

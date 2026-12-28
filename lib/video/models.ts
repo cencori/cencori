@@ -30,6 +30,8 @@ export interface VideoModel {
     defaultSeconds: number;
     ratios: readonly string[];
     maxImages: number;
+    /** The one length it makes from reference images, when that is narrower. */
+    referenceSeconds?: number;
     maxVideos: number;
     /** USD per 1M video tokens: without, and with, a reference video. */
     tokenRates?: Partial<Record<VideoResolution, [without: number, withVideo: number]>>;
@@ -45,7 +47,7 @@ const seedance = (model: string, to: number, maxImages: number, maxVideos: numbe
 });
 const veo = (model: string, maxImages: number, secondRates: VideoModel['secondRates']): VideoModel => ({
     owner: 'google', providers: [{ id: 'vercel', model: `google/${model}` }],
-    seconds: [4, 6, 8], defaultSeconds: 8, ratios: ['16:9', '9:16'], maxImages, maxVideos: 0, secondRates,
+    seconds: [4, 6, 8], defaultSeconds: 8, ratios: ['16:9', '9:16'], maxImages, referenceSeconds: 8, maxVideos: 0, secondRates,
 });
 
 export const VIDEO_MODELS: Record<string, VideoModel> = {

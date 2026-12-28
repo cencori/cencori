@@ -80,7 +80,7 @@ curl https://api.cencori.com/v1/videos/$VIDEO_ID/content \
   --output video.mp4
 ```
 
-Download the video soon after it is made and keep your own copy. Cencori does not store it.
+Download the video soon after it is made and keep your own copy. Cencori does not store it, and after about a day this returns `410 video_expired`.
 
 ## Reference images and videos
 
@@ -96,6 +96,7 @@ Use `images` to set the first or last frame, or to show the model a person, prod
 
 - Links must be public `https://` addresses, and stay up until the video is done.
 - Reference videos may be up to 30 seconds in total. Seedance models take them, Veo models do not.
+- Veo makes 8 second videos when you send reference images.
 - A first or last frame cannot be combined with reference images or videos.
 - You pay for the seconds of the reference video as well as the new one, at a lower rate. See [pricing](#pricing).
 

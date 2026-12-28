@@ -1,4 +1,5 @@
-import { positive, videoFetch, type StartedVideo, type VideoInput, type VideoTask } from '@/lib/video/shared';
+import { APIError } from 'openai';
+import { positive, VideoExpiredError, videoFetch, type StartedVideo, type VideoInput, type VideoTask } from '@/lib/video/shared';
 
 const BASE_URL = 'https://api.b.ai/v1/videos';
 /** B.AI's credits to the dollar. */
@@ -51,5 +52,10 @@ export async function check(apiKey: string, _model: string, upstreamId: string):
 }
 
 export async function content(apiKey: string, _model: string, upstreamId: string): Promise<Response> {
-    return videoFetch(`${BASE_URL}/${encodeURIComponent(upstreamId)}/content`, apiKey, {}, 300_000);
+    try {
+        return await videoFetch(`${BASE_URL}/${encodeURIComponent(upstreamId)}/content`, apiKey, {}, 300_000);
+    } catch (error) {
+        if (error instanceof APIError && (error.status === 404 || error.status === 410)) throw new VideoExpiredError(error.message);
+        throw error;
+    }
 }

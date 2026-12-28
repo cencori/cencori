@@ -4,6 +4,7 @@ import { mapProviderErrorToHttpResponse } from '@/lib/gateway-reliability';
 import { findVideo, refreshVideo, upstreamModel, videoKey } from '@/lib/video/jobs';
 import { VIDEO_MODELS } from '@/lib/video/models';
 import { VIDEO_CLIENTS } from '@/lib/video/providers';
+import { VideoExpiredError } from '@/lib/video/shared';
 
 export const maxDuration = 300;
 
@@ -31,6 +32,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
             headers: { 'Content-Type': file.headers.get('content-type') ?? 'video/mp4', 'Cache-Control': 'private, no-store', 'Content-Disposition': `inline; filename="${row.id}.mp4"`, ...(length ? { 'Content-Length': length } : {}) },
         }), { requestId: ctx.requestId });
     } catch (error) {
+        if (error instanceof VideoExpiredError) return reply({ error: 'video_expired', message: 'This video can no longer be downloaded. Finished videos are kept for about a day.' }, 410);
         console.error('[Videos] Could not download:', error);
         const failure = mapProviderErrorToHttpResponse(error, VIDEO_MODELS[found.model]?.owner ?? found.provider, found.model);
         return reply({ error: failure.error, message: failure.message }, failure.status);
