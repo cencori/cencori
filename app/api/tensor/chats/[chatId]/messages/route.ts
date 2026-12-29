@@ -1225,9 +1225,9 @@ export async function POST(request: NextRequest, context: Context) {
     text = said.length === 1 && (newest as { id: string } | null)?.id === said[0]!.id ? cutOffNote(heldTexts[0]!) : heldNote(heldTexts);
   }
 
-  // What they chose to be answered with. What Tensor does by itself (a hello, texting first, a
-  // schedule) stays on Maximo.
-  const chosenModel = scheduledRun || greeting ? null : (pickedModel ?? (await readChosenModel(admin, user.id).catch(() => null)));
+  // What they chose to be answered with, in what they scheduled too: the same Tensor all day. What
+  // Tensor does by itself (a hello, texting first) stays on Maximo.
+  const chosenModel = greeting ? null : (pickedModel ?? (await readChosenModel(admin, user.id).catch(() => null)));
   if (chosenModel) model = chosenModel;
 
   // The turn first: a message that cannot be answered is not kept.

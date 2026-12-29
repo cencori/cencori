@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { DEFAULT_TENSOR_MODEL } from "@/lib/tensor-models";
+import { DEFAULT_TENSOR_MODEL, projectModelFor } from "@/lib/tensor-models";
 import { localDate, safeTimeZone, zoneCity, zonedInstant } from "@/lib/studio/time";
 
 /*
@@ -606,7 +606,7 @@ async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
   let result: RunResult;
   try {
     if (row.task_id && row.cloud_chat_id) {
-      result = await runInProjectChat(admin, { userId: row.user_id, taskId: row.task_id, cloudChatId: row.cloud_chat_id, prompt: projectScheduledPrompt(row) });
+      result = await runInProjectChat(admin, { userId: row.user_id, taskId: row.task_id, cloudChatId: row.cloud_chat_id, model: await projectModelFor(admin, row.user_id).catch(() => undefined), prompt: projectScheduledPrompt(row) });
     }
     else if (row.chat_id) result = await runPlainTurn({ ...row, chat_id: row.chat_id });
     else result = { ok: false, error: "The schedule has no chat." };
