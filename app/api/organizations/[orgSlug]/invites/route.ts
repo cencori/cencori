@@ -99,26 +99,25 @@ export async function POST(
 
     const { data: existingInvite } = await supabaseAdmin
         .from('organization_invites')
-        .select('id, accepted_at')
+        .select('id')
         .eq('organization_id', org.id)
         .eq('email', normalizedEmail)
         .is('accepted_at', null)
-        .single();
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-    if (existingInvite) {
-        return NextResponse.json({ error: 'An invite has already been sent to this email' }, { status: 400 });
-    }
-
-    const { data: invite, error: inviteError } = await supabaseAdmin
-        .from('organization_invites')
-        .insert({
-            organization_id: org.id,
-            email: normalizedEmail,
-            role,
-            invited_by: user.id,
-        })
-        .select('id, invite_token')
-        .single();
+    // Inviting someone again sends the invite again: the first email may have
+    // failed, been missed, or its link may have expired.
+    const { data: invite, error: inviteError } = await (existingInvite
+        ? supabaseAdmin
+            .from('organization_invites')
+            .update({ role, invited_by: user.id, expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() })
+            .eq('id', existingInvite.id)
+        : supabaseAdmin
+            .from('organization_invites')
+            .insert({ organization_id: org.id, email: normalizedEmail, role, invited_by: user.id })
+    ).select('id, invite_token').single();
 
     if (inviteError) {
         console.error('[Invites] Error creating invite:', inviteError);
@@ -128,14 +127,14 @@ export async function POST(
     const baseUrl = resolvePublicOrigin(req);
     const inviteLink = `${baseUrl}/invite?token=${invite.invite_token}`;
 
-    console.log('[Invites] Attempting to send email to:', normalizedEmail);
+    let emailed = false;
     try {
         if (!SENDBYTE_API_KEY || !ORG_INVITE_FROM_EMAIL) {
             console.warn('[Invites] SendByte sender not configured. Skipping invite email.');
         } else {
             const sendbyte = new SendByte(SENDBYTE_API_KEY);
             try {
-                const email = await sendbyte.emails.send({
+                await sendbyte.emails.send({
                     from: ORG_INVITE_FROM_EMAIL,
                     to: normalizedEmail,
                     reply_to: parseReplyTo(ORG_INVITE_REPLY_TO_EMAIL),
@@ -183,13 +182,17 @@ export async function POST(
 </html>
             `,
                 });
-                console.log('[Invites] Email sent successfully! ID:', email.id);
+                emailed = true;
             } catch (emailErr) {
                 console.error('[Invites] Failed to send invite email:', emailErr);
             }
         }
     } catch (emailErr) {
         console.error('[Invites] Email sending error:', emailErr);
+    }
+
+    if (!emailed) {
+        return NextResponse.json({ error: `The invite email to ${normalizedEmail} couldn't be sent. Try again in a few minutes.` }, { status: 502 });
     }
 
     trackEvent({ event_type: 'org.invite_sent', product: 'dashboard', user_id: user.id, organization_id: org.id, metadata: { invited_email: normalizedEmail, role } });
