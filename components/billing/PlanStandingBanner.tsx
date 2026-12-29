@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
-import { planState, PRO_GRACE_DAYS, type OrgPlanColumns } from "@/lib/billing/plan-state";
+import { planState, type OrgPlanColumns } from "@/lib/billing/plan-state";
 import { useUpgrade } from "@/components/billing/UpgradeProvider";
 
 /**
- * A thin bar at the top of the console when the org's plan isn't in good
+ * A banner at the top of every console page when the org's plan isn't in good
  * standing: an extra org that needs Pro (one Free org per person), a lapsed
  * Pro subscription in its grace period, or projects paused after it.
  */
@@ -53,28 +53,33 @@ export function PlanStandingBanner({ org, orgSlug }: { org: (OrgPlanColumns & { 
     }
 
     const paused = state.standing === "paused";
-    const ends = state.graceEndsAt ? new Date(state.graceEndsAt) : null;
-    const daysLeft = ends ? Math.max(0, Math.ceil((ends.getTime() - Date.now()) / 86_400_000)) : PRO_GRACE_DAYS;
-    const when = ends ? ends.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
+    const failed = state.reason === "payment_failed";
+    const by = state.graceEndsAt
+        ? new Date(state.graceEndsAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })
+        : "";
+    const title = paused ? "Your projects are paused" : failed ? "Your Pro payment failed" : "Your Pro payment is overdue";
+    const detail = paused
+        ? "API requests and agents are stopped until your Pro plan is paid. Nothing was deleted."
+        : `Pay by ${by} or your API and agents will stop working.`;
 
-    const message = paused
-        ? state.reason === "payment_failed"
-            ? "Your projects are paused: the Pro payment failed and the grace period has ended. API requests are refused until it's paid."
-            : "Your projects are paused: the Pro subscription ended and the grace period is over. API requests are refused until you renew."
-        : state.reason === "payment_failed"
-            ? `The Pro payment failed. Update your payment method within ${daysLeft} day${daysLeft === 1 ? "" : "s"} (by ${when}) or your projects will pause.`
-            : `Your Pro subscription has ended. Renew within ${daysLeft} day${daysLeft === 1 ? "" : "s"} (by ${when}) or your projects will pause.`;
-
+    // Stays until it's paid: there is no way to dismiss it.
     return (
         <div
             role="alert"
-            className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-2 text-xs ${paused
-                ? "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
-                : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200"}`}
+            className={`flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 ${paused
+                ? "bg-red-600 text-white"
+                : "bg-amber-400 text-black"}`}
         >
-            <span>{message}</span>
-            <Link href={`/${orgSlug}/~/billing`} className="shrink-0 font-medium underline underline-offset-2">
-                {state.reason === "payment_failed" ? "Update payment" : "Renew Pro"}
+            <p className="min-w-0 text-sm">
+                <span className="font-semibold">{title}.</span> {detail}
+            </p>
+            <Link
+                href={`/${orgSlug}/~/billing?pay=1`}
+                className={`inline-flex h-8 shrink-0 items-center rounded-md px-3.5 text-xs font-semibold ${paused
+                    ? "bg-white text-red-700 hover:bg-white/90"
+                    : "bg-black text-white hover:bg-black/85"}`}
+            >
+                Pay now
             </Link>
         </div>
     );

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, use } from 'react';
+import React, { useEffect, useEffectEvent, useState, use } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { BillingSkeleton } from "@/components/dashboard/billing/BillingSkeleton";
 import { Button } from "@/components/ui/button";
@@ -271,6 +271,16 @@ export default function BillingPage({ params }: PageProps) {
             : cardSubscription
                 ? { label: openingPortal ? 'Opening…' : standing.note ? 'Pay now' : 'Manage subscription', onAction: () => void openBillingPortal() }
                 : { label: 'Current Plan', onAction: undefined };
+
+    // "Pay now" in the overdue banner lands here and goes straight to paying.
+    const payNow = searchParams.get('pay') === '1';
+    const startPayment = useEffectEvent(() => {
+        window.history.replaceState({}, '', window.location.pathname);
+        if (standing.note) planAction.onAction?.();
+    });
+    useEffect(() => {
+        if (payNow && org) startPayment();
+    }, [payNow, org]);
 
     // Mapping for project budget format
     // Mapping for credits format
