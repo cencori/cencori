@@ -335,6 +335,18 @@ export async function getCharge(chargeId: string): Promise<BachsCharge> {
   return bachsFetch<BachsCharge>(`/payments/charges/${chargeId}`);
 }
 
+export async function getSubscription(subscriptionId: string): Promise<{ id: string; status: BachsSubscriptionData['status'] }> {
+  return bachsFetch(`/subscriptions/${encodeURIComponent(subscriptionId)}`);
+}
+
+/** Cancels at once. The API key needs the subscriptions:write scope. */
+export async function cancelSubscription(subscriptionId: string, reason: string): Promise<void> {
+  await bachsFetch<unknown>(`/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ cancel_at_period_end: false, reason }),
+  });
+}
+
 export async function createCustomer(input: {
   email: string;
   name?: string;

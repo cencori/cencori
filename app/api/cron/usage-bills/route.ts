@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { runUsageBilling } from '@/lib/billing/usage-bills';
 import { sendOverdueEmails } from '@/lib/billing/plan-overdue-emails';
+import { cancelRetiredSubscriptions } from '@/lib/billing/retired-subscriptions';
 import { cronDisabled } from '@/lib/cron';
 
 /**
@@ -9,7 +10,8 @@ import { cronDisabled } from '@/lib/cron';
  * renewal day), retry failed charges that are due, check charges with no
  * outcome, warn 3 days before a pause and pause after 7 days unpaid.
  * See lib/billing/usage-bills.ts. Also emails organizations whose Pro is
- * overdue or paused (lib/billing/plan-overdue-emails.ts).
+ * overdue or paused (lib/billing/plan-overdue-emails.ts), and cancels card
+ * subscriptions replaced by a naira payment (lib/billing/retired-subscriptions.ts).
  */
 async function run(req: NextRequest) {
     const off = cronDisabled();
@@ -21,9 +23,13 @@ async function run(req: NextRequest) {
         console.error('[Cron] Overdue plan emails failed:', error);
         return { error: true };
     });
+    const replacedSubscriptions = await cancelRetiredSubscriptions(createAdminClient()).catch((error) => {
+        console.error('[Cron] Canceling replaced subscriptions failed:', error);
+        return { error: true };
+    });
     try {
         const result = await runUsageBilling(createAdminClient());
-        return NextResponse.json({ success: true, ...result, overdueEmails, timestamp: new Date().toISOString() });
+        return NextResponse.json({ success: true, ...result, overdueEmails, replacedSubscriptions, timestamp: new Date().toISOString() });
     } catch (error) {
         console.error('[Cron] Usage billing failed:', error);
         return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });

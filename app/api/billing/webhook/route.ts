@@ -36,6 +36,7 @@ import {
   nairaPassPeriod,
   verifyNairaPassCharge,
 } from '@/lib/billing/naira-plan-pass';
+import { cancelRetiredSubscription, isRetiredSubscription, retireSubscription } from '@/lib/billing/retired-subscriptions';
 import {
   buildOrganizationSubscriptionUpdate,
   type SubscriptionLifecycleEventType,
@@ -160,6 +161,11 @@ async function handleNairaPlanPass(
     return;
   }
 
+  // An overdue card subscriber paying in naira instead. Recorded before the
+  // plan is given, so no webhook of the old subscription can undo it.
+  const replacedSubscription = organization.billing_provider === 'bachs' ? organization.subscription_id : null;
+  if (replacedSubscription) await retireSubscription(supabase, orgId, replacedSubscription);
+
   const period = nairaPassPeriod(organization, verified.interval);
   const { error } = await supabase
     .from('organizations')
@@ -176,6 +182,9 @@ async function handleNairaPlanPass(
     })
     .eq('id', orgId);
   if (error) throw new Error(`Could not apply naira Pro: ${error.message}`);
+
+  // They have their Pro either way; a cancel that fails is retried hourly.
+  if (replacedSubscription) await cancelRetiredSubscription(supabase, replacedSubscription);
 }
 
 async function handleCollectionSucceeded(
@@ -538,6 +547,8 @@ async function handleSubscriptionLifecycle(
   // Standalone Scan is retired: its product ids resolve to null and are ignored.
   if (getProductTypeFromId(data.product_id) !== 'subscription') return;
 
+  if (await isRetiredSubscription(supabase, data.subscription_id)) return;
+
   const org = await findSubscriptionOrg(supabase, {
     subscriptionId: data.subscription_id,
     orgId: data.metadata?.org_id,
@@ -592,6 +603,16 @@ async function handleSubscriptionInvoice(
 
   // A Tensor subscription's invoice moves an account's month, not an organization's.
   if (await handleTensorSubscriptionInvoice(data, eventType, supabase)) return;
+
+  if (await isRetiredSubscription(supabase, subscriptionId)) {
+    if (eventType === 'invoice.paid') {
+      console.error('[Bachs Webhook] A replaced card subscription was charged; refund needed', {
+        subscription_id: subscriptionId,
+        charge_id: data.charge,
+      });
+    }
+    return;
+  }
 
   const org = await findSubscriptionOrg(supabase, { subscriptionId });
   if (!org) {

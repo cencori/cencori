@@ -13,12 +13,13 @@ import Link from 'next/link';
 import { UpgradeDialog } from "@/components/billing/UpgradeDialog";
 import { CurrencyToggle } from "@/components/dashboard/CurrencyToggle";
 import { CENCORI_PAID_PLANS, isPaidPlanTier, type PaidPlanTier } from '@/lib/billing/plans';
-import { isNairaPassOrg } from '@/lib/billing/naira-plan-pass';
+import { isNairaPassOrg, isOverdueCardOrg } from '@/lib/billing/naira-plan-pass';
 import { planStandingView } from '@/lib/billing/plan-state';
 import { forgetPendingCheckout, readPendingCheckout, startBachsCheckout } from '@/lib/billing/bachs-overlay';
 import { includedUsageView } from '@/lib/billing/included-usage';
 import { DEMO_INCLUDED, isBillingDemo } from '@/lib/billing/demo-data';
 
+import { PayOverdueDialog } from "@/components/dashboard/billing/PayOverdueDialog";
 import { PlanDetails } from "@/components/dashboard/billing/PlanDetails";
 import { CostControl } from "@/components/dashboard/billing/CostControl";
 import { CreditBalance } from "@/components/dashboard/billing/CreditBalance";
@@ -166,6 +167,7 @@ export default function BillingPage({ params }: PageProps) {
     const searchParams = useSearchParams();
     const [checkoutNotice, setCheckoutNotice] = useState<CheckoutNotice>(null);
     const [showUpgradeDialog, setShowUpgradeDialog] = useState(false);
+    const [showPayDialog, setShowPayDialog] = useState(false);
     const [renewing, setRenewing] = useState(false);
     const [renewError, setRenewError] = useState<string | null>(null);
     const [openingPortal, setOpeningPortal] = useState(false);
@@ -268,8 +270,10 @@ export default function BillingPage({ params }: PageProps) {
         ? { label: legacyStripe ? 'Renew Pro' : 'Upgrade Plan', onAction: () => setShowUpgradeDialog(true) }
         : nairaPro
             ? { label: renewing ? 'Opening…' : 'Renew in naira', onAction: () => void renewNairaPro() }
-            : cardSubscription
-                ? { label: openingPortal ? 'Opening…' : standing.note ? 'Pay now' : 'Manage subscription', onAction: () => void openBillingPortal() }
+            : isOverdueCardOrg(org)
+                ? { label: 'Pay now', onAction: () => setShowPayDialog(true) }
+                : cardSubscription
+                ? { label: openingPortal ? 'Opening…' : 'Manage subscription', onAction: () => void openBillingPortal() }
                 : { label: 'Current Plan', onAction: undefined };
 
     // "Pay now" in the overdue banner lands here and goes straight to paying.
@@ -375,6 +379,14 @@ export default function BillingPage({ params }: PageProps) {
             </div>
             ) : (
             <div>
+                <PayOverdueDialog
+                    open={showPayDialog}
+                    onOpenChange={setShowPayDialog}
+                    opening={renewing ? 'naira' : openingPortal ? 'card' : null}
+                    error={renewError}
+                    onPayNaira={() => void renewNairaPro()}
+                    onUpdateCard={() => void openBillingPortal()}
+                />
                 <div data-copilot-spot="plan">
                     {legacyStripe && (
                         <div className="mb-3 rounded-md border border-border/60 bg-muted/30 px-3 py-2.5 text-xs leading-5 text-muted-foreground">

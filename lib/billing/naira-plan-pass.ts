@@ -15,6 +15,7 @@ import {
   isPlanBillingInterval,
   type PlanBillingInterval,
 } from "@/lib/billing/plans";
+import { planState } from "@/lib/billing/plan-state";
 
 export const NAIRA_PLAN_PASS_PURCHASE_TYPE = "plan_pass_ngn";
 
@@ -146,12 +147,21 @@ export function isNairaPassOrg(org: NairaPassOrg | null | undefined): boolean {
 }
 
 /**
- * Whether this org can buy a naira pass: a Free org upgrading, or an org
- * already on naira Pro renewing. An org with a card subscription can't, or
- * it would pay twice for the same plan.
+ * A Pro card subscription on Bachs whose payment is overdue. Paying in naira
+ * replaces it (lib/billing/retired-subscriptions.ts).
  */
-export function canBuyNairaPass(org: NairaPassOrg | null | undefined): boolean {
+export function isOverdueCardOrg(org: NairaPassOrg | null | undefined, now: Date = new Date()): boolean {
+  return org?.subscription_tier === "pro" && org.billing_provider === "bachs" && Boolean(org.subscription_id)
+    && planState(org, now).standing !== "active";
+}
+
+/**
+ * Whether this org can buy a naira pass: a Free org upgrading, an org already
+ * on naira Pro renewing, or an overdue card subscriber. An org whose card
+ * subscription is paid can't, or it would pay twice for the same plan.
+ */
+export function canBuyNairaPass(org: NairaPassOrg | null | undefined, now: Date = new Date()): boolean {
   const tier = org?.subscription_tier ?? "free";
   if (tier === "free") return true;
-  return isNairaPassOrg(org);
+  return isNairaPassOrg(org) || isOverdueCardOrg(org, now);
 }
