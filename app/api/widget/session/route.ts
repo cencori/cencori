@@ -106,7 +106,10 @@ async function open(req: NextRequest, crossOrigin: string | null): Promise<NextR
     {
         const { data: owner } = await db.from('projects').select('organization_id').eq('id', widget.project_id).maybeSingle();
         const { pausedPlanBody } = await import('@/lib/billing/plan-gate');
-        if (await pausedPlanBody(owner?.organization_id as string | undefined, db as never)) {
+        const paused = await pausedPlanBody(owner?.organization_id as string | undefined, db as never);
+        // The console preview is the owner's own test, so it says why; visitors never see billing states.
+        if (paused && preview) return fail(402, paused.code, paused.message);
+        if (paused) {
             return fail(402, 'widget_unavailable', 'This chat is unavailable right now. Please contact the business directly.');
         }
     }

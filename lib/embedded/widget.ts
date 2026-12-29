@@ -82,7 +82,8 @@ export function sanitizeAppearance(raw: unknown, agentName = 'Assistant'): Widge
     const accent = typeof input.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(input.accent) ? input.accent.toLowerCase() : '#111111';
     return {
         title: text(input.title, 60, agentName.slice(0, 60) || 'Assistant'),
-        greeting: text(input.greeting, 300, 'Hi! How can I help?'),
+        // Cleared on purpose means no first message; only a widget that never set one gets ours.
+        greeting: typeof input.greeting === 'string' ? text(input.greeting, 300, '') : 'Hi! How can I help?',
         launcher_text: text(input.launcher_text, 40, 'Need help?'),
         accent,
         theme: input.theme === 'light' || input.theme === 'dark' ? input.theme : 'auto',

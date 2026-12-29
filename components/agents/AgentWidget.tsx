@@ -192,7 +192,7 @@ export function AgentWidget() {
                             <FieldLabel label={look.launcher_style === "card" ? "Card heading" : "Button text"} hint="What the launcher says.">
                                 <input value={look.launcher_text} onChange={(event) => update({ launcher_text: event.target.value })} maxLength={40} disabled={disabled} className={fieldClass} />
                             </FieldLabel>
-                            <FieldLabel label="Greeting" hint="The first message visitors see." className="sm:col-span-2">
+                            <FieldLabel label="Greeting" hint="The first message visitors see. Leave it empty for none." className="sm:col-span-2">
                                 <input value={look.greeting} onChange={(event) => update({ greeting: event.target.value })} maxLength={300} disabled={disabled} className={fieldClass} />
                             </FieldLabel>
                         </div>

@@ -79,7 +79,7 @@
         if (!next || typeof next !== "object") return;
         look = {
             title: typeof next.title === "string" && next.title.trim() ? next.title.slice(0, 60) : look.title,
-            greeting: typeof next.greeting === "string" && next.greeting.trim() ? next.greeting.slice(0, 300) : look.greeting,
+            greeting: typeof next.greeting === "string" ? next.greeting.trim().slice(0, 300) : look.greeting,
             accent: typeof next.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(next.accent) ? next.accent : look.accent,
             theme: next.theme === "light" || next.theme === "dark" ? next.theme : "auto",
         };
@@ -134,7 +134,7 @@
     // typing: "Thinking" until the reply starts; partial: the reply so far, as it streams.
     function render(typing, partial) {
         list.innerHTML = "";
-        list.appendChild(bubble({ role: "assistant", text: look.greeting }));
+        if (look.greeting) list.appendChild(bubble({ role: "assistant", text: look.greeting }));
         state.messages.forEach(function (m) { list.appendChild(bubble(m)); });
         if (partial) {
             list.appendChild(bubble({ role: "assistant", text: partial }));
@@ -225,7 +225,7 @@
                     ended = data.conversation_ended === true;
                 }
                 // The cause (a provider's error, a request id) is for the owner's runs and logs, not the visitor.
-                else if (type === "turn.failed") failure = "Something went wrong. Try again.";
+                else if (type === "turn.failed") failure = (cfg.preview && data.output && typeof data.output.error === "string" && data.output.error) || "Something went wrong. Try again.";
                 // The owner is handling this chat: the message reached them, no assistant reply.
                 else if (type === "owner.handling") handled = true;
                 else if (type === "turn.paused") failure = "This request needs a person to approve it, which isn't available in this chat.";
@@ -242,6 +242,8 @@
         // Turn failures carry only lines this file wrote (generic, or the approval note).
         if (err && err.code === "turn_failed") return err.message;
         if (err && err.status === 429) return "Too many messages right now. Wait a moment and try again.";
+        // The console preview is the owner testing their own agent: say what to fix.
+        if (cfg.preview && err instanceof ApiError && err.message) return err.message;
         if (err instanceof ApiError) return "Something went wrong. Try again.";
         return "Couldn't reach the chat. Check your connection and try again.";
     }

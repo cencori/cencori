@@ -97,6 +97,12 @@ describe('sanitizeAppearance', () => {
         });
     });
 
+    it('keeps a cleared greeting empty, so the chat opens with no message', () => {
+        expect(sanitizeAppearance({ greeting: '' }).greeting).toBe('');
+        expect(sanitizeAppearance({ greeting: '   ' }).greeting).toBe('');
+        expect(sanitizeAppearance({ greeting: null }).greeting).toBe('Hi! How can I help?');
+    });
+
     it('keeps valid values and trims long text', () => {
         const look = sanitizeAppearance({ accent: '#FF5500', theme: 'dark', position: 'left', greeting: 'x'.repeat(500) });
         expect(look.accent).toBe('#ff5500');
