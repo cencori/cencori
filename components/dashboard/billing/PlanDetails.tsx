@@ -5,10 +5,17 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/currency";
 import { useDisplayCurrency } from "@/hooks/useDisplayCurrency";
+import type { PlanStandingView } from "@/lib/billing/plan-state";
+
+const TONES = {
+    ok: "text-emerald-600 dark:text-emerald-400",
+    warning: "text-amber-600 dark:text-amber-400",
+    danger: "text-red-600 dark:text-red-400",
+} as const;
 
 interface PlanProps {
     tier: string;
-    status: string;
+    standing: PlanStandingView;
     currentPeriodEnd: string | null;
     price: number;
     monthlyRequestsUsed: number;
@@ -23,7 +30,7 @@ interface PlanProps {
 
 export function PlanDetails({
     tier,
-    status,
+    standing,
     currentPeriodEnd,
     price,
     monthlyRequestsUsed,
@@ -88,8 +95,8 @@ export function PlanDetails({
                     <div>
                         <div className="flex items-center gap-2">
                             <h3 className="text-base font-medium">{planName} plan</h3>
-                            <span className="text-[10px] capitalize text-emerald-600 dark:text-emerald-400">
-                                {status || "active"}
+                            <span className={`text-[10px] first-letter:uppercase ${TONES[standing.tone]}`}>
+                                {standing.label}
                             </span>
                         </div>
                         <div className="mt-2 flex items-baseline gap-1.5">
@@ -101,6 +108,11 @@ export function PlanDetails({
                     </div>
                     {action}
                 </div>
+                {standing.note && (
+                    <p role="alert" className={`border-t border-border/30 px-5 py-3 text-xs leading-5 sm:px-6 ${TONES[standing.tone]}`}>
+                        {standing.note}
+                    </p>
+                )}
 
                 <dl className="divide-y divide-border/30 border-t border-border/30 text-xs">
                     <div className="grid gap-1 px-5 py-3.5 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-6">
@@ -122,7 +134,7 @@ export function PlanDetails({
                         </dd>
                     </div>
                     <div className="grid gap-1 px-5 py-3.5 transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-6">
-                        <dt className="text-muted-foreground">Next renewal</dt>
+                        <dt className="text-muted-foreground">{standing.dateLabel}</dt>
                         <dd className="font-mono tabular-nums">{renewalLabel}</dd>
                     </div>
                 </dl>

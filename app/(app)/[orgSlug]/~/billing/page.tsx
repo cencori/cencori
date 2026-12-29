@@ -14,6 +14,7 @@ import { UpgradeDialog } from "@/components/billing/UpgradeDialog";
 import { CurrencyToggle } from "@/components/dashboard/CurrencyToggle";
 import { CENCORI_PAID_PLANS, isPaidPlanTier, type PaidPlanTier } from '@/lib/billing/plans';
 import { isNairaPassOrg } from '@/lib/billing/naira-plan-pass';
+import { planStandingView } from '@/lib/billing/plan-state';
 import { forgetPendingCheckout, readPendingCheckout, startBachsCheckout } from '@/lib/billing/bachs-overlay';
 import { includedUsageView } from '@/lib/billing/included-usage';
 import { DEMO_INCLUDED, isBillingDemo } from '@/lib/billing/demo-data';
@@ -262,12 +263,13 @@ export default function BillingPage({ params }: PageProps) {
         }
     };
 
+    const standing = planStandingView(org ?? {});
     const planAction = canSubscribe
         ? { label: legacyStripe ? 'Renew Pro' : 'Upgrade Plan', onAction: () => setShowUpgradeDialog(true) }
         : nairaPro
             ? { label: renewing ? 'Opening…' : 'Renew in naira', onAction: () => void renewNairaPro() }
             : cardSubscription
-                ? { label: openingPortal ? 'Opening…' : 'Manage subscription', onAction: () => void openBillingPortal() }
+                ? { label: openingPortal ? 'Opening…' : standing.note ? 'Pay now' : 'Manage subscription', onAction: () => void openBillingPortal() }
                 : { label: 'Current Plan', onAction: undefined };
 
     // Mapping for project budget format
@@ -380,7 +382,7 @@ export default function BillingPage({ params }: PageProps) {
                     )}
                     <PlanDetails
                         tier={org.subscription_tier}
-                        status={org.subscription_status}
+                        standing={standing}
                         currentPeriodEnd={org.subscription_current_period_end}
                         price={isPaidPlanTier(org.subscription_tier) ? CENCORI_PAID_PLANS[org.subscription_tier].prices.month / 100 : 0}
                         monthlyRequestsUsed={org.monthly_requests_used}

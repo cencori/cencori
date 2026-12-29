@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PRO_GRACE_DAYS, planPausedBody, planState } from '../plan-state';
+import { PRO_GRACE_DAYS, planPausedBody, planStandingView, planState } from '../plan-state';
 
 const day = 86_400_000;
 const now = new Date('2026-11-20T12:00:00Z');
@@ -56,5 +56,30 @@ describe('planState', () => {
         const body = planPausedBody(planState({ subscription_tier: 'pro', subscription_status: 'unpaid', billing_provider: 'stripe', subscription_current_period_start: ago(10) }, now));
         expect(body).toMatchObject({ code: 'plan_paused', billing_url: 'https://cencori.com/billing' });
         expect(body.message).toContain('payment failed');
+    });
+});
+
+describe('planStandingView', () => {
+    const pro = { subscription_tier: 'pro', subscription_status: 'active', billing_provider: 'bachs' };
+
+    it('is quiet while the plan is paid, and on Free', () => {
+        expect(planStandingView({ ...pro, subscription_current_period_end: ahead(12) }, now)).toEqual({ label: 'active', tone: 'ok', dateLabel: 'Next renewal', note: null });
+        expect(planStandingView({ subscription_tier: 'free', subscription_current_period_end: ago(40) }, now)).toMatchObject({ tone: 'ok', note: null });
+        expect(planStandingView({}, now)).toMatchObject({ label: 'active', note: null });
+    });
+
+    it('never calls a passed date the next renewal', () => {
+        expect(planStandingView({ ...pro, subscription_current_period_end: ago(0.5) }, now)).toMatchObject({ label: 'Renewal due', tone: 'warning', dateLabel: 'Renewal was due' });
+    });
+
+    it('says overdue with the last day to pay, though the stored status is still active', () => {
+        const view = planStandingView({ ...pro, subscription_current_period_end: ago(3) }, now);
+        expect(view).toMatchObject({ label: 'Overdue', tone: 'warning', dateLabel: 'Payment was due' });
+        expect(view.note).toContain('Pay by November 24, 2026');
+    });
+
+    it('says paused after the grace period, and when the payment failed', () => {
+        expect(planStandingView({ ...pro, subscription_current_period_end: ago(60) }, now)).toMatchObject({ label: 'Paused', tone: 'danger' });
+        expect(planStandingView({ ...pro, subscription_status: 'past_due', subscription_current_period_end: ago(2) }, now).note).toContain('payment failed');
     });
 });

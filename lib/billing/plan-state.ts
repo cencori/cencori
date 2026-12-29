@@ -109,3 +109,40 @@ function parse(value: string | null | undefined): Date | null {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? null : d;
 }
+
+export interface PlanStandingView {
+    /** The word beside the plan's name. */
+    label: string;
+    tone: 'ok' | 'warning' | 'danger';
+    /** What the period-end date means right now. */
+    dateLabel: string;
+    /** What is owed and by when; null while nothing is. */
+    note: string | null;
+}
+
+/**
+ * How the billing page words the plan's standing. The stored status alone says
+ * "active" for a subscription whose renewal never arrived, so an overdue
+ * customer was never told to pay.
+ */
+export function planStandingView(org: OrgPlanColumns, now: Date = new Date()): PlanStandingView {
+    const state = planState(org, now);
+    const end = parse(org.subscription_current_period_end);
+    const paid = PAID_TIERS.has(org.subscription_tier ?? 'free');
+    if (state.standing === 'active' || state.reason === 'pro_required') {
+        const due = paid && end !== null && end.getTime() <= now.getTime();
+        return {
+            label: due ? 'Renewal due' : (org.subscription_status || 'active'),
+            tone: due ? 'warning' : 'ok',
+            dateLabel: due ? 'Renewal was due' : 'Next renewal',
+            note: null,
+        };
+    }
+    const day = (value: string | null) => value
+        ? new Date(value).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+        : '';
+    const what = state.reason === 'payment_failed' ? 'Your Pro payment failed' : 'Your Pro renewal is overdue';
+    return state.standing === 'paused'
+        ? { label: 'Paused', tone: 'danger', dateLabel: 'Payment was due', note: `${what}, so your projects are paused and API requests are refused. Pay to turn them back on. Nothing was deleted.` }
+        : { label: 'Overdue', tone: 'warning', dateLabel: 'Payment was due', note: `${what}. Pay by ${day(state.graceEndsAt)} or your projects will pause and API requests will be refused.` };
+}
