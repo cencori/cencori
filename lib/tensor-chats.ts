@@ -5,6 +5,8 @@ import { imagesNote } from "@/lib/tensor-chat-images";
 import { keepSaid, saidIn, type SaidNote } from "@/lib/tensor-said-notes";
 import { MAKING_BOTS } from "@/lib/tensor-bots";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { withoutBareReaction } from "@/lib/tensor-dsml";
+import { asReaction } from "@/lib/tensor-quality-reactions";
 
 /**
  * Plain chats: talking with Tensor outside any project (database/brimble/2100_tensor_chats.sql).
@@ -186,7 +188,29 @@ export async function readPlainMessages(
     }
     for (const row of rows) if (on.has(row.id)) row.reactions = on.get(row.id);
   }
-  return rows;
+  return mendReactions(rows);
+}
+
+/**
+ * Answers kept with a reaction left in them as markup (lib/tensor-dsml.ts): the reaction goes on
+ * the message it was for, and what was only markup goes. Told to the model again, it would copy it.
+ */
+export function mendReactions(rows: PlainChatMessageRow[]): PlainChatMessageRow[] {
+  let theirs: PlainChatMessageRow | null = null;
+  return rows.filter((row) => {
+    if (row.role === "user") {
+      theirs = row;
+      return true;
+    }
+    const { text, emoji } = withoutBareReaction(row.content ?? "");
+    if (!emoji) return true;
+    row.content = text;
+    const reaction = asReaction(emoji);
+    if (theirs && reaction && !theirs.reactions?.some((one) => one.by === "tensor")) {
+      theirs.reactions = [...(theirs.reactions ?? []), { by: "tensor", emoji: reaction }];
+    }
+    return Boolean(text);
+  });
 }
 
 /** A reaction on a message, replacing that side's earlier one; none takes it off. */
@@ -741,7 +765,12 @@ export function stripActionNote(text: string): string {
 export async function readTraces(admin: SupabaseClient, chatId: string): Promise<Map<string, TracePart[]>> {
   const { data, error } = await admin.from("tensor_chat_traces").select("message_id, parts").eq("chat_id", chatId);
   if (error) throw error;
-  return new Map((data ?? []).map((row) => [row.message_id as string, row.parts as TracePart[]]));
+  return new Map(
+    (data ?? []).map((row) => [
+      row.message_id as string,
+      (row.parts as TracePart[]).map((part) => (part.type === "text" ? { ...part, text: withoutBareReaction(part.text).text } : part)),
+    ]),
+  );
 }
 
 /** Keeps how an answer unfolded. Only an answer that did something has anything worth keeping. */

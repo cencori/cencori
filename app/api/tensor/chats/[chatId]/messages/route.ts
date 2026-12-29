@@ -2086,7 +2086,7 @@ export async function POST(request: NextRequest, context: Context) {
           /** They wrote before any of its words showed: those are left out, and it says it afresh below. */
           let dropped = false;
           head = "";
-          // A tool call the model wrote as text in DeepSeek's markup (lib/tensor-dsml.ts): never
+          // A tool call the model wrote as text, in markup (lib/tensor-dsml.ts): never
           // shown, and run as the call it meant. `held` is what might be its start, still arriving.
           let leak: string | null = null;
           let held = "";
@@ -2107,7 +2107,7 @@ export async function POST(request: NextRequest, context: Context) {
                 }
                 const piece = held + event.text;
                 held = "";
-                const at = dsmlStart(piece);
+                const at = dsmlStart(piece, said);
                 if (at >= 0) {
                   said += piece.slice(0, at);
                   say(piece.slice(0, at));
