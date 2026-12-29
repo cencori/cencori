@@ -280,7 +280,7 @@ export function AgentWidget() {
                         </span>
                     )}
                 </FieldLabel>
-                <FieldLabel label="Conversations per day" hint="Protects your balance from abuse. Each conversation is also capped at 40 messages, and each connection at 20 new conversations an hour.">
+                <FieldLabel label="Conversations per day" hint="Protects your balance from abuse. Each conversation is also capped at 40 messages, and each connection at 100 new conversations an hour.">
                     <input value={form.cap} onChange={(event) => setForm((current) => ({ ...current, cap: event.target.value.replace(/[^0-9]/g, "") }))} inputMode="numeric" disabled={disabled} className={cn(fieldClass, "w-28")} />
                 </FieldLabel>
             </SettingsModal>

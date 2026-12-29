@@ -21,7 +21,7 @@ export const WIDGET_MAX_ORIGINS = 20;
 export const WIDGET_MAX_TURNS = 40;
 export const WIDGET_TURNS_PER_MINUTE = 8;
 /** New conversations one visitor IP may open per hour, per widget. */
-export const WIDGET_SESSIONS_PER_IP_PER_HOUR = 20;
+export const WIDGET_SESSIONS_PER_IP_PER_HOUR = 100;
 const PREVIEW_TTL_SECONDS = 60 * 60;
 
 export interface WidgetAppearance {
