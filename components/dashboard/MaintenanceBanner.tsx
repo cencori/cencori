@@ -3,8 +3,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Wrench, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { TopBar } from '@/components/dashboard/TopBar';
 import { useTopBar } from '@/components/dashboard/use-top-bar';
-import { cn } from '@/lib/utils';
 
 interface MaintenanceInfo {
     enabled: boolean;
@@ -89,27 +89,7 @@ export function MaintenanceBanner() {
     }
 
     return (
-        <div
-            role="status"
-            className={cn(
-                'fixed inset-x-0 top-0 z-[60] flex h-12 items-center justify-center gap-2.5 border-b px-10 text-xs',
-                enabled
-                    ? 'border-red-500/20 bg-red-50 dark:bg-[#2a0e0e]'
-                    : 'border-amber-500/20 bg-amber-50 dark:bg-[#2b1c06]',
-            )}
-        >
-            <span
-                className={cn(
-                    'flex size-4 shrink-0 items-center justify-center rounded-[4px] text-black',
-                    enabled ? 'bg-red-500' : 'bg-amber-500',
-                )}
-            >
-                <Wrench className="size-2.5" strokeWidth={2.75} />
-            </span>
-            <span className="min-w-0 truncate">
-                <span className="font-medium text-foreground">{title}</span>
-                <span className="text-muted-foreground"> · {detail}</span>
-            </span>
+        <TopBar tone={enabled ? 'red' : 'amber'} icon={Wrench} title={title} detail={detail}>
             {!enabled && (
                 <button
                     type="button"
@@ -127,6 +107,6 @@ export function MaintenanceBanner() {
                     <X className="size-3.5" />
                 </button>
             )}
-        </div>
+        </TopBar>
     );
 }
