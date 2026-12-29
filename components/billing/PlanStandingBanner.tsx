@@ -58,9 +58,7 @@ export function PlanStandingBanner({ org, orgSlug }: { org: (OrgPlanColumns & { 
         ? new Date(state.graceEndsAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })
         : "";
     const title = paused ? "Your projects are paused" : failed ? "Your Pro payment failed" : "Your Pro payment is overdue";
-    const detail = paused
-        ? "API requests and agents are stopped until your Pro plan is paid. Nothing was deleted."
-        : `Pay by ${by} or your API and agents will stop working.`;
+    const detail = paused ? "" : ` Pay by ${by} or your projects will be paused.`;
 
     // Stays until it's paid: there is no way to dismiss it.
     return (
@@ -71,7 +69,7 @@ export function PlanStandingBanner({ org, orgSlug }: { org: (OrgPlanColumns & { 
                 : "bg-amber-400 text-black"}`}
         >
             <p className="min-w-0 text-sm">
-                <span className="font-semibold">{title}.</span> {detail}
+                <span className="font-semibold">{title}.</span>{detail}
             </p>
             <Link
                 href={`/${orgSlug}/~/billing?pay=1`}
