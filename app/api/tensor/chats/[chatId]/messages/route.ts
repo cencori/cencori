@@ -68,6 +68,7 @@ import {
   readUserTimeZone,
   SCHEDULE_TOOLS,
   scheduledPrompt,
+  wroteLately,
   scheduleInstructions,
   type ScheduleChange,
   type ScheduleRow,
@@ -1178,7 +1179,7 @@ export async function POST(request: NextRequest, context: Context) {
     if (!schedule || schedule.user_id !== user.id || schedule.chat_id !== chat.id || schedule.status === "paused") {
       return json({ error: "That schedule is not running." }, 404);
     }
-    text = scheduledPrompt(schedule);
+    text = scheduledPrompt(schedule, new Date(), await wroteLately(admin, user.id).catch(() => []));
     timeZone = schedule.time_zone;
     images = [];
     fileRefs = [];

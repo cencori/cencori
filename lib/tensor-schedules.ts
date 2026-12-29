@@ -354,11 +354,52 @@ export function scheduleInstructions(schedules: ListedSchedule[], place: Schedul
   ].join("\n");
 }
 
+/** A gap longer than this between their messages is a break: before it was another sitting. */
+const SITTING_GAP_MS = 90 * 60_000;
+/** Wrote this recently, they are as good as here. */
+const JUST_HERE_MS = 30 * 60_000;
+
+/**
+ * When they were last here, for a turn nobody wrote: the messages it reads carry no times, so
+ * without this it asks how they slept of someone who has been writing to it all night.
+ * `times` are of their own messages lately, in any chat.
+ */
+export function lastHereLine(times: string[], timeZone: string, now = new Date()): string {
+  const wrote = times.map((at) => Date.parse(at)).filter((at) => at <= now.getTime()).sort((a, b) => b - a);
+  if (!wrote.length) return "";
+  let from = 0;
+  while (from + 1 < wrote.length && wrote[from]! - wrote[from + 1]! <= SITTING_GAP_MS) from += 1;
+  const said = (at: number) => localTime(new Date(at), timeZone);
+  const minutes = Math.round((now.getTime() - wrote[0]!) / 60_000);
+  const ago = minutes < 1 ? "less than a minute ago" : minutes < 90 ? `${minutes} minute${minutes === 1 ? "" : "s"} ago` : `about ${Math.round(minutes / 60)} hours ago`;
+  const long = wrote[0]! - wrote[from]! >= SITTING_GAP_MS;
+  return `They last wrote to you ${said(wrote[0]!)} (${ago})${long ? `, and had been writing since ${said(wrote[from]!)} without a break longer than an hour and a half, so they have not slept in that time` : ""}.`;
+}
+
+/** When they wrote in the last day, in any chat. Best effort: without it a scheduled turn still runs. */
+export async function wroteLately(admin: SupabaseClient, userId: string, now = new Date()): Promise<string[]> {
+  const { data, error } = await admin
+    .from("tensor_chat_messages")
+    .select("created_at")
+    .eq("user_id", userId)
+    .eq("role", "user")
+    .gte("created_at", new Date(now.getTime() - 24 * 60 * 60_000).toISOString())
+    .order("created_at", { ascending: false })
+    .limit(500);
+  if (error) {
+    console.error("[Tensor Schedules] Reading when they last wrote failed", error);
+    return [];
+  }
+  return (data ?? []).map((row) => row.created_at as string);
+}
+
 /** What a scheduled turn is told, in place of a message from the person. */
-export function scheduledPrompt(row: ScheduleRow, now = new Date()): string {
+export function scheduledPrompt(row: ScheduleRow, now = new Date(), wrote: string[] = []): string {
+  const justHere = wrote.some((at) => now.getTime() - Date.parse(at) < JUST_HERE_MS);
   return [
-    `[Tensor's note, not written by them: this is their scheduled task "${row.title}" (${describeWhen(row)}, ${zoneCity(row.time_zone)} time), running now, ${localTime(now, row.time_zone)} their time. They are not here: they will read your answer in this chat later${row.email ? ", and it is emailed to them" : ""}.`,
-    "Do the task now and answer with the finished result, starting straight in with it. Do not ask them anything, offer projects, or set up or change schedules. If there is truly nothing to report, say so in one line.]",
+    `[Tensor's note, not written by them: this is their scheduled task "${row.title}" (${describeWhen(row)}, ${zoneCity(row.time_zone)} time), running now, ${localTime(now, row.time_zone)} their time. ${justHere ? "They did not just write this, but they were here moments ago and may read your answer at once" : "They are not here: they will read your answer in this chat later"}${row.email ? ", and it is emailed to them" : ""}.${wrote.length ? ` ${lastHereLine(wrote, row.time_zone, now)}` : ""}`,
+    "The task was written ahead of time and knows nothing of what has happened since; you do. Do what it is for, as someone who was in the conversation above would: never ask what you can already tell from it or from the times here, never speak to them as if they just woke or arrived when they have been here, and where part of the task no longer fits, change that part or leave it out. Whatever you write down for them must be true: what you do not know stays blank.",
+    "Do the task now and answer with the finished result, starting straight in with it. Do not ask them anything unless asking them is the task, and do not offer projects, or set up or change schedules. If there is truly nothing to report, say so in one line.]",
     "",
     row.task,
   ].join("\n");
