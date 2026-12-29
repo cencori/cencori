@@ -6,9 +6,14 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabaseClient";
 import { planState, type OrgPlanColumns } from "@/lib/billing/plan-state";
 import { useUpgrade } from "@/components/billing/UpgradeProvider";
+import { useTopBar } from "@/components/dashboard/use-top-bar";
+
+// Under the maintenance bar when both show, at the very top otherwise.
+const BAR = "fixed inset-x-0 top-[calc(var(--maintenance-banner-height,48px)-48px)] z-[60] flex h-12 items-center justify-center gap-4 px-4 text-xs";
+const BAR_BUTTON = "inline-flex h-7 shrink-0 items-center rounded-md px-3 text-xs font-semibold";
 
 /**
- * A banner at the top of every console page when the org's plan isn't in good
+ * A full-width bar above every console page when the org's plan isn't in good
  * standing: an extra org that needs Pro (one Free org per person), a lapsed
  * Pro subscription in its grace period, or projects paused after it.
  */
@@ -39,13 +44,18 @@ export function PlanStandingBanner({ org, orgSlug }: { org: (OrgPlanColumns & { 
         }
     }, [state.reason, upgrade]);
 
+    useTopBar("plan", state.standing !== "active");
+
     if (state.standing === "active") return null;
 
     if (state.reason === "pro_required") {
         return (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-700 dark:text-red-300">
-                <span>This organization needs Pro. Everyone gets one Free organization; others are on Pro. Its projects stay paused until it&apos;s upgraded.</span>
-                <button type="button" onClick={upgrade.openUpgrade} onMouseEnter={upgrade.preloadUpgrade} className="shrink-0 font-medium underline underline-offset-2">
+            <div role="alert" className={`${BAR} bg-red-600 text-white`}>
+                <p className="min-w-0 leading-4">
+                    <span className="font-semibold">This organization needs Pro.</span>
+                    <span className="hidden lg:inline"> Everyone gets one Free organization; others are on Pro.</span> Its projects stay paused until it&apos;s upgraded.
+                </p>
+                <button type="button" onClick={upgrade.openUpgrade} onMouseEnter={upgrade.preloadUpgrade} className={`${BAR_BUTTON} bg-white text-red-700 hover:bg-white/90`}>
                     Upgrade to Pro
                 </button>
             </div>
@@ -64,16 +74,16 @@ export function PlanStandingBanner({ org, orgSlug }: { org: (OrgPlanColumns & { 
     return (
         <div
             role="alert"
-            className={`flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 ${paused
+            className={`${BAR} ${paused
                 ? "bg-red-600 text-white"
                 : "bg-amber-400 text-black"}`}
         >
-            <p className="min-w-0 text-sm">
+            <p className="min-w-0 leading-4">
                 <span className="font-semibold">{title}.</span>{detail}
             </p>
             <Link
                 href={`/${orgSlug}/~/billing?pay=1`}
-                className={`inline-flex h-8 shrink-0 items-center rounded-md px-3.5 text-xs font-semibold ${paused
+                className={`${BAR_BUTTON} ${paused
                     ? "bg-white text-red-700 hover:bg-white/90"
                     : "bg-black text-white hover:bg-black/85"}`}
             >

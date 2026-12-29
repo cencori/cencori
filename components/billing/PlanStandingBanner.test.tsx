@@ -1,5 +1,9 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: false }) }));
 vi.mock('@/lib/supabaseClient', () => ({ supabase: {} }));
@@ -31,5 +35,16 @@ describe('PlanStandingBanner', () => {
 
     it('says the projects are paused after the grace period', () => {
         expect(show(-30)).toContain('Your projects are paused');
+    });
+
+    it('makes room above the console while it shows, and gives it back', async () => {
+        const height = () => document.documentElement.style.getPropertyValue('--maintenance-banner-height');
+        const root = createRoot(document.createElement('div'));
+        const org = (days: number) => ({ id: 'o1', subscription_tier: 'pro', subscription_status: 'active', billing_provider: 'bachs', subscription_current_period_end: new Date(Date.now() + days * day).toISOString() });
+        await act(async () => root.render(<PlanStandingBanner orgSlug="acme" org={org(-3)} />));
+        expect(height()).toBe('48px');
+        await act(async () => root.render(<PlanStandingBanner orgSlug="acme" org={org(10)} />));
+        expect(height()).toBe('');
+        await act(async () => root.unmount());
     });
 });

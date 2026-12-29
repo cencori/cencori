@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Wrench, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useTopBar } from '@/components/dashboard/use-top-bar';
 import { cn } from '@/lib/utils';
 
 interface MaintenanceInfo {
@@ -11,13 +12,6 @@ interface MaintenanceInfo {
 }
 
 const DISMISS_KEY = 'cencori:maintenance-banner-dismissed';
-
-/**
- * Set on <html> while the banner shows, so the fixed header, sidebar, mobile
- * nav and Copilot panel move down by it: `top-[var(--maintenance-banner-height,0px)]`.
- */
-export const MAINTENANCE_BANNER_HEIGHT_VAR = '--maintenance-banner-height';
-const BANNER_HEIGHT = '48px';
 
 function formatWindow(start: Date, end: Date): string {
     const day = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' }).format(start);
@@ -71,14 +65,7 @@ export function MaintenanceBanner() {
     const enabled = data?.enabled === true;
     const visible = enabled || (windowKey !== null && dismissedFor !== windowKey);
 
-    useEffect(() => {
-        if (!visible) return;
-        const root = document.documentElement;
-        root.style.setProperty(MAINTENANCE_BANNER_HEIGHT_VAR, BANNER_HEIGHT);
-        return () => {
-            root.style.removeProperty(MAINTENANCE_BANNER_HEIGHT_VAR);
-        };
-    }, [visible]);
+    useTopBar('maintenance', visible);
 
     if (!visible) return null;
 
