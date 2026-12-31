@@ -57,6 +57,7 @@ import { beginResearch, researchState } from "@/lib/tensor-research-begin";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { readTensorCloudConfig, verifyBackgroundToken, verifyChannelToken, verifyCheckInToken, verifyGroupToken, verifyScheduleToken } from "@/lib/tensor-cloud";
 import { safeTimeZone } from "@/lib/studio/time";
+import { CHANNEL_ICONS, pictureIcon } from "@/lib/tensor-channel-icons";
 import { asReaction, REACTIONS } from "@/lib/tensor-quality-reactions";
 import {
   changeSchedule,
@@ -892,7 +893,7 @@ const CHANNEL_TOOL = {
       type: "object",
       properties: {
         name: { type: "string", description: "What it is about, one to four words, in their words." },
-        icon: { type: "string", description: "One emoji that fits it." },
+        icon: { type: "string", enum: [...CHANNEL_ICONS], description: "The one nearest to what it is about; 💬 when none is." },
         opening: { type: "string", description: "Your first message there, to them: where the topic stands (what they told you here, what was found or decided) and what comes next. Short when there is little to carry over." },
       },
       required: ["name", "icon", "opening"],
@@ -3209,7 +3210,7 @@ export async function POST(request: NextRequest, context: Context) {
               }
             } else if (action.name === "make_channel") {
               const made = texting
-                ? await channelsLib!.makeChannel(admin, user.id, { name: action.input.name, icon: action.input.icon, opening: noDashes(action.input.opening ?? "") }).catch((error: unknown) => {
+                ? await channelsLib!.makeChannel(admin, user.id, { name: action.input.name, icon: pictureIcon(action.input.icon), opening: noDashes(action.input.opening ?? "") }).catch((error: unknown) => {
                     console.error("[Tensor Chats] Making a channel failed", error);
                     return { ok: false as const, error: "It could not be made just now." };
                   })
