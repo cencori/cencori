@@ -69,3 +69,78 @@ export function useAgentRuns(projectId: string, agentId: string, options: { limi
         placeholderData: (previous) => previous,
     });
 }
+
+/** One conversation: every turn of a session. */
+export interface AgentConversationRow {
+    id: string;
+    tenant_id: string | null;
+    source: string;
+    preview: boolean;
+    turns: number;
+    failed: number;
+    first_message: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface AgentConversationTurn {
+    turn: number;
+    at: string;
+    status: string;
+    prompt: string | null;
+    reply: string | null;
+    error: string | null;
+    model: string | null;
+}
+
+async function readJson<T>(url: string, fallback: string): Promise<T> {
+    const response = await fetch(url);
+    if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error || fallback);
+    }
+    return response.json();
+}
+
+const conversationsUrl = (projectId: string, agentId: string) => `/api/projects/${projectId}/embedded-agents/${encodeURIComponent(agentId)}/conversations`;
+
+/** A page of one agent's conversations, latest first. */
+export function useAgentConversations(projectId: string, agentId: string, options: { limit: number; offset?: number; enabled?: boolean }) {
+    const { limit, offset = 0, enabled = true } = options;
+    return useQuery({
+        queryKey: ["agentConversations", projectId, agentId, limit, offset],
+        queryFn: () => readJson<{ conversations: AgentConversationRow[]; has_more: boolean }>(
+            `${conversationsUrl(projectId, agentId)}?limit=${limit}&offset=${offset}`, "We could not load this agent's conversations."),
+        enabled,
+        staleTime: 15_000,
+        placeholderData: (previous) => previous,
+    });
+}
+
+/** Every message of one conversation. */
+export function useAgentConversation(projectId: string, agentId: string, sessionId: string | null) {
+    return useQuery({
+        queryKey: ["agentConversation", projectId, agentId, sessionId],
+        queryFn: () => readJson<{ turns: AgentConversationTurn[] }>(`${conversationsUrl(projectId, agentId)}/${sessionId}`, "We could not load this conversation."),
+        enabled: !!sessionId,
+        staleTime: 15_000,
+    });
+}
+
+/** Save one conversation, or all of them, as a file. Throws with the reason when there is nothing to save. */
+export async function downloadConversations(projectId: string, agentId: string, format: "jsonl" | "csv", sessionId?: string): Promise<void> {
+    const params = new URLSearchParams({ format, ...(sessionId ? { session_id: sessionId } : {}) });
+    const response = await fetch(`${conversationsUrl(projectId, agentId)}/export?${params}`);
+    if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error || "We could not export these conversations.");
+    }
+    const blob = await response.blob();
+    if (blob.size === 0) throw new Error("Nothing to export: no message here has an answer with its text kept.");
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ?? `conversations.${format}`;
+    link.click();
+    URL.revokeObjectURL(url);
+}

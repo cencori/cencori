@@ -45,9 +45,18 @@ This template asks for your venue's details up front (name, address, opening hou
 | **Agent** | Name, model and instructions. |
 | **Knowledge** | Documents and websites it answers from. See [Knowledge](/docs/agents/knowledge). |
 | **Tools** | What it can do: system tools, your webhooks, integrations and MCP servers. See [Tools](/docs/agents/tools). |
-| **Runs** | Conversations and runs, with what the agent did in them. |
+| **Runs** | Every conversation, message by message, and every run on its own. See [Export conversations](#export-conversations). |
 | **Customers** | The people it has talked to. |
 | **Settings** | Website chat, WhatsApp and owner alerts. |
+
+## Export conversations
+
+Under **Runs**, open a conversation and choose **Export**, or use **Export all** for the latest 1,000.
+
+- **JSONL**: one conversation per line, as `{"messages": [{"role": "user", "content": "…"}, …]}`. Use it to fine-tune a model or run evals. Turns that failed or were never answered are left out.
+- **CSV**: one row per message, with the conversation ID, customer, time and status. Use it to read or label conversations in a spreadsheet.
+
+An export goes back as far as your plan keeps logs, and hides the same personal data your logs do.
 
 ## Draft, Preview, Publish
 

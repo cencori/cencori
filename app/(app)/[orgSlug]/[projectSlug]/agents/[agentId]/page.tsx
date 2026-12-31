@@ -4,8 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import { useReducedMotion } from "motion/react";
 import { useAgentWorkspace } from "@/components/agents/AgentWorkspace";
-import { useAgentRuns, useAgentStats } from "@/components/agents/useAgentStats";
+import { useAgentConversations, useAgentRuns, useAgentStats } from "@/components/agents/useAgentStats";
 import { RunsTable } from "@/components/agents/RunsTable";
+import { ConversationsTable } from "@/components/agents/ConversationsTable";
 import { AgentSetupChecklist } from "@/components/agents/AgentSetupChecklist";
 import { AgentCreditsNotice } from "@/components/agents/AgentCreditsNotice";
 import { AgentPlanNotice } from "@/components/agents/AgentPlanNotice";
@@ -46,6 +47,9 @@ export default function AgentOverviewPage() {
     const reduceMotion = useReducedMotion();
     const [days, setDays] = useState("30");
     const stats = useAgentStats(projectId, agent.id, days);
+    const recentConversations = useAgentConversations(projectId, agent.id, { limit: 5 });
+    const conversations = recentConversations.data?.conversations ?? [];
+    // An agent used only through API runs has no conversations: show its runs instead.
     const recent = useAgentRuns(projectId, agent.id, { limit: 5 });
     const recentRuns = recent.data?.runs ?? [];
     const published = versions.find((version) => version.id === agent.stable_version_id);
@@ -151,10 +155,14 @@ export default function AgentOverviewPage() {
 
                     <section className="mt-8">
                         <div className="mb-4 flex items-center justify-between">
-                            <h2 className="text-sm font-medium">Recent runs</h2>
+                            <h2 className="text-sm font-medium">{conversations.length > 0 ? "Recent conversations" : "Recent runs"}</h2>
                             <Button asChild size="sm" className="h-7 text-xs"><Link href={`${basePath}/runs`}>View all</Link></Button>
                         </div>
-                        <RunsTable runs={recentRuns} tenants={data.tenants} />
+                        {recentConversations.isLoading
+                            ? <Skeleton className="h-40 w-full rounded-lg" />
+                            : conversations.length > 0
+                                ? <ConversationsTable conversations={conversations} tenants={data.tenants} />
+                                : <RunsTable runs={recentRuns} tenants={data.tenants} />}
                     </section>
                 </>
             )}

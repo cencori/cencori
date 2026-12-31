@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 type RunRow = Run & { started_at?: string | null; completed_at?: string | null };
 
 /** "02 Jan 26 17:41:47", the Logs table's timestamp. */
-function exactTime(iso: string): string {
+export function exactTime(iso: string): string {
     const date = new Date(iso);
     const day = date.getDate().toString().padStart(2, "0");
     const month = date.toLocaleString("en-US", { month: "short" });
@@ -112,7 +112,7 @@ export function RunsTable({ runs, tenants }: { runs: RunRow[]; tenants: Tenant[]
 }
 
 /** One side of the run: the customer's message in a bubble on the right, the agent's reply as plain text on the left. */
-function Bubble({ who, text, empty, side }: { who: string; text?: string | null; empty: string; side: "left" | "right" }) {
+export function Bubble({ who, text, empty, side }: { who: string; text?: string | null; empty: string; side: "left" | "right" }) {
     return (
         <div className={cn("flex flex-col gap-1", side === "right" ? "items-end" : "items-start")}>
             <span className="px-1 text-[10px] uppercase tracking-wide text-muted-foreground">{who}</span>

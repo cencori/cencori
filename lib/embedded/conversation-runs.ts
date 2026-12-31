@@ -37,16 +37,16 @@ export function turnAsRun(row: ConversationTurnRow, agentId: string) {
 /** How much of a prompt or reply the runs list carries per row. */
 export const RUN_TEXT_LIMIT = 4_000;
 
-function clip(text: string): string {
-    return text.length > RUN_TEXT_LIMIT ? `${text.slice(0, RUN_TEXT_LIMIT)}…` : text;
+function clip(text: string, limit: number): string {
+    return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
 
-function asText(value: unknown): string | null {
+function asText(value: unknown, limit = RUN_TEXT_LIMIT): string | null {
     if (value == null) return null;
-    if (typeof value === 'string') return value.trim() ? clip(value) : null;
+    if (typeof value === 'string') return value.trim() ? clip(value, limit) : null;
     try {
         const json = JSON.stringify(value);
-        return json && json !== '{}' && json !== '[]' ? clip(json) : null;
+        return json && json !== '{}' && json !== '[]' ? clip(json, limit) : null;
     } catch {
         return null;
     }
@@ -57,19 +57,19 @@ function asText(value: unknown): string | null {
  * (ai_requests payloads, already masked by the project's data rules). The
  * prompt is the last user message; earlier messages are the conversation so far.
  */
-export function turnText(row: { request_payload?: unknown; response_payload?: unknown }): { prompt: string | null; reply: string | null } {
+export function turnText(row: { request_payload?: unknown; response_payload?: unknown }, limit = RUN_TEXT_LIMIT): { prompt: string | null; reply: string | null } {
     const messages = (row.request_payload as { messages?: unknown } | null)?.messages;
     let prompt: string | null = null;
     if (Array.isArray(messages)) {
         for (let i = messages.length - 1; i >= 0; i -= 1) {
             const message = messages[i] as { role?: unknown; content?: unknown } | null;
             if (message?.role === 'user') {
-                prompt = asText(message.content);
+                prompt = asText(message.content, limit);
                 break;
             }
         }
     }
-    return { prompt, reply: asText((row.response_payload as { content?: unknown } | null)?.content) };
+    return { prompt, reply: asText((row.response_payload as { content?: unknown } | null)?.content, limit) };
 }
 
 /** The same for an API run: its stored input and output. */
