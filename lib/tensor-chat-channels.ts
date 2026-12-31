@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { iconFor } from "@/lib/tensor-channel-icon-pick";
 import { glanceChats, type ChatGlance } from "@/lib/tensor-chat-reads";
 import { addPlainMessage, type PlainChatRow } from "@/lib/tensor-chats";
 
@@ -66,7 +67,7 @@ export async function listChannels(admin: SupabaseClient, userId: string): Promi
 
 const same = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base" }) === 0;
 
-/** Makes one. `opening` is what Tensor says first in it, when Tensor made it. */
+/** Makes one, with an icon chosen from its name unless one is given. `opening` is what Tensor says first in it, when Tensor made it. */
 export async function makeChannel(
   admin: SupabaseClient,
   userId: string,
@@ -78,10 +79,11 @@ export async function makeChannel(
   const already = have.find((one) => same(one.name, name));
   if (already) return { ok: true, channel: already, existed: true };
   if (have.length >= CHANNELS_MAX) return { ok: false, error: `You have ${CHANNELS_MAX} channels, which is the most there can be. Delete one first.` };
+  const icon = cleanChannelIcon(given.icon) ?? (await iconFor(name)) ?? DEFAULT_ICON;
   const { data, error } = await admin
     .from("tensor_chats")
     // Read from the start, so what is said in it before they first open it counts as unread.
-    .insert({ user_id: userId, title: name, channel_icon: cleanChannelIcon(given.icon) ?? DEFAULT_ICON, read_at: new Date().toISOString() })
+    .insert({ user_id: userId, title: name, channel_icon: icon, read_at: new Date().toISOString() })
     .select(COLUMNS)
     .single();
   if (error) throw error;
@@ -107,7 +109,10 @@ export function channelNote(channels: Channel[], here: Channel | null, canMake: 
   if (here) {
     return (
       `You are in their channel "${here.name}" (${here.icon}): one of the separate conversations they keep with you for one topic each, beside their main chat. You are the same person here: you know what was said in their main chat and in their other channels, and use it when it bears on this. This one is for "${here.name}": stay with it, start from what was said here before, and keep small talk light, though anything they ask is fine. What you schedule from here is posted here.` +
-      (named ? ` Their other channels: ${named}.` : "")
+      (named ? ` Their other channels: ${named}.` : "") +
+      (canMake
+        ? " Make another with make_channel when they ask for one from here. When something else is taking this one over, or one part of it has grown into a topic of its own, you may offer, once, to give it a channel; never make one they did not agree to. It stands beside this one, not inside it."
+        : "")
     );
   }
   if (!canMake && !named) return "";

@@ -5,6 +5,9 @@ const said: Array<{ chatId: string; content: string; role: string }> = [];
 vi.mock("@/lib/tensor-chats", () => ({ addPlainMessage: async (_: unknown, message: { chatId: string; content: string; role: string }) => void said.push(message) }));
 vi.mock("@/lib/tensor-chat-reads", () => ({ glanceChats: async (_: unknown, __: string, ids: string[]) => new Map(ids.map((id) => [id, { last: { text: "Found three papers", at: "2026-12-28T10:00:00Z", fromBot: true }, unread: 2 }])) }));
 
+const picked = vi.fn<(name: string) => Promise<string | null>>(async () => null);
+vi.mock("@/lib/tensor-channel-icon-pick", () => ({ iconFor: (name: string) => picked(name) }));
+
 const { channelNote, channelOf, cleanChannelIcon, cleanChannelName, findChannel, listChannels, makeChannel } = await import("@/lib/tensor-chat-channels");
 
 type Row = { id: string; title: string; channel_icon: string | null; created_at: string; updated_at: string; user_id: string };
@@ -72,6 +75,15 @@ describe("making one", () => {
     expect(await makeChannel(admin, "u", { name: "" })).toMatchObject({ ok: false });
     expect(await makeChannel(admin, "u", { name: "Trip", icon: "nope" })).toMatchObject({ channel: { icon: "💬" } });
   });
+  it("chooses the icon from the name, only when none was given and the channel is new", async () => {
+    const { admin } = table();
+    picked.mockClear().mockResolvedValue("✈️");
+    expect(await makeChannel(admin, "u", { name: "Accra" })).toMatchObject({ channel: { icon: "✈️" } });
+    expect(await makeChannel(admin, "u", { name: "accra" })).toMatchObject({ existed: true });
+    expect(await makeChannel(admin, "u", { name: "Thesis", icon: "🎓" })).toMatchObject({ channel: { icon: "🎓" } });
+    expect(picked.mock.calls).toEqual([["Accra"]]);
+    picked.mockResolvedValue(null);
+  });
 });
 
 describe("what Tensor is told", () => {
@@ -82,7 +94,8 @@ describe("what Tensor is told", () => {
     expect(note).toContain('in their channel "Thesis"');
     expect(note).toContain("what was said in their main chat and in their other channels");
     expect(note).toContain("✈️ Trip");
-    expect(note).not.toContain("make_channel");
+    expect(note).toContain("make_channel");
+    expect(channelNote([thesis, trip], thesis, false)).not.toContain("make_channel");
   });
   it("offers one only where the app can open it", () => {
     expect(channelNote([], null, true)).toContain("make_channel");

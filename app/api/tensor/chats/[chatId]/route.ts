@@ -59,11 +59,12 @@ export async function PATCH(request: NextRequest, context: Context) {
   try {
     const chat = await readPlainChat(session.admin, session.user.id, (await context.params).chatId);
     if (!chat) return json({ error: "That chat does not exist." }, 404);
-    // A channel (lib/tensor-chat-channels.ts): its name and icon, together or either one.
+    // A channel (lib/tensor-chat-channels.ts): its name and icon, together or either one. Given
+    // a new name alone, the icon is chosen again to go with it.
     if (chat.channel_icon && (body.title !== undefined || body.icon !== undefined)) {
-      const { cleanChannelIcon, cleanChannelName } = await import("@/lib/tensor-chat-channels");
+      const [{ cleanChannelIcon, cleanChannelName }, { iconFor }] = await Promise.all([import("@/lib/tensor-chat-channels"), import("@/lib/tensor-channel-icon-pick")]);
       const title = body.title === undefined ? undefined : cleanChannelName(body.title);
-      const icon = body.icon === undefined ? undefined : cleanChannelIcon(body.icon);
+      const icon = body.icon !== undefined ? cleanChannelIcon(body.icon) : title && title !== chat.title ? ((await iconFor(title)) ?? undefined) : undefined;
       if (title === null) return json({ error: "A channel needs a name." }, 400);
       if (icon === null) return json({ error: "A channel's icon is one emoji." }, 400);
       await updatePlainChat(session.admin, chat.id, { title, icon });

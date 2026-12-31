@@ -902,7 +902,7 @@ const CHANNEL_TOOL = {
   function: {
     name: "make_channel",
     description:
-      "Make a channel: a separate conversation with you for one topic, beside their main chat. Only when they asked for one or agreed to your offer. It opens with what you say in opening, so carry over what matters from here.",
+      "Make a channel: a separate conversation with you for one topic, beside their main chat and any other channels. You can from the main chat and from a channel. Only when they asked for one or agreed to your offer. It opens with what you say in opening, so carry over what matters from here.",
     parameters: {
       type: "object",
       properties: {
@@ -3330,7 +3330,7 @@ export async function POST(request: NextRequest, context: Context) {
                     console.error("[Tensor Chats] Making a channel failed", error);
                     return { ok: false as const, error: "It could not be made just now." };
                   })
-                : { ok: false as const, error: "Channels are made in their main chat." };
+                : { ok: false as const, error: "Channels are made in their main chat or in another channel." };
               if (!made.ok) {
                 step = { type: "action", name: action.name, input: { name: action.input.name ?? "" }, status: "failed", error: made.error };
                 result = { error: made.error };
