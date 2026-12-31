@@ -27,6 +27,8 @@ const nothing = (): unknown =>
     get: (_, key) => (key === "rpc" ? async () => ({ data: { allowed: true, reservation_id: "r1", plan: "pro", model_policy: "frontier" }, error: null }) : key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null, count: 0 }) : nothing()),
     apply: () => nothing(),
   });
+const placed = vi.hoisted(() => ({ said: [] as { on: string; said: string }[] }));
+vi.mock("@/lib/tensor-delivery-address", async (real) => ({ ...(await real<object>()), whereTheyAre: async () => placed.said }));
 vi.mock("@/lib/supabaseAdmin", () => ({ createAdminClient: nothing }));
 vi.mock("@/lib/tensor-data", async (real) => ({ ...(await real<object>()), authenticateTensorDataRequest: async () => ({ admin: nothing(), user: { id: USER, email: "a@b.c", user_metadata: {} } }) }));
 vi.mock("@/lib/tensor-billing", async (real) => ({ ...(await real<object>()), getTensorBillingSnapshot: async () => ({}) }));
@@ -45,7 +47,7 @@ vi.mock("@/lib/tensor-connectors", async (real) => ({
   servedTensorConnections: async () => [
     {
       id: "c1", slug: "chowdeck", name: "Chowdeck", owner: {}, state: { toolkit: "chowdeck", account_id: null }, version: null, remote: { url: "https://x", organizationId: "o" }, asksFirst: ["confirm_checkout"],
-      operations: ["get_cart", "create_cart", "update_cart", "get_payment_options", "prepare_checkout", "confirm_checkout"].map((name) => ({ name, method: name.startsWith("get") ? "GET" : "POST", path: "", pathParams: [], parameters: { type: "object", properties: {} } })),
+      operations: ["get_saved_addresses", "search_restaurants", "get_cart", "create_cart", "update_cart", "get_payment_options", "prepare_checkout", "confirm_checkout"].map((name) => ({ name, method: name.startsWith("get") ? "GET" : "POST", path: "", pathParams: [], parameters: { type: "object", properties: {} } })),
     },
   ],
   runTensorTool,
@@ -174,5 +176,29 @@ describe("the basket, whatever the model does", () => {
     runTensorTool.mockResolvedValue({ ok: true, data: { data: { vendor_id: 77, total_price: 0, cart_items: [] } } });
     script = [{ calls: [use("update_cart", { vendor_id: 77 })] }, { say: "Emptied." }];
     expect((await send("Empty my basket at Buka.")).shown).toEqual([]);
+  });
+
+  it("looks for nothing around an address before it is held against where they live", async () => {
+    placed.said = [{ on: "2026-12-30", said: "I stay in Ota, Idiroko road" }];
+    try {
+      runTensorTool.mockImplementation(async (_admin: unknown, _user: unknown, tool: { name: string }) => ({ ok: true, data: tool.name === "get_saved_addresses" ? { data: [{ id: 101, pretty_name: "Ilupeju Road" }, { id: 102, pretty_name: "Idiroko Road, Ota" }] } : { data: [] } }));
+      // Straight to an address it knew: not run, and told what they said.
+      script = [{ calls: [use("search_restaurants", { query: "chicken", address_id: 101 })] }, { calls: [use("get_saved_addresses")] }, { calls: [use("search_restaurants", { query: "chicken", address_id: 102 })] }, { say: "Around Ota." }];
+      const { ran, lines } = await send("I need something to eat");
+      expect(ran).toEqual(["get_saved_addresses", "search_restaurants"]);
+      expect(runTensorTool.mock.calls.at(-1)![3]).toMatchObject({ address_id: 102 });
+      expect(JSON.stringify(asked[1]!.messages.at(-1))).toContain("I stay in Ota, Idiroko road");
+      // The address, a number at the shop, is kept with the message.
+      expect(lines.filter((line) => line.input?.address).map((line) => line.input!.address)).toEqual(["102"]);
+
+      // Their addresses read first: told with them, and nothing is held up.
+      runTensorTool.mockClear();
+      asked = [];
+      script = [{ calls: [use("get_saved_addresses")] }, { calls: [use("search_restaurants", { query: "chicken", address_id: 102 })] }, { say: "Here." }];
+      expect((await send("I need something to eat")).ran).toEqual(["get_saved_addresses", "search_restaurants"]);
+      expect(JSON.stringify(asked[1]!.messages.at(-1))).toContain("where_it_goes");
+    } finally {
+      placed.said = [];
+    }
   });
 });

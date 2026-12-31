@@ -219,7 +219,7 @@ export async function recallFacts(
  */
 export async function promptContext(
   admin: Admin,
-  input: { userId: string; taskId: string | null; prompt: string; first: boolean; known: string[]; place: TurnPlace | null; /** Nobody is waiting (Tensor speaking first): memory may take longer than a message lets it. */ patient?: boolean },
+  input: { userId: string; taskId: string | null; prompt: string; first: boolean; known: string[]; place: TurnPlace | null; /** The most important facts too, though it is not a first message: a conversation that never starts again. */ pinned?: boolean; /** Nobody is waiting (Tensor speaking first): memory may take longer than a message lets it. */ patient?: boolean },
 ): Promise<{ context: string; ids: string[] }> {
   const began = Date.now();
   if (!(await memoryEnabled(admin, input.userId))) return { context: "", ids: [] };
@@ -243,7 +243,7 @@ export async function promptContext(
     ]).catch(() => fallback);
   };
   const [facts, chats] = await Promise.all([
-    within("facts", recallFacts(admin, { userId: input.userId, taskId: input.taskId, query: input.prompt, pinned: input.first }), []),
+    within("facts", recallFacts(admin, { userId: input.userId, taskId: input.taskId, query: input.prompt, pinned: input.first || Boolean(input.pinned) }), []),
     input.first
       ? within("chats", searchChats(admin, { userId: input.userId, query: input.prompt, limit: RELATED_CHATS, exclude: input.place }), [])
       : Promise.resolve([]),

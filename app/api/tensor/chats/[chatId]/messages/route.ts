@@ -1547,6 +1547,8 @@ export async function POST(request: NextRequest, context: Context) {
       prompt: recall ?? text,
       // Speaking first, it starts from what matters most about them, as a new chat does.
       first: history.length === 0 || checkingIn,
+      // Their one chat and its channels never start again: what matters most about them comes with every message.
+      pinned: texting,
       patient: Boolean(checkInRun),
       known: [],
       place: { kind: "plain", chatId: chat.id },
@@ -1931,6 +1933,8 @@ export async function POST(request: NextRequest, context: Context) {
       /** A payment waits for their yes and no card asks for it: the model is held to it once. */
       let owedApproval = false;
       let forceNext: string | undefined;
+      /** Where they said they are was put beside the address a delivery is for, in this answer. */
+      let whereTold = false;
       /** The cards of this chat so far, oldest first: where a basket's photos and names come from. */
       const cardsShown = () =>
         [...traces.values(), parts].flat().flatMap((part) => (part.type === "action" && (part.name === "show_picks" || part.name === "show_basket") && part.input.card ? [part.input.card] : []));
@@ -2673,6 +2677,23 @@ export async function POST(request: NextRequest, context: Context) {
                 if (checkInRun && tool && (approved || tool.operation.method !== "GET")) {
                   refused = "Texting first, you only read from their apps. Offer it instead; it is done once they say yes.";
                 }
+                // Something to be delivered: the address is held against where they said they are, before
+                // the first thing is looked for around it (lib/tensor-delivery-address.ts).
+                const places = await import("@/lib/tensor-delivery-address");
+                const stepsSoFar = () => [...traces.values(), parts].flat() as { type: string; input?: Record<string, string> }[];
+                const delivering = Boolean(connection && tool && (await import("@/lib/tensor-orders")).followable(connection.slug));
+                const addressId = delivering && (typeof given.address_id === "string" || typeof given.address_id === "number") ? String(given.address_id).slice(0, 100) : null;
+                let where: string | null = null;
+                if (delivering && !approved && !whereTold && (addressId || /address/i.test(tool!.operation.name))) {
+                  const placed = await places.whereTheyAre(admin, user.id);
+                  where = places.whereNote(placed, addressId ? places.addressName(stepsSoFar(), addressId) : null);
+                  whereTold = true;
+                  if (!refused && addressId && placed.length && !places.usedAddresses(stepsSoFar()).has(addressId)) {
+                    refused = `Not done yet: check the address first. ${where} If this address is right, call this again as it was.`;
+                    where = null;
+                    sealed = null;
+                  }
+                }
                 const ran = refused
                   ? { ok: false as const, error: refused }
                   : !connection
@@ -2694,7 +2715,7 @@ export async function POST(request: NextRequest, context: Context) {
                   action: tool?.operation.name ?? action.input.action ?? "",
                   ...(found.length ? { found: JSON.stringify(found) } : {}),
                   ...(spots.length ? { spots: JSON.stringify(spots) } : {}),
-                  ...(shopping && typeof given.address_id === "string" ? { address: given.address_id.slice(0, 100) } : {}),
+                  ...(addressId && ran.ok ? { address: addressId } : {}),
                   // A confirmation waiting for their yes, kept so their next message can use it.
                   ...(sealed ? { confirm: sealed } : {}),
                 };
@@ -2777,6 +2798,7 @@ export async function POST(request: NextRequest, context: Context) {
                     ? {
                         done: true,
                         result: shown,
+                        ...(where ? { where_it_goes: where } : {}),
                         ...(basketNext ? { next: basketNext } : {}),
                         ...(placed ? { next: `The order is placed (order_id ${placed}) and you follow it on your own: you will text them when it sets off and when the rider is there.${shopCards.includes("show_order") ? " Show it now with show_order." : ""}` } : {}),
                       }
@@ -2929,7 +2951,14 @@ export async function POST(request: NextRequest, context: Context) {
                 // One it got wrong, with the shop's own at hand: that one is shown.
                 card = "error" in basket ? (owedBasket ?? basket) : withPhotos(basket, cardsShown(), evidence);
               }
-              else if (action.name === "show_approval") card = readApproval(wanted, evidence, quote);
+              else if (action.name === "show_approval") {
+                // Where it goes is said by the address the order was made for, not by the model.
+                const { addressName, usedAddresses } = await import("@/lib/tensor-delivery-address");
+                const steps = [...traces.values(), parts].flat() as { type: string; input?: Record<string, string> }[];
+                const going = [...usedAddresses(parts as typeof steps)].at(-1) ?? [...usedAddresses(steps)].at(-1);
+                const named = going ? addressName(steps, going) : null;
+                card = readApproval(named ? { ...wanted, to: named } : wanted, evidence, quote);
+              }
               else {
                 // Followed since it was paid for; one from before that, from now on.
                 const orderId = String(wanted.order_id ?? "").trim().slice(0, 100);

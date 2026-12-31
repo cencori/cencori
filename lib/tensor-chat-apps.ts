@@ -187,7 +187,7 @@ export type FoundItem = { label: string | null; ids: Record<string, string> };
 
 // IDs only: never a field named for a secret (key, token, secret), even when it looks like one.
 const ID_KEY = /^(id|uid|[a-z]*_id|[a-z]*Id|[a-z]*ID)$/;
-const LABEL_KEYS = ["subject", "title", "name", "summary", "fileName", "filename", "displayName", "fromAddress", "from", "sender", "email", "emailAddress"];
+const LABEL_KEYS = ["subject", "title", "name", "summary", "fileName", "filename", "displayName", "fromAddress", "from", "sender", "email", "emailAddress", "pretty_name"];
 const MAX_FOUND = 15;
 const MAX_IDS_EACH = 6;
 
