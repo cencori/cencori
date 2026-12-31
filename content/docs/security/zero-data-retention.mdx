@@ -26,6 +26,7 @@ If you use your own provider key, your agreement with that provider decides what
 
 ## What changes while it's on
 
+- **Routing:** a request to a ZDR model only goes to hosts that keep nothing. If none can answer, it fails instead of using one that keeps data.
 - **Fallback:** a request to a model that supports zero data retention only falls back to another that does. If none is available, you get the original error.
 - **Response caching:** off, whatever the project's setting.
 - **Responses API:** responses aren't stored, as with `store: false`, so `previous_response_id` can't continue one. Send the earlier messages instead.

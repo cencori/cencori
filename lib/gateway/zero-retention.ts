@@ -1,4 +1,4 @@
-import { hasZeroRetention, retentionWarning } from '@/lib/providers/zero-retention';
+import { hasDirectZeroRetention, hasZeroRetention, retentionWarning } from '@/lib/providers/zero-retention';
 
 /**
  * Projects with zero data retention on, as of their last request on this server.
@@ -20,6 +20,12 @@ export function keepsNoText(projectId: string): boolean {
     return projects.has(projectId);
 }
 
+/** hasZeroRetention, for this deployment: the ways through Vercel need its key. */
+export function offersZeroRetention(provider: string, model: string): boolean {
+    return hasDirectZeroRetention(provider, model)
+        || (!!process.env.AI_GATEWAY_API_KEY?.trim() && hasZeroRetention(provider, model));
+}
+
 /**
  * Whether a zero-retention project's request may fall back to this provider. A request whose own
  * model keeps data has nothing to protect, so it may go anywhere.
@@ -31,10 +37,10 @@ export function mayFallBackTo(params: {
 }): boolean {
     if (!keepsNoText(params.projectId)) return true;
     const { from, to } = params;
-    if (!from.ownKey && !hasZeroRetention(from.provider, from.model)) return true;
+    if (!from.ownKey && !offersZeroRetention(from.provider, from.model)) return true;
     // On the customer's own key, what the provider keeps is between the two of them.
     if (to.ownKey) return from.ownKey;
-    return hasZeroRetention(to.provider, to.model);
+    return offersZeroRetention(to.provider, to.model);
 }
 
 export const RETENTION_HEADER = 'X-Cencori-Data-Retention';
@@ -45,7 +51,7 @@ export type RetentionNotice = { status: 'zero' | 'provider_may_retain'; warning:
 /** What a zero-retention project is told about the model that answered. Null for every other project. */
 export function retentionNotice(projectId: string, provider: string, model: string, ownKey: boolean): RetentionNotice | null {
     if (!keepsNoText(projectId)) return null;
-    if (!ownKey && hasZeroRetention(provider, model)) return { status: 'zero', warning: null };
+    if (!ownKey && offersZeroRetention(provider, model)) return { status: 'zero', warning: null };
     return { status: 'provider_may_retain', warning: retentionWarning(model, ownKey) };
 }
 

@@ -30,6 +30,7 @@ import { toOpenAIMessages, estimateTokenCount } from './utils';
 import { normalizeProviderError, ServiceUnavailableError } from './errors';
 import { openAIReasoningEffort } from './openai';
 import { safeProviderFetch } from '@/lib/security/outbound-url';
+import { VERCEL_BASE_URL } from './vercel-routes';
 import { USAGE_MARKUP_PERCENT, withUsageMarkup } from '@/lib/billing/usage-markup';
 
 /**
@@ -49,7 +50,7 @@ export const OPENAI_COMPATIBLE_ENDPOINTS: Record<string, { baseURL: string; name
     // expects the catalog model id (e.g. `openai/gpt-oss-20b`), see the
     // vercel strip rule in router.normalizeModelName.
     vercel: {
-        baseURL: 'https://ai-gateway.vercel.sh/v1',
+        baseURL: VERCEL_BASE_URL,
         name: 'Vercel AI Gateway',
     },
     together: {

@@ -83,7 +83,7 @@ export class OpenAIProvider extends AIProvider {
     private readonly transport?: ProviderTransportOptions;
     private readonly defaultTimeoutMs: number;
 
-    constructor(apiKey?: string, transport?: ProviderTransportOptions) {
+    constructor(apiKey?: string, transport?: ProviderTransportOptions, baseURL?: string) {
         super();
 
         const key = apiKey || process.env.OPENAI_API_KEY;
@@ -97,6 +97,7 @@ export class OpenAIProvider extends AIProvider {
 
         this.client = new OpenAI({
             apiKey: key,
+            ...(baseURL ? { baseURL } : {}),
             ...(resolved.fetch ? { fetch: resolved.fetch } : {}),
             timeout: resolved.timeoutMs,
             maxRetries: 0,

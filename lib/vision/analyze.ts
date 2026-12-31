@@ -20,7 +20,12 @@ import {
     openAICompatibleHeaders,
     acceptsTemperature,
 } from '@/lib/providers/openai-compatible';
-import { getManagedOpenAICompatibleKey } from '@/lib/gateway/providers-setup';
+import { getManagedOpenAICompatibleKey, servedByVercel } from '@/lib/gateway/providers-setup';
+import { keepsNoText, mayFallBackTo } from '@/lib/gateway/zero-retention';
+import {
+    VERCEL_ANTHROPIC_BASE_URL, routeLegs, vercelFetch, vercelKey, worthAnotherRoute, type RouteLeg,
+} from '@/lib/providers/vercel-routed';
+import { VERCEL_BASE_URL, vercelRoute } from '@/lib/providers/vercel-routes';
 import { getPricingFromDB } from '@/lib/providers/pricing';
 import { calculateProviderTokenCost } from '@/lib/providers/base';
 import type { GatewayContext } from '@/lib/gateway-middleware';
@@ -252,6 +257,7 @@ export function listVisionModels() {
 
 // ── Provider key resolution ─────────────────────────────────────
 
+/** `key` is empty when Cencori has no direct key and the model is served through Vercel. */
 export type ProviderCallKey = { key: string; usesByok: boolean };
 
 /**
@@ -295,7 +301,7 @@ type KeyLookup = { key: ProviderCallKey } | { key: null; reason: ProviderKeyErro
  * The key a call to this provider runs on: the project's own, else Cencori's. Cencori's is
  * only handed out while the organization has credits to pay for the call.
  */
-async function lookUpProviderKey(ctx: GatewayContext, provider: VisionProvider): Promise<KeyLookup> {
+async function lookUpProviderKey(ctx: GatewayContext, provider: VisionProvider, apiModel?: string): Promise<KeyLookup> {
     const own = await getOwnProviderKey(ctx, provider);
     if (own) return { key: own };
     // Managed keys for OpenAI-compatible providers are named in one place
@@ -304,23 +310,30 @@ async function lookUpProviderKey(ctx: GatewayContext, provider: VisionProvider):
         : provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY
         : provider === 'google' ? getGoogleApiKey()
         : getManagedOpenAICompatibleKey(provider);
-    if (!managedKey) return { key: null, reason: 'provider_not_configured' };
+    if (!managedKey && !(apiModel && servedByVercel(provider, apiModel))) return { key: null, reason: 'provider_not_configured' };
     if (ctx.tier !== 'enterprise' && !ctx.fullySponsoredKey
         && await getCreditsBalanceForGate(ctx.organizationId) <= 0) {
         return { key: null, reason: 'credit_balance_exhausted' };
     }
-    return { key: { key: managedKey, usesByok: false } };
+    return { key: { key: managedKey ?? '', usesByok: false } };
 }
 
-async function getProviderKey(ctx: GatewayContext, provider: VisionProvider): Promise<ProviderCallKey | null> {
-    return (await lookUpProviderKey(ctx, provider)).key;
+async function getProviderKey(ctx: GatewayContext, provider: VisionProvider, apiModel: string): Promise<ProviderCallKey | null> {
+    return (await lookUpProviderKey(ctx, provider, apiModel)).key;
 }
 
 /** As above, for callers outside vision that need one provider's key or a refusal to return. */
 export async function requireProviderKey(ctx: GatewayContext, provider: VisionProvider, model?: string): Promise<ProviderCallKey> {
-    const found = await lookUpProviderKey(ctx, provider);
+    const found = await lookUpProviderKey(ctx, provider, model);
     if (!found.key) throw new ProviderKeyError(found.reason, provider, model);
     return found.key;
+}
+
+/** An OpenAI client for a key from requireProviderKey: through Vercel on Cencori's account when it serves the model. */
+export function openAIClientFor(ctx: GatewayContext, call: ProviderCallKey, model: string, timeout: number): OpenAI {
+    return visionLegs(ctx, 'openai', call, model)[0] === 'vercel'
+        ? new OpenAI({ ...visionViaVercel(ctx, 'openai', model), baseURL: VERCEL_BASE_URL, timeout })
+        : new OpenAI({ apiKey: call.key, timeout, maxRetries: 0 });
 }
 
 /**
@@ -336,7 +349,7 @@ export async function resolveModelAndKey(
     requested: string | undefined,
 ): Promise<{ model: ModelInfo & { key: string }; providerKey: ProviderCallKey }> {
     const model = resolveModel(requested);
-    const found = await lookUpProviderKey(ctx, model.provider);
+    const found = await lookUpProviderKey(ctx, model.provider, model.apiModel);
     if (found.key) return { model, providerKey: found.key };
     if (!requested) {
         for (const id of OWN_KEY_DEFAULTS) {
@@ -550,9 +563,9 @@ async function analyzeAnthropic(
     model: string,
     prompt: string,
     imgs: NormalizedImage[],
-    opts: { maxTokens?: number; temperature?: number }
+    opts: { maxTokens?: number; temperature?: number },
+    client: Anthropic = new Anthropic({ apiKey })
 ): Promise<{ analysis: string; promptTokens: number; completionTokens: number }> {
-    const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
         model,
         max_tokens: opts.maxTokens ?? defaultClaudeMaxTokens(model, false),
@@ -677,9 +690,9 @@ async function* streamAnthropic(
     model: string,
     prompt: string,
     imgs: NormalizedImage[],
-    opts: { maxTokens?: number; temperature?: number }
+    opts: { maxTokens?: number; temperature?: number },
+    client: Anthropic = new Anthropic({ apiKey })
 ): AsyncGenerator<{ delta: string } | { done: true; promptTokens: number; completionTokens: number }> {
-    const client = new Anthropic({ apiKey });
     const stream = client.messages.stream({
         model,
         max_tokens: opts.maxTokens ?? defaultClaudeMaxTokens(model, true),
@@ -741,7 +754,59 @@ async function* streamGoogle(
 
 // ── Streaming entry point ──────────────────────────────────────
 
-function makeVisionStreamGenerator(
+type VisionEvent = { delta: string } | { done: true; promptTokens: number; completionTokens: number };
+
+/** The ways to make this call, in order. A project's own key only ever goes to its provider. */
+function visionLegs(ctx: GatewayContext, provider: VisionProvider, call: ProviderCallKey, apiModel: string): RouteLeg[] {
+    if (call.usesByok) return ['direct'];
+    const legs = routeLegs({
+        provider, model: apiModel, hasDirect: !!call.key, hasVercel: !!vercelKey(), zeroRetention: keepsNoText(ctx.projectId),
+    });
+    if (legs.length === 0) throw new ProviderKeyError('provider_not_configured', provider, apiModel);
+    return legs;
+}
+
+/** Client options for reaching Vercel instead of the provider. */
+function visionViaVercel(ctx: GatewayContext, provider: VisionProvider, apiModel: string) {
+    return {
+        apiKey: vercelKey()!,
+        fetch: vercelFetch(vercelRoute(provider, apiModel)!, keepsNoText(ctx.projectId)),
+        timeout: 180_000,
+        maxRetries: 0,
+    };
+}
+
+async function* makeVisionStreamGenerator(
+    ctx: GatewayContext,
+    provider: VisionProvider,
+    call: ProviderCallKey,
+    apiModel: string,
+    prompt: string,
+    imgs: NormalizedImage[],
+    opts: VisionCallOpts,
+): AsyncGenerator<VisionEvent> {
+    const legs = visionLegs(ctx, provider, call, apiModel);
+    for (const [index, leg] of legs.entries()) {
+        let started = false;
+        try {
+            const events = leg === 'direct'
+                ? directVisionStream(provider, call.key, apiModel, prompt, imgs, opts)
+                : provider === 'anthropic'
+                    ? streamAnthropic('', apiModel, prompt, imgs, opts, new Anthropic({ ...visionViaVercel(ctx, provider, apiModel), baseURL: VERCEL_ANTHROPIC_BASE_URL }))
+                    : streamOpenAI('', apiModel, prompt, imgs, opts, new OpenAI({ ...visionViaVercel(ctx, provider, apiModel), baseURL: VERCEL_BASE_URL }));
+            for await (const event of events) {
+                started = true;
+                yield event;
+            }
+            return;
+        } catch (error) {
+            if (started || !legs[index + 1] || !worthAnotherRoute(normalizeProviderError(provider, error))) throw error;
+            console.warn(`[Vision] ${provider}/${apiModel}: ${leg} route failed, trying ${legs[index + 1]}:`, error instanceof Error ? error.message : error);
+        }
+    }
+}
+
+function directVisionStream(
     provider: VisionProvider,
     apiKey: string,
     apiModel: string,
@@ -778,7 +843,7 @@ export async function* streamVision(
     // Failover window: only before the first chunk is emitted. Once bytes
     // have flowed to the client we can't switch providers mid-answer.
     let generator = makeVisionStreamGenerator(
-        model.provider, initialKey.key, model.apiModel, prompt, imgs, opts
+        ctx, model.provider, initialKey, model.apiModel, prompt, imgs, opts
     );
     let iterator = generator[Symbol.asyncIterator]();
     let first: IteratorResult<Awaited<ReturnType<typeof iterator.next>>['value']>;
@@ -798,15 +863,20 @@ export async function* streamVision(
         let recovered = false;
         for (const candidate of VISION_FALLBACK_CANDIDATES) {
             if (candidate.provider === model.provider) continue;
-            const fallbackKey = await getProviderKey(ctx, candidate.provider);
-            if (!fallbackKey) continue;
-
             const fallbackModel = resolveModel(candidate.modelKey);
+            const fallbackKey = await getProviderKey(ctx, candidate.provider, fallbackModel.apiModel);
+            if (!fallbackKey) continue;
+            if (!mayFallBackTo({
+                projectId: ctx.projectId,
+                from: { provider: model.provider, model: model.apiModel, ownKey: initialKey.usesByok },
+                to: { provider: candidate.provider, model: fallbackModel.apiModel, ownKey: fallbackKey.usesByok },
+            })) continue;
+
             try {
                 const fallbackPricing = await getPricingFromDB(candidate.provider, fallbackModel.apiModel);
                 for (const img of imgs) validateImageForProvider(img, candidate.provider);
                 generator = makeVisionStreamGenerator(
-                    candidate.provider, fallbackKey.key, fallbackModel.apiModel, prompt, imgs, opts
+                    ctx, candidate.provider, fallbackKey, fallbackModel.apiModel, prompt, imgs, opts
                 );
                 iterator = generator[Symbol.asyncIterator]();
                 first = await iterator.next();
@@ -907,6 +977,30 @@ type VisionCallOpts = { maxTokens?: number; temperature?: number; jsonMode?: boo
 type VisionCallResult = { analysis: string; promptTokens: number; completionTokens: number };
 
 async function callVisionProvider(
+    ctx: GatewayContext,
+    provider: VisionProvider,
+    call: ProviderCallKey,
+    apiModel: string,
+    prompt: string,
+    imgs: NormalizedImage[],
+    opts: VisionCallOpts,
+): Promise<VisionCallResult> {
+    const legs = visionLegs(ctx, provider, call, apiModel);
+    for (const [index, leg] of legs.entries()) {
+        try {
+            if (leg === 'direct') return await directVisionCall(provider, call.key, apiModel, prompt, imgs, opts);
+            return provider === 'anthropic'
+                ? await analyzeAnthropic('', apiModel, prompt, imgs, opts, new Anthropic({ ...visionViaVercel(ctx, provider, apiModel), baseURL: VERCEL_ANTHROPIC_BASE_URL }))
+                : await analyzeOpenAI('', apiModel, prompt, imgs, opts, new OpenAI({ ...visionViaVercel(ctx, provider, apiModel), baseURL: VERCEL_BASE_URL }));
+        } catch (error) {
+            if (!legs[index + 1] || !worthAnotherRoute(normalizeProviderError(provider, error))) throw error;
+            console.warn(`[Vision] ${provider}/${apiModel}: ${leg} route failed, trying ${legs[index + 1]}:`, error instanceof Error ? error.message : error);
+        }
+    }
+    throw new ProviderKeyError('provider_not_configured', provider, apiModel);
+}
+
+async function directVisionCall(
     provider: VisionProvider,
     apiKey: string,
     apiModel: string,
@@ -945,7 +1039,7 @@ export async function analyzeVision(
     const originalModel = model;
 
     try {
-        result = await callVisionProvider(model.provider, initialKey.key, model.apiModel, prompt, imgs, opts);
+        result = await callVisionProvider(ctx, model.provider, initialKey, model.apiModel, prompt, imgs, opts);
     } catch (primaryError) {
         if (!isFailoverWorthy(primaryError, model.provider)) {
             throw normalizeProviderError(model.provider, primaryError);
@@ -960,16 +1054,22 @@ export async function analyzeVision(
         for (const candidate of VISION_FALLBACK_CANDIDATES) {
             if (candidate.provider === model.provider) continue;
 
-            const fallbackKey = await getProviderKey(ctx, candidate.provider);
-            if (!fallbackKey) continue;
-
             const fallbackModel = resolveModel(candidate.modelKey);
+            const fallbackKey = await getProviderKey(ctx, candidate.provider, fallbackModel.apiModel);
+            if (!fallbackKey) continue;
+            if (!mayFallBackTo({
+                projectId: ctx.projectId,
+                from: { provider: model.provider, model: model.apiModel, ownKey: initialKey.usesByok },
+                to: { provider: candidate.provider, model: fallbackModel.apiModel, ownKey: fallbackKey.usesByok },
+            })) continue;
+
             try {
                 const fallbackPricing = await getPricingFromDB(candidate.provider, fallbackModel.apiModel);
                 for (const img of imgs) validateImageForProvider(img, candidate.provider);
                 const fallbackResult = await callVisionProvider(
+                    ctx,
                     candidate.provider,
-                    fallbackKey.key,
+                    fallbackKey,
                     fallbackModel.apiModel,
                     prompt,
                     imgs,

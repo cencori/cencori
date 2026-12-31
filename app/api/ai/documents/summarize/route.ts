@@ -7,8 +7,7 @@
 import { chargeDocumentPages } from '@/lib/documents/billing';
 import { NextRequest, NextResponse } from 'next/server';
 import { gateEndUser } from '@/lib/end-user-billing';
-import OpenAI from 'openai';
-import { requireProviderKey } from '@/lib/vision/analyze';
+import { openAIClientFor, requireProviderKey } from '@/lib/vision/analyze';
 import { providerKeyRefusal } from '@/lib/vision/guarded';
 import {
     validateGatewayRequest,
@@ -118,7 +117,7 @@ export async function POST(req: NextRequest) {
         }
 
 
-        const client = new OpenAI({ apiKey: openai.key, timeout: 55_000, maxRetries: 0 });
+        const client = openAIClientFor(ctx, openai, SUMMARY_MODEL, 55_000);
         const summaryResp = await client.chat.completions.create({
             model: SUMMARY_MODEL,
             temperature: 0.2,

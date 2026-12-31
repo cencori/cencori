@@ -11,6 +11,9 @@ import { ProviderRouter } from '@/lib/providers/router';
 import { decryptApiKey } from '@/lib/encryption';
 import { applyPinnedConnection, registerByokKey, resolveProviderKeyRow } from '@/lib/providers/byok-store';
 import { getGoogleApiKey } from '@/lib/providers/google-env';
+import { VercelRoutedProvider, vercelAdapter, vercelKey } from '@/lib/providers/vercel-routed';
+import { VERCEL_ROUTED_PROVIDERS, vercelRoute } from '@/lib/providers/vercel-routes';
+import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { resolveCustomProviderForProject } from '@/lib/providers/custom-provider-routing';
 import type { AIProvider } from '@/lib/providers/base';
 import { InvalidRequestError, ModelAccessDeniedError } from '@/lib/providers/errors';
@@ -88,6 +91,11 @@ export function getManagedOpenAICompatibleKey(provider: string): string | undefi
     return envVars ? firstConfiguredEnv(envVars) : undefined;
 }
 
+/** Whether Cencori can serve this model through Vercel, with or without a direct key for its provider. */
+export function servedByVercel(provider: string, model: string): boolean {
+    return !!vercelKey() && !!vercelRoute(provider, model);
+}
+
 export function getManagedProviderNames(): Set<string> {
     const providers = new Set<string>();
     if (getGoogleApiKey()) providers.add('google');
@@ -100,48 +108,46 @@ export function getManagedProviderNames(): Set<string> {
     return providers;
 }
 
-export function registerDefaultProviders(router: ProviderRouter, transport?: ProviderTransportOptions): void {
-    const defaultGoogleApiKey = getGoogleApiKey();
-    if (!router.hasProvider('google') && defaultGoogleApiKey) {
-        try {
-            router.registerProvider('google', new GeminiProvider(defaultGoogleApiKey, transport));
-        } catch (error) {
-            console.warn('[Gateway] Gemini provider not available:', error);
-        }
+/** The adapter on Cencori's direct key for a provider, or null when none is deployed. */
+function directProvider(provider: string, transport?: ProviderTransportOptions): AIProvider | null {
+    if (provider === 'google') {
+        const key = getGoogleApiKey();
+        return key ? new GeminiProvider(key, transport) : null;
     }
-
-    if (!router.hasProvider('openai') && process.env.OPENAI_API_KEY) {
-        try {
-            router.registerProvider('openai', new OpenAIProvider(undefined, transport));
-        } catch (error) {
-            console.warn('[Gateway] OpenAI provider not available:', error);
-        }
+    if (provider === 'openai') return process.env.OPENAI_API_KEY ? new OpenAIProvider(undefined, transport) : null;
+    if (provider === 'anthropic') {
+        return process.env.ANTHROPIC_API_KEY ? new AnthropicProvider(undefined, transport ? { transport } : undefined) : null;
     }
-
-    if (!router.hasProvider('anthropic') && process.env.ANTHROPIC_API_KEY) {
-        try {
-            router.registerProvider('anthropic', new AnthropicProvider(undefined, transport ? { transport } : undefined));
-        } catch (error) {
-            console.warn('[Gateway] Anthropic provider not available:', error);
-        }
+    if (provider === 'cohere') {
+        return process.env.COHERE_API_KEY ? new CohereProvider(process.env.COHERE_API_KEY, transport) : null;
     }
+    const key = getManagedOpenAICompatibleKey(provider);
+    return key ? new OpenAICompatibleProvider(provider, key, undefined, undefined, transport) : null;
+}
 
-    if (!router.hasProvider('cohere') && process.env.COHERE_API_KEY) {
+/**
+ * Every provider Cencori can call on its own keys: directly, and through Vercel for the models it
+ * also serves (lib/providers/vercel-routes.ts). A project's own key replaces these afterwards.
+ */
+export function registerDefaultProviders(
+    router: ProviderRouter,
+    transport?: ProviderTransportOptions,
+    zeroRetention = false,
+): void {
+    const gatewayKey = vercelKey();
+    for (const provider of ['google', 'openai', 'anthropic', 'cohere', ...Object.keys(OPENAI_COMPATIBLE_ENV_VARS)]) {
+        if (router.hasProvider(provider)) continue;
         try {
-            router.registerProvider('cohere', new CohereProvider(process.env.COHERE_API_KEY, transport));
-        } catch (error) {
-            console.warn('[Gateway] Cohere provider not available:', error);
-        }
-    }
-
-    for (const [provider, envVars] of Object.entries(OPENAI_COMPATIBLE_ENV_VARS)) {
-        const apiKey = firstConfiguredEnv(envVars);
-        if (!router.hasProvider(provider) && apiKey) {
-            try {
-                router.registerProvider(provider, new OpenAICompatibleProvider(provider, apiKey, undefined, undefined, transport));
-            } catch (error) {
-                console.warn(`[Gateway] ${provider} provider not available:`, error);
+            const direct = directProvider(provider, transport);
+            if (gatewayKey && VERCEL_ROUTED_PROVIDERS.includes(provider)) {
+                router.registerProvider(provider, new VercelRoutedProvider(
+                    provider, vercelAdapter(provider, gatewayKey, transport), direct, zeroRetention, transport,
+                ));
+            } else if (direct) {
+                router.registerProvider(provider, direct);
             }
+        } catch (error) {
+            console.warn(`[Gateway] ${provider} provider not available:`, error);
         }
     }
 }
@@ -339,7 +345,7 @@ export async function resolveGatewayProvider(params: {
         rawNormalized === 'cencori-auto' || rawNormalized === 'cencori/auto';
     if (isExplicitCencoriAuto) {
         const router = new ProviderRouter();
-        registerDefaultProviders(router, params.transport);
+        registerDefaultProviders(router, params.transport, keepsNoText(params.projectId));
         return resolveAutoGatewayProvider({
             router,
             supabase: params.supabase,
@@ -358,7 +364,7 @@ export async function resolveGatewayProvider(params: {
         params.tensorModelPolicy,
     );
     const router = new ProviderRouter();
-    registerDefaultProviders(router, params.transport);
+    registerDefaultProviders(router, params.transport, keepsNoText(params.projectId));
 
     if (isAutoRouterModel(requestedModel)) {
         return resolveAutoGatewayProvider({
@@ -427,7 +433,7 @@ export async function resolveGatewayProvider(params: {
         usesByok = byokResult.usesByok;
 
         if (!byokResult.success) {
-            registerDefaultProviders(router, params.transport);
+            registerDefaultProviders(router, params.transport, keepsNoText(params.projectId));
         }
 
         if (params.pinnedConnectionId) {

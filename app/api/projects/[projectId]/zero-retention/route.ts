@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { writeAuditLog } from '@/lib/audit-log';
 import { hasFeature, type SubscriptionTier } from '@/lib/entitlements';
 import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
-import { hasZeroRetention } from '@/lib/providers/zero-retention';
+import { offersZeroRetention } from '@/lib/gateway/zero-retention';
 import { requireProjectAccess } from '@/lib/require-project-access';
 import { featureGateResponse } from '@/lib/require-tier-feature';
 import { createAdminClient } from '@/lib/supabaseAdmin';
@@ -23,7 +23,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         enabled: data.zero_data_retention === true,
         included: hasFeature(access.subscriptionTier as SubscriptionTier, 'zeroDataRetention'),
         models: SUPPORTED_PROVIDERS.flatMap((provider) => provider.models
-            .filter((model) => hasZeroRetention(provider.id, model.id))
+            .filter((model) => offersZeroRetention(provider.id, model.id))
             .map((model) => ({ id: model.id, name: model.name, provider: provider.name }))),
     });
 }

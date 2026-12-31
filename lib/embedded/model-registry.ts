@@ -1,4 +1,4 @@
-import { hasZeroRetention } from '@/lib/providers/zero-retention';
+import { offersZeroRetention } from '@/lib/gateway/zero-retention';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
 import { publicProviderLabel } from '@/lib/providers/branding';
@@ -6,7 +6,7 @@ import { hasStaticPricing } from '@/lib/providers/pricing';
 import { modelRetirement } from '@/lib/providers/retirements';
 import { resolveApiKeyModelAccess } from '@/lib/gateway/model-access';
 import { VIDEO_MODELS } from '@/lib/video/models';
-import { getManagedProviderNames } from '@/lib/gateway/providers-setup';
+import { getManagedProviderNames, servedByVercel } from '@/lib/gateway/providers-setup';
 import { getManagedJudgmentProviderNames } from '@/lib/judgment/registry';
 import type { ModelSource, ModelUnavailableReason, UnifiedModelRow } from './types';
 
@@ -213,7 +213,7 @@ export async function buildUnifiedModelRegistry(
             // Google's image models run only on the project's own key (see the images route).
             // Videos run on whichever provider makes them, not on the one they are listed under.
             const managedAvailable = isVideo ? VIDEO_MODELS[model.id]!.providers.some(({ id }) => managedProviders.has(id))
-                : isImage && ownedBy === 'google' ? byokProviders.has('google') : managedProviders.has(ownedBy);
+                : isImage && ownedBy === 'google' ? byokProviders.has('google') : managedProviders.has(ownedBy) || servedByVercel(ownedBy, model.id);
             // A video runs on a project's own key only through B.AI (lib/video/jobs.ts).
             const takesOwnKey = !isVideo || ownedBy === 'bai';
             const available = access.allowed && hasPricing && managedAvailable;
@@ -247,7 +247,7 @@ export async function buildUnifiedModelRegistry(
                 pricing: price ? { input_per_million: price.inputPerM, output_per_million: price.outputPerM, currency: 'USD' } : null,
                 ...(perImage ? { pricing_note: 'Billed per image, by size and quality.' } : {}),
                 ...(isVideo ? { pricing_note: 'Billed per video, by length and resolution.' } : {}),
-                zero_data_retention: hasZeroRetention(ownedBy, model.id)
+                zero_data_retention: offersZeroRetention(ownedBy, model.id)
                     && !(takesOwnKey && (byokProviders.has(provider.id) || byokProviders.has(ownedBy))),
                 retires_at: modelRetirement(model.id)?.date ?? null,
                 replaced_by: modelRetirement(model.id)?.replacedBy ?? null,

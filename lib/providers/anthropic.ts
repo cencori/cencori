@@ -496,6 +496,14 @@ export class AnthropicProvider extends AIProvider {
                 if (event.type === 'message_delta') {
                     // Cumulative, not incremental — assign rather than add.
                     completionTokens = event.usage?.output_tokens ?? completionTokens;
+                    // Vercel sends zeros in message_start and the prompt side here. Only read when the
+                    // start had nothing, so Anthropic's own streams are counted as before.
+                    if (event.usage && promptTokens + cacheReadTokens + cacheWriteTokens === 0) {
+                        promptTokens = event.usage.input_tokens ?? 0;
+                        cacheReadTokens = event.usage.cache_read_input_tokens ?? 0;
+                        cacheWriteTokens = event.usage.cache_creation_input_tokens ?? 0;
+                        cacheWriteLongTokens = longCacheWrites(event.usage as Parameters<typeof longCacheWrites>[0]);
+                    }
                     const finishReason = toFinishReason(event.delta.stop_reason);
                     const toolCalls: ToolCall[] | undefined = toolCallsInProgress.size > 0
                         ? Array.from(toolCallsInProgress.values()).map(call => ({
