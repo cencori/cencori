@@ -4,7 +4,8 @@ import { NextRequest } from 'next/server';
 const state = vi.hoisted(() => ({ role: 'admin', account: null as Record<string, unknown> | null, accountError: null as { message: string } | null }));
 const { list, setup } = vi.hoisted(() => ({ list: vi.fn(), setup: vi.fn() }));
 
-vi.mock('@/lib/bachsClient', async (original) => ({ ...(await original<Record<string, unknown>>()), listSavedPaymentMethods: list, createCardSetupCheckout: setup }));
+vi.mock('@/lib/bachsClient', async (original) => ({ ...(await original<Record<string, unknown>>()), listSavedPaymentMethods: list }));
+vi.mock('@/lib/billing/stripe', () => ({ ensureStripeCustomer: async () => 'cus_1', cardSetupCheckout: setup }));
 vi.mock('@/lib/supabaseServer', () => ({ createServerClient: async () => ({}) }));
 vi.mock('@/lib/auth/get-auth-user', () => ({ getAuthUser: async () => ({ data: { user: { id: 'u1', email: 'a@example.com', user_metadata: {} } }, error: null }) }));
 vi.mock('@/lib/supabaseAdmin', () => ({
@@ -32,11 +33,11 @@ const add = () => POST(new NextRequest('http://localhost/api/billing/cards', { m
 beforeEach(() => {
     Object.assign(state, { role: 'admin', account: null, accountError: null });
     list.mockReset().mockRejectedValue(new Error('Bachs API error 403: missing required scope'));
-    setup.mockReset().mockResolvedValue({ checkout_url: 'https://pay.example/setup' });
+    setup.mockReset().mockResolvedValue('https://pay.example/setup');
     vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
-describe('the cards list when Bachs cannot be read', () => {
+describe('the cards list when the provider cannot be read', () => {
     it('still lets an admin add a card', async () => {
         const response = await read();
         expect(response.status).toBe(200);

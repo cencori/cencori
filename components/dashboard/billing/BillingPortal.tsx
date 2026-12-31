@@ -35,9 +35,9 @@ function brandName(brand: string | null): string {
 }
 
 /**
- * The organization's saved cards. Bachs keeps them (Cencori never holds card
- * details); the default card is the one usage is billed to. The subscription
- * and receipts stay in the Bachs customer portal.
+ * The organization's saved cards. Stripe and Bachs keep them (Cencori never
+ * holds card details); the default card is the one usage is billed to. The subscription
+ * and receipts stay on the payment provider's page.
  */
 export function BillingPortal({
     orgId,
@@ -65,7 +65,7 @@ export function BillingPortal({
     const [error, setError] = React.useState<string | null>(null);
     const [notice, setNotice] = React.useState<string | null>(null);
 
-    // Back from a Bachs card checkout (?card=saved|cancelled): say so once, and re-read the cards.
+    // Back from saving a card (?card=saved|cancelled): say so once, and re-read the cards.
     React.useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         const outcome = params.get("card");
@@ -95,7 +95,7 @@ export function BillingPortal({
         </Button>
     );
 
-    /** Demo: act on the sample cards in the browser; nothing reaches Bachs. */
+    /** Demo: act on the sample cards in the browser; nothing is sent. */
     function demoAction(method: "POST" | "PATCH" | "DELETE", paymentMethodId?: string): CardsResponse {
         if (method === "POST") {
             setNotice("Demo: this would open the payment partner's page to save a card at $0.");

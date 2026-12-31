@@ -6,7 +6,7 @@ type AdminClient = ReturnType<typeof createAdminClient>;
 /** Apply a verified payment to the USD wallet once, atomically with its audit row. */
 export async function applyPaidCreditTopup(params: {
   supabase: AdminClient;
-  provider: 'bachs' | 'coincircuit';
+  provider: 'bachs' | 'coincircuit' | 'stripe';
   paymentReference: string;
   organizationId: string;
   amountUsd: number;

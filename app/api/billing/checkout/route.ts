@@ -1,10 +1,9 @@
 /**
  * POST /api/billing/checkout  { orgId, tier, interval }
  *
- * Pro by card, as a Bachs subscription in US dollars. Returns the Bachs
- * checkout URL, which the upgrade dialog opens in the Bachs overlay (or
- * redirects to). The webhook gives Pro when Bachs reports the subscription;
- * see app/api/billing/webhook/route.ts.
+ * Pro by card, as a Stripe subscription in US dollars. Returns the page to pay
+ * on. The webhook gives Pro when Stripe reports the subscription; see
+ * app/api/billing/stripe-webhook/route.ts. Naira is in ./naira.
  */
 
 import { getAuthUser } from "@/lib/auth/get-auth-user";
@@ -15,12 +14,8 @@ import { resolveConsoleBaseUrl } from "@/lib/auth-redirect";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { createServerClient } from "@/lib/supabaseServer";
 import { resolvePublicOrigin } from "@/lib/public-origin";
-import { createCheckoutSession } from "@/lib/bachsClient";
-import {
-  canStartCardSubscription,
-  ensureBachsCustomer,
-  getVerifiedPlanProductId,
-} from "@/lib/billing/bachs-plans";
+import { canStartCardSubscription } from "@/lib/billing/bachs-plans";
+import { ensureStripeCustomer, proCheckout } from "@/lib/billing/stripe";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
@@ -44,7 +39,7 @@ export async function POST(req: NextRequest) {
   const { data: organization, error: orgError } = await admin
     .from("organizations")
     .select(
-      "id, slug, name, owner_id, billing_email, account_type, subscription_tier, subscription_status, subscription_id, subscription_current_period_end, billing_provider, bachs_customer_id",
+      "id, slug, name, owner_id, billing_email, account_type, subscription_tier, subscription_status, subscription_id, subscription_current_period_end, billing_provider, stripe_customer_id",
     )
     .eq("id", orgId)
     .maybeSingle();
@@ -81,51 +76,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let productId: string;
   try {
-    productId = await getVerifiedPlanProductId(selection.tier, selection.interval);
-  } catch (error) {
-    // Never open a checkout for a product that doesn't match the plan.
-    console.error("[Checkout] Plan product failed verification:", error);
-    return fail("Checkout is temporarily unavailable. Please try again later.", 503);
-  }
-
-  try {
-    const customerId = await ensureBachsCustomer(admin, organization, {
+    const customerId = await ensureStripeCustomer(admin, organization, {
       email: user.email,
       name: user.user_metadata?.full_name || user.email.split("@")[0],
     });
-
     const reference = `sub_${orgId.replace(/-/g, "").slice(0, 16)}_${selection.interval}_${randomBytes(6).toString("hex")}`;
-    const { successUrl, cancelUrl } = getCheckoutReturnUrls(
-      resolveConsoleBaseUrl(resolvePublicOrigin(req)),
-      organization.slug,
-      reference,
-    );
-
-    const session = await createCheckoutSession({
-      product_cart: [{ product_id: productId, quantity: 1 }],
-      customer: { customer_id: customerId },
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      reference,
-      // Copied onto the subscription by Bachs; the webhook also finds the
-      // org by customer id when it isn't.
-      metadata: {
-        org_id: organization.id,
-        org_slug: organization.slug,
-        tier: selection.tier,
-        interval: selection.interval,
-        purchase_type: "subscription",
-      },
+    const url = await proCheckout({
+      customerId,
+      organizationId: organization.id,
+      interval: selection.interval,
+      // Moving a card subscription from Bachs: the time they already have comes first.
+      paidUntil: organization.subscription_tier === "free" ? null : organization.subscription_current_period_end,
+      ...getCheckoutReturnUrls(resolveConsoleBaseUrl(resolvePublicOrigin(req)), organization.slug, reference),
     });
-
-    return NextResponse.json(
-      { url: session.checkout_url, checkoutId: reference },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    return NextResponse.json({ url, checkoutId: reference, redirect: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("[Checkout] Bachs checkout failed:", error);
+    console.error("[Checkout] Stripe checkout failed:", error);
     return fail("Checkout is temporarily unavailable. Please try again.", 502);
   }
 }

@@ -1,57 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import type { BachsProduct } from '@/lib/bachsClient';
-import { canStartCardSubscription, checkPlanProduct, verifySubscriptionCharge } from '../bachs-plans';
-
-function product(overrides: Partial<BachsProduct> = {}): BachsProduct {
-    return {
-        id: 'prod_1',
-        name: 'Pro Monthly',
-        status: 'active',
-        price: { currency: 'USD', price_type: 'fixed', amount: '20.00' },
-        billing_cycle: { interval: 'month', frequency: 1 },
-        ...overrides,
-    };
-}
-
-describe('checkPlanProduct', () => {
-    it('accepts a recurring USD product at the plan price', () => {
-        expect(checkPlanProduct(product(), 'pro', 'month')).toEqual({ ok: true });
-        expect(checkPlanProduct(product({
-            price: { currency: 'USD', price_type: 'fixed', amount: '200.00' },
-            billing_cycle: { interval: 'year', frequency: 1 },
-        }), 'pro', 'year')).toEqual({ ok: true });
-    });
-
-    it.each([
-        ['one-time', { billing_cycle: null }, 'not_recurring'],
-        ['the old $49 price', { price: { currency: 'USD', price_type: 'fixed', amount: '49.00' } }, 'price_mismatch'],
-        ['naira', { price: { currency: 'NGN', price_type: 'fixed', amount: '20000.00' } }, 'currency_mismatch'],
-        ['pay what you want', { price: { currency: 'USD', price_type: 'custom', amount: '20.00' } }, 'price_not_fixed'],
-        ['yearly for a month', { billing_cycle: { interval: 'year', frequency: 1 } }, 'billing_cycle_mismatch'],
-        ['every two months', { billing_cycle: { interval: 'month', frequency: 2 } }, 'billing_cycle_mismatch'],
-        ['archived', { status: 'archived' }, 'product_inactive'],
-    ] as const)('refuses a product that is %s', (_name, overrides, reason) => {
-        expect(checkPlanProduct(product(overrides as Partial<BachsProduct>), 'pro', 'month')).toEqual({ ok: false, reason });
-    });
-});
+import { canStartCardSubscription, verifySubscriptionCharge } from '../bachs-plans';
 
 describe('canStartCardSubscription', () => {
     const now = new Date('2026-11-09T12:00:00Z');
 
-    it('lets Free orgs and orgs on the retired Stripe billing subscribe', () => {
+    it('lets Free orgs subscribe, and moves a card subscription off Bachs', () => {
         expect(canStartCardSubscription({ subscription_tier: 'free' }, now)).toEqual({ ok: true });
         expect(canStartCardSubscription(null, now)).toEqual({ ok: true });
-        expect(canStartCardSubscription({ subscription_tier: 'pro', billing_provider: 'stripe', subscription_status: 'active' }, now))
+        expect(canStartCardSubscription({ subscription_tier: 'pro', billing_provider: 'bachs', subscription_id: 'sub_1', subscription_status: 'active' }, now))
             .toEqual({ ok: true });
     });
 
-    it('refuses an org with a live Bachs subscription', () => {
-        for (const status of ['active', 'trialing', 'past_due']) {
-            expect(canStartCardSubscription({ subscription_tier: 'pro', billing_provider: 'bachs', subscription_id: 'sub_1', subscription_status: status }, now))
-                .toEqual({ ok: false, reason: 'already_subscribed' });
+    it('refuses an org with a live Stripe subscription', () => {
+        const stripe = { subscription_tier: 'pro', billing_provider: 'stripe', subscription_id: 'sub_1' };
+        for (const status of ['active', 'past_due']) {
+            expect(canStartCardSubscription({ ...stripe, subscription_status: status }, now)).toEqual({ ok: false, reason: 'already_subscribed' });
         }
-        expect(canStartCardSubscription({ subscription_tier: 'pro', billing_provider: 'bachs', subscription_id: 'sub_1', subscription_status: 'cancelled' }, now))
-            .toEqual({ ok: true });
+        expect(canStartCardSubscription({ ...stripe, subscription_status: 'cancelled' }, now)).toEqual({ ok: true });
     });
 
     it('refuses a naira pass with time left, and allows it once ended', () => {

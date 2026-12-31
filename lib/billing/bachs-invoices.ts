@@ -1,5 +1,5 @@
 /**
- * Invoices for Bachs card payments.
+ * Invoices for card payments: Bachs's, and credit top-ups on Stripe.
  *
  * Bachs sends a payment receipt but no invoice, and its payins listing
  * doesn't return our customers' charges, so customers had no invoice to
@@ -60,7 +60,8 @@ export interface BachsInvoiceDocument {
 /** Stable per charge, so a re-download carries the number the customer already filed. */
 export function bachsInvoiceNumber(chargeId: string, paidAt: string): string {
     const date = paidAt.slice(0, 10).replace(/-/g, '');
-    const suffix = chargeId.replace(/^ch_/, '').slice(0, 6).toUpperCase();
+    // Stripe's ids start alike and differ at the end.
+    const suffix = (chargeId.startsWith('pi_') ? chargeId.slice(-6) : chargeId.replace(/^ch_/, '').slice(0, 6)).toUpperCase();
     return `INV-${date}-${suffix}`;
 }
 
@@ -71,7 +72,7 @@ export function bachsInvoiceUrl(orgSlug: string, chargeId: string): string {
 function toRecord(row: { created_at: string; amount: string | number; metadata: Record<string, unknown> | null }): BachsTopupRecord | null {
     const metadata = row.metadata ?? {};
     const chargeId = typeof metadata.payment_reference === 'string' ? metadata.payment_reference : null;
-    if (!chargeId?.startsWith('ch_')) return null;
+    if (!chargeId || !/^(ch|pi)_/.test(chargeId)) return null;
     const net = Number(row.amount);
     const gross = Number(metadata.gross_credits_usd ?? net);
     const charged = metadata.charged_usd == null ? null : Number(metadata.charged_usd);
@@ -92,7 +93,7 @@ export async function listBachsTopups(supabase: SupabaseAdmin, organizationId: s
         .select(TOPUP_COLUMNS)
         .eq('organization_id', organizationId)
         .eq('transaction_type', 'topup')
-        .eq('metadata->>payment_provider', 'bachs')
+        .in('metadata->>payment_provider', ['bachs', 'stripe'])
         .order('created_at', { ascending: false })
         .limit(50);
     if (error) throw error;
@@ -109,7 +110,7 @@ export async function getBachsTopup(
         .select(TOPUP_COLUMNS)
         .eq('organization_id', organizationId)
         .eq('transaction_type', 'topup')
-        .eq('metadata->>payment_provider', 'bachs')
+        .in('metadata->>payment_provider', ['bachs', 'stripe'])
         .eq('metadata->>payment_reference', chargeId)
         .limit(1)
         .maybeSingle();
@@ -134,6 +135,8 @@ export function toInvoiceSummary(orgSlug: string, record: BachsTopupRecord): Bac
  * unreachable, the ledger row alone still gives a correct invoice for the pack.
  */
 export async function buildBachsInvoice(org: InvoiceOrg, record: BachsTopupRecord): Promise<BachsInvoiceDocument> {
+    // A Stripe payment's row already has everything.
+    if (record.chargeId.startsWith('pi_')) return composeBachsInvoice(org, record, null);
     let charge: BachsCharge | null = null;
     try {
         charge = await getCharge(record.chargeId);

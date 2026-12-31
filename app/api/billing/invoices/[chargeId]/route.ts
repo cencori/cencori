@@ -1,7 +1,7 @@
 /**
  * GET /api/billing/invoices/:chargeId?org=<slug>
  *
- * The PDF invoice for one Bachs card payment. Any member of the organization
+ * The PDF invoice for one card payment. Any member of the organization
  * can download it; the charge must be a top-up recorded against that org.
  */
 
@@ -23,7 +23,7 @@ const ORG_COLUMNS = 'id, slug, name, owner_id, billing_email, billing_address_li
 export async function GET(req: NextRequest, ctx: { params: Promise<{ chargeId: string }> }) {
     const { chargeId } = await ctx.params;
     const orgSlug = req.nextUrl.searchParams.get('org');
-    if (!orgSlug || !/^ch_[A-Za-z0-9]+$/.test(chargeId)) {
+    if (!orgSlug || !/^(ch|pi)_[A-Za-z0-9]+$/.test(chargeId)) {
         return NextResponse.json({ error: 'Invoice not found' }, { status: 404 });
     }
 

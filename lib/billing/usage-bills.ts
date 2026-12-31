@@ -1,15 +1,16 @@
 /**
  * Billing afterwards: bills for usage beyond included usage and credits,
- * charged to the organization's default saved card through Bachs.
+ * charged to the organization's default saved card: a dollar card through
+ * Stripe, a naira card through Bachs.
  *
  * The database decides what to bill and when (database/brimble/8700_usage_bills.sql):
  * a period bill on the renewal day ($5 or more; less rolls over), an early bill
  * once unbilled usage reaches 80% of the credit limit, a final bill when
- * billing afterwards ends. This module sends each bill to Bachs and records
+ * billing afterwards ends. This module charges each bill and records
  * the outcome:
  *
  *   chargeBill        mark the attempt, charge the card (USD, or naira at
- *                     ₦1,500/$ on a naira card; Bachs adds its fee on top)
+ *                     ₦1,500/$ on a naira card, where Bachs adds its fee on top)
  *   settleFromPayment paid / failed from a payment's status
  *   handleUsageBillCollection  the same from the collection.* webhook
  *   runUsageBilling   the hourly cron: period bills, retries, stuck charges,
@@ -21,6 +22,7 @@
  */
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { platformPricesLive } from './platform-pricing';
+import { chargeStripeCard, getStripePayment } from '@/lib/billing/stripe';
 import { chargeSavedCard, getPayment, type BachsCollectionData, type BachsOffSessionPayment } from '@/lib/bachsClient';
 import { CREDIT_NGN_PER_USD } from '@/lib/billing/credit-pricing';
 import { CATEGORY_LABELS, type UsageCategory } from '@/lib/billing/meters';
@@ -62,6 +64,8 @@ export interface UsageBill {
 /** Codes where a new card, not waiting, fixes it. */
 const CARD_CODES = new Set(['expired_card', 'card_unusable', 'card_required', 'authentication_not_completed', 'bank_declined']);
 
+const isStripePayment = (id: string) => id.startsWith('pi_');
+
 const reference = (billId: string, attempt: number) => `usage_bill:${billId}:${attempt}`;
 const idempotencyKey = (billId: string, attempt: number) => `usage-bill-${billId}-${attempt}`;
 
@@ -70,7 +74,7 @@ export function parseBillReference(value: string | null | undefined): { billId: 
     return m ? { billId: m[1], attempt: Number(m[2]) } : null;
 }
 
-/** What the card is charged for a bill, before Bachs's fee: USD, or naira on a naira card. */
+/** What the card is charged for a bill, before Bachs's fee if it's there: USD, or naira on a naira card. */
 export function billCharge(usageUsd: number, cardCurrency: string | null | undefined): { currency: 'USD' | 'NGN'; fxRate: number; amount: string } {
     if ((cardCurrency ?? '').toUpperCase() === 'NGN') {
         return { currency: 'NGN', fxRate: CREDIT_NGN_PER_USD, amount: (Math.round(usageUsd * CREDIT_NGN_PER_USD * 100) / 100).toFixed(2) };
@@ -118,11 +122,13 @@ async function sendCharge(billId: string, attempt: number, db: Db): Promise<'sen
     if (!bill) return 'missing';
     const b = bill as UsageBill;
     const { data: account } = await db.from('billing_accounts')
-        .select('bachs_customer_id, default_payment_method_id, card_currency')
+        .select('bachs_customer_id, stripe_customer_id, card_provider, default_payment_method_id, card_currency')
         .eq('organization_id', b.organization_id)
         .maybeSingle();
-    const acct = account as { bachs_customer_id: string | null; default_payment_method_id: string | null; card_currency: string | null } | null;
-    if (!acct?.bachs_customer_id || !acct.default_payment_method_id) {
+    const acct = account as { bachs_customer_id: string | null; stripe_customer_id?: string | null; card_provider?: string | null; default_payment_method_id: string | null; card_currency: string | null } | null;
+    const onStripe = acct?.card_provider === 'stripe';
+    const customer = onStripe ? acct?.stripe_customer_id : acct?.bachs_customer_id;
+    if (!customer || !acct?.default_payment_method_id) {
         return recordFailure(b, null, 'card_required', 'No saved card to charge', db);
     }
 
@@ -134,15 +140,15 @@ async function sendCharge(billId: string, attempt: number, db: Db): Promise<'sen
 
     let payment: BachsOffSessionPayment;
     try {
-        payment = await chargeSavedCard({
-            customer: acct.bachs_customer_id,
+        const shared = {
             amount: charge.amount,
-            currency: charge.currency,
             description: `Cencori usage, bill ${b.number}`,
-            reference: reference(b.id, attempt),
             idempotencyKey: idempotencyKey(b.id, attempt),
             metadata: { purchase_type: 'usage_bill', bill_id: b.id, organization_id: b.organization_id, attempt: String(attempt) },
-        });
+        };
+        payment = onStripe
+            ? await chargeStripeCard({ ...shared, customerId: customer, paymentMethodId: acct.default_payment_method_id })
+            : await chargeSavedCard({ ...shared, customer, currency: charge.currency, reference: reference(b.id, attempt) });
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const code = /NO_SAVED_PAYMENT_METHOD/i.test(message) ? 'card_required' : 'processing_error';
@@ -163,6 +169,11 @@ export async function settleFromPayment(bill: UsageBill, payment: BachsOffSessio
             p_bill_id: bill.id, p_status: 'paid', p_payment_id: payment.payment_id,
             p_charged_amount: payment.amount ? Number(payment.amount) : null,
         });
+        // Bachs's payments are recorded by its webhook.
+        if (isStripePayment(payment.payment_id)) {
+            const { recordStripePayment } = await import('@/lib/billing/stripe-events');
+            await recordStripePayment(payment.payment_id, { organizationId: bill.organization_id, productType: 'usage_bill' }, db);
+        }
         return 'paid';
     }
     if (outcome === 'failed') {
@@ -260,13 +271,13 @@ export async function runUsageBilling(db: Db = createAdminClient(), now: Date = 
         await chargeBill(r.id, db);
     }
 
-    // 4. Charges with no outcome after 10 minutes: ask Bachs (or re-send the same attempt to learn its payment).
+    // 4. Charges with no outcome after 10 minutes: ask what became of them (or re-send the same attempt to learn its payment).
     const { data: stuck } = await db.from('usage_bills').select('*')
         .eq('status', 'processing').lte('updated_at', new Date(now.getTime() - 10 * 60_000).toISOString());
     for (const bill of (stuck ?? []) as UsageBill[]) {
         counts.checked++;
         try {
-            if (bill.bachs_payment_id) await settleFromPayment(bill, await getPayment(bill.bachs_payment_id), db);
+            if (bill.bachs_payment_id) await settleFromPayment(bill, await (isStripePayment(bill.bachs_payment_id) ? getStripePayment : getPayment)(bill.bachs_payment_id), db);
             else await sendCharge(bill.id, bill.attempts, db);
         } catch (err) {
             console.error('[usage-bills] Could not check a charge', { bill: bill.id, err });

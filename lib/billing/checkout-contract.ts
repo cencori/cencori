@@ -22,7 +22,7 @@ export function parseCheckoutSelection(input: {
 }
 
 /**
- * Where a hosted Bachs checkout returns to: the org's billing page, which
+ * Where a hosted checkout returns to: the org's billing page, which
  * reads checkout_id to show "activating" until the webhook has given the plan.
  */
 export function getCheckoutReturnUrls(baseUrl: string, orgSlug: string, reference: string) {

@@ -1,20 +1,10 @@
 /**
- * Cencori's own plans (Pro) billed as Bachs subscriptions.
- *
- * Each plan and interval is a recurring Bachs product (BACHS_PRODUCT_PRO_*).
- * Before a checkout is opened, the product is read back from Bachs and must
- * match lib/billing/plans.ts exactly: USD, the plan's price, and a billing
- * cycle of one month or one year. A mismatch refuses the checkout, so a
- * stale or one-time product can never charge a customer the wrong amount.
+ * Who may start Pro, the org's Bachs customer (naira), and checking a Bachs
+ * charge against the plan's price. Dollar cards are on Stripe: ./stripe.ts.
  */
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
-import {
-  BACHS_CONFIG,
-  createCustomer,
-  getProduct,
-  type BachsProduct,
-} from "@/lib/bachsClient";
+import { createCustomer } from "@/lib/bachsClient";
 import {
   CENCORI_PAID_PLANS,
   type PaidPlanTier,
@@ -25,71 +15,6 @@ type AdminClient = ReturnType<typeof createAdminClient>;
 
 /** Only Pro is sold. Team is kept for existing subscribers and isn't sold. */
 export type BachsPlanTier = Extract<PaidPlanTier, "pro">;
-
-export function getBachsPlanProductId(
-  tier: BachsPlanTier,
-  interval: PlanBillingInterval,
-): string | null {
-  const products = BACHS_CONFIG.products;
-  const id = tier === "pro" ? (interval === "year" ? products.proAnnual : products.proMonthly) : "";
-  return id || null;
-}
-
-export type PlanProductCheck = { ok: true } | { ok: false; reason: string };
-
-/** Whether a Bachs product is exactly this plan: recurring, USD, the plan's price. */
-export function checkPlanProduct(
-  product: BachsProduct | null | undefined,
-  tier: BachsPlanTier,
-  interval: PlanBillingInterval,
-): PlanProductCheck {
-  if (!product) return { ok: false, reason: "product_missing" };
-  if (product.status && product.status !== "active") return { ok: false, reason: "product_inactive" };
-
-  const cycle = product.billing_cycle;
-  if (!cycle) return { ok: false, reason: "not_recurring" };
-  if (cycle.interval !== interval || cycle.frequency !== 1) {
-    return { ok: false, reason: "billing_cycle_mismatch" };
-  }
-
-  const price = product.price;
-  if (!price || String(price.currency).toUpperCase() !== "USD") {
-    return { ok: false, reason: "currency_mismatch" };
-  }
-  if (price.price_type !== "fixed") return { ok: false, reason: "price_not_fixed" };
-
-  const cents = Math.round(Number(price.amount) * 100);
-  if (!Number.isFinite(cents) || cents !== CENCORI_PAID_PLANS[tier].prices[interval]) {
-    return { ok: false, reason: "price_mismatch" };
-  }
-  return { ok: true };
-}
-
-const verifiedProducts = new Map<string, number>();
-const VERIFIED_FOR_MS = 10 * 60 * 1000;
-
-/**
- * The plan's Bachs product id, once Bachs confirms it matches the plan.
- * Throws with a reason when it doesn't, or when none is configured.
- */
-export async function getVerifiedPlanProductId(
-  tier: BachsPlanTier,
-  interval: PlanBillingInterval,
-): Promise<string> {
-  const productId = getBachsPlanProductId(tier, interval);
-  if (!productId) throw new Error(`No Bachs product is configured for ${tier} (${interval})`);
-
-  const verifiedAt = verifiedProducts.get(productId);
-  if (verifiedAt && Date.now() - verifiedAt < VERIFIED_FOR_MS) return productId;
-
-  const check = checkPlanProduct(await getProduct(productId), tier, interval);
-  if (!check.ok) {
-    verifiedProducts.delete(productId);
-    throw new Error(`Bachs product ${productId} doesn't match ${tier} (${interval}): ${check.reason}`);
-  }
-  verifiedProducts.set(productId, Date.now());
-  return productId;
-}
 
 export type BachsCustomerOrg = {
   id: string;
@@ -150,10 +75,10 @@ export type CardCheckoutOrg = {
 const LIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
 
 /**
- * Whether the org may start a Pro subscription by card on Bachs: Free orgs,
- * orgs still on the retired Stripe billing (they move by subscribing here),
- * and naira-pass orgs whose prepaid period has ended. An org with a live
- * Bachs subscription or prepaid time left can't, or it would pay twice.
+ * Whether the org may start a Pro subscription by card, on Stripe: Free orgs, orgs whose card
+ * subscription is still on Bachs (it is replaced), and naira-pass orgs whose prepaid period has
+ * ended. An org with a live Stripe subscription or prepaid naira time left can't, or it would pay
+ * twice.
  */
 export function canStartCardSubscription(
   org: CardCheckoutOrg | null | undefined,
@@ -162,14 +87,13 @@ export function canStartCardSubscription(
   const tier = org?.subscription_tier ?? "free";
   if (tier === "free") return { ok: true };
   if (tier === "enterprise") return { ok: false, reason: "not_self_serve" };
-  if (org?.billing_provider === "stripe") return { ok: true };
-
+  if (org?.billing_provider === "stripe") {
+    return LIVE_SUBSCRIPTION_STATUSES.has(org.subscription_status ?? "")
+      ? { ok: false, reason: "already_subscribed" }
+      : { ok: true };
+  }
   if (org?.billing_provider === "bachs") {
-    if (org.subscription_id) {
-      return LIVE_SUBSCRIPTION_STATUSES.has(org.subscription_status ?? "")
-        ? { ok: false, reason: "already_subscribed" }
-        : { ok: true };
-    }
+    if (org.subscription_id) return { ok: true };
     const end = org.subscription_current_period_end ? Date.parse(org.subscription_current_period_end) : NaN;
     return Number.isFinite(end) && end > now.getTime()
       ? { ok: false, reason: "naira_period_running" }

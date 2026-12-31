@@ -55,14 +55,6 @@ export interface BachsCustomerRecord {
   updated_at?: string;
 }
 
-export interface BachsProduct {
-  id: string;
-  name: string;
-  status?: string;
-  price: { currency: string; price_type: string; amount: string | null } | null;
-  billing_cycle: { interval: 'day' | 'week' | 'month' | 'year'; frequency: number } | null;
-}
-
 export interface BachsProductCartItem {
   product_id: string;
   quantity: number;
@@ -390,26 +382,6 @@ export async function createPortalSession(customerId: string): Promise<{ id: str
   );
 }
 
-/**
- * A checkout that saves a card without charging it ("setup" mode, $0). Only a
- * USD card can be saved this way; a naira card is saved while the customer
- * pays (Bachs, 2026-12-13).
- */
-export async function createCardSetupCheckout(input: {
-  customerId: string;
-  successUrl: string;
-  cancelUrl: string;
-  metadata?: Record<string, string>;
-}): Promise<BachsCheckoutSession> {
-  return createCheckoutSession({
-    customer: { customer_id: input.customerId },
-    save_payment_method: true,
-    success_url: input.successUrl,
-    cancel_url: input.cancelUrl,
-    metadata: input.metadata,
-  });
-}
-
 export async function listSavedPaymentMethods(customerId: string): Promise<BachsSavedPaymentMethod[]> {
   const page = await bachsFetch<{ items?: BachsSavedPaymentMethod[] }>(
     `/customers/${encodeURIComponent(customerId)}/payment-methods`,
@@ -469,10 +441,6 @@ export async function chargeSavedCard(input: {
 
 export async function getPayment(paymentId: string): Promise<BachsOffSessionPayment> {
   return bachsFetch<BachsOffSessionPayment>(`/payments/${encodeURIComponent(paymentId)}`);
-}
-
-export async function getProduct(productId: string): Promise<BachsProduct> {
-  return bachsFetch<BachsProduct>(`/products/${encodeURIComponent(productId)}`);
 }
 
 export async function listPayins(params?: {

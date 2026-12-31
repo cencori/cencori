@@ -163,12 +163,13 @@ export function forgetPendingCheckout(checkoutId: string) {
 }
 
 /**
- * Create a Bachs checkout on our server, open it in the overlay, and when it
+ * Create a checkout on our server. A Stripe one (dollars) is a page to go to,
+ * which returns to billing. A Bachs one (naira) opens in the overlay, and when it
  * completes go to the return page (default: the org's billing page) with
  * checkout_id, where the page waits for the webhook to apply it. Resolves
  * false when the customer closed the checkout without paying.
  */
-export async function startBachsCheckout(params: {
+export async function startCheckout(params: {
   endpoint: string;
   body: Record<string, unknown>;
   tier: string;
@@ -184,6 +185,8 @@ export async function startBachsCheckout(params: {
   const data = (await response.json().catch(() => ({}))) as {
     url?: string;
     checkoutId?: string;
+    /** Leave for this page rather than opening it in the overlay. */
+    redirect?: boolean;
     error?: string;
   };
   if (!response.ok || !data.url) {
@@ -201,6 +204,10 @@ export async function startBachsCheckout(params: {
     }
   }
 
+  if (data.redirect) {
+    window.location.assign(data.url);
+    return true;
+  }
   const outcome = await openBachsCheckout(data.url);
   if (outcome === "redirected") return true;
   if (outcome === "closed") return false;

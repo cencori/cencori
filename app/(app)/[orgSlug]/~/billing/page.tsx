@@ -15,7 +15,7 @@ import { CurrencyToggle } from "@/components/dashboard/CurrencyToggle";
 import { CENCORI_PAID_PLANS, isPaidPlanTier, type PaidPlanTier } from '@/lib/billing/plans';
 import { isNairaPassOrg, isOverdueCardOrg } from '@/lib/billing/naira-plan-pass';
 import { planStandingView } from '@/lib/billing/plan-state';
-import { forgetPendingCheckout, readPendingCheckout, startBachsCheckout } from '@/lib/billing/bachs-overlay';
+import { forgetPendingCheckout, readPendingCheckout, startCheckout } from '@/lib/billing/bachs-overlay';
 import { includedUsageView } from '@/lib/billing/included-usage';
 import { DEMO_INCLUDED, isBillingDemo } from '@/lib/billing/demo-data';
 
@@ -221,18 +221,17 @@ export default function BillingPage({ params }: PageProps) {
     // Pro paid in naira is prepaid: renew it here (another month, added to
     // the end of the current one).
     const nairaPro = isNairaPassOrg(org);
-    // A Pro subscription by card on Bachs: managed in the Bachs portal.
-    const cardSubscription = paidTier && org?.billing_provider === 'bachs' && Boolean(org.subscription_id);
-    // Still on the retired Stripe billing: subscribing on Bachs moves it.
-    const legacyStripe = paidTier && org?.billing_provider === 'stripe';
-    const canSubscribe = org?.subscription_tier === 'free' || legacyStripe;
+    // A Pro subscription by card. Bachs no longer charges dollar cards, so one there moves to Stripe.
+    const cardSubscription = paidTier && Boolean(org?.subscription_id);
+    const cardOnStripe = org?.billing_provider === 'stripe';
+    const canSubscribe = org?.subscription_tier === 'free';
 
     const renewNairaPro = async () => {
         if (!org || renewing) return;
         setRenewing(true);
         setRenewError(null);
         try {
-            const done = await startBachsCheckout({
+            const done = await startCheckout({
                 endpoint: '/api/billing/checkout/naira',
                 body: { orgId: org.id, interval: 'month' },
                 tier: 'pro',
@@ -243,6 +242,24 @@ export default function BillingPage({ params }: PageProps) {
         } catch (renewError) {
             setRenewError(renewError instanceof Error ? renewError.message : "Couldn't open checkout. Try again.");
             setRenewing(false);
+        }
+    };
+
+    const updateCard = async () => {
+        if (cardOnStripe) return openBillingPortal();
+        if (!org || openingPortal) return;
+        setOpeningPortal(true);
+        setRenewError(null);
+        try {
+            await startCheckout({
+                endpoint: '/api/billing/checkout',
+                body: { orgId: org.id, tier: 'pro', interval: 'month' },
+                tier: 'pro',
+                orgSlug,
+            });
+        } catch (cardError) {
+            setRenewError(cardError instanceof Error ? cardError.message : "Couldn't open checkout. Try again.");
+            setOpeningPortal(false);
         }
     };
 
@@ -267,13 +284,13 @@ export default function BillingPage({ params }: PageProps) {
 
     const standing = planStandingView(org ?? {});
     const planAction = canSubscribe
-        ? { label: legacyStripe ? 'Renew Pro' : 'Upgrade Plan', onAction: () => setShowUpgradeDialog(true) }
+        ? { label: 'Upgrade Plan', onAction: () => setShowUpgradeDialog(true) }
         : nairaPro
             ? { label: renewing ? 'Opening…' : 'Renew in naira', onAction: () => void renewNairaPro() }
             : isOverdueCardOrg(org)
                 ? { label: 'Pay now', onAction: () => setShowPayDialog(true) }
                 : cardSubscription
-                ? { label: openingPortal ? 'Opening…' : 'Manage subscription', onAction: () => void openBillingPortal() }
+                ? { label: openingPortal ? 'Opening…' : cardOnStripe ? 'Manage subscription' : 'Update card', onAction: () => void updateCard() }
                 : { label: 'Current Plan', onAction: undefined };
 
     // "Pay now" in the overdue banner lands here and goes straight to paying.
@@ -385,18 +402,9 @@ export default function BillingPage({ params }: PageProps) {
                     opening={renewing ? 'naira' : openingPortal ? 'card' : null}
                     error={renewError}
                     onPayNaira={() => void renewNairaPro()}
-                    onUpdateCard={() => void openBillingPortal()}
+                    onUpdateCard={() => void updateCard()}
                 />
                 <div data-copilot-spot="plan">
-                    {legacyStripe && (
-                        <div className="mb-3 rounded-md border border-border/60 bg-muted/30 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
-                            We&apos;ve moved billing to a new payment provider, and your old card subscription won&apos;t renew.
-                            {org.subscription_current_period_end
-                                ? <> Pro stays on until {new Date(org.subscription_current_period_end).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}.</>
-                                : null}{' '}
-                            Renew Pro here to keep it after that.
-                        </div>
-                    )}
                     {renewError && (
                         <div role="alert" className="mb-3 rounded-md border border-red-500/25 bg-red-500/[0.06] px-3 py-2.5 text-xs text-red-500">
                             {renewError}
@@ -438,7 +446,7 @@ export default function BillingPage({ params }: PageProps) {
                         demo={demo}
                         orgId={org.id}
                         orgSlug={orgSlug}
-                        hasAccount={Boolean(org.bachs_customer_id)}
+                        hasAccount={cardOnStripe || Boolean(org.bachs_customer_id)}
                         opening={openingPortal}
                         onOpen={() => void openBillingPortal()}
                     />

@@ -1,19 +1,12 @@
 import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabaseServer';
-import {
-  createCheckoutSession,
-  CREDIT_TOPUP_PACKS,
-} from '@/lib/bachsClient';
+import { createAdminClient } from '@/lib/supabaseAdmin';
+import { createCheckoutSession, CREDIT_TOPUP_PACKS } from '@/lib/bachsClient';
+import { ensureStripeCustomer, topupCheckout } from '@/lib/billing/stripe';
 import { resolvePublicOrigin } from '@/lib/public-origin';
 import { NGN_TOPUP_MAX, NGN_TOPUP_MIN, parseNgnTopupAmount } from '@/lib/billing/credit-pricing';
 import { resolveConsoleBaseUrl } from '@/lib/auth-redirect';
-
-const PACK_TO_ID: Record<string, string> = {
-  starter: CREDIT_TOPUP_PACKS[0].productId,
-  growth: CREDIT_TOPUP_PACKS[1].productId,
-  scale: CREDIT_TOPUP_PACKS[2].productId,
-};
 
 export async function POST(req: NextRequest) {
   const supabase = await createServerClient();
@@ -28,10 +21,10 @@ export async function POST(req: NextRequest) {
   const orgId = body.orgId;
 
   // Two ways to buy: any naira amount (`amountNgn`, a product-less Bachs
-  // checkout for exactly that amount), or a fixed dollar pack.
+  // checkout for exactly that amount), or a fixed dollar pack on Stripe.
   const isNairaTopup = body.amountNgn !== undefined && body.amountNgn !== null;
   const amountNgn = isNairaTopup ? parseNgnTopupAmount(body.amountNgn) : null;
-  const productId = isNairaTopup ? null : body.productId || PACK_TO_ID[body.pack];
+  const pack = isNairaTopup ? undefined : CREDIT_TOPUP_PACKS.find((one) => one.label.toLowerCase() === body.pack);
 
   if (!orgId) {
     return NextResponse.json({ error: 'Missing organization' }, { status: 400 });
@@ -44,7 +37,7 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
-  if (!isNairaTopup && (!productId || !Object.values(PACK_TO_ID).includes(productId))) {
+  if (!isNairaTopup && !pack) {
     return NextResponse.json(
       { error: 'Select a configured credit pack' },
       { status: 400 }
@@ -69,7 +62,7 @@ export async function POST(req: NextRequest) {
 
   const { data: organization, error: orgError } = await supabase
     .from('organizations')
-    .select('slug')
+    .select('id, slug, name, billing_email')
     .eq('id', orgId)
     .maybeSingle();
 
@@ -81,35 +74,41 @@ export async function POST(req: NextRequest) {
   const cancelUrl = new URL(successUrl);
   cancelUrl.searchParams.set('checkout', 'cancelled');
 
+  const buyer = {
+    email: user.email,
+    name: user.user_metadata?.full_name || user.email.split('@')[0] || 'Customer',
+  };
+
   try {
+    if (pack) {
+      const admin = createAdminClient();
+      const { data: customer, error } = await admin.from('organizations').select('stripe_customer_id').eq('id', orgId).single();
+      if (error) throw error;
+      const checkoutUrl = await topupCheckout({
+        customerId: await ensureStripeCustomer(admin, { ...organization, ...customer }, buyer),
+        organizationId: orgId,
+        pack: pack.label.toLowerCase(),
+        amountCents: pack.price,
+        successUrl: successUrl.toString(),
+        cancelUrl: cancelUrl.toString(),
+      });
+      return NextResponse.json({ checkoutUrl });
+    }
+
     const session = await createCheckoutSession({
-      ...(amountNgn !== null
-        ? {
-          // The webhook credits from the amount Bachs reports as paid, never
-          // from this request, so the client can't inflate the grant.
-          pricing: { currency: 'NGN', price_type: 'fixed' as const, amount: `${amountNgn}.00` },
-          billing_currency: 'NGN',
-        }
-        : {
-          product_cart: [{ product_id: productId!, quantity: 1 }],
-          // Packs are sold in dollars only. Naira buyers use amountNgn above,
-          // so a pack's NGN price on Bachs never has to match ours.
-          billing_currency: 'USD',
-        }),
-      customer: {
-        email: user.email,
-        name: user.user_metadata?.full_name || user.email.split('@')[0] || 'Customer',
-      },
+      // The webhook credits from the amount Bachs reports as paid, never
+      // from this request, so the client can't inflate the grant.
+      pricing: { currency: 'NGN', price_type: 'fixed' as const, amount: `${amountNgn}.00` },
+      billing_currency: 'NGN',
+      customer: buyer,
       success_url: successUrl.toString(),
       cancel_url: cancelUrl.toString(),
-      metadata: amountNgn !== null
-        ? { org_id: orgId, purchase_type: 'credits_topup_ngn', amount_ngn: String(amountNgn) }
-        : { org_id: orgId, purchase_type: 'credits_topup' },
+      metadata: { org_id: orgId, purchase_type: 'credits_topup_ngn', amount_ngn: String(amountNgn) },
     });
 
     return NextResponse.json({ checkoutUrl: session.checkout_url });
   } catch (err) {
-    console.error('[Credits Checkout] Bachs API error:', err);
+    console.error('[Credits Checkout] Could not open checkout:', err);
     return NextResponse.json(
       { error: "Couldn't open checkout. Try again in a moment." },
       { status: 502 }

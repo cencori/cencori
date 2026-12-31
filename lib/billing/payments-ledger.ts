@@ -37,7 +37,7 @@ function money(value: string | number | null | undefined): number | null {
 }
 
 export interface PaymentRow {
-  provider: 'bachs' | 'coincircuit';
+  provider: 'bachs' | 'coincircuit' | 'stripe';
   provider_payment_id: string;
   organization_id: string | null;
   product_type: string;

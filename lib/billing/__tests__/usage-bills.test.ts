@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const chargeSavedCard = vi.fn();
 const getPayment = vi.fn();
 vi.mock('@/lib/bachsClient', () => ({ chargeSavedCard, getPayment }));
+const chargeStripeCard = vi.fn();
+const recordStripePayment = vi.fn();
+vi.mock('@/lib/billing/stripe', () => ({ chargeStripeCard, getStripePayment: vi.fn() }));
+vi.mock('@/lib/billing/stripe-events', () => ({ recordStripePayment }));
 const sendUsageBillEmail = vi.fn();
 vi.mock('@/lib/billing/usage-bill-emails', () => ({ sendUsageBillEmail }));
 vi.mock('@/lib/supabaseAdmin', () => ({ createAdminClient: () => { throw new Error('pass a db'); } }));
@@ -88,6 +92,19 @@ describe('chargeBill', () => {
         chargeSavedCard.mockResolvedValue({ payment_id: 'pay_2', status: 'succeeded', amount: '5.12' });
         expect(await chargeBill(BILL_ID, db)).toBe('paid');
         expect(rpc).toHaveBeenLastCalledWith('settle_usage_bill', expect.objectContaining({ p_status: 'paid', p_payment_id: 'pay_2', p_charged_amount: 5.12 }));
+    });
+
+    it('charges a dollar card on Stripe, and records the payment', async () => {
+        const { db, rpc } = fakeDb(
+            { usage_bills: bill(), billing_accounts: { bachs_customer_id: 'cust_1', stripe_customer_id: 'cus_1', card_provider: 'stripe', default_payment_method_id: 'pm_1', card_currency: 'USD' } },
+            { settle_usage_bill: (a: { p_status: string }) => (a.p_status === 'processing' ? { success: true, attempt: 1 } : { success: true }) },
+        );
+        chargeStripeCard.mockResolvedValue({ payment_id: 'pi_1', status: 'succeeded', amount: '4.50' });
+        expect(await chargeBill(BILL_ID, db)).toBe('paid');
+        expect(chargeSavedCard).not.toHaveBeenCalled();
+        expect(chargeStripeCard).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'cus_1', paymentMethodId: 'pm_1', amount: '4.50', idempotencyKey: `usage-bill-${BILL_ID}-1` }));
+        expect(rpc).toHaveBeenLastCalledWith('settle_usage_bill', expect.objectContaining({ p_payment_id: 'pi_1', p_charged_amount: 4.5 }));
+        expect(recordStripePayment).toHaveBeenCalledWith('pi_1', { organizationId: 'org', productType: 'usage_bill' }, db);
     });
 
     it('fails without a saved card, and emails for a new one', async () => {

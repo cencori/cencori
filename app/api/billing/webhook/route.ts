@@ -163,8 +163,9 @@ async function handleNairaPlanPass(
 
   // An overdue card subscriber paying in naira instead. Recorded before the
   // plan is given, so no webhook of the old subscription can undo it.
-  const replacedSubscription = organization.billing_provider === 'bachs' ? organization.subscription_id : null;
-  if (replacedSubscription) await retireSubscription(supabase, orgId, replacedSubscription);
+  const replacedProvider = organization.billing_provider === 'stripe' ? 'stripe' as const : 'bachs' as const;
+  const replacedSubscription = organization.billing_provider === replacedProvider ? organization.subscription_id : null;
+  if (replacedSubscription) await retireSubscription(supabase, orgId, replacedSubscription, replacedProvider);
 
   const period = nairaPassPeriod(organization, verified.interval);
   const { error } = await supabase
@@ -184,7 +185,7 @@ async function handleNairaPlanPass(
   if (error) throw new Error(`Could not apply naira Pro: ${error.message}`);
 
   // They have their Pro either way; a cancel that fails is retried hourly.
-  if (replacedSubscription) await cancelRetiredSubscription(supabase, replacedSubscription);
+  if (replacedSubscription) await cancelRetiredSubscription(supabase, replacedSubscription, replacedProvider);
 }
 
 async function handleCollectionSucceeded(

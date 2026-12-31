@@ -9,6 +9,7 @@ import { adjustCredits } from "@/lib/credits";
 import { revalidatePath } from "next/cache";
 import { listBachsTopups, toInvoiceSummary } from "@/lib/billing/bachs-invoices";
 import { updateCustomer } from "@/lib/bachsClient";
+import { updateStripeCustomer } from "@/lib/billing/stripe";
 
 type OrgBillingDetails = {
     id: string;
@@ -326,6 +327,28 @@ export async function updateBillingDetails(orgSlug: string, formData: FormData) 
             });
         } catch (bachsError) {
             console.error('[Billing Actions] Bachs customer sync failed:', bachsError);
+            warning = 'Billing details were saved, but receipts may show the old details until the next update.';
+        }
+    }
+    const { data: stripe } = await createAdminClient().from('organizations').select('stripe_customer_id').eq('id', orgResult.org.id).maybeSingle();
+    if (stripe?.stripe_customer_id) {
+        try {
+            await updateStripeCustomer(stripe.stripe_customer_id, {
+                name,
+                email,
+                address: address.line1 && /^[A-Z]{2}$/.test(address.country)
+                    ? {
+                        line1: address.line1,
+                        line2: address.line2,
+                        city: address.city,
+                        state: address.state,
+                        postal_code: address.postalCode,
+                        country: address.country,
+                    }
+                    : null,
+            });
+        } catch (stripeError) {
+            console.error('[Billing Actions] Stripe customer sync failed:', stripeError);
             warning = 'Billing details were saved, but receipts may show the old details until the next update.';
         }
     }

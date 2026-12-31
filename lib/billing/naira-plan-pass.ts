@@ -147,11 +147,11 @@ export function isNairaPassOrg(org: NairaPassOrg | null | undefined): boolean {
 }
 
 /**
- * A Pro card subscription on Bachs whose payment is overdue. Paying in naira
+ * A Pro card subscription whose payment is overdue. Paying in naira
  * replaces it (lib/billing/retired-subscriptions.ts).
  */
 export function isOverdueCardOrg(org: NairaPassOrg | null | undefined, now: Date = new Date()): boolean {
-  return org?.subscription_tier === "pro" && org.billing_provider === "bachs" && Boolean(org.subscription_id)
+  return org?.subscription_tier === "pro" && Boolean(org.subscription_id)
     && planState(org, now).standing !== "active";
 }
 

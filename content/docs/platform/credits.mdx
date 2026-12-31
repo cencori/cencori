@@ -255,8 +255,8 @@ Project budgets (**Project settings → Budget**) still work alongside the organ
 
 If you operate your own Cencori deployment:
 
-1. Configure Bachs credit products (`starter`, `growth`, `scale`) with the listed dollar face values, or enable CoinCircuit checkout.
-2. Set signed webhooks and subscribe to Bachs `collection.succeeded` or CoinCircuit `payment.completed`.
+1. Set up Stripe for dollar cards, Bachs for naira, and CoinCircuit for crypto, whichever you need.
+2. Set signed webhooks: Stripe `checkout.session.completed`, `customer.subscription.*`, `invoice.paid` and `invoice.payment_failed`; Bachs `collection.succeeded`; CoinCircuit `payment.completed`.
 3. Ensure provider keys are configured for managed mode.
 4. Keep model pricing data current for accurate charging.
 5. Set spend caps and monitor low-balance orgs.

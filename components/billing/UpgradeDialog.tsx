@@ -21,7 +21,7 @@ import {
   type PaidPlanTier,
   type PlanBillingInterval,
 } from "@/lib/billing/plans";
-import { preloadBachsCheckout, startBachsCheckout } from "@/lib/billing/bachs-overlay";
+import { preloadBachsCheckout, startCheckout } from "@/lib/billing/bachs-overlay";
 import { formatCurrency } from "@/lib/currency";
 import { useDisplayCurrency } from "@/hooks/useDisplayCurrency";
 import { cn } from "@/lib/utils";
@@ -40,7 +40,7 @@ interface UpgradeDialogProps {
   reason?: string;
   recommendedTier?: PaidPlanTier;
   checkoutMode?: "review" | "direct";
-  /** Load the Bachs checkout script ahead of opening. */
+  /** Load the naira checkout's script ahead of opening. */
   preload?: boolean;
   returnPath?: string;
 }
@@ -162,10 +162,6 @@ export function UpgradeDialog({
     setError(null);
   }, [checkoutMode, directTier, open]);
 
-  useEffect(() => {
-    if (open || preload) preloadBachsCheckout();
-  }, [open, preload]);
-
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && paying) return;
     if (!nextOpen) setError(null);
@@ -177,6 +173,10 @@ export function UpgradeDialog({
   // can't bill naira subscriptions yet), dollars the card subscription.
   const inNaira = displayCurrency === "NGN" && Boolean(plan.ngnPrices?.[checkoutInterval]);
 
+  useEffect(() => {
+    if (inNaira && (open || preload)) preloadBachsCheckout();
+  }, [inNaira, open, preload]);
+
   const subscribe = useCallback(async () => {
     if (paying) return;
     if (!orgId) {
@@ -186,7 +186,7 @@ export function UpgradeDialog({
     setPaying(true);
     setError(null);
     try {
-      const done = await startBachsCheckout(
+      const done = await startCheckout(
         inNaira
           ? {
               endpoint: "/api/billing/checkout/naira",
@@ -531,9 +531,8 @@ function OrderTotals({
           <span className="block font-medium">Total due today</span>
           <span className="mt-0.5 block text-xs text-muted-foreground">
             {inNaira
-              ? `Covers one ${interval}. Renew from Billing before it ends.`
-              : `Renews every ${interval} until you cancel.`}{" "}
-            A payment processing fee is added at checkout.
+              ? `Covers one ${interval}. Renew from Billing before it ends. A payment processing fee is added at checkout.`
+              : `Renews every ${interval} until you cancel.`}
           </span>
         </dt>
         <dd className="text-lg font-semibold tabular-nums">{total}</dd>

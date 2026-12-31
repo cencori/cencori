@@ -1,8 +1,8 @@
 /**
  * POST /api/billing/portal  { orgId }
  *
- * A Bachs customer-portal link for the org: its subscription, cards and
- * invoices. Owners and admins only.
+ * A link to the org's page at Stripe or Bachs, whichever bills it: its
+ * subscription, cards and invoices. Owners and admins only.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -10,6 +10,9 @@ import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 import { createServerClient } from "@/lib/supabaseServer";
 import { createPortalSession } from "@/lib/bachsClient";
+import { stripePortal } from "@/lib/billing/stripe";
+import { resolveConsoleBaseUrl } from "@/lib/auth-redirect";
+import { resolvePublicOrigin } from "@/lib/public-origin";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
@@ -28,7 +31,7 @@ export async function POST(req: NextRequest) {
   const admin = createAdminClient();
   const { data: organization, error: orgError } = await admin
     .from("organizations")
-    .select("id, owner_id, bachs_customer_id")
+    .select("id, slug, owner_id, billing_provider, bachs_customer_id, stripe_customer_id")
     .eq("id", orgId)
     .maybeSingle();
   if (orgError || !organization) return fail("Organization not found", 404);
@@ -49,15 +52,18 @@ export async function POST(req: NextRequest) {
   }
   if (!canManageBilling) return fail("Only organization owners and admins can manage billing", 403);
 
-  if (!organization.bachs_customer_id) {
+  const { bachs_customer_id: bachs, stripe_customer_id: stripe } = organization;
+  if (!bachs && !stripe) {
     return fail("This organization has no billing account yet. It's created with the first payment.", 409);
   }
 
   try {
-    const session = await createPortalSession(organization.bachs_customer_id as string);
-    return NextResponse.json({ url: session.url }, { headers: { "Cache-Control": "no-store" } });
+    const url = stripe && (organization.billing_provider === "stripe" || !bachs)
+      ? await stripePortal(stripe, new URL(`/${organization.slug}/~/billing`, resolveConsoleBaseUrl(resolvePublicOrigin(req))).toString())
+      : (await createPortalSession(bachs as string)).url;
+    return NextResponse.json({ url }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    console.error("[Billing Portal] Bachs portal session failed:", error);
+    console.error("[Billing Portal] portal session failed:", error);
     return fail("The billing portal is temporarily unavailable. Try again in a moment.", 502);
   }
 }
