@@ -33,7 +33,11 @@ import { unified } from "unified";
  * refused.
  */
 
-/** The report as a Markdown tree, with images turned into their description. */
+/**
+ * The report as a Markdown tree, with images turned into their description, and each line of a
+ * paragraph on a line of its own, as it was written and as Tensor shows it ("Date:" under
+ * "Prepared for:"). Markdown alone would run them together.
+ */
 function parse(markdown: string): Root {
   const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown) as Root;
   const strip = (nodes: RootContent[]) => {
@@ -43,6 +47,13 @@ function parse(markdown: string): Root {
         nodes[index] = { type: "text", value: node.alt ? `[${node.alt}]` : "" };
       } else if (node.type === "html") {
         nodes[index] = { type: "text", value: "" };
+      } else if (node.type === "text" && node.value.includes("\n")) {
+        const lines = node.value.split(/[ \t]*\n[ \t]*/).flatMap((value, line): RootContent[] => [
+          ...(line ? [{ type: "break" as const }] : []),
+          ...(value ? [{ type: "text" as const, value }] : []),
+        ]);
+        nodes.splice(index, 1, ...lines);
+        index += lines.length - 1;
       } else if ("children" in node && Array.isArray(node.children)) {
         strip(node.children as RootContent[]);
       }
