@@ -197,7 +197,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
     vision: "Vision",
     embedding: "Embedding",
     reranking: "Reranking",
-    video: "Video",
+    video: "Video Generation",
     image: "Image Generation",
     judgment: "Judgment",
 };
