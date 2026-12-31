@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { AudioLines } from "lucide-react";
-import { OpenAI, Anthropic, Google, Mistral, Cohere, Cerebras, Perplexity, Groq, XAI, Together, Meta, HuggingFace, Qwen, DeepSeek, ZAI, Cloudflare, ElevenLabs, AssemblyAI, Kimi, Aws, Baseten, Fireworks, LangChain, Microsoft, Minimax, Nvidia, Stepfun, Upstage } from "@/components/icons/provider-icons";
+import { OpenAI, Anthropic, Google, Mistral, Cohere, Cerebras, Perplexity, Groq, XAI, Together, Meta, HuggingFace, Qwen, DeepSeek, ZAI, Cloudflare, ElevenLabs, AssemblyAI, Kimi, Aws, Baseten, Fireworks, LangChain, Microsoft, Minimax, Nvidia, Stepfun, Upstage, Bfl, ByteDance, Ling, Inference, Kling, Liquid, LongCat, Morph, Recraft, Reflection, Tencent, Voyage, XiaomiMiMo } from "@/components/icons/provider-icons";
 import { getProvider } from "@/lib/providers/config";
 
 /** The first letter of a provider's name, for the many with no mark in our set. */
@@ -42,6 +42,19 @@ export function getProviderLogoMark(providerId: string, size = 20): React.ReactN
         case "deepseek": return <DeepSeek.Color size={size} />;
         case "moonshot":
         case "kimi": return <Kimi size={size} />;
+        case "bfl": return <Bfl size={size} />;
+        case "bytedance": return <ByteDance.Color size={size} />;
+        case "inclusionai": return <Ling.Color size={size} />;
+        case "inference-net": return <Inference size={size} />;
+        case "klingai": return <Kling.Color size={size} />;
+        case "liquid": return <Liquid size={size} />;
+        case "meituan": return <LongCat.Color size={size} />;
+        case "morph": return <Morph.Color size={size} />;
+        case "recraft": return <Recraft size={size} />;
+        case "reflection": return <Reflection size={size} />;
+        case "tencent": return <Tencent.Color size={size} />;
+        case "voyage": return <Voyage size={size} />;
+        case "xiaomi": return <XiaomiMiMo size={size} />;
         case "ordina": return <img src="/providers/ordina.svg" alt="" width={size} height={size} style={{ width: size, height: size }} />;
         case "amazon": return <Aws.Color size={size} />;
         case "baseten": return <Baseten size={size} />;

@@ -18,7 +18,7 @@ import {
     Stepfun, Baseten, Alibaba, Baidu, ZAI, Microsoft,
 } from "@/components/icons/provider-icons";
 import { SUPPORTED_PROVIDERS, type AIModel, type ModelCapabilities } from "@/lib/providers/config";
-import { ProviderMonogram } from "@/components/dashboard/ProviderLogo";
+import { getProviderLogoMark, ProviderMonogram } from "@/components/dashboard/ProviderLogo";
 import { hasZeroRetention } from "@/lib/providers/zero-retention";
 import { formatContextWindow, getModelDisplayPrice } from "@/lib/providers/display-pricing";
 import { CENCORI_PROVIDER_LABEL, publicProviderDisplayName, publicProviderLabel } from "@/lib/providers/branding";
@@ -157,7 +157,7 @@ const PROVIDER_ICONS: Record<string, (size: number) => React.ReactNode> = {
 
 function ProviderIcon({ providerId, size = 16 }: { providerId: string; size?: number }) {
     const Icon = PROVIDER_ICONS[providerId as keyof typeof PROVIDER_ICONS];
-    if (!Icon) return <ProviderMonogram providerId={providerId} size={size} />;
+    if (!Icon) return getProviderLogoMark(providerId, size) ?? <ProviderMonogram providerId={providerId} size={size} />;
     return Icon(size);
 }
 
