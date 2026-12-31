@@ -14,7 +14,8 @@ type Admin = ReturnType<typeof createAdminClient>;
  * back the steps and what came of it. A job is a row of tensor_bot_jobs with a mac_id.
  *
  * Which folders, and what needs their yes, is held by the desktop app itself (apps/desktop
- * macWork.ts and resources/mac-guard.cjs), so nothing said here can widen it.
+ * macWork.ts and resources/mac-guard.cjs), so nothing said here can widen it. A step it held back is
+ * kept there; here is only its id and the words they are shown, and their yes sends back the id.
  */
 
 const MACS = "tensor_macs";
@@ -29,13 +30,15 @@ const WENT_QUIET_MS = 4 * 60_000;
 const MAX_FOLDERS = 60;
 
 export type MacFolder = { id: string; name: string };
-export type Mac = { id: string; user_id: string; name: string; system: "mac" | "windows" | "linux"; folders: MacFolder[]; seen_at: string };
+export type Mac = { id: string; user_id: string; name: string; system: "mac" | "windows" | "linux"; folders: MacFolder[]; seen_at: string; /** Turned on there: work may be asked for from wherever they talk to Tensor. */ anywhere?: boolean };
+/** A step left for their yes. */
+export type HeldStep = { id: string; why: string; command: string };
 
 const line = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 /** What the app says of itself, or null when it is not that. */
-export function readMac(body: unknown): Pick<Mac, "name" | "system" | "folders"> | null {
-  const said = body as { name?: unknown; system?: unknown; folders?: unknown } | null;
+export function readMac(body: unknown): Pick<Mac, "name" | "system" | "folders" | "anywhere"> | null {
+  const said = body as { name?: unknown; system?: unknown; folders?: unknown; anywhere?: unknown } | null;
   const system = said?.system;
   if (system !== "mac" && system !== "windows" && system !== "linux") return null;
   if (!Array.isArray(said?.folders)) return null;
@@ -44,7 +47,7 @@ export function readMac(body: unknown): Pick<Mac, "name" | "system" | "folders">
     const name = line(one?.name, 80);
     return id && name ? [{ id, name }] : [];
   });
-  return { name: line(said.name, 80) || "their computer", system, folders };
+  return { name: line(said.name, 80) || "their computer", system, folders, anywhere: said.anywhere === true };
 }
 
 export const isAwake = (mac: Pick<Mac, "seen_at">, now = Date.now()) => now - Date.parse(mac.seen_at) < MAC_AWAKE_MS;
@@ -57,7 +60,7 @@ export async function listMacs(admin: Admin, userId: string): Promise<Mac[]> {
 }
 
 /** The computer is on and awake: kept, and given the work waiting for it. */
-export async function hearFromMac(admin: Admin, userId: string, macId: string, said: Pick<Mac, "name" | "system" | "folders">): Promise<{ jobs: { id: string; job: string; folder: string }[] } | null> {
+export async function hearFromMac(admin: Admin, userId: string, macId: string, said: Pick<Mac, "name" | "system" | "folders" | "anywhere">): Promise<{ jobs: { id: string; job: string; folder: string; approved?: string[] }[] } | null> {
   const row = { ...said, seen_at: new Date().toISOString() };
   const { data: kept, error } = await admin.from(MACS).update(row).eq("id", macId).eq("user_id", userId).select("id");
   if (error) throw error;
@@ -69,9 +72,9 @@ export async function hearFromMac(admin: Admin, userId: string, macId: string, s
       throw refused;
     }
   }
-  const { data, error: unread } = await admin.from(JOBS).select("id, job, mac_folder").eq("user_id", userId).eq("mac_id", macId).eq("status", "running").is("mac_taken_at", null).order("started_at", { ascending: true }).limit(5);
+  const { data, error: unread } = await admin.from(JOBS).select("id, job, mac_folder, mac_approved").eq("user_id", userId).eq("mac_id", macId).eq("status", "running").is("mac_taken_at", null).order("started_at", { ascending: true }).limit(5);
   if (unread) throw unread;
-  return { jobs: ((data ?? []) as { id: string; job: string; mac_folder: string }[]).map((one) => ({ id: one.id, job: one.job, folder: one.mac_folder })) };
+  return { jobs: ((data ?? []) as { id: string; job: string; mac_folder: string; mac_approved?: string[] | null }[]).map((one) => ({ id: one.id, job: one.job, folder: one.mac_folder, ...(one.mac_approved?.length ? { approved: one.mac_approved } : {}) })) };
 }
 
 /** Turned off there: forgotten here, and nothing more is given to it. */
@@ -93,31 +96,119 @@ export function canLinkMac(headers: Pick<Headers, "get">): boolean {
 
 const same = (a: string, b: string) => a.trim().toLowerCase().replace(/[\s_-]+/g, " ") === b.trim().toLowerCase().replace(/[\s_-]+/g, " ");
 
+/** The computers work can be started on from here: the one they are on, and those they let be asked from anywhere. */
+export const reachable = (macs: readonly Mac[], here: string | null): Mac[] => macs.filter((mac) => mac.id === here || mac.anywhere === true);
+
+const folderNames = (mac: Mac) => mac.folders.map((one) => one.name).join(", ");
+
+/** Which computer has the folder: the one they are on first, then one that is awake. */
+function placeOf(macs: readonly Mac[], input: { here: string | null; folder: string; computer?: string | null }): { mac: Mac; folder: MacFolder } | { error: string } {
+  const all = reachable(macs, input.here);
+  if (!all.length) return { error: "Working on their computer is not turned on for where they are now. They turn it on themselves, in the Tensor app on that computer: Settings, This computer. Nothing was started." };
+  const named = input.computer?.trim() ? all.filter((mac) => same(mac.name, input.computer!)) : all;
+  if (!named.length) return { error: `None of their computers is called "${input.computer}". Theirs: ${all.map((mac) => mac.name).join(", ")}. Nothing was started.` };
+  const found = named
+    .flatMap((mac) => mac.folders.filter((one) => same(one.name, input.folder)).map((folder) => ({ mac, folder })))
+    .sort((a, b) => Number(b.mac.id === input.here) - Number(a.mac.id === input.here) || Number(isAwake(b.mac)) - Number(isAwake(a.mac)));
+  const [first] = found;
+  if (!first) {
+    return { error: `"${input.folder}" is not a folder they added to Tensor there. ${named.map((mac) => `On ${mac.name}: ${folderNames(mac) || "none yet"}`).join(". ")}. They add one with Open folder, in the coding side of the app on that computer. Nothing was started.` };
+  }
+  if (!isAwake(first.mac)) {
+    return { error: `${first.mac.name} is not answering just now: it is asleep, offline, or Tensor is closed on it. Nothing was started. Say so. If that code is on their GitHub too and you have work_on_computer, offer to do it there meanwhile, saying that what they have not pushed from ${first.mac.name} is not in it; or offer to do it once it is awake.` };
+  }
+  return first;
+}
+
 /** Gives their computer a job; it starts there within a moment, and comes back to this chat. */
 export async function startMacWork(
   admin: Admin,
-  input: { userId: string; plainChatId: string; macId: string; folder: string; job: string },
-): Promise<{ ok: true; job: BotJob; folder: string } | { ok: false; error: string }> {
+  input: { userId: string; plainChatId: string; here: string | null; folder: string; computer?: string | null; job: string },
+): Promise<{ ok: true; job: BotJob; folder: string; computer: string } | { ok: false; error: string }> {
   const job = input.job.trim().slice(0, 6000);
   if (!job) return { ok: false, error: "Say what the work is." };
-  const mac = (await listMacs(admin, input.userId)).find((one) => one.id === input.macId);
-  if (!mac) return { ok: false, error: "Working on this computer is not turned on. They turn it on themselves, in the Tensor app here: Settings, This computer." };
-  if (!isAwake(mac)) return { ok: false, error: "This computer is not answering just now. Nothing was started. Say so, and offer to try again in a moment." };
-  const folder = mac.folders.find((one) => same(one.name, input.folder));
-  if (!folder) {
-    const names = mac.folders.map((one) => one.name).join(", ");
-    return { ok: false, error: `"${input.folder}" is not a folder they added to Tensor on this computer${names ? `. Theirs are: ${names}` : ", and none is added yet"}. They can add it with Open folder, in the coding side of the app. Nothing was started.` };
-  }
+  const place = placeOf(await listMacs(admin, input.userId), input);
+  if ("error" in place) return { ok: false, error: place.error };
+  return { ok: true, job: await giveJob(admin, { userId: input.userId, plainChatId: input.plainChatId, macId: place.mac.id, folder: place.folder.id, job }), folder: place.folder.name, computer: place.mac.name };
+}
+
+async function giveJob(admin: Admin, input: { userId: string; plainChatId: string; macId: string; folder: string; job: string; approved?: string[] }): Promise<BotJob> {
   const { data, error } = await admin
     .from(JOBS)
-    .insert({ bot_id: null, task_id: null, user_id: input.userId, plain_chat_id: input.plainChatId, job, mac_id: mac.id, mac_folder: folder.id, heartbeat_at: new Date().toISOString() })
+    .insert({
+      bot_id: null, task_id: null, user_id: input.userId, plain_chat_id: input.plainChatId, job: input.job, mac_id: input.macId, mac_folder: input.folder,
+      ...(input.approved ? { mac_approved: input.approved } : {}),
+      heartbeat_at: new Date().toISOString(),
+    })
     .select("*")
     .single();
   if (error) throw error;
   // The computer hears that the conversation changed, and asks for its work then.
   const { updatePlainChat } = await import("@/lib/tensor-chats");
   await updatePlainChat(admin, input.plainChatId, { touch: true }).catch(() => undefined);
-  return { ok: true, job: data as BotJob, folder: folder.name };
+  return data as BotJob;
+}
+
+/* ---------------------------------------------------------------------------
+   What was held back, and their yes to it
+   --------------------------------------------------------------------------- */
+
+/** How long a step waits for their yes. The computer keeps it for a day. */
+const WAITS_FOR_YES_MS = 12 * 60 * 60_000;
+const MAX_HELD = 10;
+const MAX_COMMAND = 2_000;
+
+/** What the computer says it left for their yes. A command is taken whole or not at all: they agree to what they see. */
+export function readHeld(value: unknown): HeldStep[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, MAX_HELD).flatMap((one: Record<string, unknown> | null) => {
+    const id = line(one?.id, 64);
+    const why = line(one?.why, 200);
+    const command = typeof one?.command === "string" ? one.command.trim() : "";
+    return UUID.test(id) && command && command.length <= MAX_COMMAND ? [{ id, why, command }] : [];
+  });
+}
+
+/** The latest work from this conversation that still waits for their yes. */
+async function heldWork(admin: Admin, userId: string, chatId: string, jobId?: string): Promise<BotJob | null> {
+  let query = admin.from(JOBS).select("*").eq("user_id", userId).eq("plain_chat_id", chatId).eq("status", "done").not("mac_held", "is", null).gte("finished_at", new Date(Date.now() - WAITS_FOR_YES_MS).toISOString());
+  if (jobId) query = query.eq("id", jobId);
+  const { data, error } = await query.order("finished_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw error;
+  return (data as BotJob | null) ?? null;
+}
+
+/** What is waiting, to ask them about it again. */
+export async function heldSteps(admin: Admin, userId: string, chatId: string, jobId?: string): Promise<HeldStep[]> {
+  return (await heldWork(admin, userId, chatId, jobId))?.mac_held ?? [];
+}
+
+/** They said yes: the computer does what it held back, once, and carries on from there. */
+export async function goAhead(admin: Admin, input: { userId: string; chatId: string; jobId?: string }): Promise<{ ok: true; steps: HeldStep[] } | { ok: false; error: string }> {
+  const before = await heldWork(admin, input.userId, input.chatId, input.jobId);
+  const steps = before?.mac_held ?? [];
+  if (!before?.mac_id || !steps.length) return { ok: false, error: "Nothing is waiting for their yes: it was done already, or it is too old. Nothing was run. Offer to do the work again." };
+  const mac = (await listMacs(admin, input.userId)).find((one) => one.id === before.mac_id);
+  if (!mac?.anywhere) return { ok: false, error: "That computer no longer lets you be asked from here. Nothing was run." };
+  if (!isAwake(mac)) return { ok: false, error: `${mac.name} is asleep, offline, or Tensor is closed on it. Nothing was run, and it still waits for their yes: they can say so again once it is awake.` };
+  // Said twice, or from two places at once: only the first takes it.
+  const { data: mine, error } = await admin.from(JOBS).update({ mac_held: null }).eq("id", before.id).eq("user_id", input.userId).not("mac_held", "is", null).select("id");
+  if (error) throw error;
+  if (!mine?.length) return { ok: false, error: "They said yes to that already; it is not run twice." };
+  await giveJob(admin, { userId: input.userId, plainChatId: input.chatId, macId: mac.id, folder: before.mac_folder ?? "", job: before.job, approved: steps.map((one) => one.id) });
+  return { ok: true, steps };
+}
+
+/**
+ * They want the work on their computer stopped: it is over here at once, and the computer stops when
+ * it next says how it is going, within seconds. Nothing more is said in the chat about it.
+ */
+export async function stopMacWork(admin: Admin, userId: string, jobId?: string): Promise<number> {
+  let stopping = admin.from(JOBS).update({ status: "failed", error: "Stopped, as they asked. Files it had changed by then are still changed.", finished_at: new Date().toISOString() }).eq("user_id", userId).eq("status", "running").not("mac_id", "is", null);
+  if (jobId) stopping = stopping.eq("id", jobId);
+  const { data, error } = await stopping.select("id");
+  if (error) throw error;
+  return data?.length ?? 0;
 }
 
 const STEPS_KEPT = 80;
@@ -168,8 +259,10 @@ type Outcome = { done: string } | { failed: string };
  * It is over: what came of it is kept, and Tensor tells them in the conversation. Settled once, so
  * a computer that says so twice, or after it was given up on, posts nothing more.
  */
-export async function finishMacJob(admin: Admin, userId: string, jobId: string, outcome: Outcome, macId?: string): Promise<boolean> {
-  const over = { finished_at: new Date().toISOString(), ...("done" in outcome ? { status: "done", result: outcome.done.slice(0, 20_000) } : { status: "failed", error: outcome.failed.slice(0, 500) }) };
+export async function finishMacJob(admin: Admin, userId: string, jobId: string, outcome: Outcome, macId?: string, held: HeldStep[] = []): Promise<boolean> {
+  const over = {
+    ...(held.length && "done" in outcome ? { mac_held: held } : {}),
+    finished_at: new Date().toISOString(), ...("done" in outcome ? { status: "done", result: outcome.done.slice(0, 20_000) } : { status: "failed", error: outcome.failed.slice(0, 500) }) };
   let settling = admin.from(JOBS).update(over).eq("id", jobId).eq("user_id", userId).eq("status", "running").not("mac_id", "is", null);
   if (macId) settling = settling.eq("mac_id", macId);
   const { data, error } = await settling.select("*").maybeSingle();
@@ -177,7 +270,12 @@ export async function finishMacJob(admin: Admin, userId: string, jobId: string, 
   const job = data as BotJob | null;
   if (!job) return false;
   const { tellInChat } = await import("@/lib/tensor-project-work");
-  await tellInChat(admin, job, outcome, "done" in outcome ? outcome.done : null);
+  // Their yes can be given in the conversation only where the computer lets it be asked from anywhere.
+  const askable = held.length && "done" in outcome && (await listMacs(admin, userId)).some((mac) => mac.id === job.mac_id && mac.anywhere);
+  const waiting = askable
+    ? { steps: held, confirm: await import("@/lib/tensor-actions").then(({ sealAction }) => sealAction(admin, job.plain_chat_id, "computer.go_ahead", { job: job.id }, WAITS_FOR_YES_MS)).catch(() => null) }
+    : null;
+  await tellInChat(admin, job, outcome, "done" in outcome ? outcome.done : null, waiting?.confirm ? { steps: waiting.steps, confirm: waiting.confirm } : null);
   return true;
 }
 
@@ -203,15 +301,17 @@ export async function settleQuietMacWork(admin: Admin, now = Date.now()): Promis
   return settled;
 }
 
-/** What Tensor knows of their computer as it answers: "" when there is nothing to say. */
+/** What Tensor knows of their computers as it answers: "" when there is nothing to say. */
 export function macLine(macs: readonly Mac[], here: string | null, canLink: boolean, now = Date.now()): string {
-  const this_ = here ? macs.find((mac) => mac.id === here) : undefined;
-  if (this_) {
-    const folders = this_.folders.map((one) => one.name).join(", ");
-    return `\n\nThey are on their own computer, ${this_.name}, and have turned on letting you work on it (work_on_mac), in the folders they added to Tensor there and nowhere else: ${folders || "none yet; they add one with Open folder, in the coding side of the app"}. That is code and files kept on this computer, apart from the projects you make for them.`;
+  const open = reachable(macs, here);
+  if (open.length) {
+    const list = open
+      .map((mac) => `- ${mac.name}${mac.id === here ? " (the one they are writing on)" : ""}, ${isAwake(mac, now) || mac.id === here ? "awake" : "asleep, offline or closed now: nothing can be started on it until it is awake"}. Folders: ${folderNames(mac) || "none yet; they add one with Open folder, in the coding side of the app there"}`)
+      .join("\n");
+    return `\n\nThey let you work on their own computer (work_on_mac), in the folders they added to Tensor there and nowhere else, wherever they are talking to you from now:\n${list}\nIt has their files as they are, also what they have not pushed. When a folder there and a project or repository are the same code, work in the folder while that computer is awake. To them it is one thing, the project, by its name: say where the work is done only when it matters (the computer is asleep, or something there is not pushed). What was held back there is asked about in this chat; when they say yes, call tensor_do with the confirm you were given (without one, tensor_do computer.go_ahead). When they say to stop the work, tensor_do computer.stop at once.`;
   }
   if (canLink) return "\n\nYou can also work in the folders on their own computer, once they turn it on themselves: Settings, This computer, in this app. It is off now. Tell them only when what they ask for is on their computer, and never say you did such work while it is off.";
   const other = macs[0];
-  if (other) return `\n\nThey let you work on their computer ${other.name}, but only from the Tensor app on it: from where they are now you cannot start that work or see its files. ${isAwake(other, now) ? "It is awake now." : "It is asleep, offline or closed now."} When they ask for it here, say so plainly and offer to do it when they text you from it.`;
+  if (other) return `\n\nThey let you work on their computer ${other.name}, but only when they text you from the Tensor app on it: from where they are now you cannot start that work or see its files. When they ask for it here, say so plainly, and that they can allow it from anywhere on that computer: Settings, This computer.`;
   return "";
 }

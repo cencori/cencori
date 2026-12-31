@@ -46,6 +46,9 @@ export type BotJob = {
   mac_id?: string | null;
   mac_folder?: string | null;
   mac_taken_at?: string | null;
+  /** What it left for their yes; and, on a job that does what they said yes to, which steps. */
+  mac_held?: import("@/lib/tensor-mac-work").HeldStep[] | null;
+  mac_approved?: string[] | null;
 };
 
 /** `projectId`: null once the project it was on is deleted, so its card offers no way into it. */

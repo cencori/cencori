@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const tell = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/tensor-project-work", () => ({ tellInChat: tell }));
+const seal = vi.hoisted(() => vi.fn(async () => "sealed" as string | null));
+vi.mock("@/lib/tensor-actions", () => ({ sealAction: seal }));
 vi.mock("@/lib/tensor-chats", () => ({ updatePlainChat: async () => undefined }));
 
-import { canLinkMac, finishMacJob, hearFromMac, keepMacSteps, macLine, macOfRequest, macWorkGone, readMac, readSteps, settleQuietMacWork, startMacWork, takeMacJob, type Mac } from "./tensor-mac-work";
+import { canLinkMac, finishMacJob, goAhead, hearFromMac, keepMacSteps, macLine, macOfRequest, macWorkGone, readHeld, readMac, readSteps, settleQuietMacWork, startMacWork, stopMacWork, takeMacJob, type Mac } from "./tensor-mac-work";
 
 type Row = Record<string, unknown>;
 const MAC = "11111111-1111-4111-8111-111111111111";
@@ -37,6 +39,7 @@ function db(seed: { macs?: Row[]; jobs?: Row[] } = {}) {
       eq: (key: string, value: unknown) => (tests.push((row) => row[key] === value), chain),
       is: (key: string, value: unknown) => (tests.push((row) => (row[key] ?? null) === value), chain),
       not: (key: string) => (tests.push((row) => (row[key] ?? null) !== null), chain),
+      gte: (key: string, value: string) => (tests.push((row) => String(row[key]) >= value), chain),
       lt: (key: string, value: string) => (tests.push((row) => String(row[key]) < value), chain),
       update: (value: Row) => ((change = value), chain),
       delete: () => ((gone = true), chain),
@@ -55,7 +58,7 @@ function db(seed: { macs?: Row[]; jobs?: Row[] } = {}) {
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const mac = (over: Partial<Mac> = {}): Mac => ({ id: MAC, user_id: "u", name: "Studio Mac", system: "mac", folders: [{ id: "f1", name: "shop-app" }], seen_at: ago(5_000), ...over });
-const start = (admin: never, over = {}) => startMacWork(admin, { userId: "u", plainChatId: "c", macId: MAC, folder: "Shop app", job: "Fix the login page", ...over });
+const start = (admin: never, over = {}) => startMacWork(admin, { userId: "u", plainChatId: "c", here: MAC as string | null, folder: "Shop app", job: "Fix the login page", ...over });
 
 describe("work on their own computer", () => {
   beforeEach(() => tell.mockClear());
@@ -117,12 +120,71 @@ describe("work on their own computer", () => {
     expect(macLine([mac()], MAC, true)).toContain("shop-app");
     expect(macLine([], null, true)).toContain("off now");
     expect(macLine([mac()], null, false)).toContain("cannot start");
+    expect(macLine([mac({ anywhere: true })], null, false)).toMatch(/Studio Mac, awake\. Folders: shop-app/);
+    expect(macLine([mac({ anywhere: true, seen_at: ago(10 * 60_000) })], null, false)).toContain("asleep, offline or closed now");
     expect(macLine([], null, false)).toBe("");
   });
 
   it("keeps only what it knows of what a computer says", () => {
-    expect(readMac({ name: " My  Mac ", system: "mac", folders: [{ id: "a", name: "x", path: "/Users/me" }, {}] })).toEqual({ name: "My Mac", system: "mac", folders: [{ id: "a", name: "x" }] });
+    expect(readMac({ name: " My  Mac ", system: "mac", folders: [{ id: "a", name: "x", path: "/Users/me" }, {}] })).toEqual({ name: "My Mac", system: "mac", folders: [{ id: "a", name: "x" }], anywhere: false });
     expect(readMac({ system: "toaster", folders: [] })).toBeNull();
     expect(readSteps([{ type: "commandExecution", id: "1", command: "npm test", status: "completed", exitCode: 0, aggregatedOutput: "secret" }, { type: "x", id: "2" }, null])).toEqual([{ type: "commandExecution", id: "1", command: "npm test", status: "completed", exitCode: 0 }]);
+  });
+
+  it("is started from anywhere, where the computer allows that", async () => {
+    const from = async (macs: Mac[], over = {}) => {
+      const { admin, tables } = db({ macs: macs as never });
+      return { done: await start(admin, { here: null, ...over }), jobs: tables.tensor_bot_jobs };
+    };
+    expect((await from([mac()])).done).toMatchObject({ ok: false, error: expect.stringContaining("not turned on for where they are") });
+    expect((await from([mac({ anywhere: true })])).done).toMatchObject({ ok: true, computer: "Studio Mac" });
+    const asleep = mac({ anywhere: true, seen_at: ago(10 * 60_000) });
+    expect((await from([asleep])).done).toMatchObject({ ok: false, error: expect.stringMatching(/not answering.*GitHub.*not pushed/) });
+    // The same folder on two: the one that is awake, unless they named the other.
+    const other = mac({ id: "22222222-2222-4222-8222-222222222222", name: "Laptop", anywhere: true });
+    expect((await from([asleep, other])).done).toMatchObject({ ok: true, computer: "Laptop" });
+    expect((await from([asleep, other], { computer: "studio mac" })).done).toMatchObject({ ok: false });
+    expect((await from([mac({ user_id: "other", anywhere: true })])).jobs).toHaveLength(0);
+  });
+
+  const HELD = [{ id: "77777777-7777-4777-8777-777777777777", why: "it sends something out", command: "cd . && git push" }];
+  const working = { id: "j", user_id: "u", plain_chat_id: "c", mac_id: MAC, mac_folder: "f1", job: "Fix it", status: "running", heartbeat_at: ago(0), started_at: ago(0) };
+
+  it("asks for their yes to what was held back, and gives the computer only its ids, once", async () => {
+    const { admin, tables } = db({ macs: [mac({ anywhere: true }) as never], jobs: [{ ...working }] });
+    await finishMacJob(admin, "u", "j", { done: "Fixed." }, MAC, HELD);
+    expect(tell).toHaveBeenCalledWith(admin, expect.anything(), { done: "Fixed." }, "Fixed.", { steps: HELD, confirm: "sealed" });
+    expect(await goAhead(admin, { userId: "u", chatId: "another" })).toMatchObject({ ok: false });
+    expect(await goAhead(admin, { userId: "stranger", chatId: "c" })).toMatchObject({ ok: false });
+    expect(await goAhead(admin, { userId: "u", chatId: "c", jobId: "j" })).toMatchObject({ ok: true, steps: HELD });
+    expect(await goAhead(admin, { userId: "u", chatId: "c", jobId: "j" })).toMatchObject({ ok: false });
+    expect(tables.tensor_bot_jobs).toHaveLength(2);
+    const said = { name: "Studio Mac", system: "mac" as const, folders: [], anywhere: true };
+    const given = (await hearFromMac(admin, "u", MAC, said))!.jobs.find((one) => one.id !== "j");
+    expect(given).toMatchObject({ approved: [HELD[0]!.id], folder: "f1" });
+    expect(JSON.stringify(given)).not.toContain("git push");
+  });
+
+  it("does not ask from a chat when the computer keeps that to itself, and keeps waiting while it is asleep", async () => {
+    const kept = db({ macs: [mac() as never], jobs: [{ ...working }] });
+    await finishMacJob(kept.admin, "u", "j", { done: "Fixed." }, MAC, HELD);
+    expect(tell).toHaveBeenLastCalledWith(kept.admin, expect.anything(), expect.anything(), "Fixed.", null);
+    const asleep = db({ macs: [mac({ anywhere: true, seen_at: ago(10 * 60_000) }) as never], jobs: [{ ...working, status: "done", finished_at: ago(0), mac_held: HELD }] });
+    expect(await goAhead(asleep.admin, { userId: "u", chatId: "c" })).toMatchObject({ ok: false, error: expect.stringContaining("still waits") });
+    expect(asleep.tables.tensor_bot_jobs[0]!.mac_held).toEqual(HELD);
+  });
+
+  it("takes a command whole or not at all", () => {
+    expect(readHeld([...HELD, { ...HELD[0], command: "x".repeat(2_001) }, { ...HELD[0], id: "no" }, null])).toEqual(HELD);
+    expect(readHeld("x")).toEqual([]);
+  });
+
+  it("stops when they say so, and says nothing more about it", async () => {
+    const { admin, tables } = db({ jobs: [{ ...working }, { ...working, id: "theirs", user_id: "other" }, { ...working, id: "cloud", mac_id: null }] });
+    expect(await stopMacWork(admin, "u")).toBe(1);
+    expect(tables.tensor_bot_jobs.map((row) => row.status)).toEqual(["failed", "running", "running"]);
+    expect(await keepMacSteps(admin, "u", MAC, "j", null)).toBe(false);
+    expect(await finishMacJob(admin, "u", "j", { failed: "They stopped it." }, MAC)).toBe(false);
+    expect(tell).not.toHaveBeenCalled();
   });
 });

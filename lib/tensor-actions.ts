@@ -28,7 +28,7 @@ type Param = { type: "string" | "boolean"; description: string; enum?: string[] 
 
 type Action = {
   name: string;
-  area: "projects" | "bots" | "connections" | "memory" | "channels" | "profile";
+  area: "projects" | "bots" | "connections" | "memory" | "channels" | "profile" | "computer";
   description: string;
   params: Record<string, Param>;
   required?: string[];
@@ -548,6 +548,33 @@ const ACTIONS: Action[] = [
     },
   },
   {
+    name: "computer.go_ahead",
+    area: "computer",
+    description: "Run what work on their own computer held back for their yes (deleting, committing, pushing, installing), exactly as it was shown to them. All of it: when they want only part, do not use this; start the work again (work_on_mac) with what they do want.",
+    params: { job: { type: "string", description: "Leave out: the latest work from this chat that is waiting." } },
+    required: [],
+    confirm: true,
+    run: async (context, input) => {
+      if (!context.chatId) throw new ActionError("That is said yes to in the chat it was asked in.");
+      const { goAhead } = await import("@/lib/tensor-mac-work");
+      const done = await goAhead(context.admin, { userId: context.userId, chatId: context.chatId, ...(typeof input.job === "string" && input.job ? { jobId: input.job } : {}) });
+      if (!done.ok) throw new ActionError(done.error);
+      return { started: done.steps.map((one) => one.command), note: "Their computer is running it now. It is not done yet: you come back here with how it went. Say in a few words that you are on it." };
+    },
+  },
+  {
+    name: "computer.stop",
+    area: "computer",
+    description: "Stop the work going on on their own computer now. Files it had changed stay changed.",
+    params: {},
+    required: [],
+    run: async (context) => {
+      const { stopMacWork } = await import("@/lib/tensor-mac-work");
+      const stopped = await stopMacWork(context.admin, context.userId);
+      return stopped ? { stopped, note: "It stops there within seconds. Files it had changed by then stay changed." } : { stopped, note: "Nothing was running on their computer." };
+    },
+  },
+  {
     name: "whatsapp.link",
     area: "channels",
     description:
@@ -941,6 +968,13 @@ export function openAppPending(token: string): AppPending | null {
   }
 }
 
+/** A yes asked for outside an answer (work that came back with something held): the confirmation to keep on its message. */
+export async function sealAction(admin: Admin, chatId: string, action: string, input: Input, forMs: number): Promise<string | null> {
+  const cloud = readTensorCloudConfig();
+  if (!cloud) return null;
+  return sealPending({ action, input, chat: chatId, after: (await latestFromThem(admin, chatId)) ?? "", exp: Date.now() + forMs }, cloud.taskTokenSecret);
+}
+
 /** The newest message they wrote in this conversation: a confirmation holds once it has changed. */
 export async function latestFromThem(admin: Admin, chatId: string): Promise<string | null> {
   const { data } = await admin.from("tensor_chat_messages").select("id").eq("chat_id", chatId).eq("role", "user").order("created_at", { ascending: false }).limit(1).maybeSingle();
@@ -982,7 +1016,11 @@ export async function doAction(
   const asks = typeof action.confirm === "function" ? action.confirm(input) : action.confirm === true;
   if (asks) {
     const after = (await latestFromThem(admin, chatId)) ?? "";
+    // Asked again: what exactly they would be saying yes to.
+    const waiting = name === "computer.go_ahead" ? await (await import("@/lib/tensor-mac-work")).heldSteps(admin, userId, chatId, typeof input.job === "string" && input.job ? input.job : undefined) : null;
+    if (waiting && !waiting.length) return { error: "Nothing on their computer is waiting for their yes: it was done already, or it is too old." };
     return {
+      ...(waiting ? { it_would_run: waiting.map((one) => ({ command: one.command, why: one.why })) } : {}),
       asks_first: true,
       confirm: sealPending({ action: name, input, chat: chatId, after, exp: Date.now() + 30 * 60_000 }, cloud.taskTokenSecret),
       note: "Not done yet: this one waits for their yes. Ask them plainly, saying what it will do. When they say yes in their next message, call tensor_do with only this confirm.",

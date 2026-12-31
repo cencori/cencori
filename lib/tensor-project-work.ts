@@ -2,6 +2,7 @@ import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { BotJob } from "@/lib/tensor-bot-jobs";
+import type { HeldStep } from "@/lib/tensor-mac-work";
 import { noDashes } from "@/lib/tensor-no-dashes";
 import { gatherSteps } from "@/lib/tensor-work-steps";
 
@@ -380,7 +381,7 @@ const REPORT_MODEL = "maximo-atlas-1.5";
  * What Tensor says in the chat when the work is over, in its own words, from what the project's
  * conversation came back with (or why it stopped). Null when it cannot be written.
  */
-async function tellThem(job: BotJob, project: string | null, outcome: { done: string } | { failed: string }): Promise<string | null> {
+async function tellThem(job: BotJob, project: string | null, outcome: { done: string } | { failed: string }, held: HeldStep[] = []): Promise<string | null> {
   const mac = Boolean(job.mac_id);
   const { serverChatCall } = await import("@/lib/tensor-helper-call");
   const what =
@@ -389,7 +390,7 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
       : `It could not be finished. What stopped it: ${outcome.failed.slice(0, 1_000)}`;
   const where = mac ? ", in a folder on their own computer" : project ? `, in their project ${project}` : ", on a website";
   const look = mac
-    ? "The work is in their own files on this computer, which they can open from the work just above: name the files that matter. If something was held back because it needs their yes (deleting, sending code out, installing, going outside the folder), it was NOT done: say exactly what and why it is needed, and that for now they do that part themselves in the coding side, where it can ask them. Say tests passed or a thing works only if what came back says it was run and seen."
+    ? `The work is in their own files on their computer; they may be somewhere else now, so never tell them to open anything: say what changed, and name the files that matter. ${held.length ? `These steps were held back and are NOT done; end by asking whether to go ahead, in one question, since one yes runs all of them exactly as they are: ${JSON.stringify(held.map(({ why, command }) => ({ command, why })))}. Show each command exactly, in code marks, with a plain word on what it does. If they had already asked for it (to push, say), keep it to that one check. Anything else held back that is not among these` : "If something was held back because it needs their yes (deleting, committing or sending code out, installing, going outside the folder), it"} was NOT done: say exactly what and why it is needed, and that they do that part themselves in the coding side, on that computer. Say tests passed or a thing works only if what came back says it was run and seen.`
     : project
     ? `They see the work in the project's preview and files, never a terminal (for code on GitHub, keep the pull request's number and address, the files that matter, whether its tests passed, and every finding of an audit; when it is not pushed yet, offer to open a pull request, and when one is open, that you can merge it): otherwise leave out commands, installs, localhost, ports and file paths; when there is a site or app to look at, or a spreadsheet or another file, say it is ready to look at. It opens beside this chat, from the work just above: never send them anywhere else for it, and say nothing about a computer or how you went about it.`
     : "Say it was sent, submitted or booked only if what the work came back with says the site confirmed it. When it stopped for something of theirs, ask for exactly that, all of it at once; when it is a sign-in, a payment or a check that they are a person, tell them to press Open browser on this work, just above, then Take control, and do that part, then tell you to go on. Never ask them to send you a password or a card number.";
@@ -417,12 +418,20 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
 }
 
 /** Says in the chat what came of work done elsewhere (their own computer), in Tensor's words; `plain` when those cannot be written. */
-export async function tellInChat(admin: Admin, job: BotJob, outcome: { done: string } | { failed: string }, plain: string | null): Promise<void> {
-  const content = (await tellThem(job, null, outcome).catch(() => null)) ?? plain;
-  if (!content) return;
-  const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
+export async function tellInChat(admin: Admin, job: BotJob, outcome: { done: string } | { failed: string }, plain: string | null, waiting: { steps: HeldStep[]; confirm: string } | null = null): Promise<void> {
+  const told = (await tellThem(job, null, outcome, waiting?.steps).catch(() => null)) ?? plain;
+  if (!told) return;
+  // They agree to what they see: a command left out, or not written exactly, is shown under the message.
+  const unseen = waiting?.steps.filter((one) => !told.includes(one.command)) ?? [];
+  const content = unseen.length ? `${told}\n\n\`\`\`\n${unseen.map((one) => one.command).join("\n")}\n\`\`\`` : told;
+  const { addPlainMessage, saveTrace, updatePlainChat } = await import("@/lib/tensor-chats");
   const botId = await chatBotOf(admin, job.plain_chat_id);
   const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content, status: "complete", notify: true, ...(botId ? { botId } : {}) });
+  // Kept on the message, so a plain yes to it, from anywhere, is their yes to these steps (lib/tensor-plain-yes.ts).
+  if (waiting) {
+    await saveTrace(admin, { messageId: message.id, chatId: job.plain_chat_id, parts: [{ type: "text", text: content }, { type: "action", name: "tensor_do", input: { action: "computer.go_ahead", confirm: waiting.confirm }, status: "done" }] })
+      .catch((failure) => console.error(`[Tensor Mac] Keeping what job ${job.id} asked failed`, failure));
+  }
   await admin.from(TABLE).update({ result_message_id: message.id }).eq("id", job.id);
   await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
 }

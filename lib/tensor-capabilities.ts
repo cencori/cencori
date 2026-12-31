@@ -51,7 +51,7 @@ const ABILITIES: Ability[] = [
     plan: true,
     what: "Ship code on their GitHub from any chat, WhatsApp included: fix a bug or build something in one of their repositories, audit it, push a branch, open a pull request, and merge it once they say yes. Their own computer can be off.",
   },
-  { tools: ["work_on_mac"], what: "Work in the folders on their own computer, from this chat: fix and write code, change files, run the tests, and say what came of it. Deleting, sending code out, installing and anything outside the folder is held back." },
+  { tools: ["work_on_mac"], what: "Work in the folders on their own computer, wherever they text from: fix and write code, change files, run the tests, and say what came of it. Deleting, committing, pushing, installing and anything outside the folder waits for their yes here, and they can stop it any time." },
   {
     topic: "browser",
     tools: ["use_browser"],

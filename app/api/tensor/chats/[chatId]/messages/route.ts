@@ -79,7 +79,7 @@ import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-chan
 import { missedNote } from "@/lib/tensor-whatsapp-sent";
 import { replyNote } from "@/lib/tensor-whatsapp-replies";
 import { deviceKind, deviceLine, onPhoneApp } from "@/lib/tensor-device";
-import { canLinkMac, isAwake, listMacs, macLine, macOfRequest, startMacWork } from "@/lib/tensor-mac-work";
+import { canLinkMac, isAwake, listMacs, macLine, macOfRequest, reachable, startMacWork } from "@/lib/tensor-mac-work";
 import { CHOOSE_MODEL_TOOL, chooseModel, DEFAULT_TENSOR_MODEL, modelFor, modelLine, readChosenModel, tensorModel } from "@/lib/tensor-models";
 import type { TensorSpreadsheet } from "@/lib/tensor-sheets";
 
@@ -478,7 +478,7 @@ const ACTIONS_TOOL = {
       "What you can do in Tensor itself for them, as they could in its screens: their projects' settings (Quality, a site's password, environment variables, renaming, archiving, unpublishing, deleting), their bots (yourself included), their bots on WhatsApp (connecting a number, linking their own WhatsApp), their connected apps, and their memory. Look here whenever they ask you to change, check, turn on or off, or remove something in Tensor, before saying it cannot be done. Building, changing code, previewing and publishing stay with work_on_computer.",
     parameters: {
       type: "object",
-      properties: { area: { type: "string", enum: ["projects", "bots", "connections", "memory", "channels", "profile"], description: "Only one area's actions. Leave out for all." } },
+      properties: { area: { type: "string", enum: ["projects", "bots", "connections", "memory", "channels", "profile", "computer"], description: "Only one area's actions. Leave out for all." } },
     },
   },
 } as const;
@@ -778,17 +778,18 @@ const PROJECT_WORK_TOOL = {
     },
   },
 } as const;
-/** Work in a folder on their own computer (lib/tensor-mac-work.ts): offered only in a message written on it, with it turned on. */
+/** Work in a folder on their own computer (lib/tensor-mac-work.ts): offered in a message written on it, or from anywhere they let it be asked from. */
 const MAC_WORK_TOOL = {
   type: "function",
   function: {
     name: "work_on_mac",
     description:
-      "Do work in a folder on the computer they are on now, in the background while this chat goes on: find and fix a bug, change or write code and files, run its tests, look into how something there works. For code and files kept on their own computer, in the folders listed; a project you made for them is work_on_computer instead. Name the folder as it is listed. Give one clear job with everything it needs, in their words where they said how. You can read, change files and run things there freely; deleting, pushing code, installing and leaving the folder are held back and come back to you undone, so do not promise them. A card follows the work, and when it is done you tell them here what came of it. Nothing is done yet when it starts: never say it is. Ask first only when you cannot tell which folder or what they want.",
+      "Do work in a folder on their own computer, in the background while this chat goes on: find and fix a bug, change or write code and files, run its tests, look into how something there works. For code and files kept on their own computer, in the folders listed; a project you made for them is work_on_computer instead. Name the folder as it is listed. Give one clear job with everything it needs, in their words where they said how. You can read, change files and run things there freely; deleting, committing and pushing code, installing and leaving the folder wait for their yes: put them in the job when they asked for them, and they are asked about it here, with the exact command, when the work comes back. Never say those are done before that. A card follows the work, and when it is done you tell them here what came of it. Nothing is done yet when it starts: never say it is. Ask first only when you cannot tell which folder or what they want.",
     parameters: {
       type: "object",
       properties: {
         folder: { type: "string", description: "The folder, by name, exactly as listed." },
+        computer: { type: "string", description: "Which of their computers, by name, only when they have more than one and said which." },
         job: { type: "string", description: "The job, complete enough that nothing has to be explained again." },
       },
       required: ["folder", "job"],
@@ -1456,7 +1457,7 @@ export async function POST(request: NextRequest, context: Context) {
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
       ...(texting && !schedule ? [...NAME_TOOLS, ...(seesChannels ? [CHANNEL_TOOL] : [])] : []),
-      ...(macHere ? [MAC_WORK_TOOL] : []),
+      ...(macReach ? [MAC_WORK_TOOL] : []),
       ...(voiceNotes ? [VOICE_NOTE_TOOL] : []),
       ...(!schedule && !groupRun ? [CHOOSE_MODEL_TOOL] : []),
       ...(schedule || groupRun || greeting ? [] : SHOP_CARD_TOOLS.filter((tool) => shopCards.includes(tool.function.name))),
@@ -1571,7 +1572,7 @@ export async function POST(request: NextRequest, context: Context) {
     // Whether their WhatsApp reaches this conversation (lib/tensor-channels.ts).
     group ? Promise.resolve(null) : whatsAppReach(admin, user.id, chat.id).catch(() => null),
     // Their own computers they let Tensor work on (lib/tensor-mac-work.ts): only as they write themselves.
-    group || serverRun ? Promise.resolve([]) : listMacs(admin, user.id).catch(() => []),
+    group || (serverRun && !channelRun) || schedule ? Promise.resolve([]) : listMacs(admin, user.id).catch(() => []),
     // Their main chat and their channels are one Tensor: what was said in the others that bears on
     // this message (lib/tensor-other-conversations.ts). Not where Tensor speaks first.
     texting && !schedule && !greeting && !checkingIn && !group
@@ -1581,7 +1582,8 @@ export async function POST(request: NextRequest, context: Context) {
       : Promise.resolve(""),
   ]);
   const canLink = !serverRun && !group && canLinkMac(request.headers);
-  const macHere = canLink ? macs.find((mac) => mac.id === macOfRequest(request.headers) && isAwake(mac)) : undefined;
+  const macHere = canLink ? (macs.find((mac) => mac.id === macOfRequest(request.headers) && isAwake(mac))?.id ?? null) : null;
+  const macReach = reachable(macs, macHere).some((mac) => isAwake(mac));
   timing.context = Date.now() - began;
   // Asked outright for the academic version of research done here, Tensor starts it: the first call
   // must be deep_research. Left to itself, a model has answered such a request by narrating a
@@ -1714,7 +1716,7 @@ export async function POST(request: NextRequest, context: Context) {
     // A chat without a bot's computer: its documents and spreadsheets all the same.
     (chatBot ? "" : `${docsHere ? `\n\n${docsHere}` : ""}${sheetsHere ? `\n\n${sheetsHere}` : ""}`) +
     whatsappLine +
-    macLine(macs, macHere?.id ?? null, canLink) +
+    macLine(macs, macHere, canLink) +
     panelLine +
     // What this conversation said before the part sent below (a long chat's summary).
     summaryLine(chatSummary) +
@@ -3072,14 +3074,14 @@ export async function POST(request: NextRequest, context: Context) {
                 ? { started: "You are on it, in the background; they see it as a card, and you come back with what came of it when it is done. Say in a few words what you are doing for them, as yourself doing it: nothing about a computer, a project, or an earlier way that did not work. Do not do the work here." }
                 : { error: started.error };
             } else if (action.name === "work_on_mac") {
-              const started = macHere
-                ? await startMacWork(admin, { userId: user.id, plainChatId: chat.id, macId: macHere.id, folder: action.input.folder ?? "", job: action.input.job ?? "" }).catch((failure: unknown) => {
+              const started = macs.length
+                ? await startMacWork(admin, { userId: user.id, plainChatId: chat.id, here: macHere, folder: action.input.folder ?? "", computer: action.input.computer || null, job: action.input.job ?? "" }).catch((failure: unknown) => {
                     console.error("[Tensor Chats] Starting work on their computer failed", failure);
                     return { ok: false as const, error: "It could not be started just now. Nothing was changed." };
                   })
-                : { ok: false as const, error: "That is only started from the Tensor app on their computer. Nothing was started." };
+                : { ok: false as const, error: "None of their computers can be worked on from here. Nothing was started." };
               step = started.ok
-                ? { type: "action", name: action.name, input: { job: started.job.job.slice(0, 300), jobId: started.job.id, folder: started.folder }, status: "done" }
+                ? { type: "action", name: action.name, input: { job: started.job.job.slice(0, 300), jobId: started.job.id, folder: started.folder, computer: started.computer }, status: "done" }
                 : { type: "action", name: action.name, input: { job: (action.input.job ?? "").slice(0, 300), folder: action.input.folder ?? "" }, status: "failed", error: started.error };
               result = started.ok
                 ? { started: "It has been given to their computer and starts in a moment; they see it as a card, and you come back with what came of it. Nothing is done yet. Say in a few words what you are on." }
@@ -3507,7 +3509,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "work_on_mac") {
     const job = text("job", 6000);
-    return job ? { name: "work_on_mac", input: { job, folder: text("folder", 80) } } : null;
+    return job ? { name: "work_on_mac", input: { job, folder: text("folder", 80), computer: text("computer", 80) } } : null;
   }
   if (call.function.name === "rename_yourself") return { name: "rename_yourself", input: { name: text("name", 40) } };
   if (call.function.name === "watch_email") return { name: "watch_email", input: { when: text("when", 12), which: text("which", 800) } };
