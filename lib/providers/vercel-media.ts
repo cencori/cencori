@@ -1,6 +1,7 @@
 import { safeProviderFetch } from '@/lib/security/outbound-url';
 import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { ProviderError, normalizeProviderError } from './errors';
+import { accountRefusal } from './vercel-account';
 import type { VercelModel } from './vercel-models';
 import { vercelKey } from './vercel-routed';
 import { VERCEL_BASE_URL } from './vercel-routes';
@@ -52,6 +53,8 @@ async function call(model: VercelModel, url: string, body: Json, options: Vercel
     if (response.ok) return answer;
     // Only the message: the rest of Vercel's error is routing detail.
     const message = text(record(answer.error).message) || `Request failed with status ${response.status}`;
+    const refusal = accountRefusal(response.status, message);
+    if (refusal) throw new ProviderError(model.provider, refusal, undefined, true, 503);
     throw normalizeProviderError(model.provider, Object.assign(new Error(message), {
         status: response.status, headers: Object.fromEntries(response.headers),
     }));

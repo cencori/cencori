@@ -1,3 +1,5 @@
+import { APIError } from 'openai';
+import { accountRefusal } from '@/lib/providers/vercel-account';
 import { positive, VideoExpiredError, videoFetch, type StartedVideo, type VideoInput, type VideoTask } from '@/lib/video/shared';
 import { listedVideoModel, type VideoResolution } from '@/lib/video/models';
 
@@ -27,6 +29,16 @@ function file(url: string, mediaType?: string) {
     return inline ? { type: 'file', mediaType: inline[1], data: inline[2] } : { type: 'url', url, ...(mediaType ? { mediaType } : {}) };
 }
 
+/** `videoFetch`, with a refusal of Cencori's own account told as an outage. */
+async function gatewayFetch(...request: Parameters<typeof videoFetch>): Promise<Response> {
+    try {
+        return await videoFetch(...request);
+    } catch (error) {
+        const refusal = error instanceof APIError && error.status ? accountRefusal(error.status, error.message) : null;
+        throw refusal ? APIError.generate(503, { error: { message: refusal } }, refusal, new Headers()) : error;
+    }
+}
+
 export async function start(apiKey: string, model: string, input: VideoInput, idempotencyKey: string): Promise<StartedVideo> {
     const frames = input.images.filter(({ role }) => role !== 'reference_image');
     const references = [
@@ -35,7 +47,7 @@ export async function start(apiKey: string, model: string, input: VideoInput, id
     ];
     const spec = listedVideoModel(model);
     const option = spec?.resolutionOption;
-    const response = await videoFetch(`${BASE_URL}/start`, apiKey, {
+    const response = await gatewayFetch(`${BASE_URL}/start`, apiKey, {
         method: 'POST',
         headers: { ...headers(model), 'idempotency-key': idempotencyKey },
         body: JSON.stringify({
@@ -57,7 +69,7 @@ export async function start(apiKey: string, model: string, input: VideoInput, id
 
 /** A finished job's answer can carry the whole file, up to 24 MB, so it is given longer than most. */
 async function status(apiKey: string, model: string, upstreamId: string): Promise<Status> {
-    const response = await videoFetch(`${BASE_URL}/status`, apiKey, { method: 'POST', headers: headers(model), body: JSON.stringify({ operation: JSON.parse(upstreamId) }) }, 120_000);
+    const response = await gatewayFetch(`${BASE_URL}/status`, apiKey, { method: 'POST', headers: headers(model), body: JSON.stringify({ operation: JSON.parse(upstreamId) }) }, 120_000);
     return await response.json() as Status;
 }
 

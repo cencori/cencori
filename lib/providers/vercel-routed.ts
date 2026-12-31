@@ -18,6 +18,7 @@ import {
 } from './errors';
 import { OpenAIProvider } from './openai';
 import { OpenAICompatibleProvider } from './openai-compatible';
+import { accountRefusal } from './vercel-account';
 import { VERCEL_BASE_URL, vercelRoute, type VercelRoute } from './vercel-routes';
 import { hasDirectZeroRetention, hasZeroRetention } from './zero-retention';
 
@@ -71,6 +72,14 @@ async function plainError(response: Response): Promise<Response> {
         if (typeof error?.type === 'string') type = error.type;
     } catch {
         // Not JSON: the status says enough.
+    }
+    const refusal = type === 'no_zdr_providers_available' ? null : accountRefusal(response.status, message);
+    if (refusal) {
+        // Asking again won't fund the account, so the SDKs are told not to.
+        return Response.json(
+            { type: 'error', error: { type: 'service_unavailable', message: refusal } },
+            { status: 503, headers: { 'x-should-retry': 'false' } },
+        );
     }
     if (type === 'no_zdr_providers_available') {
         message = 'No provider that keeps zero data can serve this model right now. Try another model marked ZDR.';
