@@ -270,7 +270,7 @@ export async function servedTensorConnections(admin: Admin, userId: string): Pro
     try {
       const { operations, version } = await managedOperations(state.toolkit);
       const slug = row.connector_slug as string;
-      return { id: row.id as string, slug, name: names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }), state, version, operations, asksFirst: asksFirst.get(slug) };
+      return { id: row.id as string, slug, name: names.get(slug) ?? slug, owner: connectionOwner(row as { project_id: string }), state, version, operations, asksFirst: slug === "github" ? [...(asksFirst.get(slug) ?? []), ...operations.map((one) => one.name).filter((name) => /merge/i.test(name) && !/get|list|check/i.test(name))] : asksFirst.get(slug) };
     } catch {
       return null;
     }

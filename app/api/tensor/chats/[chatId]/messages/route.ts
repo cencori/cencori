@@ -765,12 +765,12 @@ const PROJECT_WORK_TOOL = {
   function: {
     name: "work_on_computer",
     description:
-      "Do real work, in the background while this chat goes on: building a site or app, writing or changing code and files, previewing or publishing, anything long. You are the one doing the work, on the project's own computer: speak of it as yourself working, never as handing it over or sending them somewhere. To them there is one you: never say you will use a computer, an editor or a project for it, that one way did not work or a file was too big for it, or that you are switching to another; just say what you are doing for them. Name the project in project (one of theirs, as listed), or give new_project, named for what it is, to start something new. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use. Publishing puts it on the public internet, so it is theirs to ask for: only when they said to publish it, put it online or give them a link, say in the job to publish it and give their words in publish_words. Building something is not asking for that: leave publish_words out, say in the job not to publish it, never promise a link, and offer to publish once they have seen it. A change to a site that is live already is published as part of the work. It runs in the background: a card follows it here, and when it is done you tell them in this chat what came of it. Say in a few words of your own that you are on it. Agree what to build first when it is not clear; once they want it done, start it.",
+      "Do real work, in the background while this chat goes on: building a site or app, writing or changing code and files, previewing or publishing, anything long. You are the one doing the work, on the project's own computer: speak of it as yourself working, never as handing it over or sending them somewhere. To them there is one you: never say you will use a computer, an editor or a project for it, that one way did not work or a file was too big for it, or that you are switching to another; just say what you are doing for them. Name the project in project (one of theirs, as listed; or one of their GitHub repositories, as owner/name, when the code they mean is there: it is set up as a project the first time), or give new_project, named for what it is, to start something new. Give one clear job with everything it needs (what, for whom, decisions made), including the address of any picture they sent that it should use. Publishing puts it on the public internet, so it is theirs to ask for: only when they said to publish it, put it online or give them a link, say in the job to publish it and give their words in publish_words. Building something is not asking for that: leave publish_words out, say in the job not to publish it, never promise a link, and offer to publish once they have seen it. A change to a site that is live already is published as part of the work. It runs in the background: a card follows it here, and when it is done you tell them in this chat what came of it. Say in a few words of your own that you are on it. Agree what to build first when it is not clear; once they want it done, start it.",
     parameters: {
       type: "object",
       properties: {
         job: { type: "string", description: "The job, complete enough that nothing has to be explained again." },
-        project: { type: "string", description: "The project it is on, by name." },
+        project: { type: "string", description: "The project it is on, by name; or their GitHub repository, as owner/name." },
         new_project: { type: "string", description: "A new project to start for this, by name (one to four words)." },
         publish_words: { type: "string", description: "Only when they asked for it to be put online: the words they asked it in, copied exactly from their message ('put it online for me'). Never the words that asked you to build it. They are checked against what they wrote; without them a new site is not published." },
       },
@@ -2641,6 +2641,16 @@ export async function POST(request: NextRequest, context: Context) {
                     const checked = beforeX(tool.operation.name, given);
                     if ("problem" in checked) refused = checked.problem;
                     else showFirst = checked.note;
+                  } else {
+                    const github = await import("@/lib/tensor-github-app-connection");
+                    if (connection.id === github.GITHUB_APP_CONNECTION && tool.operation.name === github.MERGE_PULL_REQUEST) {
+                      const checked = await github.beforeMerge(admin, user.id, given);
+                      if ("problem" in checked) refused = checked.problem;
+                      else {
+                        showFirst = checked.note;
+                        given = checked.input;
+                      }
+                    }
                   }
                   sealed = refused ? null : confirms.sealAppPending({
                     connection: connection.id,

@@ -194,8 +194,19 @@ export async function startProjectWork(
     place = made.place;
   } else if (input.project?.trim()) {
     const found = await findProject(admin, input.userId, input.project);
-    if (!found) return { ok: false, error: `There is no project of theirs named "${input.project.trim()}". Use one of their projects' names, or new_project for something new.` };
-    place = await placeIn(admin, input.userId, found);
+    if (found) place = await placeIn(admin, input.userId, found);
+    else {
+      // Not a project yet: one of their GitHub repositories, made into one as it is first worked on.
+      const { projectForRepository } = await import("@/lib/tensor-github-work");
+      const repo = await projectForRepository(admin, input.userId, { name: input.project }).catch((failure) => {
+        console.error("[Tensor Work] Bringing a repository in failed", failure);
+        return { ok: false as const, error: "Their GitHub could not be looked at just now." };
+      });
+      if (!repo.ok) {
+        return { ok: false, error: `There is no project of theirs named "${input.project.trim()}". As a GitHub repository: ${repo.error} Use one of their projects' names, a repository as owner/name (connect GitHub for them here when it is not connected), or new_project for something new.` };
+      }
+      place = await placeIn(admin, input.userId, { id: repo.projectId, name: repo.name });
+    }
   } else {
     return { ok: false, error: "Name the project (project), or give new_project, named for what it is, for something new." };
   }
@@ -214,8 +225,33 @@ export async function startProjectWork(
 }
 
 /** What the project's conversation is told: the work, from where it came, and how to answer. */
-export function workPrompt(job: string, project: string, mayPublish: boolean | null = null): string {
-  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview; a spreadsheet stays an .xlsx file, opened for them with "node /data/home/tools/tensor.mjs show NAME.xlsx", and never a page about it; and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.${mayPublish ? " They have asked for this one to be put online: whatever the work below says, publish it once it is done and works, and give its address." : mayPublish === null ? "" : " They have not asked for this to be put online: whatever the work below says, do not publish it for the first time, and promise no link; a site that is live already may be updated."}] ${job}`;
+export function workPrompt(job: string, project: string, mayPublish: boolean | null = null, github = ""): string {
+  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview; a spreadsheet stays an .xlsx file, opened for them with "node /data/home/tools/tensor.mjs show NAME.xlsx", and never a page about it; and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.${mayPublish ? " They have asked for this one to be put online: whatever the work below says, publish it once it is done and works, and give its address." : mayPublish === null ? "" : " They have not asked for this to be put online: whatever the work below says, do not publish it for the first time, and promise no link; a site that is live already may be updated."}${github}] ${job}`;
+}
+
+/**
+ * What work on a repository of theirs is told: this project is a copy of it, others may be working
+ * on it too, and only what is pushed reaches them. Empty for a project that did not come from GitHub.
+ */
+async function githubWork(admin: Admin, taskId: string): Promise<string> {
+  const { data: task } = await admin.from("tensor_cloud_tasks").select("repository_url").eq("id", taskId).maybeSingle();
+  if (!(task as { repository_url?: string | null } | null)?.repository_url) return "";
+  const { readGitConnection } = await import("@/lib/tensor-cloud-github");
+  const connection = await readGitConnection(admin, taskId);
+  return connection ? githubLine(connection.repository) : "";
+}
+
+export function githubLine(repository: string): string {
+  return [
+    ` This project is their GitHub repository ${repository}, and the work is on its code, so:`,
+    "- Start from what is on GitHub now: fetch it (the github tool's push_access gives an address to fetch and push with), and never throw away work that is here and not pushed; say so if there is any.",
+    "- Work on a branch of your own from the default branch, or go on with the branch you made for the same piece of work while its pull request is open. Read how the repository does things (its README, its own instructions, its scripts) and keep to it.",
+    "- Before you say it is fixed, run its tests and checks, and say which you ran and how they went, failures included.",
+    "- Commit when it is done. Push the branch, or open a pull request (the github tool), only when the work asks for it: \"push\", \"ship\" and \"publish\" said of this code mean GitHub. Asked to push without saying where, push your branch and open a pull request. When it was not asked for, say it is ready to be.",
+    "- Never merge, and never push to the default branch unless the work says so in so many words: they say yes to a merge in the chat this came from.",
+    "- An audit or a review only reads and runs: change nothing, and answer with what you found, the worst first, each with its file and what goes wrong. Fix it when they ask.",
+    "- They may be on their phone: they cannot open files here. Answer with what was wrong, what changed, the files that matter by name, and the pull request's number and address when there is one.",
+  ].join("\n");
 }
 
 /** What the computer with the browser is told: the thing to do on a site, and how it is done for someone. */
@@ -295,7 +331,7 @@ async function followProjectWork(admin: Admin, job: BotJob, place: Place, starte
     userId: job.user_id,
     taskId: place.taskId,
     cloudChatId: place.chatId,
-    prompt: place.name === null ? webPrompt(job.job) : workPrompt(job.job, place.name, job.may_publish ?? null),
+    prompt: place.name === null ? webPrompt(job.job) : workPrompt(job.job, place.name, job.may_publish ?? null, await githubWork(admin, place.taskId).catch(() => "")),
     // Someone working in the project themselves, or another site before this one: this waits its turn for a while.
     busyWaitMs: (web ? 5 : 3) * 60_000,
     startThread: place.fresh,
@@ -355,7 +391,7 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
   const look = mac
     ? "The work is in their own files on this computer, which they can open from the work just above: name the files that matter. If something was held back because it needs their yes (deleting, sending code out, installing, going outside the folder), it was NOT done: say exactly what and why it is needed, and that for now they do that part themselves in the coding side, where it can ask them. Say tests passed or a thing works only if what came back says it was run and seen."
     : project
-    ? `They see the work in the project's preview and files, never a terminal: leave out commands, installs, localhost, ports and file paths; when there is a site or app to look at, or a spreadsheet or another file, say it is ready to look at. It opens beside this chat, from the work just above: never send them anywhere else for it, and say nothing about a computer or how you went about it.`
+    ? `They see the work in the project's preview and files, never a terminal (for code on GitHub, keep the pull request's number and address, the files that matter, whether its tests passed, and every finding of an audit; when it is not pushed yet, offer to open a pull request, and when one is open, that you can merge it): otherwise leave out commands, installs, localhost, ports and file paths; when there is a site or app to look at, or a spreadsheet or another file, say it is ready to look at. It opens beside this chat, from the work just above: never send them anywhere else for it, and say nothing about a computer or how you went about it.`
     : "Say it was sent, submitted or booked only if what the work came back with says the site confirmed it. When it stopped for something of theirs, ask for exactly that, all of it at once; when it is a sign-in, a payment or a check that they are a person, tell them to press Open browser on this work, just above, then Take control, and do that part, then tell you to go on. Never ask them to send you a password or a card number.";
   const reply = await serverChatCall(
     job.user_id,

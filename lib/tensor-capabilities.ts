@@ -45,6 +45,12 @@ const ABILITIES: Ability[] = [
     plan: true,
     what: "Build things for them, right from this chat: websites, web apps, online stores, booking pages, dashboards, tools, games; change and fix them; publish them live with a link, with a database and sign-in (Supabase) when they need them. Their projects are theirs to keep, and you can pick any of them up again.",
   },
+  {
+    topic: "github",
+    tools: ["work_on_computer"],
+    plan: true,
+    what: "Ship code on their GitHub from any chat, WhatsApp included: fix a bug or build something in one of their repositories, audit it, push a branch, open a pull request, and merge it once they say yes. Their own computer can be off.",
+  },
   { tools: ["work_on_mac"], what: "Work in the folders on their own computer, from this chat: fix and write code, change files, run the tests, and say what came of it. Deleting, sending code out, installing and anything outside the folder is held back." },
   {
     topic: "browser",
