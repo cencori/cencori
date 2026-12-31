@@ -30,6 +30,7 @@ import {
     transcribeAudio,
     resolveProviderModel,
     listTranscriptionModels,
+    STT_MODELS,
     TranscribeRequestError,
     type TranscriptSegment,
     type STTProvider,
@@ -161,7 +162,7 @@ export async function POST(req: NextRequest) {
             if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
             return res;
         }
-        const pricing = await getUsageUnitPricingFromDB(resolved.provider, resolved.model, 'minutes');
+        const pricing = STT_MODELS[resolved.model].listed ? null : await getUsageUnitPricingFromDB(resolved.provider, resolved.model, 'minutes');
 
         // ── Transcribe (validates model, resolves BYOK key, dispatches) ──
         const result = await transcribeAudio(ctx, {
@@ -176,7 +177,7 @@ export async function POST(req: NextRequest) {
 
         // ── Cost tracking (per minute) ──
         const durationMinutes = result.durationSeconds / 60;
-        const providerCost = durationMinutes * pricing.unitPriceUsd;
+        const providerCost = result.costUsd ?? durationMinutes * pricing!.unitPriceUsd;
         const cencoriCharge = result.usesByok ? 0 : withUsageMarkup(providerCost);
 
         const tokenMap = inputPipeline.tokenMap ?? new Map();

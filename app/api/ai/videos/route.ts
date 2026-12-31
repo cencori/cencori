@@ -22,7 +22,7 @@ interface VideoRequest extends VideoInput { model: string; user?: unknown }
 /** The request, checked, or what is wrong with it. */
 function readRequest(body: Record<string, unknown>): VideoRequest | { error: string; message: string } {
     const bad = (message: string, error = 'invalid_request') => ({ error, message });
-    const { prompt, model = DEFAULT_VIDEO_MODEL, images = [], videos = [], resolution = '720p', ratio = '16:9', audio = true, user } = body;
+    const { prompt, model = DEFAULT_VIDEO_MODEL, images = [], videos = [], ratio = '16:9', user } = body;
     if (typeof prompt !== 'string' || !prompt.trim()) return bad('Missing required field: prompt');
     if (prompt.length > 10_000) return bad('Prompt exceeds maximum length of 10000 characters');
     if (typeof model !== 'string' || !Object.hasOwn(VIDEO_MODELS, model)) return bad(`Unsupported video model. Use one of: ${Object.keys(VIDEO_MODELS).join(', ')}.`, 'unsupported_model');
@@ -33,9 +33,14 @@ function readRequest(body: Record<string, unknown>): VideoRequest | { error: str
         return bad(`${model} makes videos of ${lengths} seconds.`);
     }
     const resolutions = videoResolutions(spec);
+    const resolution = body.resolution ?? (resolutions.includes('720p') ? '720p' : resolutions[0]);
+    const canSound = spec.sound !== 'never' && (!spec.soundOnlyAt || spec.soundOnlyAt === resolution);
+    const audio = body.audio ?? canSound;
     if (!(resolutions as unknown[]).includes(resolution)) return bad(`${model} supports resolution ${resolutions.join(', ')}.`);
     if (!(spec.ratios as readonly unknown[]).includes(ratio)) return bad(`${model} supports ratio ${spec.ratios.join(', ')}.`);
     if (typeof audio !== 'boolean') return bad('audio must be true or false');
+    if (audio && !canSound) return bad(spec.soundOnlyAt ? `${model} makes sound only at ${spec.soundOnlyAt}.` : `${model} makes silent videos. Leave audio out or set it to false.`);
+    if (!audio && spec.sound === 'always') return bad(`${model} always makes sound. Leave audio out or set it to true.`);
     if (!Array.isArray(images) || images.length > spec.maxImages) return bad(spec.maxImages ? `images must be a list of up to ${spec.maxImages} for ${model}.` : `${model} makes videos from text only.`);
     if (!Array.isArray(videos) || videos.length > spec.maxVideos) return bad(spec.maxVideos ? `videos must be a list of up to ${spec.maxVideos} for ${model}.` : `${model} does not take reference videos.`);
     const read: VideoImage[] = [];
@@ -43,6 +48,7 @@ function readRequest(body: Record<string, unknown>): VideoRequest | { error: str
         const role = image?.role ?? 'reference_image';
         if (typeof image?.url !== 'string' || !/^(https:\/\/|data:image\/)/.test(image.url)) return bad('Each image needs a url starting with https:// or data:image/.');
         if (!(IMAGE_ROLES as readonly unknown[]).includes(role)) return bad(`An image role must be one of ${IMAGE_ROLES.join(', ')}.`);
+        if (spec.imageRoles && !spec.imageRoles.includes(role as VideoImage['role'])) return bad(`${model} takes images with the role ${spec.imageRoles.join(' or ')}.`);
         read.push({ url: image.url, role: role as VideoImage['role'] });
     }
     const links: string[] = [];
@@ -52,6 +58,9 @@ function readRequest(body: Record<string, unknown>): VideoRequest | { error: str
     }
     const frames = read.filter((image) => image.role !== 'reference_image').length;
     if (frames && (frames < read.length || links.length)) return bad('A first or last frame cannot be combined with reference images or videos.');
+    if (spec.needs === 'image' && !read.length) return bad(`${model} starts from an image. Send one in images with the role first_frame.`);
+    if (spec.needs === 'reference' && !read.length && !links.length) return bad(`${model} needs at least one reference image or video.`);
+    if (spec.maxReferences && read.length + links.length > spec.maxReferences) return bad(`${model} takes up to ${spec.maxReferences} reference images and videos together.`);
     if (spec.referenceSeconds && read.length > frames && seconds !== spec.referenceSeconds) return bad(`${model} makes videos of ${spec.referenceSeconds} seconds from reference images.`);
     if (spec.providers[0]!.id === 'vercel' && read.reduce((sum, { url }) => sum + (url.startsWith('data:') ? url.length : 0), 0) > MAX_INLINE_CHARS) {
         return bad(`Images sent inline to ${model} may be 180 KB in total. Send https:// links instead.`);

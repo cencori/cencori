@@ -15,9 +15,10 @@ import {
     Ai21, Cerebras,
     Cloudflare, DeepInfra, Fireworks, Nvidia,
     SambaNova, Upstage, Minimax, Moonshot,
-    Stepfun, Baseten, Alibaba, Baidu, ZAI,
+    Stepfun, Baseten, Alibaba, Baidu, ZAI, Microsoft,
 } from "@/components/icons/provider-icons";
 import { SUPPORTED_PROVIDERS, type AIModel, type ModelCapabilities } from "@/lib/providers/config";
+import { ProviderMonogram } from "@/components/dashboard/ProviderLogo";
 import { hasZeroRetention } from "@/lib/providers/zero-retention";
 import { formatContextWindow, getModelDisplayPrice } from "@/lib/providers/display-pricing";
 import { CENCORI_PROVIDER_LABEL, publicProviderDisplayName, publicProviderLabel } from "@/lib/providers/branding";
@@ -141,6 +142,8 @@ const PROVIDER_ICONS: Record<string, (size: number) => React.ReactNode> = {
     baseten: (s) => <Baseten.Avatar size={s} />,
     alibaba: (s) => <Alibaba.Color size={s} />,
     baidu: (s) => <Baidu.Color size={s} />,
+    amazon: (s) => <AmazonIcon size={s} />,
+    microsoft: (s) => <Microsoft.Color size={s} />,
     zai: (s) => <ZAI size={s} />,
     bai: (s) => <BAIIcon size={s} />,
     // Judgment provider (TypeSafe Jev) — no brand icon in the set, brand asset
@@ -153,7 +156,7 @@ const PROVIDER_ICONS: Record<string, (size: number) => React.ReactNode> = {
 
 function ProviderIcon({ providerId, size = 16 }: { providerId: string; size?: number }) {
     const Icon = PROVIDER_ICONS[providerId as keyof typeof PROVIDER_ICONS];
-    if (!Icon) return <div className="bg-muted rounded-sm flex items-center justify-center" style={{ width: size, height: size }}><Brain size={size * 0.8} /></div>;
+    if (!Icon) return <ProviderMonogram providerId={providerId} size={size} />;
     return Icon(size);
 }
 
@@ -167,6 +170,7 @@ const TYPE_COLORS: Record<string, string> = {
     vision: "bg-teal-500/10 text-teal-400 border-teal-500/20",
     embedding: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
     image: "bg-pink-500/10 text-pink-400 border-pink-500/20",
+    reranking: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
     judgment: "bg-orange-500/10 text-orange-400 border-orange-500/20",
 };
 
@@ -176,6 +180,7 @@ const CAPABILITY_ICONS: Record<string, React.ComponentProps<typeof HugeiconsIcon
     code: AiProgrammingIcon,
     search: AiSearchIcon,
     embedding: AiNetworkIcon,
+    reranking: AiSearchIcon,
     image: AiImageIcon,
     vision: EyeIcon,
     judgment: JusticeScale01Icon,
@@ -188,6 +193,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
     search: "Search",
     vision: "Vision",
     embedding: "Embedding",
+    reranking: "Reranking",
     image: "Image Generation",
     judgment: "Judgment",
 };

@@ -170,7 +170,8 @@ export async function POST(req: NextRequest) {
             if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
             return res;
         }
-        const pricing = await getUsageUnitPricingFromDB(resolved.provider, resolved.model, 'characters');
+        const reportsCost = VOICE_MODELS[resolved.model]?.billing === 'reported';
+        const pricing = reportsCost ? null : await getUsageUnitPricingFromDB(resolved.provider, resolved.model, 'characters');
         // Providers that bill per second of generated audio are priced per
         // minute of the audio we get back; the per-character rate stays as the
         // fallback for audio we can't measure.
@@ -184,16 +185,18 @@ export async function POST(req: NextRequest) {
         // the duration has to be measured before the request is logged. Those
         // providers synthesize in full before responding anyway, so the client
         // loses only the transfer overlap.
-        const streaming = body.stream === true && !billsByAudio;
+        const streaming = body.stream === true && !billsByAudio && !reportsCost;
         const result = streaming
             ? await generateSpeechStream(ctx, { ...body, input: guardedInput })
             : await generateSpeech(ctx, { ...body, input: guardedInput });
 
         // ── Cost tracking (per minute of audio, or per 1,000 characters) ──
         const audioSeconds = minutePricing && 'audio' in result ? audioDurationSeconds(result.audio) : null;
-        const providerCost = minutePricing && audioSeconds !== null
+        const providerCost = 'costUsd' in result && result.costUsd !== undefined
+            ? result.costUsd
+            : minutePricing && audioSeconds !== null
             ? (audioSeconds / 60) * minutePricing.unitPriceUsd
-            : (result.charCount / 1000) * pricing.unitPriceUsd;
+            : (result.charCount / 1000) * pricing!.unitPriceUsd;
         const cencoriCharge = result.usesByok ? 0 : withUsageMarkup(providerCost);
 
         await logGatewayRequest(ctx, {

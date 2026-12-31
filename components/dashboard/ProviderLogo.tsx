@@ -2,7 +2,21 @@
 
 import Image from "next/image";
 import { AudioLines } from "lucide-react";
-import { OpenAI, Anthropic, Google, Mistral, Cohere, Cerebras, Perplexity, Groq, XAI, Together, Meta, HuggingFace, Qwen, DeepSeek, ZAI, Cloudflare, ElevenLabs, AssemblyAI, Kimi } from "@/components/icons/provider-icons";
+import { OpenAI, Anthropic, Google, Mistral, Cohere, Cerebras, Perplexity, Groq, XAI, Together, Meta, HuggingFace, Qwen, DeepSeek, ZAI, Cloudflare, ElevenLabs, AssemblyAI, Kimi, Aws, Baseten, Fireworks, LangChain, Microsoft, Minimax, Nvidia, Stepfun, Upstage } from "@/components/icons/provider-icons";
+import { getProvider } from "@/lib/providers/config";
+
+/** The first letter of a provider's name, for the many with no mark in our set. */
+export function ProviderMonogram({ providerId, size = 16 }: { providerId: string; size?: number }) {
+    return (
+        <span
+            aria-hidden
+            className="inline-flex shrink-0 items-center justify-center rounded-sm bg-muted font-medium text-muted-foreground"
+            style={{ width: size, height: size, fontSize: Math.round(size * 0.6), lineHeight: 1 }}
+        >
+            {(getProvider(providerId)?.name ?? providerId).charAt(0).toUpperCase()}
+        </span>
+    );
+}
 
 /**
  * Brand mark for a provider id (as stored on ai_requests.provider and in
@@ -28,6 +42,15 @@ export function getProviderLogoMark(providerId: string, size = 20): React.ReactN
         case "deepseek": return <DeepSeek.Color size={size} />;
         case "moonshot":
         case "kimi": return <Kimi size={size} />;
+        case "amazon": return <Aws.Color size={size} />;
+        case "baseten": return <Baseten size={size} />;
+        case "fireworks": return <Fireworks.Color size={size} />;
+        case "langchain": return <LangChain.Color size={size} />;
+        case "microsoft": return <Microsoft.Color size={size} />;
+        case "minimax": return <Minimax.Color size={size} />;
+        case "nvidia": return <Nvidia.Color size={size} />;
+        case "stepfun": return <Stepfun.Color size={size} />;
+        case "upstage": return <Upstage.Color size={size} />;
         case "zai": return <ZAI size={size} />;
         case "cerebras": return <Cerebras.Color size={size} />;
         case "cloudflare": return <Cloudflare.Color size={size} />;

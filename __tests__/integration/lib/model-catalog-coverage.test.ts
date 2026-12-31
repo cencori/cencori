@@ -20,6 +20,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
+import { LISTED_VIDEO_MODELS } from '@/lib/video/listed';
+import { vercelModel } from '@/lib/providers/vercel-models';
 import { isExplicitlyFree } from '@/lib/providers/pricing';
 import { getTestSupabaseClient } from '../utils/db-helpers';
 
@@ -84,7 +86,13 @@ describe('model catalog pricing coverage', () => {
                 !priced.has(key) && !isExplicitlyFree(provider, model))
             .map(({ key }) => key);
 
-        const unexpected = unpriced.filter((key) => !(key in KNOWN_UNPRICED));
+        // Models from Vercel billed by the image, search or video are charged what it reports, not from this table.
+        const billedAsReported = (key: string) => {
+            const id = key.slice(key.indexOf(':') + 1);
+            const listed = vercelModel(id);
+            return Object.hasOwn(LISTED_VIDEO_MODELS, id) || (listed !== null && !listed.tokens);
+        };
+        const unexpected = unpriced.filter((key) => !(key in KNOWN_UNPRICED) && !billedAsReported(key));
 
         expect(
             unexpected,
@@ -130,7 +138,8 @@ describe('model catalog pricing coverage', () => {
             .filter((provider) =>
                 !(provider.id in OPENAI_COMPATIBLE_ENDPOINTS)
                 && !FIRST_CLASS_PROVIDERS.has(provider.id)
-                && !DEDICATED_PATH_PROVIDERS.has(provider.id))
+                && !DEDICATED_PATH_PROVIDERS.has(provider.id)
+                && !provider.models.every((model) => vercelModel(model.id) || Object.hasOwn(LISTED_VIDEO_MODELS, model.id)))
             .map((provider) => provider.id);
 
         expect(unroutable, `Providers with models but no route: ${unroutable.join(', ')}`)

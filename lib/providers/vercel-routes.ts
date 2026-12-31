@@ -20,6 +20,8 @@
  *
  * Client-safe: the catalog page reads it for the ZDR badge.
  */
+import { VERCEL_MODELS } from './vercel-models.generated';
+
 export const VERCEL_BASE_URL = 'https://ai-gateway.vercel.sh/v1';
 
 export interface VercelRoute {
@@ -115,15 +117,24 @@ const ROUTES: Record<string, Record<string, VercelRoute>> = {
     },
 };
 
-export function vercelRoute(provider: string, model: string): VercelRoute | null {
-    const routes = Object.hasOwn(ROUTES, provider) ? ROUTES[provider]! : null;
-    return routes && Object.hasOwn(routes, model) ? routes[model]! : null;
-}
-
-export const VERCEL_ROUTED_PROVIDERS: readonly string[] = Object.keys(ROUTES);
-
-/** Every route, for tests and checks against Vercel's live list. */
-export function allVercelRoutes(): Array<{ provider: string; model: string; route: VercelRoute }> {
+/** The routes chosen by hand above. */
+export function curatedVercelRoutes(): Array<{ provider: string; model: string; route: VercelRoute }> {
     return Object.entries(ROUTES).flatMap(([provider, models]) =>
         Object.entries(models).map(([model, route]) => ({ provider, model, route })));
 }
+
+// Models that only Vercel serves for Cencori have no direct key to fall back to, unless their
+// provider is one Cencori also holds a key for.
+const GENERATED = new Map(VERCEL_MODELS.map((model) =>
+    [`${model.provider}:${model.id}`, first(model.vercelId, model.zeroRetention, model.hosts)]));
+
+export function vercelRoute(provider: string, model: string): VercelRoute | null {
+    const routes = Object.hasOwn(ROUTES, provider) ? ROUTES[provider]! : null;
+    return routes && Object.hasOwn(routes, model) ? routes[model]! : GENERATED.get(`${provider}:${model}`) ?? null;
+}
+
+/** Providers with at least one chat model that Vercel serves. */
+export const VERCEL_ROUTED_PROVIDERS: readonly string[] = [...new Set([
+    ...Object.keys(ROUTES),
+    ...VERCEL_MODELS.filter((model) => model.kind === 'chat').map((model) => model.provider),
+])];

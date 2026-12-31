@@ -59,6 +59,8 @@ await fs.writeFile('hello.mp3', Buffer.from(audio));
 | `spitch-tts` | Spitch | `sade`, `funmi`, `segun`, `femi`, `amara`, `amina`, `aliyu`, `hasan`, `ngozi`, `obinna`, `henry`, `kani` | `sade` |
 | `eleven_turbo_v2_5`, `eleven_flash_v2_5`, `eleven_multilingual_v2` | ElevenLabs | (voice is an id) | `21m00Tcm4TlvDq8ikWAM` |
 
+Another 28 models, from ElevenLabs, Google, Microsoft, Fish Audio, Inworld, xAI and others, make `mp3` and `wav`. They run on Cencori credits only, are charged what the provider reports, and don't stream. Without a `voice` they use their own default. The `Content-Type` header says which format came back.
+
 The authoritative, always-current list comes from `GET /v1/audio/voices`, which returns each model with its `voices`, `default_voice`, `formats`, and `max_input_chars`. Omit `voice` to get the default.
 
 ### Response
@@ -127,6 +129,8 @@ There is no explicit audio-duration cap in Cencori; the 25MB size cap and the 55
 | `nova-3` | Deepgram | ✓ | Fast, cheap, word timestamps |
 | `assemblyai-universal` | AssemblyAI | ✓ | Strong long-form + speaker labels |
 | `spitch-stt` | Spitch | — | **African languages** |
+
+Another 18 models, from OpenAI, Google, Mistral, AssemblyAI and others, are listed by `GET /v1/audio/transcriptions`. They run on Cencori credits only and don't label speakers.
 
 ### Response formats
 

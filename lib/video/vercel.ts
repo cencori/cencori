@@ -1,5 +1,5 @@
 import { positive, VideoExpiredError, videoFetch, type StartedVideo, type VideoInput, type VideoTask } from '@/lib/video/shared';
-import type { VideoResolution } from '@/lib/video/models';
+import { listedVideoModel, type VideoResolution } from '@/lib/video/models';
 
 /**
  * Vercel AI Gateway's background video jobs: the start and status calls its SDK makes
@@ -7,13 +7,16 @@ import type { VideoResolution } from '@/lib/video/models';
  * when checked. Finished videos stay reachable for about a day.
  */
 const BASE_URL = 'https://ai-gateway.vercel.sh/v4/ai/video-model';
-const SIZE: Record<VideoResolution, string> = { '480p': '864x496', '720p': '1280x720', '1080p': '1920x1080', '4k': '3840x2160' };
+const GENERATION_URL = 'https://ai-gateway.vercel.sh/v1/generation';
+const SIZE: Record<VideoResolution, string> = { '480p': '864x496', '720p': '1280x720', '768p': '1366x768', '1080p': '1920x1080', '2k': '2560x1440', '4k': '3840x2160' };
+/** How long a finished video may wait for its cost before it is charged at the list price. */
+const COST_WAIT_MS = 5 * 60_000;
 
 interface Status {
     status?: string;
     error?: string;
     videos?: Array<{ type: 'url'; url: string; mediaType?: string } | { type: 'base64'; data: string; mediaType?: string }>;
-    providerMetadata?: Record<string, { usage?: { completion_tokens?: unknown } } | undefined> | null;
+    providerMetadata?: Record<string, { usage?: { completion_tokens?: unknown }; generationId?: string; asyncJob?: { completedAt?: number } } | undefined> | null;
 }
 
 const headers = (model: string) => ({ 'ai-gateway-protocol-version': '0.0.1', 'ai-gateway-auth-method': 'api-key', 'ai-video-model-specification-version': '4', 'ai-model-id': model });
@@ -30,6 +33,8 @@ export async function start(apiKey: string, model: string, input: VideoInput, id
         ...input.images.filter(({ role }) => role === 'reference_image').map(({ url }) => file(url, 'image/*')),
         ...input.videos.map((url) => file(url, 'video/mp4')),
     ];
+    const spec = listedVideoModel(model);
+    const option = spec?.resolutionOption;
     const response = await videoFetch(`${BASE_URL}/start`, apiKey, {
         method: 'POST',
         headers: { ...headers(model), 'idempotency-key': idempotencyKey },
@@ -37,10 +42,10 @@ export async function start(apiKey: string, model: string, input: VideoInput, id
             prompt: input.prompt,
             n: 1,
             aspectRatio: input.ratio,
-            resolution: SIZE[input.resolution],
+            ...(option ? {} : { resolution: spec?.sizes?.[input.resolution] ?? SIZE[input.resolution] }),
             duration: input.seconds,
             generateAudio: input.audio,
-            providerOptions: {},
+            providerOptions: option ? { [option.vendor]: { [option.key]: option.values[input.resolution] } } : {},
             ...(frames.length ? { frameImages: frames.map(({ url, role }) => ({ image: file(url), frameType: role })) } : {}),
             ...(references.length ? { inputReferences: references } : {}),
         }),
@@ -56,9 +61,28 @@ async function status(apiKey: string, model: string, upstreamId: string): Promis
     return await response.json() as Status;
 }
 
+/** What a finished video cost, which only its own record says. Undefined until that is written. */
+async function reportedCost(apiKey: string, generationId: string | undefined): Promise<number | undefined> {
+    if (!generationId) return undefined;
+    try {
+        const response = await videoFetch(`${GENERATION_URL}?id=${encodeURIComponent(generationId)}`, apiKey, {}, 15_000);
+        return positive((await response.json() as { data?: { total_cost?: unknown } }).data?.total_cost);
+    } catch (error) {
+        console.warn('[Videos] Could not read what a video cost:', error instanceof Error ? error.message : error);
+        return undefined;
+    }
+}
+
 export async function check(apiKey: string, model: string, upstreamId: string): Promise<VideoTask> {
     const job = await status(apiKey, model, upstreamId);
-    if (job.status === 'completed') return { status: 'completed', tokens: positive(job.providerMetadata?.[model.split('/')[0]!]?.usage?.completion_tokens) };
+    if (job.status === 'completed') {
+        const tokens = positive(job.providerMetadata?.[model.split('/')[0]!]?.usage?.completion_tokens);
+        if (!listedVideoModel(model)) return { status: 'completed', tokens };
+        const gateway = job.providerMetadata?.gateway;
+        const costUsd = await reportedCost(apiKey, gateway?.generationId);
+        if (costUsd === undefined && Date.now() - (gateway?.asyncJob?.completedAt ?? 0) < COST_WAIT_MS) return { status: 'in_progress' };
+        return { status: 'completed', tokens, costUsd };
+    }
     if (job.status === 'error' || job.status === 'cancelled') {
         return { status: 'failed', error: job.error?.replace(/^Video generation failed:\s*/, '') || 'The video could not be made.' };
     }

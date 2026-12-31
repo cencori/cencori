@@ -13,6 +13,7 @@ import { applyPinnedConnection, registerByokKey, resolveProviderKeyRow } from '@
 import { getGoogleApiKey } from '@/lib/providers/google-env';
 import { VercelRoutedProvider, vercelAdapter, vercelKey } from '@/lib/providers/vercel-routed';
 import { VERCEL_ROUTED_PROVIDERS, vercelRoute } from '@/lib/providers/vercel-routes';
+import { vercelModel } from '@/lib/providers/vercel-models';
 import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { resolveCustomProviderForProject } from '@/lib/providers/custom-provider-routing';
 import type { AIProvider } from '@/lib/providers/base';
@@ -135,7 +136,8 @@ export function registerDefaultProviders(
     zeroRetention = false,
 ): void {
     const gatewayKey = vercelKey();
-    for (const provider of ['google', 'openai', 'anthropic', 'cohere', ...Object.keys(OPENAI_COMPATIBLE_ENV_VARS)]) {
+    const names = new Set(['google', 'openai', 'anthropic', 'cohere', ...Object.keys(OPENAI_COMPATIBLE_ENV_VARS), ...VERCEL_ROUTED_PROVIDERS]);
+    for (const provider of names) {
         if (router.hasProvider(provider)) continue;
         try {
             const direct = directProvider(provider, transport);
@@ -270,10 +272,13 @@ export function resolveTensorPlanModel(
 
     const normalized = requestedModel.trim().toLowerCase();
     const askedForAuto = !normalized || normalized === 'auto' || normalized === 'tensor-auto';
-    const isOpenWeight = TENSOR_OPEN_WEIGHT_MODEL_MARKERS.some((marker) =>
+    // The markers were chosen for the models Tensor offers. Some that Vercel adds share those words
+    // and cost many times more (deepseek-v4.1-flash-1214-ultrafast), so they are on no lower plan.
+    const added = vercelModel(normalized) !== null;
+    const isOpenWeight = !added && TENSOR_OPEN_WEIGHT_MODEL_MARKERS.some((marker) =>
         normalized.includes(marker),
     );
-    const isStarterModel = TENSOR_STARTER_MODEL_MARKERS.some((marker) =>
+    const isStarterModel = !added && TENSOR_STARTER_MODEL_MARKERS.some((marker) =>
         normalized.includes(marker),
     );
 

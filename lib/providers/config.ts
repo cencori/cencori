@@ -5,6 +5,10 @@
  * with their available models and metadata.
  */
 
+import { LISTED_VIDEO_MODELS } from '@/lib/video/listed';
+import { vercelModelsOf, type VercelModel } from './vercel-models';
+import { VERCEL_VENDORS } from './vercel-vendors';
+
 export interface AIModel {
     id: string;
     name: string;
@@ -51,9 +55,12 @@ export interface AIProviderConfig {
     keyPrefix: string; // Expected API key prefix (e.g., "sk-" for OpenAI)
     keyFormatHint?: string; // Shown under the key input when the saved value is a composite, not a prefixed key
     models: AIModel[];
+    /** False when only Cencori's account reaches it, so a project can't add a key of its own. */
+    ownKey?: false;
 }
 
-export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
+/** Written by hand. SUPPORTED_PROVIDERS, below, adds the models that come from Vercel's list. */
+export const CURATED_PROVIDERS: AIProviderConfig[] = [
     {
         id: 'zai',
         name: 'Z.AI',
@@ -602,6 +609,48 @@ export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
         models: [],
     },
 ];
+
+function catalogModel(model: VercelModel): AIModel {
+    return {
+        id: model.id,
+        name: model.name,
+        type: model.types ?? [model.kind],
+        contextWindow: model.contextWindow ?? 0,
+        description: model.description,
+        ...(model.capabilities ? { capabilities: model.capabilities } : {}),
+        ...(model.addedAt ? { addedAt: model.addedAt } : {}),
+    };
+}
+
+// Voice models are listed by the voice endpoints, like Cencori's other ones.
+const fromVercel = vercelModelsOf('chat', 'embedding', 'reranking', 'image', 'judgment');
+const listedVideos = Object.entries(LISTED_VIDEO_MODELS);
+const modelsFrom = (provider: string): AIModel[] => [
+    ...fromVercel.filter((model) => model.provider === provider).map(catalogModel),
+    ...listedVideos.filter(([, video]) => video.owner === provider).map(([id, video]): AIModel => ({
+        id, name: video.name ?? id, type: ['video'], contextWindow: 0, description: video.description ?? '',
+    })),
+];
+
+/** Every provider and model Cencori offers. */
+export const SUPPORTED_PROVIDERS: AIProviderConfig[] = [
+    ...CURATED_PROVIDERS.map((provider) => ({ ...provider, models: [...provider.models, ...modelsFrom(provider.id)] })),
+    ...[...new Set([...fromVercel.map((model) => model.provider), ...listedVideos.map(([, video]) => video.owner)])]
+        .filter((id) => !CURATED_PROVIDERS.some((provider) => provider.id === id))
+        .map((id): AIProviderConfig => ({
+            id,
+            name: VERCEL_VENDORS[id]?.name ?? id,
+            icon: `/api/providers/${id}/logo`,
+            website: VERCEL_VENDORS[id]?.website ?? '',
+            docsUrl: '',
+            keyPrefix: '',
+            ownKey: false,
+            models: modelsFrom(id),
+        })),
+];
+
+/** Providers a project can add its own key for. */
+export const OWN_KEY_PROVIDERS = SUPPORTED_PROVIDERS.filter((provider) => provider.ownKey !== false);
 
 /**
  * Get provider config by ID

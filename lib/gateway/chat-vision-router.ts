@@ -25,6 +25,7 @@ import {
 import { runGatewayOutputGuard } from '@/lib/gateway/output-guard';
 import { textResponsePayload } from '@/lib/gateway/log-payload';
 import { visionRequestPayload } from '@/lib/vision/guarded';
+import { vercelModel } from '@/lib/providers/vercel-models';
 import { deTokenize } from '@/lib/safety/custom-data-rules';
 import type { SecurityCheckResult } from '@/lib/safety/multi-layer-check';
 import type { UnifiedMessage } from '@/lib/providers/base';
@@ -143,6 +144,7 @@ const VISION_CAPABLE_PATTERNS = [
 ];
 
 function isVisionCapable(model: string): boolean {
+    if (vercelModel(model)?.types?.includes('vision')) return true;
     return VISION_CAPABLE_PATTERNS.some(p => p.test(model));
 }
 

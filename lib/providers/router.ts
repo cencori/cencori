@@ -6,6 +6,7 @@
 
 import { AIProvider } from './base';
 import { ProviderError } from './errors';
+import { vercelModel } from './vercel-models';
 
 const MODEL_ALIASES: Record<string, string> = {
     'gpt-5.4-thinking': 'gpt-5.4',
@@ -25,6 +26,9 @@ const MODEL_ALIASES: Record<string, string> = {
     'claude-sonnet-5.5': 'claude-sonnet-5-5',
     'claude-haiku-5.5': 'claude-haiku-5-5',
     'claude-opus-5.5': 'claude-opus-5-5',
+    'claude-fable-5.2': 'claude-fable-5-2',
+    'claude-opus-5.6': 'claude-opus-5-6',
+    'claude-sonnet-5.6': 'claude-sonnet-5-6',
     // Mistral Large 4: the versioned `mistral-large-4-0` id is what Mistral's
     // docs and native examples use; accept the bare major-version form too
     // (it is what gateways like Vercel advertise) and send the versioned id
@@ -149,6 +153,9 @@ export class ProviderRouter {
         // Check explicit model-to-provider overrides first (handles ambiguous prefixes)
         const override = MODEL_PROVIDER_OVERRIDES[modelName];
         if (override) return override;
+
+        const listed = vercelModel(MODEL_ALIASES[modelName] ?? modelName);
+        if (listed) return listed.provider;
 
         // NOTE: there is deliberately no `:free` suffix rule. OpenRouter (the
         // only provider serving suffixed ids) was removed 2026-09-23, so a
@@ -307,6 +314,8 @@ export class ProviderRouter {
      * HuggingFace models always keep their full author/model ID.
      */
     normalizeModelName(modelName: string, detectedProvider?: string): string {
+        const listed = vercelModel(MODEL_ALIASES[modelName] ?? modelName);
+        if (listed && listed.provider === detectedProvider) return listed.id;
         if (modelName.includes('/')) {
             // For these providers the `vendor/` half is part of the id the
             // provider expects upstream, not a routing prefix to strip:

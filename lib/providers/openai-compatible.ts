@@ -5,6 +5,7 @@
  * Supports: Mistral, Groq, Together, Perplexity, xAI, DeepSeek, Qwen, Moonshot
  */
 
+import { vercelModel } from './vercel-models';
 import OpenAI from 'openai';
 import type { ChatCompletionTool } from 'openai/resources/chat/completions';
 import {
@@ -205,6 +206,12 @@ export function upstreamModel(providerName: string, model: string): string {
     return UPSTREAM_MODEL[providerName]?.[model] ?? model;
 }
 
+/** The caller's, else 0.7. Some of the models listed from Vercel refuse any default but their own, so those get none. */
+function temperatureFor(request: Pick<UnifiedChatRequest, 'model' | 'temperature'>): number | undefined {
+    if (!acceptsTemperature(request.model)) return undefined;
+    return request.temperature ?? (vercelModel(request.model) ? undefined : 0.7);
+}
+
 /**
  * Kimi models that run at one fixed temperature: B.AI answers 400 to any other value, 0.7 included
  * (checked live 2026-12-28). kimi-k3.1-pro takes any.
@@ -352,7 +359,7 @@ export class OpenAICompatibleProvider extends AIProvider {
                 messages: toOpenAIMessages(request.messages, {
                     echoReasoning: echoesReasoning(this.providerName),
                 }) as any,
-                temperature: acceptsTemperature(request.model) ? request.temperature ?? 0.7 : undefined,
+                temperature: temperatureFor(request),
                 max_tokens: request.maxTokens,
                 ...(openAICompatibleReasoningEffort(this.providerName, request) ? { reasoning_effort: openAICompatibleReasoningEffort(this.providerName, request) } : {}),
                 stream: false,
@@ -501,7 +508,7 @@ export class OpenAICompatibleProvider extends AIProvider {
                 messages: toOpenAIMessages(request.messages, {
                     echoReasoning: echoesReasoning(this.providerName),
                 }) as any,
-                temperature: acceptsTemperature(request.model) ? request.temperature ?? 0.7 : undefined,
+                temperature: temperatureFor(request),
                 max_tokens: request.maxTokens,
                 ...(openAICompatibleReasoningEffort(this.providerName, request) ? { reasoning_effort: openAICompatibleReasoningEffort(this.providerName, request) } : {}),
                 stream: true,

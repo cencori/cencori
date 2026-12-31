@@ -9,7 +9,7 @@ import { TabsContent } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import dynamic from "next/dynamic";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SUPPORTED_PROVIDERS, getModelsForProvider } from "@/lib/providers/config";
+import { OWN_KEY_PROVIDERS, getModelsForProvider } from "@/lib/providers/config";
 import { SettingsPageLabel } from "./SettingsPageLabel";
 import { type ProjectData } from "./types";
 import type { ProjectSettingsState } from "./useProjectSettings";
@@ -78,7 +78,7 @@ export function ProvidersTab({ page, project }: { page: ProjectSettingsState; pr
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="max-h-64">
-                {SUPPORTED_PROVIDERS.map((provider) => (
+                {OWN_KEY_PROVIDERS.map((provider) => (
                   <SelectItem key={provider.id} value={provider.id} className="text-xs">
                     {provider.name}
                   </SelectItem>
@@ -178,7 +178,7 @@ export function ProvidersTab({ page, project }: { page: ProjectSettingsState; pr
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="max-h-64">
-                {SUPPORTED_PROVIDERS.filter(p => p.id !== defaultProvider).map((provider) => (
+                {OWN_KEY_PROVIDERS.filter(p => p.id !== defaultProvider).map((provider) => (
                   <SelectItem key={provider.id} value={provider.id} className="text-xs">
                     {provider.name}
                   </SelectItem>

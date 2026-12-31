@@ -13,6 +13,7 @@ describe('meters', () => {
         ['agents.studio_test', 'models.tokens'],
         ['tensor', 'models.tokens'],
         ['/api/ai/embeddings', 'models.embeddings'],
+        ['/api/ai/rerank', 'models.reranking'],
         ['/api/ai/moderation', 'models.moderation'],
         ['/v1/web/search', 'web.searches'],
         ['web/search', 'web.searches'],

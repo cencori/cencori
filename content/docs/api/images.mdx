@@ -13,6 +13,13 @@ order: 4
 | Google | `gemini-3-pro-image` | High photorealism. Needs your own Google key |
 | Google | `gemini-3.1-flash-image` | Fast. Needs your own Google key |
 
+There are 46 more, from Black Forest Labs (FLUX), Google, ByteDance (Seedream), Recraft, Microsoft, xAI, OpenAI and others. `GET /v1/images/generations` lists every model, and the [model catalog](/docs/ai/models) shows prices. For these:
+
+- They run on Cencori credits, not on your own provider key, and are charged what the provider reports for each image.
+- The image comes back as base64 in `b64_json`, as PNG, JPEG or WebP.
+- Leave `size` out to get the model's own size. A model refuses a size it can't make, and nothing is charged.
+- Only OpenAI's take `quality`. None take `style`.
+
 `dall-e-2`, `dall-e-3`, `gpt-image-1.5`, `gpt-image-1-mini` and `imagen-3` are no longer served by their providers. A request for one returns `400 model_retired`. OpenAI has also retired `gpt-image-1`: a request for it runs on `gpt-image-2`, at that model's price, and the response says so.
 
 ## Usage

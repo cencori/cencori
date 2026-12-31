@@ -18,6 +18,48 @@ A video takes one to several minutes to make, so it is made in the background: s
 | `veo-3.1-fast` | 4, 6 or 8 s | `720p`, `1080p`, `4k` | Faster Veo |
 | `veo-3.1-lite` | 4, 6 or 8 s | `720p`, `1080p` | The lowest cost, from text only |
 
+### More models
+
+These run on Cencori credits only and are charged what the provider reports for each video. A model that takes a first frame makes the video in that image's shape.
+
+| Model | Length | Resolutions | Makes videos from | Sound |
+|-------|--------|-------------|-------------------|-------|
+| `happywan` | 2 to 45 s | `480p`, `720p`, `1080p` | Text | Optional |
+| `happywan-prime` | 2 to 45 s | `480p`, `720p`, `1080p` | Text | Optional |
+| `wan-v2.5-t2v-preview` | 5 or 10 s | `480p`, `720p`, `1080p` | Text | Always |
+| `wan-v2.6-t2v` | 5, 10 or 15 s | `720p`, `1080p` | Text | Optional |
+| `wan-v2.6-i2v` | 2 to 15 s | `720p`, `1080p` | First frame (required) | Optional |
+| `wan-v2.6-i2v-flash` | 2 to 15 s | `720p`, `1080p` | First frame (required) | Optional |
+| `wan-v2.6-r2v` | 2 to 10 s | `720p`, `1080p` | Reference images or videos (required) | Optional |
+| `wan-v2.6-r2v-flash` | 2 to 10 s | `720p`, `1080p` | Reference images or videos (required) | Optional |
+| `wan-v2.7-t2v` | 2 to 15 s | `720p`, `1080p` | Text | Always |
+| `wan-v2.7-r2v` | 2 to 10 s | `720p`, `1080p` | Reference images or videos (required) | Always |
+| `wan-v3.0-video` | 2 to 30 s | `480p`, `720p`, `1080p` | Text, up to 10 images, 5 videos | Optional |
+| `wan-v3.0-video-prime` | 2 to 30 s | `480p`, `720p`, `1080p` | Text, up to 10 images, 5 videos | Optional |
+| `seedance-2.0` | 4 to 15 s | `480p`, `720p`, `1080p`, `4k` | Text, up to 9 images, 3 videos | Optional |
+| `seedance-2.0-fast` | 4 to 15 s | `480p`, `720p` | Text, up to 9 images, 3 videos | Optional |
+| `seedance-2.5` | 4 to 30 s | `480p`, `720p`, `1080p`, `4k` | Text, up to 30 images, 10 videos | Optional |
+| `seedance-2.5-flash` | 4 to 30 s | `480p`, `720p` | Text, up to 10 images, 5 videos | Optional |
+| `seedance-v1.0-pro` | 2 to 12 s | `480p`, `720p`, `1080p` | Text, first and last frame | No |
+| `seedance-v1.0-pro-fast` | 2 to 12 s | `480p`, `720p`, `1080p` | Text, first frame | No |
+| `kling-4.5-preview` | 3 to 45 s | `480p` | Text, first and last frame | Always |
+| `kling-4.0` | 3 to 30 s | `720p`, `1080p`, `4k` | Text, first and last frame | Always |
+| `kling-4.0-flash` | 3 to 20 s | `720p` | Text, first frame | Always |
+| `kling-v3.0-t2v` | 3 to 15 s | `720p`, `1080p` | Text | Optional |
+| `kling-v3.0-i2v` | 3 to 15 s | `720p`, `1080p` | First frame (required) | Optional |
+| `kling-v2.6-t2v` | 5 or 10 s | `720p`, `1080p` | Text | At 1080p |
+| `kling-v2.6-i2v` | 5 or 10 s | `720p`, `1080p` | First frame (required) | At 1080p |
+| `kling-v2.5-turbo-t2v` | 5 or 10 s | `720p`, `1080p` | Text | No |
+| `kling-v2.5-turbo-i2v` | 5 or 10 s | `720p`, `1080p` | First frame (required) | No |
+| `grok-imagine-video` | 1 to 15 s | `480p`, `720p` | Text, first frame | Always |
+| `grok-imagine-video-1.5` | 1 to 15 s | `480p`, `720p`, `1080p` | Text, first and last frame | Always |
+| `grok-imagine-video-1.5-lite` | 1 to 15 s | `480p`, `720p`, `1080p` | Text, first frame | Always |
+| `muse-video-2.0` | 4 to 30 s | `720p` | Text, up to 20 reference images, 5 videos | Always |
+| `minimax-h3` | 4 to 15 s | `768p`, `2k` | Text, up to 9 images, 3 videos | Always |
+| `minimax-h3-max` | 5 to 15 s | `480p`, `768p` | Text, first and last frame | Always |
+| `flux-3.1-video` | 5 to 20 s | `720p` | Text | Always |
+| `heygen-video-1` | 5 to 15 s | `480p`, `768p`, `1080p` | Text | Always |
+
 ## 1. Start a video
 
 ```bash
@@ -55,9 +97,9 @@ The answer is `202` with the video's `id`:
 | `prompt` | Required | What the video shows, up to 10,000 characters |
 | `model` | `seedance-2.6-flash` | A model from the table above |
 | `seconds` | `5`, or `8` for Veo | Length, in whole seconds |
-| `resolution` | `720p` | A resolution the model supports |
+| `resolution` | `720p` | A resolution the model supports. Models without `720p` use their smallest |
 | `ratio` | `16:9` | `16:9`, `9:16`, `1:1`, `4:3`, `3:4` or `21:9`. Veo makes `16:9` and `9:16` |
-| `audio` | `true` | Whether the video has sound |
+| `audio` | `true` | Whether the video has sound. Silent models default to `false` |
 | `images` | None | Up to 10 images (9 for `seedance-2.0-mini`, 3 for Veo), each `{ "url": "https://...", "role": "first_frame" }`. The role is `first_frame`, `last_frame` or `reference_image` (the default) |
 | `videos` | None | Reference videos, each `{ "url": "https://..." }`. Up to 5, or 3 for `seedance-2.0-mini` |
 

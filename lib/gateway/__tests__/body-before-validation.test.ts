@@ -18,6 +18,7 @@ const ROUTES = [
     'app/api/v1/sessions/[id]/turns/route.ts',
     'app/api/ai/completions/route.ts',
     'app/api/ai/embeddings/route.ts',
+    'app/api/ai/rerank/route.ts',
     'app/api/ai/images/generate/route.ts',
     'app/api/ai/audio/speech/route.ts',
 ];

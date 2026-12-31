@@ -19,6 +19,9 @@ import type { SubscriptionTier } from '@/lib/entitlements';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { mapOpenAIQuality, openAIImageParams } from '@/lib/images/openai-params';
 import { withUsageMarkup } from '@/lib/billing/usage-markup';
+import { vercelImage } from '@/lib/providers/vercel-media';
+import { vercelModel, vercelModelsOf } from '@/lib/providers/vercel-models';
+import { vercelKey } from '@/lib/providers/vercel-routed';
 
 // Supported image generation providers
 type ImageProvider = 'openai' | 'google';
@@ -132,7 +135,7 @@ export async function POST(req: NextRequest) {
     // Kept outside the try so the failure path can still log what was sent.
     let promptForLog = '';
     // Set once a provider is about to be called, so its refusals are reported as its own.
-    let attempted: { provider: ImageProvider; model: string } | null = null;
+    let attempted: { provider: string; model: string } | null = null;
 
     try {
         const body = await req.json() as ImageGenerationRequest;
@@ -294,14 +297,18 @@ export async function POST(req: NextRequest) {
                 { requestId: ctx.requestId }
             );
         }
-        const { normalized: model, apiModel } = normalizeModelName(requestedModelResolved || 'gpt-image-2');
-        if (!(model in IMAGE_MODELS)) {
+        const normalizedName = normalizeModelName(requestedModelResolved || 'gpt-image-2');
+        const found = vercelModel(normalizedName.normalized);
+        const listed = found?.kind === 'image' ? found : null;
+        const model = listed?.id ?? normalizedName.normalized;
+        const apiModel = listed?.id ?? normalizedName.apiModel;
+        if (!listed && !Object.hasOwn(IMAGE_MODELS, model)) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'unsupported_model', message: `Unsupported image model: ${model}` }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
         }
-        const provider: ImageProvider = IMAGE_MODELS[model as SupportedModel].provider;
+        const provider = listed?.provider ?? IMAGE_MODELS[model as SupportedModel].provider;
         const size = body.size || '1024x1024';
         const quality = apiModel.startsWith('gpt-image')
             ? (mapOpenAIQuality(body.quality) || 'medium')
@@ -313,7 +320,23 @@ export async function POST(req: NextRequest) {
                 { requestId: ctx.requestId }
             );
         }
-        if (provider === 'google'
+        // Listed models return image data, and only some have a quality or a style to choose.
+        if (listed && (body.style !== undefined || body.responseFormat === 'url' || (body.quality !== undefined && provider !== 'openai'))) {
+            return addGatewayHeaders(
+                NextResponse.json({
+                    error: 'unsupported_image_options',
+                    message: `${model} returns b64_json images and takes no style${provider === 'openai' ? '' : ' or quality'} option.`,
+                }, { status: 400 }),
+                { requestId: ctx.requestId }
+            );
+        }
+        if (listed && !vercelKey()) {
+            return addGatewayHeaders(
+                NextResponse.json({ error: 'provider_not_configured', message: `${model} is not configured on this deployment.` }, { status: 503 }),
+                { requestId: ctx.requestId }
+            );
+        }
+        if (!listed && provider === 'google'
             && (size !== '1024x1024' || quality !== 'standard' || body.style !== undefined || body.responseFormat === 'url')) {
             return addGatewayHeaders(
                 NextResponse.json({
@@ -332,12 +355,14 @@ export async function POST(req: NextRequest) {
             if (refusal.retryAfterSeconds != null) res.headers.set('Retry-After', String(refusal.retryAfterSeconds));
             return res;
         }
+        const sizeAsked = body.size;
         body.size = size;
         body.quality = quality;
 
         // Image cost varies by model, size, and quality. Require an exact
         // deployed variant row instead of falling back to a guessed flat fee.
-        const { data: imagePricing, error: imagePricingError } = await ctx.supabase
+        // Listed models are billed what Vercel says the image cost.
+        const { data: imagePricing, error: imagePricingError } = listed ? { data: null, error: null } : await ctx.supabase
             .from('gateway_image_pricing')
             .select('price_per_image')
             .eq('provider', provider)
@@ -347,8 +372,8 @@ export async function POST(req: NextRequest) {
             .eq('is_active', true)
             .maybeSingle();
         const pricePerImage = Number(imagePricing?.price_per_image);
-        if (imagePricingError || !imagePricing
-            || !Number.isFinite(pricePerImage) || pricePerImage < 0) {
+        if (!listed && (imagePricingError || !imagePricing
+            || !Number.isFinite(pricePerImage) || pricePerImage < 0)) {
             return addGatewayHeaders(
                 NextResponse.json({
                     error: 'pricing_unavailable',
@@ -361,7 +386,7 @@ export async function POST(req: NextRequest) {
         // Get API key for provider (BYOK or default)
         let providerApiKey: string | undefined;
 
-        const { data: providerKey } = await ctx.supabase
+        const { data: providerKey } = listed ? { data: null } : await ctx.supabase
             .from('provider_keys')
             .select('encrypted_key, is_active')
             .eq('project_id', ctx.projectId)
@@ -370,7 +395,7 @@ export async function POST(req: NextRequest) {
 
         if (providerKey?.is_active && providerKey.encrypted_key) {
             providerApiKey = decryptApiKey(providerKey.encrypted_key, ctx.organizationId);
-        } else if (autoRouted) {
+        } else if (autoRouted && !listed) {
             // Auto-router is BYOK-only: never fall back to a managed key.
             const { ByokRequiredError } = await import('@/lib/gateway/auto-router');
             const failure = mapProviderErrorToHttpResponse(
@@ -386,9 +411,9 @@ export async function POST(req: NextRequest) {
             );
         }
         // OpenAI also runs on Cencori's account. Google's image models need the project's own key.
-        const openai = provider === 'openai' ? openAICaller(providerApiKey, 90_000) : null;
+        const openai = provider === 'openai' && !listed ? openAICaller(providerApiKey, 90_000) : null;
 
-        if (provider === 'openai' ? !openai : !providerApiKey) {
+        if (!listed && (provider === 'openai' ? !openai : !providerApiKey)) {
             return addGatewayHeaders(
                 NextResponse.json({
                     error: `No API key configured for ${provider}`,
@@ -403,8 +428,18 @@ export async function POST(req: NextRequest) {
 
         // Generate images
         let result: ImageGenerationResponse;
+        let reportedCost: number | null = null;
         attempted = { provider, model };
-        if (provider === 'openai') {
+        if (listed) {
+            const made = await vercelImage(
+                listed,
+                { prompt: body.prompt, size: sizeAsked, quality: provider === 'openai' ? quality : undefined },
+                { projectId: ctx.projectId, timeoutMs: 90_000 },
+            );
+            if (made.images.length === 0) throw new Error(`${model} returned no image`);
+            reportedCost = made.costUsd;
+            result = { images: made.images.map((b64_json) => ({ b64_json })), model, provider };
+        } else if (provider === 'openai') {
             result = await generateWithOpenAI(openai!, body, apiModel);
         } else if (provider === 'google') {
             result = await generateWithGoogle(providerApiKey!, body, apiModel);
@@ -437,7 +472,7 @@ export async function POST(req: NextRequest) {
             : { ok: true as const };
 
         // Cost tracking (fixed per-image pricing)
-        const providerCost = requestedImageCount * pricePerImage;
+        const providerCost = reportedCost ?? requestedImageCount * pricePerImage;
         const cencoriCharge = providerKey?.is_active && providerKey.encrypted_key ? 0 : withUsageMarkup(providerCost);
 
         await logGatewayRequest(ctx, {
@@ -538,7 +573,7 @@ export async function GET() {
     }
     const variants = (data || []).filter(row => row.model_name in IMAGE_MODELS && row.quality !== 'high');
     const modelNames = Array.from(new Set(variants.map(row => row.model_name)));
-    const models = modelNames.map(name => ({
+    const models: Array<{ name: string; provider: string; description: string; variants: Array<{ size: string; quality: string }> }> = modelNames.map(name => ({
         name,
         provider: IMAGE_MODELS[name as SupportedModel].provider,
         description: IMAGE_MODELS[name as SupportedModel].description,
@@ -546,6 +581,9 @@ export async function GET() {
             .filter(row => row.model_name === name)
             .map(row => ({ size: row.size, quality: row.quality })),
     }));
+    if (vercelKey()) {
+        models.push(...vercelModelsOf('image').map(({ id, provider, description }) => ({ name: id, provider, description, variants: [] })));
+    }
     return NextResponse.json({
         models,
         providers: Array.from(new Set(models.map(model => model.provider))),

@@ -19,14 +19,20 @@
 
 import type { GatewayContext } from '@/lib/gateway-middleware';
 import { decryptApiKey } from '@/lib/encryption';
+import { ProviderError } from '@/lib/providers/errors';
+import { vercelTranscribe } from '@/lib/providers/vercel-media';
+import { vercelModel, vercelModelsOf } from '@/lib/providers/vercel-models';
 import { audioDurationSeconds } from './duration';
 
 export type STTProvider = 'openai' | 'deepgram' | 'assemblyai' | 'spitch' | 'groq' | 'elevenlabs';
 
+/** Those, or the maker of a model reached through Vercel. */
+export type TranscriptionProvider = STTProvider | (string & {});
+
 export interface TranscribeRequest {
     file: File;
     /** Provider is inferred from `model` when omitted (default: openai). */
-    provider?: STTProvider;
+    provider?: TranscriptionProvider;
     model?: string;
     /** ISO language hint. Spitch uses it as the target language. */
     language?: string;
@@ -57,7 +63,9 @@ export interface TranscriptionResult {
     language?: string;
     segments?: TranscriptSegment[];
     words?: TranscriptWord[];
-    provider: STTProvider;
+    /** What the call cost, for models billed that way. */
+    costUsd?: number;
+    provider: TranscriptionProvider;
     model: string;
     usesByok?: boolean;
 }
@@ -79,9 +87,11 @@ export const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // 25MB, matches the OpenAI lim
 // ── Model registry ──────────────────────────────────────────────
 
 interface ModelInfo {
-    provider: STTProvider;
+    provider: TranscriptionProvider;
     description: string;
     diarization: boolean;
+    /** Reached through Vercel, and billed what it says each call cost. */
+    listed?: true;
 }
 
 export const STT_MODELS: Record<string, ModelInfo> = {
@@ -96,6 +106,8 @@ export const STT_MODELS: Record<string, ModelInfo> = {
     // and need model_pricing rows (none exist yet) or transcription 503s.
     'whisper-large-v3': { provider: 'groq', description: 'Whisper Large v3 on Groq — highest accuracy', diarization: false },
     'whisper-large-v3-turbo': { provider: 'groq', description: 'Whisper Large v3 Turbo on Groq — fastest', diarization: false },
+    ...Object.fromEntries(vercelModelsOf('transcription').map(({ id, provider, description }): [string, ModelInfo] =>
+        [id, { provider, description, diarization: false, listed: true }])),
 };
 
 export function listTranscriptionModels() {
@@ -112,7 +124,7 @@ export function listTranscriptionModels() {
  * fetch per-minute pricing before the billable provider call.
  */
 export function resolveProviderModel(req: Pick<TranscribeRequest, 'provider' | 'model'>): {
-    provider: STTProvider;
+    provider: TranscriptionProvider;
     model: string;
 } {
     const model = req.model ?? 'whisper-1';
@@ -165,8 +177,9 @@ export async function transcribeAudio(ctx: GatewayContext, req: TranscribeReques
     }
 
     const { provider, model } = resolveProviderModel(req);
+    if (STT_MODELS[model].listed) return transcribeListed(ctx, provider, model, req);
 
-    const providerKey = await getProviderKey(ctx, provider);
+    const providerKey = await getProviderKey(ctx, provider as STTProvider);
     if (!providerKey) {
         throw new TranscribeRequestError('provider_not_configured', `No ${provider} API key configured`, 400);
     }
@@ -206,6 +219,27 @@ export async function transcribeAudio(ctx: GatewayContext, req: TranscribeReques
         throw new TranscribeRequestError('provider_error', `${provider} did not return a billable audio duration`, 502);
     }
     return { ...result, usesByok: providerKey.usesByok };
+}
+
+async function transcribeListed(ctx: GatewayContext, provider: string, id: string, req: TranscribeRequest): Promise<TranscriptionResult> {
+    const model = vercelModel(id)!;
+    const audio = await req.file.arrayBuffer();
+    const heard = await vercelTranscribe(model, { audio, mediaType: audioContentType(req.file) }, { projectId: ctx.projectId })
+        .catch((error: unknown) => {
+            if (!(error instanceof ProviderError)) throw error;
+            const status = error.status && error.status >= 400 && error.status < 500 && error.status !== 429 ? 400 : error.status === 429 ? 429 : 502;
+            throw new TranscribeRequestError('provider_error', error.message, status);
+        });
+    const seconds = heard.seconds ?? audioDurationSeconds(audio) ?? (heard.segments.at(-1)?.end || 0);
+    return {
+        text: heard.text,
+        language: heard.language ?? req.language,
+        durationSeconds: seconds,
+        segments: heard.segments.length ? heard.segments : undefined,
+        // Vercel reports almost nothing for Voxtral, which it lists by the second: the list price stands.
+        costUsd: Math.max(heard.costUsd, (model.perSecond ?? 0) * seconds),
+        provider, model: id, usesByok: false,
+    };
 }
 
 // ── Provider adapters ───────────────────────────────────────────

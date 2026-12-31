@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SUPPORTED_PROVIDERS } from '../config';
+import { OWN_KEY_PROVIDERS } from '../config';
 
 const MIGRATIONS_DIR = join(__dirname, '../../../supabase/migrations');
 
-// The dashboard offers BYOK for every SUPPORTED_PROVIDERS entry, but the DB only
+// The dashboard offers BYOK for every OWN_KEY_PROVIDERS entry, but the DB only
 // accepts vendors in provider_keys_provider_check. Read the newest migration
 // that defines that constraint and make sure it still covers the catalog.
 function latestAllowedVendors(): { file: string; vendors: Set<string> } {
@@ -22,9 +22,9 @@ function latestAllowedVendors(): { file: string; vendors: Set<string> } {
 }
 
 describe('provider_keys vendor CHECK', () => {
-    it('allows every SUPPORTED_PROVIDERS id', () => {
+    it('allows every provider a project can add its own key for', () => {
         const { file, vendors } = latestAllowedVendors();
-        const missing = SUPPORTED_PROVIDERS.map((p) => p.id).filter((id) => !vendors.has(id));
+        const missing = OWN_KEY_PROVIDERS.map((p) => p.id).filter((id) => !vendors.has(id));
         expect(missing, `add these to a new provider_keys_provider_check migration (latest: ${file})`).toEqual([]);
     });
 });

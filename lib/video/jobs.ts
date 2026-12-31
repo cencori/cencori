@@ -110,7 +110,8 @@ export async function findVideo(supabase: AdminClient, projectId: string, id: st
 export async function settleVideo(supabase: AdminClient, row: VideoRow, task: Pick<VideoTask, 'status' | 'tokens' | 'costUsd' | 'error'>): Promise<VideoRow> {
     const made = task.status === 'completed';
     const listCost = made ? videoCostUsd(shapeOf(row), task.tokens) : 0;
-    const charge = made && !row.request?.free ? withUsageMarkup(listCost) : 0;
+    const owed = VIDEO_MODELS[row.model]?.billsReportedCost ? task.costUsd ?? listCost : listCost;
+    const charge = made && !row.request?.free ? withUsageMarkup(owed) : 0;
     const closed = { status: task.status, charge_usd: charge, error: made ? null : task.error ?? 'The video could not be made.', settled_at: new Date().toISOString(), request: null };
     const { data, error } = await supabase.from('video_generations').update(closed).eq('id', row.id).is('settled_at', null).select('id').maybeSingle();
     if (error) throw new Error(`Could not settle the video: ${error.message}`);

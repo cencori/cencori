@@ -10,7 +10,6 @@ import {
     Trash2,
     Search,
     Check,
-    Brain,
     Settings,
     X,
 } from "lucide-react";
@@ -36,6 +35,7 @@ import { Slider } from "@/components/ui/slider";
 import { UpgradeDialog } from "@/components/billing/UpgradeDialog";
 import { useAuth } from "@/lib/hooks/useAuth";
 import { SUPPORTED_PROVIDERS } from "@/lib/providers/config";
+import { ProviderMonogram, getProviderLogoMark } from "@/components/dashboard/ProviderLogo";
 import { publicProviderDisplayName, publicProviderLabel } from "@/lib/providers/branding";
 import { cn } from "@/lib/utils";
 import { getSessions, saveSession, deleteSession, generateSessionId } from "@/lib/playground-history";
@@ -98,7 +98,7 @@ const allCatalogModels: FlatModel[] = SUPPORTED_PROVIDERS.flatMap((provider) =>
 // models (TypeSafe Jev) are evaluation-only — no chat completions — so they
 // are excluded here and served by POST /v1/judgments instead.
 const chatCatalogModels = allCatalogModels.filter(
-    (m) => !m.type.includes("image") && !m.type.includes("video") && !m.type.includes("embedding") && !m.type.includes("judgment")
+    (m) => !m.type.includes("image") && !m.type.includes("video") && !m.type.includes("embedding") && !m.type.includes("reranking") && !m.type.includes("judgment")
 );
 
 // ─── Provider icon mapping ──────────────────────────────────────────────────
@@ -137,14 +137,7 @@ const PROVIDER_ICONS: Record<string, (size: number) => React.ReactNode> = {
 function ProviderIcon({ providerId, size = 14 }: { providerId: string; size?: number }) {
     const Icon = PROVIDER_ICONS[providerId as keyof typeof PROVIDER_ICONS];
     if (!Icon) {
-        return (
-            <div
-                className="bg-muted rounded-sm flex items-center justify-center shrink-0"
-                style={{ width: size, height: size }}
-            >
-                <Brain className="h-3.5 w-3.5 text-muted-foreground/60" />
-            </div>
-        );
+        return getProviderLogoMark(providerId, size) ?? <ProviderMonogram providerId={providerId} size={size} />;
     }
     return <div className="shrink-0 flex items-center justify-center">{Icon(size)}</div>;
 }

@@ -5,7 +5,7 @@ import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
 import { InvalidRequestError, ServiceUnavailableError } from '@/lib/providers/errors';
 import { AnthropicProvider } from '@/lib/providers/anthropic';
 import { VercelRoutedProvider, routeLegs, vercelFetch, worthAnotherRoute } from '@/lib/providers/vercel-routed';
-import { allVercelRoutes, vercelRoute } from '@/lib/providers/vercel-routes';
+import { curatedVercelRoutes, vercelRoute } from '@/lib/providers/vercel-routes';
 import { hasZeroRetention } from '@/lib/providers/zero-retention';
 
 const answer = (from: string, model: string): UnifiedChatResponse => ({
@@ -48,7 +48,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('the route list', () => {
     it('names only models in the catalog, or the retired DeepSeek id', () => {
         const catalog = new Set(SUPPORTED_PROVIDERS.flatMap((p) => p.models.map((m) => `${p.id}/${m.id}`)));
-        for (const { provider, model } of allVercelRoutes()) {
+        for (const { provider, model } of curatedVercelRoutes()) {
             if (model === 'deepseek-v4-flash') continue;
             expect(catalog.has(`${provider}/${model}`), `${provider}/${model}`).toBe(true);
         }

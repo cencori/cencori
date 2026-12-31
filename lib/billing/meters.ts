@@ -41,6 +41,7 @@ export interface MeterDefinition {
 export const METERS = {
     'models.tokens': { category: 'models', label: 'Tokens', unit: 'tokens' },
     'models.embeddings': { category: 'models', label: 'Embeddings', unit: 'tokens' },
+    'models.reranking': { category: 'models', label: 'Reranking', unit: 'requests' },
     'models.moderation': { category: 'models', label: 'Moderation', unit: 'requests' },
     'runtime.runs': { category: 'runtime', label: 'Agent runs', unit: 'runs' },
     'runtime.delegations': { category: 'runtime', label: 'Subagent delegations', unit: 'delegations' },
@@ -132,6 +133,7 @@ export function meterForEndpoint(endpoint: string | null | undefined): MeterId {
     if (/(^|\/)memory\/(search|recall)/.test(path)) return 'memory.searches';
     if (/(^|\/)(memory|knowledge-bases)(\/|$)/.test(path)) return 'memory.writes';
     if (/(^|\/)embeddings(\/|$)/.test(path)) return 'models.embeddings';
+    if (/(^|\/)rerank(\/|$)/.test(path)) return 'models.reranking';
     if (/(^|\/)moderation(\/|$)/.test(path)) return 'models.moderation';
     if (/^channels\/whatsapp|whatsapp/.test(path)) return 'channels.whatsapp';
     if (/^traces/.test(path)) return 'observability.traces';

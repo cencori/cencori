@@ -12,7 +12,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
 import { Check, ChevronRight, Eye, EyeOff, Trash2 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
-import { SUPPORTED_PROVIDERS, type AIProviderConfig } from "@/lib/providers/config";
+import { OWN_KEY_PROVIDERS, type AIProviderConfig } from "@/lib/providers/config";
 import { getProviderLogoMark } from "@/components/dashboard/ProviderLogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -239,9 +239,9 @@ export function ProviderKeyManager({ projectId }: ProviderKeyManagerProps) {
         );
     }
 
-    const totalPages = Math.max(1, Math.ceil(SUPPORTED_PROVIDERS.length / PROVIDERS_PER_PAGE));
+    const totalPages = Math.max(1, Math.ceil(OWN_KEY_PROVIDERS.length / PROVIDERS_PER_PAGE));
     const currentPage = Math.min(page, totalPages);
-    const pageProviders = SUPPORTED_PROVIDERS.slice(
+    const pageProviders = OWN_KEY_PROVIDERS.slice(
         (currentPage - 1) * PROVIDERS_PER_PAGE,
         currentPage * PROVIDERS_PER_PAGE,
     );

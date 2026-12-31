@@ -25,6 +25,7 @@ import { keepsNoText, mayFallBackTo } from '@/lib/gateway/zero-retention';
 import {
     VERCEL_ANTHROPIC_BASE_URL, routeLegs, vercelFetch, vercelKey, worthAnotherRoute, type RouteLeg,
 } from '@/lib/providers/vercel-routed';
+import { vercelModel, vercelModelsOf } from '@/lib/providers/vercel-models';
 import { VERCEL_BASE_URL, vercelRoute } from '@/lib/providers/vercel-routes';
 import { getPricingFromDB } from '@/lib/providers/pricing';
 import { calculateProviderTokenCost } from '@/lib/providers/base';
@@ -78,7 +79,10 @@ export const VISION_PROVIDER_LIMITS = {
         maxBytes: 20 * 1024 * 1024,
         notes: 'No published limits; the cross-provider safe set is applied.',
     },
-} as const satisfies Record<VisionProvider, { formats: readonly string[]; maxBytes: number; notes: string }>;
+} as const satisfies Record<string, { formats: readonly string[]; maxBytes: number; notes: string }>;
+
+/** For the vendors reached through Vercel that publish no limits of their own. */
+const COMMON_LIMITS = VISION_PROVIDER_LIMITS.maximo;
 
 // Universal set that works across all three providers
 export const UNIVERSAL_VISION_FORMATS = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const;
@@ -117,7 +121,7 @@ export const OPENAI_COMPATIBLE_VISION_PROVIDERS = ['maximo', 'bai'] as const;
 
 export type OpenAICompatibleVisionProvider = typeof OPENAI_COMPATIBLE_VISION_PROVIDERS[number];
 
-export type VisionProvider = 'openai' | 'anthropic' | 'google' | OpenAICompatibleVisionProvider;
+export type VisionProvider = 'openai' | 'anthropic' | 'google' | OpenAICompatibleVisionProvider | (string & {});
 
 export interface VisionImage {
     // Provide exactly one of these:
@@ -228,6 +232,11 @@ function resolveModel(requested?: string): ModelInfo & { key: string } {
     const info = VISION_MODELS[key];
     if (info) return { ...info, key };
 
+    const listed = vercelModel(key);
+    if (listed?.types?.includes('vision')) {
+        return { key: listed.id, provider: listed.provider, apiModel: listed.id, description: listed.description };
+    }
+
     // Fallback: infer provider from name prefix so callers can use models we haven't listed
     const lower = key.toLowerCase();
     if (lower.startsWith('gpt') || lower.startsWith('o1') || lower.startsWith('o3')) {
@@ -248,11 +257,11 @@ function resolveModel(requested?: string): ModelInfo & { key: string } {
 }
 
 export function listVisionModels() {
-    return Object.entries(VISION_MODELS).map(([id, info]) => ({
-        id,
-        provider: info.provider,
-        description: info.description,
-    }));
+    return [
+        ...Object.entries(VISION_MODELS).map(([id, info]) => ({ id, provider: info.provider, description: info.description })),
+        ...vercelModelsOf('chat').filter((model) => model.types?.includes('vision'))
+            .map(({ id, provider, description }) => ({ id, provider, description })),
+    ];
 }
 
 // ── Provider key resolution ─────────────────────────────────────
@@ -449,7 +458,9 @@ function imageSizeBytes(img: NormalizedImage): number {
 }
 
 export function validateImageForProvider(img: NormalizedImage, provider: VisionProvider): void {
-    const limits = VISION_PROVIDER_LIMITS[provider];
+    const limits = Object.hasOwn(VISION_PROVIDER_LIMITS, provider)
+        ? VISION_PROVIDER_LIMITS[provider as keyof typeof VISION_PROVIDER_LIMITS]
+        : COMMON_LIMITS;
     const mime = img.mimeType.toLowerCase();
 
     if (!(limits.formats as readonly string[]).includes(mime)) {
@@ -499,7 +510,7 @@ function openaiImageContent(imgs: NormalizedImage[]) {
  * provider quirk fixed for chat (Maximo's WAF User-Agent rule) is fixed here
  * too, and `safeProviderFetch` keeps the SSRF guard consistent across both.
  */
-function openAICompatibleClient(provider: OpenAICompatibleVisionProvider, apiKey: string): OpenAI {
+function openAICompatibleClient(provider: string, apiKey: string): OpenAI {
     const endpoint = OPENAI_COMPATIBLE_ENDPOINTS[provider];
     if (!endpoint) {
         throw new Error(`No OpenAI-compatible endpoint is configured for provider '${provider}'.`);

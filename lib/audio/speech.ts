@@ -19,15 +19,21 @@
 
 import type { GatewayContext } from '@/lib/gateway-middleware';
 import { decryptApiKey } from '@/lib/encryption';
+import { ProviderError } from '@/lib/providers/errors';
+import { vercelSpeech } from '@/lib/providers/vercel-media';
+import { vercelModel, vercelModelsOf, type VercelModel } from '@/lib/providers/vercel-models';
 
 export type TTSProvider = 'openai' | 'deepgram' | 'cartesia' | 'spitch' | 'elevenlabs';
+
+/** Those, or the maker of a model reached through Vercel. */
+export type SpeechProvider = TTSProvider | (string & {});
 
 export type ResponseFormat = 'mp3' | 'opus' | 'aac' | 'flac' | 'wav' | 'pcm';
 
 export interface SpeechRequest {
     input: string;
     /** Provider is inferred from `model` when omitted (default: openai). */
-    provider?: TTSProvider;
+    provider?: SpeechProvider;
     model?: string;
     voice?: string;
     response_format?: ResponseFormat;
@@ -41,9 +47,11 @@ export interface SpeechRequest {
 export interface SpeechResult {
     audio: ArrayBuffer;
     contentType: string;
-    provider: TTSProvider;
+    provider: SpeechProvider;
     model: string;
     voice: string;
+    /** What the provider says it cost, for models billed that way. */
+    costUsd?: number;
     /** Billable unit count (characters of guarded input). */
     charCount: number;
     usesByok: boolean;
@@ -80,7 +88,7 @@ const CONTENT_TYPES: Record<ResponseFormat, string> = {
 // model itself carries the selection.
 
 interface ModelInfo {
-    provider: TTSProvider;
+    provider: SpeechProvider;
     description: string;
     voices: string[];
     defaultVoice: string;
@@ -90,8 +98,20 @@ interface ModelInfo {
      * `audio_seconds` providers bill per second of generated audio, which the
      * route measures from the returned bytes.
      */
-    billing?: 'characters' | 'audio_seconds';
+    billing?: 'characters' | 'audio_seconds' | 'reported';
 }
+
+/** Vendors whose models refuse a request that names no voice. The others pick their own. */
+const DEFAULT_VOICES: Record<string, string> = { deepgram: 'thalia', inworld: 'Ashley', mistral: 'en_paul_neutral' };
+
+const fromVercel = (model: VercelModel): ModelInfo => ({
+    provider: model.provider,
+    description: model.description,
+    voices: [],
+    defaultVoice: model.id === 'flux-tts' ? 'haley' : DEFAULT_VOICES[model.provider] ?? '',
+    formats: ['mp3', 'wav'],
+    billing: 'reported',
+});
 
 export const VOICE_MODELS: Record<string, ModelInfo> = {
     // OpenAI
@@ -143,6 +163,7 @@ export const VOICE_MODELS: Record<string, ModelInfo> = {
     'eleven_turbo_v2_5': { provider: 'elevenlabs', description: 'ElevenLabs Turbo v2.5', voices: [], defaultVoice: '21m00Tcm4TlvDq8ikWAM', formats: ['mp3'] },
     'eleven_flash_v2_5': { provider: 'elevenlabs', description: 'ElevenLabs Flash v2.5', voices: [], defaultVoice: '21m00Tcm4TlvDq8ikWAM', formats: ['mp3'] },
     'eleven_multilingual_v2': { provider: 'elevenlabs', description: 'ElevenLabs Multilingual v2', voices: [], defaultVoice: '21m00Tcm4TlvDq8ikWAM', formats: ['mp3'] },
+    ...Object.fromEntries(vercelModelsOf('speech').map((model) => [model.id, fromVercel(model)])),
 };
 
 /**
@@ -151,7 +172,7 @@ export const VOICE_MODELS: Record<string, ModelInfo> = {
  * so a missing pricing row fails closed instead of charging for dropped audio.
  */
 export function resolveProviderModel(req: Pick<SpeechRequest, 'provider' | 'model'>): {
-    provider: TTSProvider;
+    provider: SpeechProvider;
     model: string;
 } {
     const model = req.model ?? 'tts-1';
@@ -207,7 +228,7 @@ async function getProviderKey(ctx: GatewayContext, provider: TTSProvider): Promi
 // ── Public entry point ──────────────────────────────────────────
 
 interface ResolvedSpeech {
-    provider: TTSProvider;
+    provider: SpeechProvider;
     model: string;
     voice: string;
     response_format: ResponseFormat;
@@ -261,7 +282,8 @@ async function resolveSpeechRequest(ctx: GatewayContext, req: SpeechRequest): Pr
         throw new SpeechRequestError('bad_request', 'speed must be between 0.25 and 4');
     }
 
-    const providerKey = await getProviderKey(ctx, provider);
+    // Listed models are called with Cencori's own key, by vercelSpeech.
+    const providerKey = info.billing === 'reported' ? { key: '', usesByok: false } : await getProviderKey(ctx, provider as TTSProvider);
     if (!providerKey) {
         throw new SpeechRequestError('provider_not_configured', `No ${provider} API key configured`, 400);
     }
@@ -281,6 +303,19 @@ async function resolveSpeechRequest(ctx: GatewayContext, req: SpeechRequest): Pr
 
 export async function generateSpeech(ctx: GatewayContext, req: SpeechRequest): Promise<SpeechResult> {
     const { provider, model, voice, response_format, apiKey, input, params, usesByok } = await resolveSpeechRequest(ctx, req);
+
+    if (VOICE_MODELS[model]!.billing === 'reported') {
+        const made = await vercelSpeech(
+            vercelModel(model)!,
+            { input, voice: voice || undefined, format: response_format, speed: params.speed, language: params.language },
+            { projectId: ctx.projectId },
+        ).catch((error: unknown) => {
+            if (!(error instanceof ProviderError)) throw error;
+            const status = error.status && error.status >= 400 && error.status < 500 && error.status !== 429 ? 400 : error.status === 429 ? 429 : 502;
+            throw new SpeechRequestError('provider_error', error.message, status);
+        });
+        return { ...made, provider, model, voice, charCount: input.length, usesByok: false };
+    }
 
     let audio: ArrayBuffer;
     switch (provider) {
@@ -318,7 +353,7 @@ export interface SpeechStreamResult {
     /** Audio bytes piped from the upstream provider as they arrive. */
     stream: ReadableStream<Uint8Array>;
     contentType: string;
-    provider: TTSProvider;
+    provider: SpeechProvider;
     model: string;
     voice: string;
     charCount: number;
@@ -335,7 +370,7 @@ export interface SpeechStreamResult {
 export async function generateSpeechStream(ctx: GatewayContext, req: SpeechRequest): Promise<SpeechStreamResult> {
     const { provider, model, voice, response_format, apiKey, input, params, usesByok } = await resolveSpeechRequest(ctx, req);
 
-    const stream = await streamSynth(provider, apiKey, params);
+    const stream = await streamSynth(provider as TTSProvider, apiKey, params);
     return {
         stream,
         contentType: CONTENT_TYPES[response_format],

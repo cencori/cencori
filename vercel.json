@@ -230,6 +230,10 @@
             "destination": "/api/ai/embeddings"
         },
         {
+            "source": "/v1/rerank",
+            "destination": "/api/ai/rerank"
+        },
+        {
             "source": "/v1/moderations",
             "destination": "/api/ai/moderation"
         },

@@ -33,7 +33,7 @@ import {
     JudgmentUpstreamError,
     validateJudgmentBody,
 } from '@/lib/judgment/typesafe';
-import { getJudgmentAdapter, resolveJudgmentAdapter } from '@/lib/judgment/registry';
+import { judgmentAdapterFor, resolveJudgmentAdapter } from '@/lib/judgment/registry';
 import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
 import { getModelDisplayPrice } from '@/lib/providers/display-pricing';
 import { withUsageMarkup } from '@/lib/billing/usage-markup';
@@ -60,7 +60,7 @@ export async function GET() {
         context_tokens: JUDGMENT_CONTEXT_TOKENS,
         data: judgmentCatalogEntries().map(({ id, provider, contextWindow }) => {
             const price = getModelDisplayPrice(id, 'judgment');
-            const adapter = getJudgmentAdapter(provider);
+            const adapter = judgmentAdapterFor(provider, id);
             return {
                 id,
                 object: 'model' as const,
@@ -125,7 +125,7 @@ export async function POST(req: NextRequest) {
                 { requestId: ctx.requestId },
             );
         }
-        const adapter = getJudgmentAdapter(provider)!;
+        const adapter = judgmentAdapterFor(provider, model)!;
         // Only Clef reads images; another model would judge without them and say nothing.
         if (judged.images?.length && provider !== 'cloudflare') {
             return addGatewayHeaders(
@@ -190,7 +190,7 @@ export async function POST(req: NextRequest) {
         // Pricing confirmed pre-call so an unpriced model fails closed.
         await performance.timed('price', adapter.price(model, 0));
 
-        const result = await performance.timed('provider', adapter.evaluate(resolved.key, judged));
+        const result = await performance.timed('provider', adapter.evaluate(resolved.key, judged, { projectId: ctx.projectId }));
         // The log and the charge are several database writes in a row; the caller
         // gets the answer first, as on the chat route.
         waitUntil((async () => {
@@ -198,7 +198,7 @@ export async function POST(req: NextRequest) {
             // that answered, falling back to the requested id for pricing.
             let costUsd = 0;
             try {
-                costUsd = await adapter.price(result.model, result.usage.input_tokens);
+                costUsd = result.costUsd ?? await adapter.price(result.model, result.usage.input_tokens);
             } catch {
                 costUsd = await adapter.price(model, result.usage.input_tokens);
             }

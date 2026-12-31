@@ -37,6 +37,10 @@ import {
     resolveJudgmentKey,
     type JudgmentRequest,
 } from './typesafe';
+import { evaluateVercelJudgment } from './vercel';
+import { getPricingFromDB } from '@/lib/providers/pricing';
+import { vercelModel, vercelModelsOf } from '@/lib/providers/vercel-models';
+import { vercelKey } from '@/lib/providers/vercel-routed';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -45,6 +49,8 @@ export interface JudgmentEvaluation {
     model: string;
     answers: Record<string, unknown>;
     usage: { input_tokens: number; output_tokens: number };
+    /** What the vendor says the call cost, when it does. Billed instead of `price`. */
+    costUsd?: number;
 }
 
 export interface JudgmentAdapter {
@@ -55,7 +61,7 @@ export interface JudgmentAdapter {
     evaluate: (
         apiKey: string,
         request: JudgmentRequest,
-        opts?: { signal?: AbortSignal; timeoutMs?: number },
+        opts: { projectId: string; signal?: AbortSignal; timeoutMs?: number },
     ) => Promise<JudgmentEvaluation>;
     price: (model: string, inputTokens: number) => Promise<number>;
     resolveKey: (
@@ -95,6 +101,26 @@ const ADAPTERS: Record<string, JudgmentAdapter> = {
     },
 };
 
+/** Any vendor's model that Vercel serves, always on Cencori's key. */
+function vercelJudgmentAdapter(provider: string): JudgmentAdapter {
+    return {
+        provider,
+        managedEnvVar: 'AI_GATEWAY_API_KEY',
+        managedEnvVars: ['AI_GATEWAY_API_KEY'],
+        evaluate: (_key, request, opts) => evaluateVercelJudgment(request, opts),
+        price: async (model, inputTokens) => (Math.max(0, inputTokens) * (await getPricingFromDB(provider, model)).inputPer1KTokens) / 1000,
+        resolveKey: async () => {
+            const key = vercelKey();
+            return key ? { key, usesByok: false } : null;
+        },
+    };
+}
+
+/** By model as well as vendor: some Jev versions are TypeSafe's own API, others only Vercel's. */
+export function judgmentAdapterFor(provider: string, model: string): JudgmentAdapter | null {
+    return vercelModel(model)?.kind === 'judgment' ? vercelJudgmentAdapter(provider) : getJudgmentAdapter(provider);
+}
+
 export function getJudgmentAdapter(provider: string): JudgmentAdapter | null {
     return ADAPTERS[provider.trim().toLowerCase()] ?? null;
 }
@@ -109,6 +135,7 @@ export function getManagedJudgmentProviderNames(): Set<string> {
     for (const adapter of Object.values(ADAPTERS)) {
         if (adapter.managedEnvVars.every((name) => process.env[name]?.trim())) providers.add(adapter.provider);
     }
+    if (vercelKey()) for (const model of vercelModelsOf('judgment')) providers.add(model.provider);
     return providers;
 }
 
@@ -125,7 +152,7 @@ export function resolveJudgmentAdapter(model: string): JudgmentAdapter {
         );
     }
     const provider = new ProviderRouter().detectProvider(model);
-    const adapter = getJudgmentAdapter(provider);
+    const adapter = judgmentAdapterFor(provider, model);
     if (!adapter) {
         throw Object.assign(
             new Error(`Judgment model '${model}' routes to '${provider}', which has no judgment adapter yet.`),

@@ -6,7 +6,9 @@
  * with sound. Rates are list prices read 2026-12-28 from docs.b.ai/llmservice/video-models/pricing
  * and ai-gateway.vercel.sh/v1/models; limited-time discounts are not modelled.
  */
-export const VIDEO_RESOLUTIONS = ['480p', '720p', '1080p', '4k'] as const;
+import { LISTED_VIDEO_MODELS } from '@/lib/video/listed';
+
+export const VIDEO_RESOLUTIONS = ['480p', '720p', '768p', '1080p', '2k', '4k'] as const;
 export type VideoResolution = typeof VIDEO_RESOLUTIONS[number];
 export type VideoProvider = 'bai' | 'vercel';
 
@@ -22,7 +24,10 @@ export interface VideoShape {
 
 export interface VideoModel {
     /** The catalog provider it is listed under. */
-    owner: 'bai' | 'google';
+    owner: string;
+    /** For the ones the catalog lists from here. */
+    name?: string;
+    description?: string;
     /** Who can make it, first choice first, and the id each knows it by. */
     providers: Array<{ id: VideoProvider; model: string }>;
     /** The lengths it makes, in whole seconds. */
@@ -33,6 +38,22 @@ export interface VideoModel {
     /** The one length it makes from reference images, when that is narrower. */
     referenceSeconds?: number;
     maxVideos: number;
+    /** What its images may be, when not everything. */
+    imageRoles?: ReadonlyArray<'first_frame' | 'last_frame' | 'reference_image'>;
+    /** What it cannot start without. */
+    needs?: 'image' | 'reference';
+    /** The most images and videos together. */
+    maxReferences?: number;
+    /** Sound that cannot be switched off, or on. */
+    sound?: 'always' | 'never';
+    /** The one resolution it can make sound at. */
+    soundOnlyAt?: VideoResolution;
+    /** Frame sizes to ask for, where they differ from the usual ones. */
+    sizes?: Partial<Record<VideoResolution, string>>;
+    /** The maker's own setting for the resolution, sent instead of a frame size. */
+    resolutionOption?: { vendor: string; key: string; values: Partial<Record<VideoResolution, string>> };
+    /** Charge what the provider says it cost, not the list price. */
+    billsReportedCost?: boolean;
     /** USD per 1M video tokens: without, and with, a reference video. */
     tokenRates?: Partial<Record<VideoResolution, [without: number, withVideo: number]>>;
     /** USD per second: silent, and with sound. */
@@ -57,7 +78,13 @@ export const VIDEO_MODELS: Record<string, VideoModel> = {
     'veo-3.1': veo('veo-3.1-generate-001', 3, { '720p': [0.2, 0.4], '1080p': [0.2, 0.4], '4k': [0.4, 0.6] }),
     'veo-3.1-fast': veo('veo-3.1-fast-generate-001', 3, { '720p': [0.1, 0.15], '1080p': [0.1, 0.15], '4k': [0.3, 0.35] }),
     'veo-3.1-lite': veo('veo-3.1-lite-generate-001', 0, { '720p': [0.03, 0.05], '1080p': [0.05, 0.08] }),
+    ...LISTED_VIDEO_MODELS,
 };
+
+const BY_UPSTREAM_ID = new Map(Object.values(LISTED_VIDEO_MODELS).map((model) => [model.providers[0]!.model, model]));
+
+/** A model listed only from Vercel, by Vercel's id. */
+export const listedVideoModel = (upstream: string): VideoModel | undefined => BY_UPSTREAM_ID.get(upstream);
 
 export const DEFAULT_VIDEO_MODEL = 'seedance-2.6-flash';
 
@@ -76,7 +103,7 @@ export function videoProviders(model: string, fromVideo: boolean): VideoModel['p
 }
 
 /** The most pixels a frame has at each resolution, whatever its shape. */
-const PIXELS: Record<VideoResolution, number> = { '480p': 864 * 496, '720p': 1280 * 720, '1080p': 1920 * 1088, '4k': 3840 * 2176 };
+const PIXELS: Record<VideoResolution, number> = { '480p': 864 * 496, '720p': 1280 * 720, '768p': 1366 * 768, '1080p': 1920 * 1088, '2k': 2560 * 1440, '4k': 3840 * 2176 };
 const FRAMES_PER_SECOND = 24;
 /** The most seconds of reference video a request may have, all of them together. */
 export const MAX_REFERENCE_SECONDS = 30;
@@ -104,10 +131,10 @@ export function videoMaxCostUsd(video: VideoShape): number {
     return videoCostUsd(video, videoTokens(video.resolution, video.seconds + (video.fromVideo ? MAX_REFERENCE_SECONDS : 0)));
 }
 
-/** Price of one second at 720p with sound, for the catalog. */
+/** Price of one second with sound for the catalog: at 720p, or the smallest it makes. */
 export function videoPricePerSecond(model: string): number | null {
     const spec = VIDEO_MODELS[model];
     if (!spec) return null;
     const token = spec.tokenRates?.['720p'];
-    return token ? PIXELS['720p'] * FRAMES_PER_SECOND / 1024 * token[0] / 1_000_000 : spec.secondRates?.['720p']?.[1] ?? null;
+    return token ? PIXELS['720p'] * FRAMES_PER_SECOND / 1024 * token[0] / 1_000_000 : (spec.secondRates?.['720p'] ?? Object.values(spec.secondRates ?? {})[0])?.[1] ?? null;
 }

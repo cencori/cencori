@@ -21,7 +21,8 @@ import {
   ZAI,
   Cerebras,
 } from "@/components/icons/provider-icons";
-import { Brain, Check, ChevronDown, Search, TriangleAlert } from "lucide-react";
+import { getProviderLogoMark, ProviderMonogram } from "@/components/dashboard/ProviderLogo";
+import { Check, ChevronDown, Search, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** own_key: runs on a provider key the project added, so it costs no Cencori credits. */
@@ -85,7 +86,7 @@ export function ModelProviderIcon({ providerId, size = 14 }: { providerId: strin
         className="flex shrink-0 items-center justify-center rounded-[5px] bg-muted"
         style={{ width: size + 6, height: size + 6 }}
       >
-        <Brain className="text-muted-foreground/60" style={{ width: size - 2, height: size - 2 }} />
+        {getProviderLogoMark(key, size) ?? <ProviderMonogram providerId={key} size={size} />}
       </span>
     );
   }

@@ -1,0 +1,47 @@
+---
+title: "Rerank API"
+description: "Order documents by how well they answer a query."
+section: "API Reference"
+order: 13
+---
+
+Send a query and a list of documents, and get them back in order of how well they answer it. Use it after a search, to put the best few results in front of a model.
+
+## Request
+
+```bash
+curl https://api.cencori.com/v1/rerank \
+  -H "Authorization: Bearer $CENCORI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "rerank-v5-fast",
+    "query": "What is the capital of Nigeria?",
+    "documents": ["Lagos is the largest city.", "Abuja is the capital."],
+    "top_n": 1
+  }'
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `query` | Yes | What the documents should answer |
+| `documents` | Yes | 1 to 1,000 strings, up to 2 MiB with the query |
+| `model` | No | Default `rerank-v5-fast`. `GET /v1/rerank` lists the others |
+| `top_n` | No | How many results to return. All of them when left out |
+
+## Response
+
+```json
+{
+  "object": "list",
+  "model": "rerank-v5-fast",
+  "provider": "cohere",
+  "results": [{ "index": 1, "relevance_score": 0.98 }],
+  "usage": { "input_tokens": 0 }
+}
+```
+
+`index` is the document's place in the list you sent, counted from 0. Results come best first.
+
+## Pricing
+
+Reranking models run on Cencori credits. Some are priced per search and some by input tokens: the [model catalog](/docs/ai/models) shows which.

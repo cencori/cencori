@@ -1,6 +1,7 @@
 import { offersZeroRetention } from '@/lib/gateway/zero-retention';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
+import { vercelModel } from '@/lib/providers/vercel-models';
 import { publicProviderLabel } from '@/lib/providers/branding';
 import { hasStaticPricing } from '@/lib/providers/pricing';
 import { modelRetirement } from '@/lib/providers/retirements';
@@ -205,17 +206,21 @@ export async function buildUnifiedModelRegistry(
                 provider: ownedBy,
                 model: model.id,
             });
+            const listed = vercelModel(model.id);
+            // Chat goes to a project's own key when it has one; the rest of Vercel's models never do.
+            const onlyOurs = listed !== null && listed.kind !== 'chat';
             const isImage = model.type.includes('image');
-            const perImage = isImage && pricedPerImage.has(`${ownedBy}:${model.id}`);
+            // Vercel's image models are billed what Vercel says each one cost.
+            const perImage = isImage && (pricedPerImage.has(`${ownedBy}:${model.id}`) || listed !== null);
             // Priced per second in code (lib/video/models.ts).
             const isVideo = Object.hasOwn(VIDEO_MODELS, model.id);
-            const hasPricing = perImage || isVideo || priced.has(`${ownedBy}:${model.id}`) || hasStaticPricing(ownedBy, model.id);
+            const hasPricing = perImage || listed?.perSearch !== undefined || isVideo || priced.has(`${ownedBy}:${model.id}`) || hasStaticPricing(ownedBy, model.id);
             // Google's image models run only on the project's own key (see the images route).
             // Videos run on whichever provider makes them, not on the one they are listed under.
             const managedAvailable = isVideo ? VIDEO_MODELS[model.id]!.providers.some(({ id }) => managedProviders.has(id))
-                : isImage && ownedBy === 'google' ? byokProviders.has('google') : managedProviders.has(ownedBy) || servedByVercel(ownedBy, model.id);
+                : isImage && ownedBy === 'google' && !listed ? byokProviders.has('google') : managedProviders.has(ownedBy) || servedByVercel(ownedBy, model.id);
             // A video runs on a project's own key only through B.AI (lib/video/jobs.ts).
-            const takesOwnKey = !isVideo || ownedBy === 'bai';
+            const takesOwnKey = provider.ownKey !== false && !onlyOurs && (!isVideo || ownedBy === 'bai');
             const available = access.allowed && hasPricing && managedAvailable;
             let reason: ModelUnavailableReason | null = null;
             if (!available) {
@@ -243,8 +248,9 @@ export async function buildUnifiedModelRegistry(
                 reasoning_supported: types.includes('reasoning'),
                 byok_supported: takesOwnKey,
                 managed_access: managedAvailable,
-                pricing_status: price || perImage || isVideo ? 'priced' : hasStaticPricing(ownedBy, model.id) ? 'priced' : 'unpriced',
+                pricing_status: price || perImage || isVideo || listed?.perSearch !== undefined ? 'priced' : hasStaticPricing(ownedBy, model.id) ? 'priced' : 'unpriced',
                 pricing: price ? { input_per_million: price.inputPerM, output_per_million: price.outputPerM, currency: 'USD' } : null,
+                ...(listed?.perSearch !== undefined ? { pricing_note: 'Billed per search.' } : {}),
                 ...(perImage ? { pricing_note: 'Billed per image, by size and quality.' } : {}),
                 ...(isVideo ? { pricing_note: 'Billed per video, by length and resolution.' } : {}),
                 zero_data_retention: offersZeroRetention(ownedBy, model.id)

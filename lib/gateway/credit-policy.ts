@@ -1,3 +1,4 @@
+import { vercelModel } from '@/lib/providers/vercel-models';
 import type { NextRequest } from 'next/server';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { ProviderRouter } from '@/lib/providers/router';
@@ -230,6 +231,10 @@ async function byokVerdict(params: ByokParams): Promise<'byok' | 'managed' | 'un
     if (isAutoRouterModel(model)) {
         return 'byok';
     }
+
+    // These run on Cencori's account even when the project has a key for the same vendor.
+    const listed = vercelModel(model);
+    if (listed && listed.kind !== 'chat') return 'managed';
 
     try {
         if (sessionId

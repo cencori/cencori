@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { createServerClient } from '@/lib/supabaseServer';
 import { encryptApiKey } from '@/lib/encryption';
-import { SUPPORTED_PROVIDERS, getProvider } from '@/lib/providers/config';
+import { OWN_KEY_PROVIDERS, getProvider } from '@/lib/providers/config';
 import { mirrorKeysToConnections } from '@/lib/providers/byok-store';
 import { writeAuditLog } from '@/lib/audit-log';
 import { requireTierFeatureForProject } from '@/lib/require-tier-feature';
@@ -111,7 +111,7 @@ export async function GET(
             })),
         );
 
-        const providers: ProviderKeyResponse[] = SUPPORTED_PROVIDERS.map(p => {
+        const providers: ProviderKeyResponse[] = OWN_KEY_PROVIDERS.map(p => {
             const key = keyMap.get(p.id);
             if (key) {
                 return {
@@ -223,9 +223,9 @@ export async function POST(
         const { provider, apiKey, setAsDefault, defaultModel, defaultImageModel } = body;
 
         const providerConfig = getProvider(provider);
-        if (!providerConfig) {
+        if (!providerConfig || providerConfig.ownKey === false) {
             return NextResponse.json(
-                { error: `Invalid provider: ${provider}. Supported: ${SUPPORTED_PROVIDERS.map(p => p.id).join(', ')}` },
+                { error: `Invalid provider: ${provider}. Supported: ${OWN_KEY_PROVIDERS.map(p => p.id).join(', ')}` },
                 { status: 400 }
             );
         }

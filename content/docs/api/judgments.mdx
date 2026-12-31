@@ -7,7 +7,7 @@ order: 11
 
 Get calibrated decisions instead of generated text. Send a **state** plus **typed questions** and get back one answer per question with probabilities your code can branch on — routing tickets, gating automation on confidence, scoring content against a rubric. Any `judgment`-type catalog model works through this same endpoint (TypeSafe's Jev and Cloudflare's Clef today).
 
-Three vendors are wired in, one request contract. TypeSafe models proxy the System One API (`POST /v1/systemone`); Cloudflare Clef models run at one Workers AI path per size (`POST /accounts/.../ai/run/@cf/cloudflare/clef[-flash|-omni]`); Muken's Grayson runs at its own `POST /v1/systemone`. Cencori adds its own auth, per-project keys (BYOK), input-token billing, logging, and usage metering either way.
+Three vendors are wired in directly, with one request contract, and [more models](#models) follow it too. TypeSafe models proxy the System One API (`POST /v1/systemone`); Cloudflare Clef models run at one Workers AI path per size (`POST /accounts/.../ai/run/@cf/cloudflare/clef[-flash|-omni]`); Muken's Grayson runs at its own `POST /v1/systemone`. Cencori adds its own auth, per-project keys (BYOK), input-token billing, logging, and usage metering either way.
 
 ## Endpoints
 
@@ -90,6 +90,8 @@ Every question needs `instructions`. `choice` needs `criteria` as an option → 
 | `clef-flash` | Cloudflare | Fast 9B Clef, cheap tier ($0.038/MTok), 24k budget |
 | `clef-omni` | Cloudflare | Omni Clef — the tier that adds WAV/MP3 audio and MP4/WebM video states upstream |
 | `grayson-1` | Muken | Low-cost model for text and JSON states ($0.0175/MTok until January 31, 2027, then $0.035), 32k budget |
+
+Another 25 decision models, from OpenAI, Perplexity, Liquid AI and others, answer the same questions. They run on Cencori credits only, read text and JSON states but not `images`, and are charged what the provider reports, output tokens included.
 
 `GET /v1/judgments` is the authoritative list with live pricing, context windows, and availability.
 

@@ -31,6 +31,8 @@ import { toLoggedMessages } from '@/lib/gateway/log-payload';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import { safeProviderFetch } from '@/lib/security/outbound-url';
 import { withUsageMarkup } from '@/lib/billing/usage-markup';
+import { vercelEmbeddings } from '@/lib/providers/vercel-media';
+import { vercelModel, vercelModelsOf } from '@/lib/providers/vercel-models';
 
 // Supported embedding providers
 type EmbeddingProvider = 'openai' | 'cohere';
@@ -119,7 +121,7 @@ export async function POST(req: NextRequest) {
     }
     const ctx = validation.context;
     const route = '/api/ai/embeddings';
-    let provider: EmbeddingProvider | 'unknown' = 'unknown';
+    let provider = 'unknown';
     let requestedModel = 'unknown';
     // Kept outside the try so the failure paths can still log what was sent.
     let inputsForLog: string[] = [];
@@ -188,13 +190,17 @@ export async function POST(req: NextRequest) {
                 { requestId: ctx.requestId }
             );
         }
-        if (typeof model !== 'string' || !(model in EMBEDDING_MODELS)) {
+        const found = typeof model === 'string' ? vercelModel(model) : null;
+        const listed = found?.kind === 'embedding' ? found : null;
+        if (listed) requestedModel = model = listed.id;
+        if (typeof model !== 'string' || (!listed && !Object.hasOwn(EMBEDDING_MODELS, model))) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'unsupported_model', message: 'Unsupported embedding model' }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
         }
-        const modelConfig = EMBEDDING_MODELS[model as SupportedModel];
+        // Which sizes a listed model takes is its provider's answer to give.
+        const modelConfig = listed ? { provider: listed.provider, dimensions: 8192 } : EMBEDDING_MODELS[model as SupportedModel];
         if (dimensions !== undefined
             && (!Number.isInteger(dimensions) || dimensions < 1 || dimensions > modelConfig.dimensions)) {
             return addGatewayHeaders(
@@ -208,13 +214,13 @@ export async function POST(req: NextRequest) {
                 { requestId: ctx.requestId }
             );
         }
-        if (encodingFormat === 'base64' && modelConfig.provider !== 'openai') {
+        if (encodingFormat === 'base64' && (listed || modelConfig.provider !== 'openai')) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'bad_request', message: 'base64 encoding is only supported for OpenAI embeddings' }, { status: 400 }),
                 { requestId: ctx.requestId }
             );
         }
-        if (dimensions !== undefined
+        if (dimensions !== undefined && !listed
             && (!model.startsWith('text-embedding-3') && dimensions !== modelConfig.dimensions)) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'bad_request', message: `${model} does not support custom dimensions` }, { status: 400 }),
@@ -261,13 +267,14 @@ export async function POST(req: NextRequest) {
         const providerInput = typeof input === 'string' ? guardedInput[0] : guardedInput;
 
         // Determine provider
-        provider = getProviderForModel(model);
+        provider = listed?.provider ?? getProviderForModel(model);
 
         // Get provider API key (BYOK or default)
         let providerApiKey: string | null = null;
         let openai: OpenAICaller | null = null;
 
-        const { data: providerKey } = await ctx.supabase
+        // Listed models run on Cencori's account only.
+        const { data: providerKey } = listed ? { data: null } : await ctx.supabase
             .from('provider_keys')
             .select('encrypted_key, is_active')
             .eq('project_id', ctx.projectId)
@@ -277,7 +284,7 @@ export async function POST(req: NextRequest) {
 
         if (providerKey?.encrypted_key) {
             providerApiKey = decryptApiKey(providerKey.encrypted_key, ctx.organizationId);
-        } else if (autoRouted) {
+        } else if (autoRouted && !listed) {
             // Auto-router is BYOK-only: never fall back to a managed key.
             const { ByokRequiredError } = await import('@/lib/gateway/auto-router');
             const failure = mapProviderErrorToHttpResponse(
@@ -294,9 +301,9 @@ export async function POST(req: NextRequest) {
         } else if (provider === 'cohere') {
             providerApiKey = process.env.COHERE_API_KEY ?? null;
         }
-        if (provider === 'openai') openai = openAICaller(providerApiKey);
+        if (provider === 'openai' && !listed) openai = openAICaller(providerApiKey);
 
-        if (provider === 'openai' ? !openai : !providerApiKey) {
+        if (listed ? false : provider === 'openai' ? !openai : !providerApiKey) {
             return addGatewayHeaders(
                 NextResponse.json({ error: 'provider_not_configured', message: `No API key configured for ${provider}` }, { status: 400 }),
                 { requestId: ctx.requestId }
@@ -308,7 +315,18 @@ export async function POST(req: NextRequest) {
 
         // Generate embeddings
         let result: EmbeddingResponse;
-        switch (provider) {
+        let reportedCost: number | null = null;
+        switch (listed ? 'listed' : provider) {
+            case 'listed': {
+                const made = await vercelEmbeddings(listed!, { input: guardedInput, dimensions }, { projectId: ctx.projectId });
+                reportedCost = made.costUsd;
+                result = {
+                    data: made.embeddings.map((embedding, index) => ({ embedding, index })),
+                    model, provider,
+                    usage: { prompt_tokens: made.inputTokens, total_tokens: made.inputTokens },
+                };
+                break;
+            }
             case 'openai': {
                 result = await generateWithOpenAI(openai!, { input: providerInput, model, dimensions, encodingFormat }, model);
                 break;
@@ -325,7 +343,7 @@ export async function POST(req: NextRequest) {
         }
 
         // Cost tracking
-        const providerCost = calculateProviderTokenCost(result.usage.total_tokens, 0, pricing);
+        const providerCost = reportedCost ?? calculateProviderTokenCost(result.usage.total_tokens, 0, pricing);
         const cencoriCharge = providerKey?.encrypted_key ? 0 : withUsageMarkup(providerCost);
 
         await logGatewayRequest(ctx, {
@@ -462,11 +480,14 @@ export async function POST(req: NextRequest) {
 // GET endpoint to list supported models
 export async function GET() {
     return NextResponse.json({
-        models: Object.entries(EMBEDDING_MODELS).map(([id, config]) => ({
-            id,
-            provider: config.provider,
-            dimensions: config.dimensions,
-            description: config.description,
-        })),
+        models: [
+            ...Object.entries(EMBEDDING_MODELS).map(([id, config]) => ({
+                id,
+                provider: config.provider,
+                dimensions: config.dimensions as number | null,
+                description: config.description as string,
+            })),
+            ...vercelModelsOf('embedding').map(({ id, provider, description }) => ({ id, provider, dimensions: null, description })),
+        ],
     });
 }

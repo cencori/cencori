@@ -25,17 +25,13 @@ vi.mock('@/lib/gateway/model-access', () => ({
 }));
 
 vi.mock('@/lib/judgment/registry', () => ({
-    getJudgmentAdapter: vi.fn((provider: string) =>
-        ['typesafe', 'cloudflare', 'muken'].includes(provider)
-            ? {
-                provider,
-                managedEnvVar: provider === 'cloudflare' ? 'CLOUDFLARE_API_TOKEN' : 'TYPESAFE_API_KEY',
-                evaluate: mocks.evaluate,
-                price: mocks.price,
-                resolveKey: mocks.resolveKey,
-            }
-            : null,
-    ),
+    judgmentAdapterFor: vi.fn((provider: string) => ({
+        provider,
+        managedEnvVar: provider === 'cloudflare' ? 'CLOUDFLARE_API_TOKEN' : 'TYPESAFE_API_KEY',
+        evaluate: mocks.evaluate,
+        price: mocks.price,
+        resolveKey: mocks.resolveKey,
+    })),
     resolveJudgmentAdapter: vi.fn((model: string) => {
         if (model === 'gpt-5') {
             throw Object.assign(new Error(`Unknown judgment model '${model}'.`), { code: 'unknown_model', status: 404 });
@@ -58,6 +54,7 @@ vi.mock('@/lib/providers/display-pricing', () => ({
 }));
 
 import { GET, POST } from '@/app/api/v1/judgments/route';
+import { vercelModelsOf } from '@/lib/providers/vercel-models';
 import { ModelAccessDeniedError } from '@/lib/providers/errors';
 
 const ctx = {
@@ -178,12 +175,13 @@ describe('GET /v1/judgments', () => {
     it('lists the judgment models', async () => {
         const res = await GET();
         const body = await res.json();
-        expect(body.data.map((m: { id: string }) => m.id)).toEqual([
-            'jev-latest', 'jev-preview', 'jev-1.13.0', 'clef-latest', 'clef-flash', 'clef-omni', 'grayson-1',
-        ]);
+        const owners = Object.fromEntries(body.data.map((m: { id: string; owned_by: string }) => [m.id, m.owned_by]));
+        expect(owners).toEqual({
+            'jev-latest': 'typesafe', 'jev-preview': 'typesafe', 'jev-1.13.0': 'typesafe',
+            'clef-latest': 'cloudflare', 'clef-flash': 'cloudflare', 'clef-omni': 'cloudflare', 'grayson-1': 'muken',
+            ...Object.fromEntries(vercelModelsOf('judgment').map((m) => [m.id, m.provider])),
+        });
         for (const row of body.data) {
-            const owner = row.id.startsWith('clef-') ? 'cloudflare' : row.id.startsWith('grayson-') ? 'muken' : 'typesafe';
-            expect(row.owned_by).toBe(owner);
             expect(row.type).toBe('judgment');
             expect(row.available).toBe(true);
         }

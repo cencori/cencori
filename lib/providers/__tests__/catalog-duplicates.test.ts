@@ -1,3 +1,4 @@
+import { vercelModel } from '../vercel-models';
 import { describe, expect, it } from 'vitest';
 import { SUPPORTED_PROVIDERS } from '../config';
 import { publicProviderLabel } from '../branding';
@@ -91,7 +92,8 @@ describe('catalog has no duplicate model ids', () => {
         const flashOwners = SUPPORTED_PROVIDERS.filter(p => p.models.some(m => m.id === 'deepseek-v4.1-flash')).map(p => p.id);
         expect(flashOwners).toEqual(['deepseek']);
         expect(router.detectProvider('deepseek-v4.1-flash')).toBe('deepseek');
-        // The hidden vendor stays hidden.
-        expect(SUPPORTED_PROVIDERS.find(p => p.id === 'zai')!.models).toEqual([]);
+        // Z.AI lists only what Vercel serves: none of it is one of B.AI's.
+        const zai = SUPPORTED_PROVIDERS.find(p => p.id === 'zai')!.models.map(m => m.id);
+        expect(zai.filter(id => vercelModel(id)?.provider !== 'zai')).toEqual([]);
     });
 });

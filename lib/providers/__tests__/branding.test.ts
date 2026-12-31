@@ -6,6 +6,7 @@ import {
     publicProviderLabel,
 } from '../branding';
 import { ServiceUnavailableError } from '../errors';
+import { vercelModel } from '../vercel-models';
 import { mapProviderErrorToHttpResponse } from '@/lib/gateway-reliability';
 
 describe('public provider identity', () => {
@@ -72,11 +73,12 @@ describe('public provider identity', () => {
         expect(stillListed).toContain('groq');
     });
 
-    it('advertises no catalog row as free', () => {
-        // The rows are gone; this catches leftover "free" copy promising what
-        // billing no longer honours.
+    it('calls a catalog row free only when it costs nothing', () => {
+        // Catches "free" copy promising what billing doesn't honour.
         for (const provider of SUPPORTED_PROVIDERS) {
             for (const model of provider.models) {
+                const tokens = vercelModel(model.id)?.tokens;
+                if (tokens && tokens.input === 0 && tokens.output === 0) continue;
                 const text = `${model.name} ${model.description ?? ''}`.toLowerCase();
                 expect(text, `${model.id} name/description`).not.toContain('free');
             }

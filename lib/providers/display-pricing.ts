@@ -10,6 +10,7 @@
  */
 
 import { videoPricePerSecond } from '@/lib/video/models';
+import { vercelModel } from './vercel-models';
 
 export interface ModelDisplayPrice {
     /** "$0.20" / "$0.020" — display string, no denominator. */
@@ -62,6 +63,17 @@ export function getModelDisplayPrice(
     const perSecond = videoPricePerSecond(id);
     if (perSecond !== null) {
         return { input: `$${perSecond.toFixed(2)}`, output: 'per sec', inputPerMillion: null, outputPerMillion: null, perImage: false, perImageUsd: null };
+    }
+
+    const listed = vercelModel(modelId);
+    if (listed?.tokens) return price(listed.tokens.input, listed.tokens.output);
+    if (listed?.perSearch !== undefined) {
+        return { input: `$${listed.perSearch}`, output: 'per search', inputPerMillion: null, outputPerMillion: null, perImage: false, perImageUsd: null };
+    }
+    if (listed?.kind === 'image') {
+        return listed.perImage !== undefined
+            ? perImage(listed.perImage)
+            : { input: 'Varies', output: 'per img', inputPerMillion: null, outputPerMillion: null, perImage: true, perImageUsd: null };
     }
 
     // Image models

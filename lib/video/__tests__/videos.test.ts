@@ -251,6 +251,56 @@ describe('videos', () => {
         expect(h.fetch).not.toHaveBeenCalled();
     });
 
+    it('charges what Vercel says a listed model cost, once it says', async () => {
+        h.fetch.mockImplementation(async () => accepted());
+        const { status, body } = await start({ model: 'minimax-h3-max', seconds: 5, resolution: '480p' });
+        expect(status).toBe(202);
+        expect(sent(0).body).toMatchObject({ providerOptions: { minimax: { resolution: '480P' } } });
+        expect(sent(0).body).not.toHaveProperty('resolution');
+        const finished = (completedAt: number) => ({ status: 'completed', videos: [], providerMetadata: { gateway: { generationId: 'gen_1', asyncJob: { completedAt } } } });
+        const cost = vi.fn(() => Response.json({}, { status: 404 }));
+        let done = Date.now();
+        h.fetch.mockImplementation(async (url: string) => String(url).includes('/generation?') ? cost() : Response.json(finished(done)));
+        expect((await check(body.id)).body.status).toBe('in_progress');
+        expect(h.charge).not.toHaveBeenCalled();
+        cost.mockImplementation(() => Response.json({ data: { total_cost: 0.4 } }));
+        expect((await check(body.id)).body).toMatchObject({ status: 'completed', cost_usd: expect.closeTo(0.42, 6) });
+
+        // Its cost never comes: the list price, 5 seconds at $0.05.
+        h.fetch.mockImplementation(async () => accepted());
+        const second = await start({ model: 'minimax-h3-max', seconds: 5, resolution: '480p' });
+        cost.mockImplementation(() => Response.json({}, { status: 404 }));
+        done = Date.now() - 600_000;
+        h.fetch.mockImplementation(async (url: string) => String(url).includes('/generation?') ? cost() : Response.json(finished(done)));
+        expect((await check(second.body.id)).body).toMatchObject({ status: 'completed', cost_usd: expect.closeTo(0.25 * 1.05, 6) });
+    });
+
+    it.each([
+        [{ model: 'wan-v2.6-i2v', seconds: 5, resolution: '720p' }, 'starts from an image'],
+        [{ model: 'wan-v2.6-i2v', seconds: 5, resolution: '720p', images: [{ url: 'https://x.com/a.png' }] }, 'role first_frame'],
+        [{ model: 'wan-v2.6-r2v', seconds: 5, resolution: '720p' }, 'at least one reference'],
+        [{ model: 'wan-v2.6-r2v', seconds: 5, resolution: '720p', images: Array(4).fill({ url: 'https://x.com/a.png' }), videos: Array(2).fill({ url: 'https://x.com/a.mp4' }) }, 'up to 5 reference'],
+        [{ model: 'seedance-v1.0-pro', seconds: 5, resolution: '720p', audio: true }, 'silent'],
+        [{ model: 'kling-4.0', seconds: 5, resolution: '720p', audio: false }, 'always makes sound'],
+        [{ model: 'kling-v2.6-t2v', seconds: 5, resolution: '720p', audio: true }, 'only at 1080p'],
+    ])('says what is wrong with %j', async (body, message) => {
+        expect(await start(body)).toMatchObject({ status: 400, body: { message: expect.stringContaining(message) } });
+        expect(h.fetch).not.toHaveBeenCalled();
+    });
+
+    it('can price and hold every model at every size it makes', async () => {
+        const { VIDEO_MODELS, videoResolutions, videoPricePerSecond } = await import('@/lib/video/models');
+        const { videoHoldUsd } = await import('@/lib/video/jobs');
+        for (const [model, spec] of Object.entries(VIDEO_MODELS)) {
+            expect(videoPricePerSecond(model), model).toBeGreaterThan(0);
+            expect(spec.seconds, model).toContain(spec.defaultSeconds);
+            for (const resolution of videoResolutions(spec) as never[]) {
+                expect(videoHoldUsd({ model, resolution, seconds: spec.defaultSeconds, audio: true, fromVideo: false }), model).toBeGreaterThan(0);
+                if (spec.resolutionOption) expect(spec.resolutionOption.values[resolution], model).toBeTruthy();
+            }
+        }
+    });
+
     it('keeps to the models a key may use', async () => {
         h.ctx = { allowedModels: ['gpt-6-luna'] };
         expect((await start()).status).toBe(403);
