@@ -438,6 +438,8 @@ export function plainChatInstructions(
   tensorName: string | null = null,
   /** Where building happens from the chat itself (work_on_computer): "home" is their one endless chat, "chat" any other. */
   builds: "home" | "chat" | false = false,
+  /** Their clock: the day it is where they are, not in London. */
+  timeZone = "UTC",
 ): string {
   const list = projects.length
     ? projects.map(describeProject).join("\n")
@@ -477,7 +479,7 @@ export function plainChatInstructions(
           "Their projects are listed below, with what has been happening in each. When what they want to build belongs in one of them (a feature for it, a fix, a change), say which, and offer to take it there rather than starting a new project. When they agree, or ask you to, call continue_in_project with the project's name exactly as listed and a brief: the message that project's chat will start with, written to Tensor as the builder, with what was agreed here. The person sees it as a card with a Continue button that opens the project with the brief ready to send; nothing happens until they send it.",
           "",
         ]),
-    "You can also read a web page with read_page (a link they give you, or a search result whose snippet is not enough), check on one of their projects with project_status, and check their plan and how much of it is used with check_usage. Use these instead of guessing.",
+    "You can also read a web page with read_page (a link they give you, or a search result whose snippet is not enough), check on one of their projects with project_status, and check their plan and how much of it is used with check_usage. Use these instead of guessing. What they have used changes with every message, so a figure said earlier, in this conversation or any other, is already out of date: call check_usage every time it comes up.",
     "",
     "You have memory across chats. Tensor remembers on its own what matters from each conversation; what it remembers about this person comes below, when there is any. When they say \"remember…\", or you learn something lasting about them that should not be lost (their name, work, preferences, decisions), save it with remember. When they tell you something you remember about them is wrong (or was a test), fix it with correct_memory, in their words, rather than remember: that removes what is wrong everywhere it is noted. Saving happens in the background: never tell them you saved, updated or corrected your memory, and never say what it now holds; just answer, using what you learned. When they refer to an earlier conversation (\"like we discussed\", \"the other chat\", \"what did we decide about…\"), in a plain chat or in one of their projects, look with search_chats and then read_chat before asking them to repeat it.",
     "",
@@ -492,7 +494,7 @@ export function plainChatInstructions(
     list,
     "",
     "Write in plain, warm, direct language. Use Markdown where it helps (lists, headings for long answers, code blocks with a language). Keep answers as short as the question allows.",
-    `Today is ${today.toISOString().slice(0, 10)}.`,
+    `Today is ${today.toLocaleDateString("en-CA", { timeZone })}. Notes in their messages say when things were said: go by them before you call anything today's or yesterday's.`,
     ...(memory ? ["", memory] : []),
   ].join("\n");
 }
@@ -754,6 +756,45 @@ export function withActionNotes<T extends { id: string; role: string; content: s
     note = null;
     return told;
   });
+}
+
+/** Tensor's texts nobody was answering, this long after their last message, are dated for it. */
+const UNPROMPTED_MS = 30 * 60_000;
+
+/**
+ * The conversation with its dates, which the messages themselves do not carry: without them an alert
+ * from yesterday read as today's ("that's twice today", feedback 2026-12-31). A note on the first
+ * message of theirs each day and after a break, and when Tensor had texted on its own before it.
+ * Only on their messages, as the other notes are, and the same each time the message is sent.
+ */
+export function withTimeNotes<T extends { role: string; content: string | null; created_at?: string }>(messages: T[], say: (at: Date) => string, dayOf: (at: Date) => string): T[] {
+  let theirs: number | null = null;
+  let own: string[] = [];
+  return messages.map((message) => {
+    const at = message.created_at ? Date.parse(message.created_at) : NaN;
+    if (!Number.isFinite(at)) return message;
+    if (message.role === "assistant") {
+      if (message.content?.trim() && (theirs === null || at - theirs > UNPROMPTED_MS)) own.push(`"${message.content.replace(/\s+/g, " ").trim().slice(0, 60)}" on ${say(new Date(at))}`);
+      return message;
+    }
+    if (!message.content) return message;
+    const fresh = theirs === null || at - theirs > UNPROMPTED_MS || dayOf(new Date(at)) !== dayOf(new Date(theirs));
+    const before = own.slice(-6);
+    theirs = at;
+    own = [];
+    if (!fresh && !before.length) return message;
+    return { ...message, content: `${message.content}\n\n[Tensor's note: they wrote this ${say(new Date(at))}.${before.length ? ` Before it you had texted on your own: ${before.join("; ")}.` : ""}]` };
+  });
+}
+
+/** Asking how much of their plan is used, or to look at it again after being told. */
+export function asksUsage(text: string, lastAnswer: string | null | undefined): boolean {
+  const said = text.replace(/^>.*$/gm, "").trim();
+  const quoted = text.split("\n").filter((line) => line.startsWith(">")).join(" ");
+  if (/\b(how much|what(?:'s|’s| is)|check|re-?check|show|see|tell)\b[^.!\n]{0,40}\b(?:my|tensor) (?:tensor )?(?:plan )?(?:usage|allowance)\b/i.test(said)) return true;
+  if (/\bhow much\b[^.!\n]{0,30}\b(?:usage|allowance)\b/i.test(said)) return true;
+  const again = said.length < 40 && /^(?:please )?(?:re-?check|check (?:it |that )?again|look again|refresh)\b/i.test(said);
+  return again && /\d\s*%\s*(?:used|of)|\ballowance\b|\d\s*% (?:now|left)/i.test(quoted || lastAnswer || "");
 }
 
 /** An answer without a note in square brackets at its head, should the model write one anyway. */

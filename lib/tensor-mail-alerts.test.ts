@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { quietReason, readJudgement, readMailEvent, verifyMailSignature, wishLine } = await import("@/lib/tensor-mail-alerts");
+const { arrivedAt, mailWishLine, quietReason, takeInMail, readJudgement, readMailEvent, verifyMailSignature, wishLine } = await import("@/lib/tensor-mail-alerts");
 
 const event = (data: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -67,5 +67,50 @@ describe("what they asked for", () => {
     expect(decideFollowUp({ ...seen, asked: true })).toEqual({ go: true });
     expect(decideFollowUp(seen).go).toBe(false);
     expect(decideFollowUp({ ...seen, asked: true, now: new Date("2026-12-23T03:00:00Z") })).toMatchObject({ go: false, why: "asleep" });
+  });
+});
+
+describe("telling them of an email", () => {
+  it("is on until they say otherwise, and says how to stop it only the first time", async () => {
+    const queued: string[] = [];
+    vi.doMock("@/lib/tensor-check-ins", () => ({ queueEvent: async (_: unknown, one: { about: string }) => void queued.push(one.about) }));
+    vi.doMock("@/lib/tensor-schedules", () => ({ readUserTimeZone: async () => "Africa/Lagos", localTime: (at: Date) => at.toISOString().slice(0, 16) }));
+    vi.doMock("openai", () => ({ default: class { chat = { completions: { create: async () => ({ choices: [{ message: { content: '{"tell": true, "gist": "Sign by Friday."}' } }] }) } }; } }));
+    vi.stubEnv("CENCORI_COPILOT_API_KEY", "key");
+    const told: string[] = [];
+    let wish: unknown = null;
+    const from = (table: string) => {
+      const chain: Record<string, unknown> = {
+        maybeSingle: async () => ({ data: table === "tensor_mail_watches" ? { user_id: "u" } : table === "tensor_mail_wishes" ? wish : null, error: null }),
+        limit: async () => ({ data: told.map((message_id) => ({ message_id })), error: null }),
+        then: (done: (value: unknown) => void) => done({ data: [], error: null, count: 1 }),
+        update: () => (told.push("m"), chain),
+      };
+      for (const step of ["select", "eq", "gte", "insert"]) chain[step] = () => chain;
+      return chain;
+    };
+    const at = new Date().toISOString();
+    const mail = () => readMailEvent(event({ message_timestamp: at }))!;
+    await takeInMail({ from } as never, mail());
+    await takeInMail({ from } as never, mail());
+    told.length = 0;
+    wish = { mode: "important", wish: "clients" };
+    await takeInMail({ from } as never, mail());
+    expect(queued).toHaveLength(3);
+    expect(queued.map((one) => one.includes("tell you to stop"))).toEqual([true, false, false]);
+    expect(queued[0]).toContain(`arrived ${at.slice(0, 16)}`);
+    vi.unstubAllEnvs();
+  });
+
+  it("knows it is on by default, and off once they said so", async () => {
+    const line = (off: unknown) => mailWishLine({ from: (table: string) => { const chain: Record<string, unknown> = { maybeSingle: async () => ({ data: table === "tensor_mail_off" ? off : null }) }; chain.select = chain.eq = () => chain; return chain; } } as never, "u");
+    expect(await line(null)).toContain("only what matters, as it comes");
+    expect(await line({ user_id: "u" })).toContain("off: you do not tell them");
+  });
+
+  it("says when an email came, or that it does not know", () => {
+    expect(arrivedAt({ at: "2026-12-23T10:00:00Z" }, (at) => at.toISOString().slice(0, 10))).toBe("2026-12-23");
+    expect(arrivedAt({ at: null }, String)).toBeNull();
+    expect(arrivedAt({ at: "soon" }, String)).toBeNull();
   });
 });

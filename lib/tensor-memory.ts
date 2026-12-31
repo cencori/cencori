@@ -283,6 +283,7 @@ Rules:
 - [you] facts come from what the person said or confirmed, never from Tensor's words alone: when Tensor states something about them, it may be repeating an old note that is wrong. If the person corrects it ("I don't...", "that's wrong", "I was testing you"), the correction is the fact, stated plainly as the truth.
 - Keep the when for dated decisions, changes and plans, written as a date (never "tomorrow" or "on Friday").
 - Never include secrets, passwords, API keys or tokens, nor personal data such as emails or phone numbers.
+- Never keep a figure that keeps changing (how much of a plan or allowance is used, an account balance, a count so far): it is wrong by the next chat, and is read fresh when needed.
 - Each fact is one self-contained sentence that makes sense without the conversation. Name things; never write "it" or "the file".
 - Prefer few, solid facts over many thin ones. Most exchanges have zero to three.
 

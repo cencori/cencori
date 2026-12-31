@@ -18,7 +18,9 @@ import { invalidateTensorAccess, setCachedTensorAccess } from "@/lib/config-cach
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import {
   PLAIN_CHAT_MESSAGE_MAX,
+  asksUsage,
   withActionNotes,
+  withTimeNotes,
   withReactionNotes,
   reactToMessage,
   stripActionNote,
@@ -396,7 +398,7 @@ const TOOLS = [
     function: {
       name: "check_usage",
       description:
-        "Check the person's Tensor plan and how much of its allowance is used: the plan, the share used, tasks used, and when it resets or ends.",
+        "Check the person's Tensor plan and how much of its allowance is used now: the plan, the share used, tasks used, and when it resets or ends. It changes with every message, so call it each time they ask or ask you to check again; never repeat a figure from earlier.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -1587,6 +1589,8 @@ export async function POST(request: NextRequest, context: Context) {
   const academicAsk =
     !schedule &&
     ACADEMIC_ASK.test(text) && !/^\s*(what|why)\b/i.test(text) && finished.length > 0 && research.kind !== "running" && research.kind !== "not_included" && research.kind !== "plan_required";
+  // Asked how much is used, or to check it again: looked up, never repeated from earlier in the chat.
+  const usageAsk = !schedule && !greeting && !group && !academicAsk && asksUsage(text, history.findLast((one) => one.role === "assistant" && one.content)?.content);
   // Only accounts on the bots layout are told of bots and can make them.
   const bots = onBots;
   const chatWork = chatWorkRead;
@@ -1698,7 +1702,7 @@ export async function POST(request: NextRequest, context: Context) {
     (groupFraming ? `${groupFraming}\n\n` : "") +
     // One of their own bots: who it is first, then what a chat can do (as Tensor's, its computer aside).
     (chatBot?.kind === "bot" ? `${withoutVoice(botInstructions(chatBot, true, "conversation"))}\n\nWhat follows was written for Tensor; you are ${chatBot.name}, and it holds for you too.\n\n` : "") +
-    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, chatWork ? (texting ? "home" : "chat") : false) +
+    plainChatInstructions(projects, new Date(), memory.context, state, finished, bots, tensorName, chatWork ? (texting ? "home" : "chat") : false, timeZone) +
     // Tensor's own chats: everything it can do, from the tools it has now.
     (chatBot?.kind === "bot" || schedule ? "" : `\n\n${capabilitiesNote(allTurnTools().map((tool) => tool.function.name))}`) +
     // Tensor's conversation on the bots layout: its own computer, and texting short.
@@ -1757,7 +1761,7 @@ export async function POST(request: NextRequest, context: Context) {
           // Work in the background, in a group: what it set out to do, as the last thing said.
           ...(backgroundRun ? [{ role: "user" as const, content: text, status: "complete" as const }] : []),
         ])
-      : contextMessages(withChannelNotes(withReactionNotes(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: new Date().toISOString() }], traces, Boolean(chat.project_task_id)))))),
+      : contextMessages(withTimeNotes(withChannelNotes(withReactionNotes(withActionNotes([...history, saved ?? { id: "scheduled", chat_id: chat.id, role: "user" as const, content: text, status: "complete" as const, model: null, created_at: "" }], traces, Boolean(chat.project_task_id)))), (at) => localTime(at, timeZone), (at) => at.toLocaleDateString("en-CA", { timeZone })))),
   ];
   /**
    * Once a run has started in this answer, the instructions say so: written for the state before
@@ -2050,6 +2054,19 @@ export async function POST(request: NextRequest, context: Context) {
           return true;
         };
         // Held once to a promise to come back (promisesToComeBack).
+        // Asked how much is used: read here too, for left to itself it has repeated an old figure
+        // from the conversation ("same as last time you asked", when it was not).
+        const used = usageAsk ? await readUsage(admin, user.id) : null;
+        if (used) {
+          const step: TracePart = { type: "action", name: "check_usage", input: {}, status: "done" };
+          send({ type: "action", name: "check_usage", input: {} });
+          parts.push(step);
+          send({ type: "action_done", ...stepEvent(step) });
+          conversation.push({
+            role: "system",
+            content: `Their usage, read this moment: ${JSON.stringify(used)}. These are the figures to give, whatever was said earlier; no need to call check_usage again. Say dates as they are on their clock (${timeZone}).`,
+          });
+        }
         let heldToPromise = false;
         // Times this answer said something was done that was not (lib/tensor-claims.ts).
         let falseClaims = 0;
