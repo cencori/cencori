@@ -128,7 +128,7 @@ async function freeFolder(admin: Admin, hostId: string, name: string): Promise<s
 }
 
 /** Runs one thing on a computer, through the gateway, as Cencori's own client. */
-async function onComputer<T>(admin: Admin, userId: string, taskId: string, work: (client: import("@/lib/tensor-runtime-client").RuntimeClient) => Promise<T>): Promise<T> {
+export async function onComputer<T>(admin: Admin, userId: string, taskId: string, work: (client: import("@/lib/tensor-runtime-client").RuntimeClient) => Promise<T>): Promise<T> {
   const [{ readTensorCloudConfig }, { connectSandbox }, { RuntimeClient }] = await Promise.all([
     import("@/lib/tensor-cloud"),
     import("@/lib/tensor-cloud-connect"),
@@ -149,7 +149,7 @@ async function onComputer<T>(admin: Admin, userId: string, taskId: string, work:
 
 type Exec = { exitCode: number; stdout: string; stderr: string };
 
-async function run(client: import("@/lib/tensor-runtime-client").RuntimeClient, command: string[], timeoutMs = 120_000): Promise<Exec> {
+export async function run(client: import("@/lib/tensor-runtime-client").RuntimeClient, command: string[], timeoutMs = 120_000): Promise<Exec> {
   return client.request<Exec>("command/exec", { command, cwd: WORKSPACE, timeoutMs }, timeoutMs + 15_000);
 }
 

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { Bot } from "@/lib/tensor-bots";
+import type { ReadyFile } from "@/lib/tensor-whatsapp-files";
 import type { SentFile } from "@/lib/tensor-whatsapp-sent";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -34,8 +35,12 @@ export async function answerOnChannel(
   onReaction?: (emoji: string) => void,
   /** The answer as it is written (`pause`: it has gone to do something), and why there is none. */
   live?: { add: (text: string) => void; pause: () => void; failed: (why: string) => void },
-  /** What came with it: pictures and files, how many did not open, and a reply whose message could not be read. */
-  more: { lostReply?: boolean; files?: SentFile[]; missed?: number } = {},
+  /**
+   * What came with it: pictures and files, how many did not open, and a reply whose message could not
+   * be read. `onFile`: a file made in the answer, to be sent after its words (`of`: what it is of, the
+   * latest of each counting); without it, no file is made to go.
+   */
+  more: { lostReply?: boolean; files?: SentFile[]; missed?: number; onFile?: (of: string, file: ReadyFile) => void } = {},
 ): Promise<string | null> {
   const [{ readTensorCloudConfig, signChannelToken }, { NextRequest }, route] = await Promise.all([
     import("@/lib/tensor-cloud"),
@@ -53,7 +58,7 @@ export async function answerOnChannel(
     new NextRequest(`http://localhost/api/tensor/chats/${chatId}/messages`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ content: words, ...(more.lostReply ? { lostReply: true } : {}), ...(sent?.images.length ? { images: sent.images } : {}), ...(sent?.files.length ? { files: sent.files } : {}), ...(missed ? { missed } : {}) }),
+      body: JSON.stringify({ content: words, ...(more.lostReply ? { lostReply: true } : {}), ...(sent?.images.length ? { images: sent.images } : {}), ...(sent?.files.length ? { files: sent.files } : {}), ...(missed ? { missed } : {}), ...(more.onFile ? { takesFiles: true } : {}) }),
     }),
     { params: Promise.resolve({ chatId }) },
   );
@@ -76,7 +81,8 @@ export async function answerOnChannel(
       buffered = buffered.slice(newline + 1);
       if (!line) continue;
       try {
-        const event = JSON.parse(line) as { type?: string; message?: { content?: string } | null; emoji?: string; by?: string; text?: string; error?: string };
+        const event = JSON.parse(line) as { type?: string; message?: { content?: string } | null; emoji?: string; by?: string; text?: string; error?: string; of?: string; file?: ReadyFile };
+        if (event.type === "whatsapp_file" && event.of && event.file) more.onFile?.(event.of, event.file);
         if (event.type === "done" && typeof event.message?.content === "string") answer = event.message.content;
         if (event.type === "delta" && typeof event.text === "string") live?.add(event.text);
         if (event.type === "action") live?.pause();

@@ -460,7 +460,7 @@ async function claim(admin: SupabaseClient, row: ScheduleRow, now: Date): Promis
 }
 
 /** How a run went: Tensor's answer (with its message, in a plain chat), or why there is none. */
-export type RunResult = { ok: true; message: { id: string | null; content: string } } | { ok: false; error: string };
+export type RunResult = { ok: true; message: { id: string | null; content: string }; files?: import("@/lib/tensor-whatsapp-files").ReadyFile[] } | { ok: false; error: string };
 
 /** One scheduled turn in a plain chat, through the chat's own route, as the person; read to its end. */
 async function runPlainTurn(row: ScheduleRow & { chat_id: string }): Promise<RunResult> {
@@ -488,6 +488,7 @@ async function runPlainTurn(row: ScheduleRow & { chat_id: string }): Promise<Run
   const decoder = new TextDecoder();
   let buffered = "";
   let result: RunResult = { ok: false, error: "The run ended without an answer." };
+  const files = new Map<string, import("@/lib/tensor-whatsapp-files").ReadyFile>();
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -498,8 +499,9 @@ async function runPlainTurn(row: ScheduleRow & { chat_id: string }): Promise<Run
       buffered = buffered.slice(newline + 1);
       if (!line) continue;
       try {
-        const event = JSON.parse(line) as { type?: string; message?: { id: string; content: string }; error?: string };
-        if (event.type === "done" && event.message) result = { ok: true, message: event.message };
+        const event = JSON.parse(line) as { type?: string; message?: { id: string; content: string }; error?: string; of?: string; file?: import("@/lib/tensor-whatsapp-files").ReadyFile };
+        if (event.type === "whatsapp_file" && event.of && event.file) files.set(event.of, event.file);
+        if (event.type === "done" && event.message) result = { ok: true, message: event.message, files: [...files.values()] };
         if (event.type === "error") result = { ok: false, error: event.error ?? "The run failed." };
       } catch {
         // Not a line of the stream's; skipped.
@@ -640,7 +642,7 @@ async function runOne(admin: SupabaseClient, row: ScheduleRow): Promise<void> {
   // Set up in a conversation their own WhatsApp is linked to: it goes there too, as a check-in does.
   if (result.ok && row.chat_id && !row.task_id) {
     const { reachOnWhatsApp } = await import("@/lib/tensor-channels");
-    await reachOnWhatsApp(admin, { userId: row.user_id, chatId: row.chat_id, messageId: result.message.id, text: result.message.content, why: "schedule" });
+    await reachOnWhatsApp(admin, { userId: row.user_id, chatId: row.chat_id, messageId: result.message.id, text: result.message.content, why: "schedule", files: result.files });
   }
   if (result.ok && row.email && result.message.content.trim()) {
     await emailResult(row, result.message.content).catch((error) => console.error(`[Tensor Schedules] Emailing ${row.id} failed`, error));

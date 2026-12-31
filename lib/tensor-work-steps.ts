@@ -66,6 +66,9 @@ function stepOf(item: Record<string, unknown>): WorkStep | null {
 export function gatherSteps(keep: (steps: WorkStep[]) => Promise<void>, before: WorkStep[] = [], everyMs = 1_500) {
   const steps = new Map(before.map((step) => [step.id, step]));
   const now = () => [...steps.values()].slice(-STEPS_KEPT);
+  const shown = new Set<string>();
+  const note = (step: WorkStep) => void (step.type === "commandExecution" && step.shows && shown.add(step.shows));
+  before.forEach(note);
   let waiting: ReturnType<typeof setTimeout> | null = null;
   let last: Promise<void> = Promise.resolve();
   const save = () => {
@@ -79,8 +82,11 @@ export function gatherSteps(keep: (steps: WorkStep[]) => Promise<void>, before: 
       const step = stepOf((params.item ?? {}) as Record<string, unknown>);
       if (!step) return;
       steps.set(step.id, step);
+      note(step);
       waiting ??= setTimeout(() => void save(), everyMs);
     },
+    /** The files opened for them, whichever steps are still kept. */
+    shown: () => [...shown],
     /** The last of them, once the work is over. */
     async end() {
       if (waiting) {

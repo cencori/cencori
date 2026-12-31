@@ -28,6 +28,8 @@ export const WHATSAPP_CHANNEL_SLUG = 'whatsapp-channel';
 export const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v23.0';
 const GRAPH = `https://graph.facebook.com/${META_GRAPH_VERSION}`;
 const GRAPH_TIMEOUT_MS = 15_000;
+/** A file going up takes longer than a message. */
+const MEDIA_TIMEOUT_MS = 60_000;
 /** WhatsApp's text message limit; longer replies go out in parts. */
 const WHATSAPP_TEXT_MAX = 4096;
 
@@ -657,6 +659,36 @@ export async function sendImage(channel: WhatsAppChannel, accessToken: string, t
         type: 'image',
         image: { link, ...(caption ? { caption: caption.slice(0, 1000) } : {}) },
     }, viaOf(channel));
+}
+
+/** Gives WhatsApp a file to send; the id it is sent by. Kept there for 30 days. */
+export async function uploadMedia(channel: WhatsAppChannel, accessToken: string, file: { name: string; mimeType: string; bytes: Uint8Array }): Promise<string> {
+    const via = viaOf(channel);
+    const form = new FormData();
+    form.set('messaging_product', 'whatsapp');
+    form.set('type', file.mimeType);
+    form.set('file', new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }), file.name);
+    const response = await safeOutboundFetch(`${via === 'kapso' ? KAPSO_META_BASE : GRAPH}/${encodeURIComponent(channel.metadata.phone_number_id)}/media`, {
+        method: 'POST',
+        headers: { ...(via === 'kapso' ? { 'X-API-Key': accessToken } : { Authorization: `Bearer ${accessToken}` }), Accept: 'application/json' },
+        body: form,
+        signal: AbortSignal.timeout(MEDIA_TIMEOUT_MS),
+    });
+    const json = await response.json().catch(() => null) as { id?: string; error?: { message?: string } } | null;
+    if (!response.ok || !json?.id) throw new Error(json?.error?.message ?? `WhatsApp did not take the file (${response.status})`);
+    return json.id;
+}
+
+/** Sends a file WhatsApp was given: a document under its name, or a picture. Its id there. */
+export async function sendMedia(channel: WhatsAppChannel, accessToken: string, to: string, file: { id: string; as: 'document' | 'image'; name: string }): Promise<string | null> {
+    const sent = await graph<{ messages?: Array<{ id?: string }> }>('POST', `/${encodeURIComponent(channel.metadata.phone_number_id)}/messages`, accessToken, {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to,
+        type: file.as,
+        [file.as]: file.as === 'document' ? { id: file.id, filename: file.name } : { id: file.id },
+    }, viaOf(channel));
+    return sent?.messages?.[0]?.id ?? null;
 }
 
 /** Sends a reply, split into WhatsApp-sized messages; returns how many messages went out. `onSent`: each one's id at WhatsApp, and its words. */

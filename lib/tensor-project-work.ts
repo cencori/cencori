@@ -3,6 +3,7 @@ import "server-only";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { BotJob } from "@/lib/tensor-bot-jobs";
 import type { HeldStep } from "@/lib/tensor-mac-work";
+import { followsOnWhatsApp } from "@/lib/tensor-channels";
 import { noDashes } from "@/lib/tensor-no-dashes";
 import { gatherSteps } from "@/lib/tensor-work-steps";
 
@@ -225,9 +226,13 @@ export async function startProjectWork(
   return { ok: true, job: row, project: place.name, projectChatId: place.chatId };
 }
 
+/** Added for someone on WhatsApp: what is opened for them is what is sent there (lib/tensor-whatsapp-files.ts). */
+export const WHATSAPP_WORK =
+  ' They are texting from WhatsApp, where they cannot see this project: each finished file they are to have is sent to them there. So run "node /data/home/tools/tensor.mjs show NAME" once for each of those, and only those: a spreadsheet as .xlsx, a written report or letter as .docx or .pdf, never as a web page. Name each in your answer.';
+
 /** What the project's conversation is told: the work, from where it came, and how to answer. */
-export function workPrompt(job: string, project: string, mayPublish: boolean | null = null, github = ""): string {
-  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview; a spreadsheet stays an .xlsx file, opened for them with "node /data/home/tools/tensor.mjs show NAME.xlsx", and never a page about it; and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.${mayPublish ? " They have asked for this one to be put online: whatever the work below says, publish it once it is done and works, and give its address." : mayPublish === null ? "" : " They have not asked for this to be put online: whatever the work below says, do not publish it for the first time, and promise no link; a site that is live already may be updated."}${github}] ${job}`;
+export function workPrompt(job: string, project: string, mayPublish: boolean | null = null, github = "", onWhatsApp = false): string {
+  return `[Tensor: work asked for in one of their chats with you, for the project ${project}. Do it here, then answer with what you did and anything they need to know or decide, in a few short lines (your answer is passed back to that chat). They look at the work in this project's preview and files, never a terminal: leave a site or app ready to preview; a spreadsheet stays an .xlsx file, opened for them with "node /data/home/tools/tensor.mjs show NAME.xlsx", and never a page about it; and do not tell them to run commands, install anything, or open localhost, ports or paths. Publishing is yours to do from here, never theirs: when the work below asks for the site to be published, made live or updated live, run "node /data/home/tools/tensor.mjs publish" (a git push does not publish), then fetch the live address and see that the change is there before you say it is; if it fails, say what the command said. When the work does not ask for that, do not publish: say it is ready to.${mayPublish ? " They have asked for this one to be put online: whatever the work below says, publish it once it is done and works, and give its address." : mayPublish === null ? "" : " They have not asked for this to be put online: whatever the work below says, do not publish it for the first time, and promise no link; a site that is live already may be updated."}${onWhatsApp ? WHATSAPP_WORK : ""}${github}] ${job}`;
 }
 
 /**
@@ -332,7 +337,7 @@ async function followProjectWork(admin: Admin, job: BotJob, place: Place, starte
     userId: job.user_id,
     taskId: place.taskId,
     cloudChatId: place.chatId,
-    prompt: place.name === null ? webPrompt(job.job) : workPrompt(job.job, place.name, job.may_publish ?? null, await githubWork(admin, place.taskId).catch(() => "")),
+    prompt: place.name === null ? webPrompt(job.job) : workPrompt(job.job, place.name, job.may_publish ?? null, await githubWork(admin, place.taskId).catch(() => ""), await followsOnWhatsApp(admin, { userId: job.user_id, chatId: job.plain_chat_id })),
     // Someone working in the project themselves, or another site before this one: this waits its turn for a while.
     busyWaitMs: (web ? 5 : 3) * 60_000,
     startThread: place.fresh,
@@ -348,12 +353,15 @@ async function followProjectWork(admin: Admin, job: BotJob, place: Place, starte
   const { data: still } = await admin.from(TABLE).select("status").eq("id", job.id).maybeSingle();
   if ((still as { status: string } | null)?.status !== "running") return;
   const outcome = result.ok ? { done: result.message.content } : { failed: result.error };
-  const said = await tellThem(job, place.name, outcome);
+  // On WhatsApp nothing opens beside the chat: what the work made goes there as files, and the words know which.
+  const there = await followsOnWhatsApp(admin, { userId: job.user_id, chatId: job.plain_chat_id });
+  const files = there && result.ok && !web ? await (await import("@/lib/tensor-whatsapp-files")).readyFromWork(admin, job, place.taskId, result.message.content, steps.shown()) : null;
+  const said = await tellThem(job, place.name, outcome, [], there ? { sent: files?.ready.map((one) => one.name) ?? [], missed: files?.missed ?? [] } : null);
   const content = said ?? (result.ok ? result.message.content : null);
   const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
   const botId = await chatBotOf(admin, job.plain_chat_id);
   const message = content
-    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content, status: "complete", notify: true, ...(botId ? { botId } : {}) })
+    ? await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content, status: "complete", notify: true, ...(files?.ready.length ? { whatsAppFiles: files.ready } : {}), ...(botId ? { botId } : {}) })
     : null;
   if (message) await updatePlainChat(admin, job.plain_chat_id, { touch: true }).catch(() => undefined);
   const finished = new Date().toISOString();
@@ -374,6 +382,22 @@ async function chatBotOf(admin: Admin, plainChatId: string): Promise<string | nu
   return (data as { id: string } | null)?.id ?? null;
 }
 
+/** The files sent on WhatsApp under what Tensor says of the work, and those that could not be. */
+type GoesWith = { sent: string[]; missed: string[] };
+
+/** For someone on WhatsApp: what reaches them there, in place of where it opens in the apps. */
+export function whatsAppLook(project: string, { sent, missed }: GoesWith): string {
+  return [
+    "They are on WhatsApp and read this there: a short plain text, links written out in full. Nothing opens beside the chat there, and there is no preview, card or button: never say that there is.",
+    sent.length
+      ? `${sent.length === 1 ? "This file goes" : "These files go"} to them there, right under your message: ${sent.join(", ")}. Say what ${sent.length === 1 ? "it is" : "each is"} and what it shows them.`
+      : "No file goes with your message: never say that one is attached, or sent.",
+    ...(missed.length ? [`Not sent, because it could not be: ${missed.join(", ")}. Say so plainly, and that it is in the Tensor app, in the project ${project}.`] : []),
+    `For a site or an app, give its address when it has one; when it has none, say they can see it in the Tensor app, in the project ${project}.`,
+    "For code on GitHub, keep the pull request's number and address, the files that matter, whether its tests passed, and every finding of an audit; when it is not pushed yet, offer to open a pull request, and when one is open, that you can merge it. Otherwise leave out commands, installs, localhost, ports and file paths, and say nothing about a computer or how you went about it.",
+  ].join(" ");
+}
+
 /** The model Tensor texts with in a chat. */
 const REPORT_MODEL = "maximo-atlas-1.5";
 
@@ -381,7 +405,7 @@ const REPORT_MODEL = "maximo-atlas-1.5";
  * What Tensor says in the chat when the work is over, in its own words, from what the project's
  * conversation came back with (or why it stopped). Null when it cannot be written.
  */
-async function tellThem(job: BotJob, project: string | null, outcome: { done: string } | { failed: string }, held: HeldStep[] = []): Promise<string | null> {
+async function tellThem(job: BotJob, project: string | null, outcome: { done: string } | { failed: string }, held: HeldStep[] = [], onWhatsApp: GoesWith | null = null): Promise<string | null> {
   const mac = Boolean(job.mac_id);
   const { serverChatCall } = await import("@/lib/tensor-helper-call");
   const what =
@@ -391,6 +415,8 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
   const where = mac ? ", in a folder on their own computer" : project ? `, in their project ${project}` : ", on a website";
   const look = mac
     ? `The work is in their own files on their computer; they may be somewhere else now, so never tell them to open anything: say what changed, and name the files that matter. ${held.length ? `These steps were held back and are NOT done; end by asking whether to go ahead, in one question, since one yes runs all of them exactly as they are: ${JSON.stringify(held.map(({ why, command }) => ({ command, why })))}. Show each command exactly, in code marks, with a plain word on what it does. If they had already asked for it (to push, say), keep it to that one check. Anything else held back that is not among these` : "If something was held back because it needs their yes (deleting, committing or sending code out, installing, going outside the folder), it"} was NOT done: say exactly what and why it is needed, and that they do that part themselves in the coding side, on that computer. Say tests passed or a thing works only if what came back says it was run and seen.`
+    : project && onWhatsApp
+    ? whatsAppLook(project, onWhatsApp)
     : project
     ? `They see the work in the project's preview and files, never a terminal (for code on GitHub, keep the pull request's number and address, the files that matter, whether its tests passed, and every finding of an audit; when it is not pushed yet, offer to open a pull request, and when one is open, that you can merge it): otherwise leave out commands, installs, localhost, ports and file paths; when there is a site or app to look at, or a spreadsheet or another file, say it is ready to look at. It opens beside this chat, from the work just above: never send them anywhere else for it, and say nothing about a computer or how you went about it.`
     : "Say it was sent, submitted or booked only if what the work came back with says the site confirmed it. When it stopped for something of theirs, ask for exactly that, all of it at once; when it is a sign-in, a payment or a check that they are a person, tell them to press Open browser on this work, just above, then Take control, and do that part, then tell you to go on. Never ask them to send you a password or a card number.";
@@ -444,7 +470,7 @@ export async function settleStalledProjectWork(admin: Admin, job: BotJob, why: s
   const { data } = await admin.from("tensor_cloud_tasks").select("project_name, kind").eq("id", job.task_id ?? "").maybeSingle();
   const task = data as { project_name: string | null; kind?: string | null } | null;
   const project = task?.kind === "computer" ? null : (task?.project_name ?? "the project");
-  const said = await tellThem(job, project, { failed: `${why} Offer to try it again; do not say it is still going. You have not looked at what it left: files it saved before it stopped are still ${project ? "in the project" : "where it was working"} and may be finished or half done. Never say that nothing was made or changed; say they can look, and that you can check it.` });
+  const said = await tellThem(job, project, { failed: `${why} Offer to try it again; do not say it is still going. You have not looked at what it left: files it saved before it stopped are still ${project ? "in the project" : "where it was working"} and may be finished or half done. Never say that nothing was made or changed; say they can look, and that you can check it.` }, [], (await followsOnWhatsApp(admin, { userId: job.user_id, chatId: job.plain_chat_id })) ? { sent: [], missed: [] } : null);
   if (!said) return;
   const { addPlainMessage, updatePlainChat } = await import("@/lib/tensor-chats");
   const botId = await chatBotOf(admin, job.plain_chat_id);

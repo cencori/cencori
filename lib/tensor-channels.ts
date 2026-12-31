@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { markMessageVia } from "@/lib/tensor-chats";
 import { DEVICE_USE, kindLine } from "@/lib/tensor-device";
+import type { ReadyFile } from "@/lib/tensor-whatsapp-files";
 
 /**
  * The channels someone has Tensor on, besides the app: which reach a given conversation, whether
@@ -57,7 +58,7 @@ export function isOpen(reach: WhatsAppReach | null, now = Date.now()): reach is 
  * Sends what Tensor said of its own accord to their WhatsApp too, when it can go there, and marks
  * the message as said there; whether it went. Never throws: it is in the app either way.
  */
-export async function reachOnWhatsApp(admin: SupabaseClient, input: { userId: string; chatId: string; messageId?: string | null; text: string; why: string }): Promise<boolean> {
+export async function reachOnWhatsApp(admin: SupabaseClient, input: { userId: string; chatId: string; messageId?: string | null; text: string; why: string; files?: ReadyFile[] }): Promise<boolean> {
   let went = false;
   try {
     const token = process.env.META_SYSTEM_USER_TOKEN;
@@ -86,6 +87,11 @@ export async function reachOnWhatsApp(admin: SupabaseClient, input: { userId: st
     });
     texts.add(input.text);
     await texts.end();
+    if (went && input.files?.length) {
+      const { notSent, sendReady } = await import("@/lib/tensor-whatsapp-files");
+      const failed = await sendReady(channel, token, reach.phone, input.files, (id, body) => keepSaid(admin, { phone: reach.phone, userId: input.userId }, id, body));
+      if (failed.length) await whatsapp.sendText(channel, token, reach.phone, notSent(failed));
+    }
     if (went) console.info("[Tensor Channels] Sent on WhatsApp", { user: input.userId, why: input.why });
     else console.error("[Tensor Channels] WhatsApp took none of it", { user: input.userId, why: input.why });
   } catch (error) {
@@ -97,10 +103,24 @@ export async function reachOnWhatsApp(admin: SupabaseClient, input: { userId: st
   return went;
 }
 
+/** Whether WhatsApp is where they last wrote in this conversation. */
+async function lastWroteThere(admin: SupabaseClient, chatId: string): Promise<boolean> {
+  const { data } = await admin.from("tensor_chat_messages").select("via").eq("chat_id", chatId).eq("role", "user").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return (data as { via: string | null } | null)?.via === "whatsapp";
+}
+
+/** Whether finished work will be told on WhatsApp (followOnWhatsApp): asked before it is put into words. Never throws. */
+export async function followsOnWhatsApp(admin: SupabaseClient, input: { userId: string; chatId: string }): Promise<boolean> {
+  try {
+    return (await lastWroteThere(admin, input.chatId)) && isOpen(await whatsAppReach(admin, input.userId, input.chatId));
+  } catch {
+    return false;
+  }
+}
+
 /** Finished work, told on WhatsApp when that is where they last wrote in this conversation. */
-export async function followOnWhatsApp(admin: SupabaseClient, input: { userId: string; chatId: string; messageId: string; text: string }): Promise<boolean> {
-  const { data } = await admin.from("tensor_chat_messages").select("via").eq("chat_id", input.chatId).eq("role", "user").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if ((data as { via: string | null } | null)?.via !== "whatsapp") return false;
+export async function followOnWhatsApp(admin: SupabaseClient, input: { userId: string; chatId: string; messageId: string; text: string; files?: ReadyFile[] }): Promise<boolean> {
+  if (!(await lastWroteThere(admin, input.chatId))) return false;
   return reachOnWhatsApp(admin, { ...input, why: "finished work" });
 }
 
@@ -132,6 +152,7 @@ export function channelsNote(input: { place: TurnPlace; reach: WhatsAppReach | n
           ? "They have not texted there yet, so nothing can go there now."
           : `${open ? "You can write there until" : "That ran out"} ${input.clock(new Date(reach.openUntil))}${open ? "; each message from them there starts the 24 hours again" : ""}.`),
       "- On WhatsApp they can send you text, voice notes, pictures and files (a PDF, a Word document, plain text and the like); videos, stickers, locations and contacts do not reach you there.",
+      "- Files you make in answer to them on WhatsApp (documents, spreadsheets, what your work made) are sent to them there as files.",
       "- Work you finish later is told where they last wrote, the app or WhatsApp. A research report is posted in the app only.",
       "- Asked to send something regularly on WhatsApp, say yes and tell them this limit plainly, once. Never promise it will always arrive there.",
     );

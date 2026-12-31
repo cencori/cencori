@@ -247,6 +247,8 @@ export async function addPlainMessage(
     botId?: string | null;
     /** Said with nobody waiting (work it finished): their phone is told (lib/tensor-push.ts). */
     notify?: boolean;
+    /** Files that go with it where WhatsApp is told too (lib/tensor-whatsapp-files.ts). */
+    whatsAppFiles?: import("@/lib/tensor-whatsapp-files").ReadyFile[];
     /** Pictures they sent with it, kept: their addresses. */
     images?: string[];
     /** Files they sent with it, kept, with their words. */
@@ -292,7 +294,7 @@ export async function addPlainMessage(
   // Work they asked for on WhatsApp, finished later: told there too, not only in the app.
   if (message.notify && message.role === "assistant" && message.content.trim()) {
     void import("@/lib/tensor-channels").then(({ followOnWhatsApp }) =>
-      followOnWhatsApp(admin, { userId: message.userId, chatId: message.chatId, messageId: (data as PlainChatMessageRow).id, text: message.content }),
+      followOnWhatsApp(admin, { userId: message.userId, chatId: message.chatId, messageId: (data as PlainChatMessageRow).id, text: message.content, files: message.whatsAppFiles }),
     );
   }
   return data as PlainChatMessageRow;
@@ -582,6 +584,7 @@ export type ChatAction =
   | "follow_up_later"
   | "send_voice_note"
   | "react"
+  | "send_file"
   | "open_panel"
   | "ask_bot"
   | "pass_project"
@@ -680,9 +683,11 @@ export function actionNote(parts: TracePart[] | undefined, created: boolean): st
         return `used ${action.input.app ?? "an app"} (${action.input.action ?? "an action"})${found ? `; it found: ${found}` : ""}`;
       }
       case "write_document":
-        return `wrote the document "${action.input.title ?? "a document"}" (document ${action.input.documentId ?? ""})`;
+        return `wrote the document "${action.input.title ?? "a document"}" (document ${action.input.documentId ?? ""})${action.input.sent ? `, and sent it to them on WhatsApp as ${action.input.sent}` : ""}`;
       case "write_sheet":
-        return `${action.input.changed === "yes" ? "changed" : "made"} the spreadsheet "${action.input.title ?? "a spreadsheet"}" (spreadsheet ${action.input.sheetId ?? ""})`;
+        return `${action.input.changed === "yes" ? "changed" : "made"} the spreadsheet "${action.input.title ?? "a spreadsheet"}" (spreadsheet ${action.input.sheetId ?? ""})${action.input.sent ? `, and sent it to them on WhatsApp as ${action.input.sent}` : ""}`;
+      case "send_file":
+        return `sent them ${action.input.sent ?? "a file"} on WhatsApp, as a file`;
       case "remember":
         return `saved to memory: "${action.input.fact ?? ""}"`;
       case "search_chats":

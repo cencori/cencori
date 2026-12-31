@@ -4,6 +4,7 @@ import { randomInt } from "crypto";
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { Bot } from "@/lib/tensor-bots";
 import type { InboundMessage, WhatsAppChannel } from "@/lib/channels/whatsapp";
+import { namedIn, notSent, readyFromWork, sendReady, type ReadyFile } from "@/lib/tensor-whatsapp-files";
 import { canOpen, gathered, openSent, saidIn, type SentFile } from "@/lib/tensor-whatsapp-sent";
 import { forgetOld, keepSaid, repliedTo, replyNote, withQuote } from "@/lib/tensor-whatsapp-replies";
 
@@ -396,7 +397,9 @@ async function answerOne(
     ...messages.map((one) => keepSaid(admin, whose, one.id, saidIn(one) || (messages.length === 1 ? text : "[Voice note]"))),
   ]);
   const lost = Boolean(replyTo) && !said;
-  const carries = { files: sent.files, missed: sent.missed };
+  // Files made in the answer, sent under its words.
+  const going = new Map<string, ReadyFile>();
+  const carries = { files: sent.files, missed: sent.missed, onFile: (of: string, file: ReadyFile) => void going.set(of, file) };
   if (lost) console.info("[Tensor WhatsApp] The message they replied to is not known");
   const keep = (id: string, body: string) => keepSaid(admin, whose, id, body);
 
@@ -444,7 +447,9 @@ async function answerOne(
           const whole = inTexts((one, first) => send.sendText(channel, token, from, first && name ? `*${name}*\n${one}` : one, first ? message.id : undefined, keep));
           whole.add(answer);
           await whole.end();
-        } else if (!sent && !reacted) console.warn("[Tensor WhatsApp] An answer had nothing to send");
+        } else if (!sent && !reacted && !going.size) console.warn("[Tensor WhatsApp] An answer had nothing to send");
+        const failed = await sendReady(channel, token, from, [...going.values()], keep);
+        if (failed.length) await send.sendText(channel, token, from, notSent(failed), undefined, keep);
       },
     };
   };
@@ -576,7 +581,7 @@ async function answerClassic(
   link: { userId: string; chatId: string | null; taskId: string | null },
   text: string,
   /** The message they replied to, or that it could not be read; and what they sent with their words. */
-  sentWith: { said: string | null; lost: boolean; files: SentFile[]; missed: number },
+  sentWith: { said: string | null; lost: boolean; files: SentFile[]; missed: number; onFile: (of: string, file: ReadyFile) => void },
   /** Sends what `run` answers, under a name when it needs one: as it is written, when it can be. */
   reply: (name: string | null, run: (live: Live, onReaction: (emoji: string) => void) => Promise<string | null>) => Promise<void>,
 ): Promise<void> {
@@ -602,13 +607,17 @@ async function answerClassic(
           files.length ? `They sent ${files.length === 1 ? "a file" : `${files.length} files`} with this, now in this project: ${files.map((file) => file.path.replace("/data/repo/", "")).join(", ")}. Look at ${files.length === 1 ? "it" : "them"} and use ${files.length === 1 ? "it" : "them"} for what they ask; if they only sent ${files.length === 1 ? "it" : "them"}, say what you can do with ${files.length === 1 ? "it" : "them"}.` : "",
           missedNote(sentWith.missed),
         ].map((one) => one.trim()).filter(Boolean).join(" ");
+        const { WHATSAPP_WORK } = await import("@/lib/tensor-project-work");
+        const { gatherSteps } = await import("@/lib/tensor-work-steps");
+        const steps = gatherSteps(async () => undefined);
         const result = await runInProjectChat(admin, {
           userId: link.userId,
           taskId: project.id,
           cloudChatId,
-          prompt: [FROM_WHATSAPP, notes && `[Tensor's note, not written by them: ${notes} Do not mention this note.]`, words].filter(Boolean).join("\n\n"),
+          prompt: [FROM_WHATSAPP, `[Tensor's note, not written by them:${WHATSAPP_WORK} Do not mention this note.]`, notes && `[Tensor's note, not written by them: ${notes} Do not mention this note.]`, words].filter(Boolean).join("\n\n"),
           files: files.map((file) => ({ path: file.path, bytes: file.bytes })),
           busyWaitMs: 3 * 60_000,
+          notified: steps.hear,
         });
         if (!result.ok) {
           console.warn("[Tensor WhatsApp] Answering in a project failed", { task: project.id, error: result.error });
@@ -616,7 +625,13 @@ async function answerClassic(
           return null;
         }
         const { toWhatsApp } = await import("@/lib/tensor-business-owner");
-        return toWhatsApp(result.message.content).slice(0, 3500);
+        await steps.end();
+        const answer = toWhatsApp(result.message.content).slice(0, 3500);
+        // What it opened or named for them goes there as files.
+        if (!steps.shown().length && !namedIn(result.message.content).length) return answer;
+        const made = await readyFromWork(admin, { user_id: link.userId, started_at: now.toISOString() }, project.id, result.message.content, steps.shown());
+        for (const file of made.ready) sentWith.onFile(file.name, file);
+        return made.missed.length ? `${answer}\n\n${notSent(made.missed)}` : answer;
       });
     }
     // A project nobody has talked to yet has no conversation to carry on: their chat answers instead.
@@ -628,6 +643,6 @@ async function answerClassic(
   await admin.from("tensor_whatsapp_links").update({ chat_id: chatId, task_id: null, last_message_at: new Date().toISOString() }).eq("phone", from);
   const { answerOnChannel } = await import("@/lib/tensor-bot-channels");
   await reply(projects.length && (asked.to === "tensor" || link.taskId) ? "Tensor" : null, (live, onReaction) =>
-    answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words, onReaction, live, { lostReply: sentWith.lost, files: sentWith.files, missed: sentWith.missed }),
+    answerOnChannel(admin, { user_id: link.userId, plain_chat_id: chatId }, words, onReaction, live, { lostReply: sentWith.lost, files: sentWith.files, missed: sentWith.missed, onFile: sentWith.onFile }),
   );
 }

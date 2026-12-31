@@ -3,8 +3,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 let controller: ReadableStreamDefaultController<Uint8Array>;
 let refuse: Response | null = null;
+/** What the chat was asked; every answer here can carry files, so that is checked apart (takes). */
+const takes: unknown[] = [];
+const heard = async (request: Request) => {
+  const { takesFiles, ...rest } = await request.json();
+  takes.push(takesFiles);
+  asked.push(rest);
+};
 vi.mock("@/app/api/tensor/chats/[chatId]/messages/route", () => ({
-  POST: async (request: Request) => (asked.push(await request.json()), refuse) ?? new Response(new ReadableStream<Uint8Array>({ start: (one) => void (controller = one) })),
+  POST: async (request: Request) => (await heard(request), refuse) ?? new Response(new ReadableStream<Uint8Array>({ start: (one) => void (controller = one) })),
 }));
 vi.mock("@/lib/tensor-cloud", async (real) => ({ ...(await real<typeof import("@/lib/tensor-cloud")>()), readTensorCloudConfig: () => ({ taskTokenSecret: "x".repeat(48) }) }));
 const sent: Array<{ text: string; replyTo?: string }> = [];
@@ -17,6 +24,11 @@ vi.mock("@/lib/channels/whatsapp", () => ({
   sendText: async (_c: unknown, _t: string, _to: string, text: string, replyTo?: string, onSent?: (id: string, body: string) => unknown) => {
     sent.push({ text, replyTo });
     await onSent?.(`out${sent.length}`, text);
+  },
+  sendMedia: async (_c: unknown, _t: string, _to: string, file: { name: string }) => {
+    if (file.name === "lost.pdf") throw new Error("no");
+    sent.push({ text: `[${file.name}]` });
+    return "f1";
   },
   sendReaction: vi.fn(async () => undefined),
   downloadMedia: async (_c: unknown, _t: string, id: string, type: string) => {
@@ -91,6 +103,22 @@ describe("an answer on WhatsApp", () => {
     controller.close();
     await done;
     expect(sent.map((one) => one.text)).toEqual(["Checking what's open.", "Nothing's open.", "Want a nudge in the morning?"]);
+  });
+
+  it("sends the files it made under its words, the latest of each, and owns up to one that did not go", async () => {
+    controller = undefined as never;
+    const done = handleSharedMessages(admin, "1", text("m1"));
+    await vi.waitFor(() => expect(controller).toBeDefined(), 5000);
+    expect(takes.at(-1)).toBe(true);
+    const file = (of: string, name: string) => emit({ type: "whatsapp_file", of, file: { mediaId: name, name, as: "document" } });
+    file("sheet", "first.xlsx");
+    file("sheet", "audit.xlsx");
+    file("doc", "lost.pdf");
+    emit({ type: "delta", text: "The workbook and the report." });
+    emit({ type: "done", message: { content: "The workbook and the report." } });
+    controller.close();
+    await done;
+    expect(sent.map((one) => one.text)).toEqual(["The workbook and the report.", "[audit.xlsx]", "lost.pdf did not go through here. It is in the Tensor app."]);
   });
 
   it("knows which message they replied to, Tensor's or their own", async () => {

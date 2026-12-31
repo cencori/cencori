@@ -76,7 +76,8 @@ import {
   type ScheduleChange,
   type ScheduleRow,
 } from "@/lib/tensor-schedules";
-import { channelsNote, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
+import { channelsNote, followsOnWhatsApp, isOpen, whatsAppReach, withChannelNotes } from "@/lib/tensor-channels";
+import type { MadeFile, ReadyFile } from "@/lib/tensor-whatsapp-files";
 import { missedNote } from "@/lib/tensor-whatsapp-sent";
 import { replyNote } from "@/lib/tensor-whatsapp-replies";
 import { deviceKind, deviceLine, onPhoneApp } from "@/lib/tensor-device";
@@ -918,6 +919,22 @@ const REACT_TOOL = {
     },
   },
 } as const;
+/** On WhatsApp: a file of theirs, sent there (lib/tensor-whatsapp-files.ts). */
+const SEND_FILE_TOOL = {
+  type: "function",
+  function: {
+    name: "send_file",
+    description:
+      "Send them a file here on WhatsApp, as a file: a document or spreadsheet you made in this conversation, or one your work on a project made. Use it when they ask for a file, ask where it is, say it did not come, or want it in another format. What you write now with write_document or write_sheet is sent by itself: do not send it again.",
+    parameters: {
+      type: "object",
+      properties: {
+        file: { type: "string", description: "Its title, or its name. Leave out for the files your latest work on a project made." },
+        format: { type: "string", enum: ["pdf", "docx"], description: "Only for a document: docx (Word) when they want to edit it. PDF unless said." },
+      },
+    },
+  },
+} as const;
 /**
  * Texting first, nobody asked (lib/tensor-check-ins.ts): it looks things up to make it specific and
  * may set itself a follow-up, nothing more; an app only to read (checked where use_app runs).
@@ -1035,6 +1052,8 @@ export async function POST(request: NextRequest, context: Context) {
   let seesChannels = false;
   /** On WhatsApp, a reply to one earlier message that could not be read (lib/tensor-whatsapp-replies.ts). */
   let lostReply = false;
+  /** On WhatsApp, whether files can go back with the answer (lib/tensor-bot-channels.ts). */
+  let takesFiles = false;
   /** On WhatsApp, how many of the things they sent with this could not be opened. */
   let missed = 0;
   /** Their messages this request kept itself (each of `more`): this answer has seen them already. */
@@ -1044,9 +1063,10 @@ export async function POST(request: NextRequest, context: Context) {
   /** The voice note this message is (lib/tensor-said-notes.ts): its words are the content. */
   let spoken: SaidNote | null = null;
   try {
-    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; splits?: unknown; lostReply?: unknown; missed?: unknown; talked?: unknown; voice?: unknown };
+    const body = (await request.json()) as { content?: unknown; images?: unknown; pictures?: unknown; files?: unknown; model?: unknown; timeZone?: unknown; greeting?: unknown; connected?: unknown; more?: unknown; hold?: unknown; follow?: unknown; panel?: unknown; arrived?: unknown; cards?: unknown; splits?: unknown; lostReply?: unknown; takesFiles?: unknown; missed?: unknown; talked?: unknown; voice?: unknown };
     missed = channelRun && typeof body.missed === "number" ? body.missed : 0;
     lostReply = Boolean(channelRun) && body.lostReply === true;
+    takesFiles = Boolean(channelRun) && body.takesFiles === true;
     if (!serverRun) shopCards = readShopCards(body.cards);
     if (!serverRun) seesChannels = Array.isArray(body.cards) && body.cards.includes("make_channel");
     splits = !serverRun && body.splits === true;
@@ -1451,15 +1471,18 @@ export async function POST(request: NextRequest, context: Context) {
       : channelRun || !seesQuestions
         ? tools.filter((tool) => tool.function.name !== "ask_questions")
         : [...tools];
+  /** Files made in this turn go to them on WhatsApp, under its words: settled once where it goes is read. */
+  let filesGo = takesFiles;
   /** The tools this turn has; what Tensor knows it can do is read from the same list. */
   /** Every tool this conversation has: what Tensor knows it can do, even in a turn that may use fewer. */
   const allTurnTools = () =>
-    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof MAC_WORK_TOOL | typeof BROWSER_TOOL | typeof CHANNEL_TOOL | (typeof NAME_TOOLS)[number] | typeof VOICE_NOTE_TOOL | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL | (typeof SHOP_CARD_TOOLS)[number]>([
+    toolsFor<(typeof TENSOR_TOOLS)[number] | typeof LINK_WHATSAPP_TOOL | typeof PROJECT_WORK_TOOL | typeof MAC_WORK_TOOL | typeof BROWSER_TOOL | typeof CHANNEL_TOOL | (typeof NAME_TOOLS)[number] | typeof VOICE_NOTE_TOOL | typeof REACT_TOOL | typeof CHOOSE_MODEL_TOOL | typeof SEND_FILE_TOOL | (typeof SHOP_CARD_TOOLS)[number]>([
       ...(schedule ? SCHEDULED_TOOLS : chatBot?.kind === "bot" ? BOT_TOOLS : chatBot ? TENSOR_TOOLS : chatWork ? CLASSIC_WORK_TOOLS : bots ? CHAT_APP_TOOLS : CLASSIC_APP_TOOLS),
       // Their one chat: its name and theirs, set here.
       ...(texting && !schedule ? [...NAME_TOOLS, ...(seesChannels ? [CHANNEL_TOOL] : [])] : []),
       ...(macReach ? [MAC_WORK_TOOL] : []),
       ...(voiceNotes ? [VOICE_NOTE_TOOL] : []),
+      ...(filesGo ? [SEND_FILE_TOOL] : []),
       ...(!schedule && !groupRun ? [CHOOSE_MODEL_TOOL] : []),
       ...(schedule || groupRun || greeting ? [] : SHOP_CARD_TOOLS.filter((tool) => shopCards.includes(tool.function.name))),
       // A message of theirs to react to, in a conversation that texts (their one chat, a bot's).
@@ -1689,12 +1712,15 @@ export async function POST(request: NextRequest, context: Context) {
           .then(async (lookIn) => lookIn.followUpLines(await lookIn.pendingFollowUps(admin, user.id), timeZone))
           .catch(() => "")
       : "";
+  // A scheduled task here goes to their WhatsApp too while it is open, and work done behind the
+  // conversation does when they asked for it there: so do the files either makes.
+  if (!group && !filesGo && (scheduledRun || backgroundRun)) filesGo = scheduledRun ? isOpen(whatsAppHere) : await followsOnWhatsApp(admin, { userId: user.id, chatId: chat.id });
   // Where it is being talked to, and where what it says goes. Not a group's: its framing says where it is.
   // Reaching out: a scheduled run, a check-in, a follow-up. The rest is answered where they are, the app or WhatsApp.
   const channelLines = group
     ? ""
     : `\n\n${channelsNote({
-        place: channelRun ? "whatsapp" : scheduledRun || textKind ? "first" : "app",
+        place: channelRun ? "whatsapp" : scheduledRun || textKind || (backgroundRun && filesGo) ? "first" : "app",
         reach: whatsAppHere,
         clock: (at) => localTime(at, timeZone),
         phoneTold: Boolean(chatBot || texting),
@@ -1734,8 +1760,12 @@ export async function POST(request: NextRequest, context: Context) {
         "No card or button reaches WhatsApp, only your words: walk them through anything in the text itself. Ask what you need to know there, a question or two at a time. " +
         "To build something, say what you would make and ask them to say go; when they do, start it at once, so it never waits on a button they cannot see. " +
         "To connect an app they sign in to, send them the link connect_app gives back, whole, on a line of its own. " +
+        (filesGo
+          ? "A file you make for them (write_document, write_sheet) is sent to them here by itself, under your words; send_file sends one made before, or one your work on a project made. "
+          : "No file reaches them here: a document or spreadsheet you make is in the Tensor app, so say that. ") +
         "Anything that has to happen in the app (typing an app's keys, confirming a payment), tell them plainly to open Tensor for that step."
       : "") +
+    (filesGo && !channelRun ? "\n\nThis answer goes to them on WhatsApp too, where no card shows and nothing opens beside the chat: a document or spreadsheet you make in it is sent to them there as a file, under your words." : "") +
     (serverRun && !channelRun ? "" : replyNote(text, lostReply) + missedNote(missed)) +
     (schedule ? "" : `\n\n${scheduleInstructions(schedules, { kind: "plain", chatId: chat.id }, timeZone)}`) +
     (texting && !schedule
@@ -1836,6 +1866,28 @@ export async function POST(request: NextRequest, context: Context) {
       let keptWords = 0;
       let keptParts = 0;
       const stretch = () => answer.slice(keptWords);
+      /** Files WhatsApp has, to go to them there under the words: by what each is of, so one changed twice goes once. */
+      const goingFiles = new Map<string, ReadyFile>();
+      /** Gives a file to WhatsApp and lines it up; the name it goes by, or null when it cannot go. */
+      const goWith = async (of: string, make: () => Promise<MadeFile>): Promise<string | null> => {
+        try {
+          const { readyFiles } = await import("@/lib/tensor-whatsapp-files");
+          const { ready } = await readyFiles(admin, [await make()]);
+          if (!ready[0]) return null;
+          goingFiles.set(of, ready[0]);
+          send({ type: "whatsapp_file", of, file: ready[0] });
+          return ready[0].name;
+        } catch (error) {
+          console.error("[Tensor Chats] A file for WhatsApp could not be made", error);
+          return null;
+        }
+      };
+      const cardNote = (sent: string | null) =>
+        filesGo || channelRun
+          ? sent
+            ? `They are on WhatsApp, where no card shows: the file itself, ${sent}, goes to them there right under your words. Say in a line what it is; do not paste it.`
+            : "They are on WhatsApp, where no card shows, and the file could not be sent there: say that plainly, and that it is in the Tensor app. Do not paste it."
+          : "A card for it shows by itself; say in a line what it is, do not paste it.";
       /** The emoji it reacted to their message with, if it did. */
       let reacted: string | null = null;
       /** How the answer unfolds: its text, and each search between, in order. */
@@ -2481,8 +2533,9 @@ export async function POST(request: NextRequest, context: Context) {
                     ? await docs.updateDocument(admin, user.id, existing.id, { title: action.input.title || existing.title, body: action.input.body })
                     : await docs.createDocument(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title, body: action.input.body });
                   // Kept on the message: the document's id and title, for its card (never its text).
-                  step = { type: "action", name: action.name, input: { documentId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
-                  result = { written: true, document: written.id, title: written.title, note: "A card for it shows by itself; say in a line what it is, do not paste it." };
+                  const sent = filesGo ? await goWith(written.id, async () => (await import("@/lib/tensor-whatsapp-files")).documentFile(written)) : null;
+                  step = { type: "action", name: action.name, input: { documentId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}), ...(sent ? { sent } : {}) }, status: "done" };
+                  result = { written: true, document: written.id, title: written.title, note: cardNote(sent) };
                 }
               } catch (error) {
                 const message = error instanceof docs.DocumentError ? error.message : "The document could not be saved just now.";
@@ -2572,7 +2625,8 @@ export async function POST(request: NextRequest, context: Context) {
                   // Kept on the message: the spreadsheet's id and title, for its card (never its cells).
                   const before = existing?.sheets ?? sent?.sheets;
                   if (before) justWrote = sheets.cellsWritten(before, written.sheets);
-                  step = { type: "action", name: action.name, input: { sheetId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}) }, status: "done" };
+                  const goes = filesGo ? await goWith(written.id, async () => (await import("@/lib/tensor-whatsapp-files")).sheetFile(admin, written)) : null;
+                  step = { type: "action", name: action.name, input: { sheetId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}), ...(goes ? { sent: goes } : {}) }, status: "done" };
                   result = {
                     written: true,
                     spreadsheet: written.id,
@@ -2582,7 +2636,7 @@ export async function POST(request: NextRequest, context: Context) {
                     ...(linked ? { linked: `${linked} ${linked === 1 ? "figure" : "figures"} you typed that the spreadsheet already had ${linked === 1 ? "is" : "are"} now ${linked === 1 ? "a formula" : "formulas"} pointing at where ${linked === 1 ? "it is" : "they are"}, with the same result. Leave them so.` } : {}),
                     ...(looks?.charts.length ? { charts: looks.charts } : {}),
                     ...(looks?.problems.length ? { not_done: looks.problems, tell_them: "What is in not_done was not done: put it right and try those again, or say so. Never say it was done." } : {}),
-                    note: "A card for it shows by itself; say in a line what it is, do not paste it.",
+                    note: cardNote(goes),
                   };
                   // Its Excel file is made while Tensor goes on, so it opens at once when they tap the card.
                   void import("@/lib/tensor-sheet-file").then(({ makeAhead }) => makeAhead(admin, written)).catch((error: unknown) => console.error("[Tensor Sheets] A file was not made ahead", error));
@@ -2593,6 +2647,29 @@ export async function POST(request: NextRequest, context: Context) {
                 step = { type: "action", name: action.name, input: { title: action.input.title ?? "" }, status: "failed", error: message };
                 result = { error: message };
               }
+            } else if (action.name === "send_file") {
+              const files = await import("@/lib/tensor-whatsapp-files");
+              const asked = action.input.file ?? "";
+              const found = filesGo
+                ? await files.findFiles(admin, { userId: user.id, chatId: chat.id, asked, format: action.input.format }).catch((error: unknown) => {
+                    console.error("[Tensor Chats] Finding a file to send failed", error);
+                    return null;
+                  })
+                : null;
+              const sent: string[] = [];
+              const missed = [...(found?.missed ?? [])];
+              for (const file of found?.files ?? []) {
+                const name = await goWith(file.name, async () => file);
+                if (name) sent.push(name);
+                else missed.push(file.name);
+              }
+              const problem = !found ? "It could not be looked for just now." : missed.length ? `Not sent, because it could not be: ${missed.join(", ")}.` : asked ? `There is no file called ${asked}.` : "Your work here has left no file to send.";
+              step = sent.length
+                ? { type: "action", name: "send_file", input: { sent: sent.join(", ") }, status: "done" }
+                : { type: "action", name: "send_file", input: { file: asked }, status: "failed", error: problem };
+              result = sent.length
+                ? { sent, ...(missed.length ? { not_sent: missed } : {}), note: `${sent.length === 1 ? "It goes" : "They go"} to them here on WhatsApp right under your words. Say in a line what ${sent.length === 1 ? "it is" : "they are"}${missed.length ? ", and that what is in not_sent could not be sent and is in the Tensor app" : ""}.` }
+                : { error: problem, ...(found?.others.length ? { files_there: [...new Set(found.others)].slice(0, 20) } : {}) };
             } else if (action.name === "connected_apps" || action.name === "use_app") {
               const apps = await import("@/lib/tensor-chat-apps");
               const { servedTensorConnections, signedOutApps, runTensorTool } = await import("@/lib/tensor-connectors");
@@ -3333,6 +3410,14 @@ export async function POST(request: NextRequest, context: Context) {
             ...((groupRun || backgroundRun) && chatBot ? { botId: chatBot.id } : {}),
           });
           if (voiceNote) await (await import("@/lib/tensor-voice-notes")).sentAs(admin, voiceNote.id, message.id);
+          // Work it went off to do when they asked on WhatsApp: told there, with what it made.
+          if (backgroundRun && filesGo && status === "complete" && message.content.trim()) {
+            waitUntil(
+              import("@/lib/tensor-channels").then(({ followOnWhatsApp }) =>
+                followOnWhatsApp(admin, { userId: user.id, chatId: chat.id, messageId: message.id, text: message.content, files: [...goingFiles.values()] }),
+              ),
+            );
+          }
           if (checkingIn && status === "complete" && answer.trim()) {
             waitUntil(
               import("@/lib/tensor-check-ins").then(({ keepCheckIn }) =>
@@ -3585,6 +3670,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "check_usage") return { name: "check_usage", input: {} };
   if (call.function.name === "link_whatsapp") return { name: "link_whatsapp", input: {} };
+  if (call.function.name === "send_file") return { name: "send_file", input: { file: text("file", 200), format: text("format", 10) } };
   if (call.function.name === "in_background") {
     const task = text("task", 4000);
     return task ? { name: "in_background", input: { task } } : null;
