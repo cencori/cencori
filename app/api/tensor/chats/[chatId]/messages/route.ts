@@ -558,15 +558,28 @@ const WRITE_DOCUMENT_TOOL = {
   function: {
     name: "write_document",
     description:
-      "Write a document for them: a letter, a proposal, a brief, a plan, notes, an essay, a report that is not deep research. The whole of it, in Markdown; its title goes in title, not again as a heading at the top. It shows as a card, which they tap to read, edit and download (Word, PDF) in your panel; never paste the document into the conversation, say in a line what it is. To change one they already have, read it first with read_document (they may have edited it), then write it again whole, with its document id.",
+      "Write a document for them: a letter, a proposal, a brief, a plan, notes, an essay, a report that is not deep research. The whole of it, in Markdown; its title goes in title, not again as a heading at the top. It shows as a card, which they tap to read, edit and download (Word, PDF) in your panel; never paste the document into the conversation, say in a line what it is. To change one they already have, read it first with read_document (they may have edited it), then give its document id with changes (a few words or paragraphs), or with body to write it again whole. A Word file they sent is opened with file, never copied out: it stays their file, with its letterhead, fonts and pictures, and only what you change is new.",
     parameters: {
       type: "object",
       properties: {
         title: { type: "string", description: "Its title, short." },
-        body: { type: "string", description: "The whole document, in Markdown." },
+        body: { type: "string", description: "The whole document, in Markdown. Leave out when giving changes, or file alone." },
+        changes: {
+          type: "array",
+          description: "To change parts of one they have, or of the file: nothing else in it is touched. Best for anything but a rewrite.",
+          items: {
+            type: "object",
+            properties: {
+              find: { type: "string", description: "Words that are in the document now, once only, copied exactly with their Markdown." },
+              put: { type: "string", description: "What goes in their place. To add after something, find it and put it back with what is new after it; empty takes it away." },
+            },
+            required: ["find", "put"],
+          },
+        },
         document: { type: "string", description: "Only to change one they have: its document id. Leave out for a new one." },
+        file: { type: "string", description: "To open a Word file (.docx) they sent: its name. Alone, it opens as it is and you are given its text; then change it with document and changes. A line like ![Picture](word:1) stands for a picture in it: keep it where it should stay." },
       },
-      required: ["title", "body"],
+      required: ["title"],
     },
   },
 } as const;
@@ -930,7 +943,7 @@ const SEND_FILE_TOOL = {
       type: "object",
       properties: {
         file: { type: "string", description: "Its title, or its name. Leave out for the files your latest work on a project made." },
-        format: { type: "string", enum: ["pdf", "docx"], description: "Only for a document: docx (Word) when they want to edit it. PDF unless said." },
+        format: { type: "string", enum: ["pdf", "docx"], description: "Only for a document: docx (Word) when they want to edit it. Left out, it goes as a PDF, or as Word when it is a Word file of theirs." },
       },
     },
   },
@@ -2529,13 +2542,33 @@ export async function POST(request: NextRequest, context: Context) {
                 } else {
                   const existing = action.input.document ? await docs.findDocument(admin, user.id, chat.id, action.input.document) : null;
                   if (action.input.document && !existing) throw new docs.DocumentError(`There is no document called ${action.input.document}. Leave document out to write a new one.`);
+                  // Their own Word file, opened as it is.
+                  const opened = action.input.file && !existing ? await docs.openWordFile(admin, chat.id, action.input.file) : null;
+                  let changes: unknown;
+                  try {
+                    changes = action.input.changes ? JSON.parse(action.input.changes) : undefined;
+                  } catch {
+                    throw new docs.DocumentError("The changes could not be read. Give them again.");
+                  }
+                  const was = existing?.body ?? opened?.body;
+                  if (changes !== undefined && was === undefined) throw new docs.DocumentError("Changes are for a document they have, or a Word file they sent: give its document id, or its file name, or write a new one with body.");
+                  const body = changes !== undefined ? docs.withChanges(was!, changes) : action.input.body || was;
+                  if (!body?.trim()) throw new docs.DocumentError("Give the document's text in body, or the changes to make.");
                   const written = existing
-                    ? await docs.updateDocument(admin, user.id, existing.id, { title: action.input.title || existing.title, body: action.input.body })
-                    : await docs.createDocument(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title, body: action.input.body });
+                    ? await docs.updateDocument(admin, user.id, existing.id, { title: action.input.title || existing.title, body }, Boolean(existing.source))
+                    : await docs.createDocument(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || opened?.name.replace(/\.docx$/i, ""), body, source: opened?.source });
                   // Kept on the message: the document's id and title, for its card (never its text).
                   const sent = filesGo ? await goWith(written.id, async () => (await import("@/lib/tensor-whatsapp-files")).documentFile(written)) : null;
                   step = { type: "action", name: action.name, input: { documentId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}), ...(sent ? { sent } : {}) }, status: "done" };
-                  result = { written: true, document: written.id, title: written.title, note: cardNote(sent) };
+                  result = {
+                    written: true,
+                    document: written.id,
+                    title: written.title,
+                    // Opened and nothing asked of it yet: what is in it, to change it by.
+                    ...(opened && changes === undefined && !action.input.body ? { body: written.body.slice(0, 60_000), ...(written.body.length > 60_000 ? { cut: "Only the start is here: read_document gives all of it." } : {}) } : {}),
+                    ...(opened && !opened.source ? { their_looks: "This file is laid out in a way changes cannot be written back into: its Word download will be a new file with the same words and Tensor's looks. Tell them." } : {}),
+                    note: cardNote(sent),
+                  };
                 }
               } catch (error) {
                 const message = error instanceof docs.DocumentError ? error.message : "The document could not be saved just now.";
@@ -3677,7 +3710,10 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "write_document") {
     const body = typeof args.body === "string" ? args.body : "";
-    return body.trim() ? { name: "write_document", input: { title: text("title", 200), body, document: text("document", 200) } } : null;
+    // Its changes go on as JSON, read again where it is run (lib/tensor-documents.ts checks each).
+    const changes = Array.isArray(args.changes) ? JSON.stringify(args.changes) : typeof args.changes === "string" && /^\s*\[/.test(args.changes) ? args.changes : "";
+    const file = text("file", 200);
+    return body.trim() || file || changes ? { name: "write_document", input: { title: text("title", 200), body, document: text("document", 200), ...(file ? { file } : {}), ...(changes ? { changes } : {}) } } : null;
   }
   if (call.function.name === "use_computer") {
     const command = text("command", 2000);

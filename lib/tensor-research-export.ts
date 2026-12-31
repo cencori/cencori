@@ -24,6 +24,8 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
+import type { WordLook } from "@/lib/tensor-document-word";
+
 /**
  * A research report in the formats people write and submit in: Word and PDF, made from the
  * report's Markdown when they download it. The Markdown is written by a model that has been
@@ -38,12 +40,16 @@ import { unified } from "unified";
  * paragraph on a line of its own, as it was written and as Tensor shows it ("Date:" under
  * "Prepared for:"). Markdown alone would run them together.
  */
-function parse(markdown: string): Root {
+function parse(markdown: string, pictures?: Pictures): Root {
   const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown) as Root;
   const strip = (nodes: RootContent[]) => {
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
-      if (node.type === "image" || node.type === "imageReference") {
+      const picture = node.type === "image" ? pictures?.get(node.url) : undefined;
+      if (node.type === "image" && picture) {
+        node.title = node.url;
+        node.url = `data:${picture.type};base64,${Buffer.from(picture.bytes).toString("base64")}`;
+      } else if (node.type === "image" || node.type === "imageReference") {
         nodes[index] = { type: "text", value: node.alt ? `[${node.alt}]` : "" };
       } else if (node.type === "html") {
         nodes[index] = { type: "text", value: "" };
@@ -78,9 +84,37 @@ function plain(nodes: PhrasingContent[]): string {
 
 const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
+/** The pictures of a document that is a Word file, by their name in its text: bytes of ours, never an address. */
+type Pictures = Map<string, { bytes: Uint8Array; type: string }>;
+type OwnFile = { look?: WordLook; pictures?: Pictures };
+
+/** A Word file's own fonts, sizes, colours and paper, over the usual ones. Everything in it was checked as it was read; it is checked again here. */
+function lookCss(look: WordLook): string {
+  const number = (value: unknown, unit = "pt") => (typeof value === "number" && Number.isFinite(value) ? `${Math.round(value * 100) / 100}${unit}` : null);
+  const rule = (which: string, parts: Record<string, string | null | undefined>) => {
+    const said = Object.entries(parts).flatMap(([name, value]) => (value ? [`${name}: ${value}`] : []));
+    return said.length ? `  ${which} { ${said.join("; ")}; }\n` : "";
+  };
+  const font = (name: unknown) => (typeof name === "string" && /^[\p{L}\p{N} ._-]{1,60}$/u.test(name) ? `"${name}", ${/times|georgia|garamond|cambria|palatino|book|serif|roman/i.test(name) && !/sans/i.test(name) ? '"Liberation Serif", Georgia, "DejaVu Serif", serif' : '"Carlito", "Liberation Sans", Helvetica, Arial, "DejaVu Sans", sans-serif'}` : null);
+  const color = (value: unknown) => (typeof value === "string" && /^#[0-9a-f]{6}$/.test(value) ? value : null);
+  const page = look.page;
+  return [
+    page ? rule("@page", { margin: [page.top, page.right, page.bottom, page.left].map((one) => number(one)).join(" "), size: `${number(page.width)} ${number(page.height)}` }) : "",
+    rule("html", { color: color(look.color), "font-family": font(look.font), "font-size": number(look.size), "line-height": number(look.line ? look.line * 1.2 : undefined, "") }),
+    rule("p", { margin: `0 0 ${number(look.after) ?? "0"}` }),
+    ...["h1", "h2", "h3"].map((name) => {
+      const one = look.headings?.[name];
+      return one ? rule(name, { color: color(one.color), "font-family": font(one.font), "font-size": number(one.size), "font-weight": one.bold ? "700" : "400", margin: `${number(one.before) ?? "0"} 0 ${number(one.after) ?? "0"}`, "text-align": one.center ? "center" : null }) : "";
+    }),
+    "  img { max-width: 100%; }\n",
+    ...Object.entries(look.pictures ?? {}).map(([name, size]) => (/^word:\d+$/.test(name) ? rule(`img[title="${name}"]`, { width: number(size.width) }) : "")),
+  ].join("");
+}
+
 /** The report as a standalone, printable HTML page. */
-export async function reportHtml(markdown: string, fallbackTitle: string): Promise<string> {
-  const tree = parse(markdown);
+export async function reportHtml(markdown: string, fallbackTitle: string, file: OwnFile = {}): Promise<string> {
+  const { look, pictures } = file;
+  const tree = parse(markdown, pictures);
   const hast = (await unified().use(remarkRehype).run(tree)) as HastRoot;
   const body = toHtml(hast);
   return `<!doctype html>
@@ -103,13 +137,13 @@ export async function reportHtml(markdown: string, fallbackTitle: string): Promi
   th, td { border: 0.5pt solid #bbb; padding: 4pt 6pt; text-align: left; vertical-align: top; }
   th { background: #f2f2f2; }
   hr { border: 0; border-top: 0.5pt solid #ccc; margin: 16pt 0; }
-</style></head>
+${look ? lookCss(look) : ""}</style></head>
 <body>${body}</body></html>`;
 }
 
 /** The report as a PDF, printed by the headless Chrome the server already carries. */
-export async function reportPdf(markdown: string, fallbackTitle: string): Promise<Buffer> {
-  const html = await reportHtml(markdown, fallbackTitle);
+export async function reportPdf(markdown: string, fallbackTitle: string, file?: OwnFile): Promise<Buffer> {
+  const html = await reportHtml(markdown, fallbackTitle, file);
   const browser = await puppeteer.launch({
     headless: true,
     // The server runs as root, where Chrome will not start sandboxed (as the pitch export finds).

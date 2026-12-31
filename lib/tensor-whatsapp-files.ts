@@ -108,10 +108,11 @@ export const notSent = (names: string[]) => `${names.join(", ")} did not go thro
 
 const documentName = (title: string, ending: string) => `${title.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Document"}.${ending}`;
 
-/** A document as a file: PDF, which every phone opens, or Word when they want to edit it. */
-export async function documentFile(doc: { title: string; body: string }, format: "pdf" | "docx" = "pdf"): Promise<MadeFile> {
-  const { reportDocx, reportPdf } = await import("@/lib/tensor-research-export");
-  return { name: documentName(doc.title, format), bytes: format === "docx" ? await reportDocx(doc.body, doc.title) : await reportPdf(doc.body, doc.title) };
+/** A document as a file: PDF, which every phone opens, or Word when they want to edit it. One that is their own Word file goes back as one. */
+export async function documentFile(doc: Pick<import("@/lib/tensor-documents").TensorDocument, "body" | "source" | "title">, asked?: "pdf" | "docx"): Promise<MadeFile> {
+  const format = asked ?? (doc.source ? "docx" : "pdf");
+  if (format === "docx") return { bytes: await (await import("@/lib/tensor-documents")).documentDocx(doc), name: documentName(doc.title, format) };
+  return { bytes: await (await import("@/lib/tensor-documents")).documentPdf(doc), name: documentName(doc.title, format) };
 }
 
 /** A spreadsheet as its Excel file. */
@@ -245,7 +246,7 @@ export async function findFiles(admin: Admin, input: { userId: string; chatId: s
   if (asked) {
     const { findDocument } = await import("@/lib/tensor-documents");
     const doc = await findDocument(admin, input.userId, input.chatId, asked);
-    if (doc) return { files: [await documentFile(doc, input.format === "docx" ? "docx" : "pdf")], missed: [], others: [] };
+    if (doc) return { files: [await documentFile(doc, input.format === "docx" || input.format === "pdf" ? input.format : undefined)], missed: [], others: [] };
     const { findSpreadsheet } = await import("@/lib/tensor-sheets");
     const sheet = await findSpreadsheet(admin, input.userId, input.chatId, asked);
     if (sheet) return { files: [await sheetFile(admin, sheet)], missed: [], others: [] };

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { archiveDocument, DocumentError, documentJson, readDocument, updateDocument } from "@/lib/tensor-documents";
+import { archiveDocument, documentDocx, DocumentError, documentJson, documentPdf, documentPicture, readDocument, updateDocument } from "@/lib/tensor-documents";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -29,18 +29,25 @@ export async function GET(request: NextRequest, context: Context) {
   try {
     const doc = await readDocument(session.admin, session.user.id, id);
     if (!doc) return json({ error: "That document does not exist." }, 404);
+    // A picture in the Word file it is, for the page.
+    const picture = request.nextUrl.searchParams.get("picture");
+    if (picture !== null) {
+      const found = await documentPicture(doc, picture);
+      if (!found) return json({ error: "There is no such picture." }, 404);
+      return new NextResponse(new Uint8Array(found.bytes), { headers: { "cache-control": "private, max-age=3600", "content-security-policy": "default-src 'none'; sandbox", "content-type": found.type, "x-content-type-options": "nosniff" } });
+    }
     const format = request.nextUrl.searchParams.get("format");
     if (format === null) return json({ document: documentJson(doc) });
     const send = (body: string | Buffer, name: string, type: string) =>
       new NextResponse(typeof body === "string" ? body : new Uint8Array(body), {
         headers: { ...noStoreHeaders(), "content-disposition": `attachment; filename="${name}"`, "content-type": type },
       });
-    const { reportDocx, reportPdf } = await import("@/lib/tensor-research-export");
-    if (format === "docx") return send(await reportDocx(doc.body, doc.title), fileName(doc.title, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-    if (format === "pdf") return send(await reportPdf(doc.body, doc.title), fileName(doc.title, "pdf"), "application/pdf");
+    if (format === "docx") return send(await documentDocx(doc), fileName(doc.title, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    if (format === "pdf") return send(await documentPdf(doc), fileName(doc.title, "pdf"), "application/pdf");
     if (format === "md") return send(doc.body, fileName(doc.title, "md"), "text/markdown; charset=utf-8");
     return json({ error: "There is no such format." }, 404);
   } catch (error) {
+    if (error instanceof DocumentError) return json({ error: error.message }, error.status);
     console.error("[Tensor Documents] Reading a document failed", error);
     return json({ error: "Tensor could not open this document." }, 503);
   }
@@ -58,8 +65,9 @@ export async function PATCH(request: NextRequest, context: Context) {
     return json({ error: "Send the change as JSON." }, 400);
   }
   try {
-    if (!(await readDocument(session.admin, session.user.id, id))) return json({ error: "That document does not exist." }, 404);
-    const doc = await updateDocument(session.admin, session.user.id, id, { title: change.title, body: change.body });
+    const was = await readDocument(session.admin, session.user.id, id);
+    if (!was) return json({ error: "That document does not exist." }, 404);
+    const doc = await updateDocument(session.admin, session.user.id, id, { title: change.title, body: change.body }, Boolean(was.source));
     return json({ document: documentJson(doc, false) });
   } catch (error) {
     if (error instanceof DocumentError) return json({ error: error.message }, error.status);

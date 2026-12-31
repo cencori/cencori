@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanBody, cleanTitle, withoutTitle, documentsLine, DocumentError, MAX_DOCUMENT_CHARS, titleFromBody, type TensorDocument } from "@/lib/tensor-documents";
+import { cleanBody, cleanTitle, withoutTitle, documentsLine, DocumentError, MAX_DOCUMENT_CHARS, titleFromBody, withChanges, type TensorDocument } from "@/lib/tensor-documents";
 
 describe("documents", () => {
   it("keeps a title to one trimmed line, never empty", () => {
@@ -24,6 +24,14 @@ describe("documents", () => {
   it("takes a title from the first heading when none is given", () => {
     expect(titleFromBody("Intro\n\n## The **plan** for Q1\n\ntext")).toBe("The plan for Q1");
     expect(titleFromBody("no heading")).toBeNull();
+  });
+
+  it("changes the words asked for and no others, or nothing", () => {
+    expect(withChanges("One fee.\n\nTwo fees.", [{ find: "One fee", put: "A **fee**" }, { find: "\n\nTwo fees.", put: "" }])).toBe("A **fee**.");
+    expect(withChanges("Pay $1", [{ find: "$1", put: "$& or $1" }])).toBe("Pay $& or $1");
+    expect(() => withChanges("fee fee", [{ find: "fee", put: "x" }])).toThrow(/more than once/);
+    expect(() => withChanges("fee", [{ find: "cost", put: "x" }])).toThrow(/is not in the document/);
+    expect(() => withChanges("fee", [])).toThrow(DocumentError);
   });
 
   it("tells the bot its documents here, newest first, at most eight", () => {

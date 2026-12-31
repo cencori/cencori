@@ -1,17 +1,25 @@
 /**
  * Documents a bot writes for its person (database/brimble/7300_tensor_documents.sql): Markdown,
  * written with write_document in a conversation, opened from a card there into the panel, edited
- * by the person, and downloaded as Word, PDF or Markdown.
+ * by the person, and downloaded as Word, PDF or Markdown. One started from a Word file they sent
+ * keeps that file (9990_tensor_documents_source.sql): its Word download is the file itself with the
+ * changes written in (lib/tensor-document-word.ts).
  */
+import type { WordLook } from "@/lib/tensor-document-word";
 
 type Admin = { from: (table: string) => any };
 
 const TABLE = "tensor_documents";
-const COLUMNS = "id, user_id, bot_id, chat_id, title, body, created_at, updated_at";
+const COLUMNS = "id, user_id, bot_id, chat_id, title, body, source, created_at, updated_at";
 
 /** The longest a document's text may be: a long report, not a book. */
 export const MAX_DOCUMENT_CHARS = 200_000;
 export const MAX_TITLE_CHARS = 200;
+
+/** The Word file a document was started from, in the tensor-files store, and how its page looks. */
+export type DocumentSource = { key: string; name: string; look?: WordLook };
+/** The most places one write_document may change. */
+const MAX_CHANGES = 100;
 
 export type TensorDocument = {
   id: string;
@@ -20,6 +28,7 @@ export type TensorDocument = {
   chat_id: string | null;
   title: string;
   body: string;
+  source?: DocumentSource | null;
   created_at: string;
   updated_at: string;
 };
@@ -62,14 +71,15 @@ export function titleFromBody(body: string): string | null {
 
 export async function createDocument(
   admin: Admin,
-  input: { userId: string; botId: string | null; chatId: string | null; title: unknown; body: unknown },
+  input: { userId: string; botId: string | null; chatId: string | null; title: unknown; body: unknown; source?: DocumentSource | null },
 ): Promise<TensorDocument> {
   const written = cleanBody(input.body);
   const title = cleanTitle(input.title, titleFromBody(written) ?? "Untitled");
-  const body = withoutTitle(written, title);
+  // A Word file's own title is a part of its page.
+  const body = input.source ? written : withoutTitle(written, title);
   const { data, error } = await admin
     .from(TABLE)
-    .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title, body })
+    .insert({ user_id: input.userId, bot_id: input.botId, chat_id: input.chatId, title, body, ...(input.source ? { source: input.source } : {}) })
     .select(COLUMNS)
     .single();
   if (error) throw error;
@@ -106,12 +116,12 @@ export async function findDocument(admin: Admin, userId: string, chatId: string 
 }
 
 /** Keeps a change to a document: its title, its text, or both. */
-export async function updateDocument(admin: Admin, userId: string, id: string, change: { title?: unknown; body?: unknown }): Promise<TensorDocument> {
+export async function updateDocument(admin: Admin, userId: string, id: string, change: { title?: unknown; body?: unknown }, isFile = false): Promise<TensorDocument> {
   const patch: Record<string, string> = { updated_at: new Date().toISOString() };
   if (change.title !== undefined) patch.title = cleanTitle(change.title);
   if (change.body !== undefined) patch.body = cleanBody(change.body);
   // A bot's rewrite that starts with the title again: the title is shown above the text.
-  if (patch.body && patch.title) patch.body = withoutTitle(patch.body, patch.title);
+  if (patch.body && patch.title && !isFile) patch.body = withoutTitle(patch.body, patch.title);
   const { data, error } = await admin.from(TABLE).update(patch).eq("id", id).eq("user_id", userId).is("archived_at", null).select(COLUMNS).maybeSingle();
   if (error) throw error;
   if (!data) throw new DocumentError("That document does not exist.", 404);
@@ -130,6 +140,8 @@ export function documentJson(doc: TensorDocument, withBody = true) {
     id: doc.id,
     title: doc.title,
     ...(withBody ? { body: doc.body } : {}),
+    // How the Word file it is looks, for showing its page.
+    ...(withBody && doc.source?.look ? { look: doc.source.look } : {}),
     botId: doc.bot_id,
     chatId: doc.chat_id,
     createdAt: doc.created_at,
@@ -140,6 +152,79 @@ export function documentJson(doc: TensorDocument, withBody = true) {
 /** What a bot is told about the documents of its conversation, so it can change one by name. */
 export function documentsLine(docs: TensorDocument[]): string {
   if (!docs.length) return "";
-  const lines = docs.slice(0, 8).map((doc) => `- "${doc.title}" (document ${doc.id}), last changed ${doc.updated_at.slice(0, 10)}`);
+  const lines = docs.slice(0, 8).map((doc) => `- "${doc.title}" (document ${doc.id}), last changed ${doc.updated_at.slice(0, 10)}${doc.source ? `, their Word file ${doc.source.name}` : ""}`);
   return `Documents you have written in this conversation, newest first (they may have edited them since; read one with read_document before changing it):\n${lines.join("\n")}`;
+}
+
+/**
+ * A document's text with some of its words changed: each change finds words that are in it once and
+ * puts others in their place. So a long contract has one figure changed without being written again.
+ */
+export function withChanges(body: string, changes: unknown): string {
+  if (!Array.isArray(changes) || !changes.length) throw new DocumentError("Say what to change: each with find (words in the document now) and put (what goes in their place).");
+  if (changes.length > MAX_CHANGES) throw new DocumentError(`Change at most ${MAX_CHANGES} places at once.`);
+  return changes.reduce<string>((now, given) => {
+    const { find, put } = (given ?? {}) as { find?: unknown; put?: unknown };
+    if (typeof find !== "string" || !find.trim() || typeof put !== "string") throw new DocumentError("Nothing was changed: each change needs find and put, both as text.");
+    const at = now.indexOf(find);
+    if (at < 0) throw new DocumentError(`Nothing was changed: ${JSON.stringify(find.slice(0, 200))} is not in the document as it is now. Read it with read_document and copy the words exactly, with their Markdown.`);
+    if (now.indexOf(find, at + 1) >= 0) throw new DocumentError(`Nothing was changed: ${JSON.stringify(find.slice(0, 200))} is in the document more than once. Give more of the words around it.`);
+    return `${now.slice(0, at)}${put}${now.slice(at + find.length)}`;
+  }, body);
+}
+
+/** A Word file they sent in this conversation, opened as a document. Asked by its name, or the latest. */
+export async function openWordFile(admin: Admin, chatId: string, asked: string): Promise<{ body: string; name: string; source: DocumentSource | null }> {
+  const { isWord, readWord, WordError } = await import("@/lib/tensor-document-word");
+  const { data, error } = await admin.from("tensor_chat_messages").select("files").eq("chat_id", chatId).eq("role", "user").not("files", "is", null).order("created_at", { ascending: false }).limit(50);
+  if (error) throw error;
+  const files = ((data ?? []) as { files: { name: string; type: string; key: string }[] | null }[]).flatMap((row) => row.files ?? []).filter((file) => isWord(file.name, file.type));
+  const wanted = asked.trim().toLowerCase();
+  const file = files.find((one) => one.name.toLowerCase() === wanted) ?? files.find((one) => one.name.toLowerCase().includes(wanted));
+  if (!file) throw new DocumentError(files.length ? `There is no such file here. They sent: ${[...new Set(files.map((one) => one.name))].slice(0, 10).join(", ")}.` : "They have sent no Word file (.docx) in this conversation.");
+  const bytes = await sourceBytes(file.key);
+  if (!bytes) throw new DocumentError(`${file.name} could not be opened just now. Try again.`);
+  try {
+    const { body, isKept, look } = await readWord(bytes);
+    if (!body.trim()) throw new DocumentError(`${file.name} has no words in it to open.`);
+    return { body, name: file.name, source: isKept ? { key: file.key, look, name: file.name } : null };
+  } catch (problem) {
+    if (problem instanceof WordError) throw new DocumentError(`${file.name}: ${problem.message}`);
+    throw problem;
+  }
+}
+
+async function sourceBytes(key: string): Promise<Uint8Array | null> {
+  const { getFile } = await import("@/lib/storage/files");
+  const kept = await getFile("tensor-files", key);
+  return kept?.ok ? new Uint8Array(await kept.arrayBuffer()) : null;
+}
+
+/** A document as a Word file: the one it was started from with the changes in it, or one made for it. */
+export async function documentDocx(doc: Pick<TensorDocument, "body" | "source" | "title">): Promise<Buffer> {
+  if (doc.source) {
+    const bytes = await sourceBytes(doc.source.key);
+    // Never another file in its place without a word: they would send it as theirs.
+    if (!bytes) throw new DocumentError("The Word file this document was started from could not be opened just now. Try again in a moment.", 503);
+    const { writeWord } = await import("@/lib/tensor-document-word");
+    return writeWord(bytes, doc.body);
+  }
+  const { reportDocx } = await import("@/lib/tensor-research-export");
+  return reportDocx(doc.body, doc.title);
+}
+
+/** A document as a PDF; one that is a Word file, in its own fonts and on its own paper, with its pictures. */
+export async function documentPdf(doc: Pick<TensorDocument, "body" | "source" | "title">): Promise<Buffer> {
+  const { reportPdf } = await import("@/lib/tensor-research-export");
+  if (!doc.source) return reportPdf(doc.body, doc.title);
+  const bytes = doc.source.look?.pictures ? await sourceBytes(doc.source.key) : null;
+  const pictures = bytes ? await (await import("@/lib/tensor-document-word")).wordPictures(bytes) : undefined;
+  return reportPdf(doc.body, doc.title, { look: doc.source.look, pictures });
+}
+
+/** One picture of the Word file a document is, by its name in the text (word:1). */
+export async function documentPicture(doc: Pick<TensorDocument, "source">, name: string): Promise<{ bytes: Uint8Array; type: string } | null> {
+  const bytes = doc.source ? await sourceBytes(doc.source.key) : null;
+  if (!bytes) return null;
+  return (await (await import("@/lib/tensor-document-word")).wordPictures(bytes, name)).get(name) ?? null;
 }
