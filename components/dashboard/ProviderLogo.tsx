@@ -42,6 +42,7 @@ export function getProviderLogoMark(providerId: string, size = 20): React.ReactN
         case "deepseek": return <DeepSeek.Color size={size} />;
         case "moonshot":
         case "kimi": return <Kimi size={size} />;
+        case "ordina": return <img src="/providers/ordina.svg" alt="" width={size} height={size} style={{ width: size, height: size }} />;
         case "amazon": return <Aws.Color size={size} />;
         case "baseten": return <Baseten size={size} />;
         case "fireworks": return <Fireworks.Color size={size} />;

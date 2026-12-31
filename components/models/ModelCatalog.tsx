@@ -142,6 +142,7 @@ const PROVIDER_ICONS: Record<string, (size: number) => React.ReactNode> = {
     baseten: (s) => <Baseten.Avatar size={s} />,
     alibaba: (s) => <Alibaba.Color size={s} />,
     baidu: (s) => <Baidu.Color size={s} />,
+    ordina: (s) => <img src="/providers/ordina.svg" alt="Ordina" width={s} height={s} style={{ width: s, height: s }} />,
     amazon: (s) => <AmazonIcon size={s} />,
     microsoft: (s) => <Microsoft.Color size={s} />,
     zai: (s) => <ZAI size={s} />,
