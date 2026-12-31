@@ -6,6 +6,7 @@
  * changes written in (lib/tensor-document-word.ts).
  */
 import type { WordLook } from "@/lib/tensor-document-word";
+import type { WordView } from "@/lib/tensor-document-word-look";
 
 type Admin = { from: (table: string) => any };
 
@@ -181,13 +182,25 @@ export async function openWordFile(admin: Admin, chatId: string, asked: string):
   const files = ((data ?? []) as { files: { name: string; type: string; key: string }[] | null }[]).flatMap((row) => row.files ?? []).filter((file) => isWord(file.name, file.type));
   const wanted = asked.trim().toLowerCase();
   const file = files.find((one) => one.name.toLowerCase() === wanted) ?? files.find((one) => one.name.toLowerCase().includes(wanted));
-  if (!file) throw new DocumentError(files.length ? `There is no such file here. They sent: ${[...new Set(files.map((one) => one.name))].slice(0, 10).join(", ")}.` : "They have sent no Word file (.docx) in this conversation.");
-  const bytes = await sourceBytes(file.key);
-  if (!bytes) throw new DocumentError(`${file.name} could not be opened just now. Try again.`);
+  if (!file) throw new DocumentError(files.length ? `There is no such file here. They sent: ${[...new Set(files.map((one) => one.name))].slice(0, 10).join(", ")}.` : "They have sent no Word file (.docx or .doc) in this conversation.");
+  const sent = await sourceBytes(file.key);
+  if (!sent) throw new DocumentError(`${file.name} could not be opened just now. Try again.`);
   try {
+    const { docxOfDoc, isOldWord } = await import("@/lib/tensor-document-doc");
+    const isOld = isOldWord(sent);
+    const bytes = isOld ? await docxOfDoc(sent) : sent;
     const { body, isKept, look } = await readWord(bytes);
     if (!body.trim()) throw new DocumentError(`${file.name} has no words in it to open.`);
-    return { body, name: file.name, source: isKept ? { key: file.key, look, name: file.name } : null };
+    let key = file.key;
+    if (isOld && isKept) {
+      // The newer file made from it is kept beside the one they sent, and is what the changes are written into.
+      key = `${file.key}.docx`;
+      const { putFile } = await import("@/lib/storage/files");
+      const kept = await putFile("tensor-files", key, new Uint8Array(bytes), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+      if (kept.error) throw new DocumentError(`${file.name} could not be opened just now. Try again.`);
+    }
+    const name = file.name.replace(/\.doc$/i, ".docx");
+    return { body, name, source: isKept ? { key, look, name } : null };
   } catch (problem) {
     if (problem instanceof WordError) throw new DocumentError(`${file.name}: ${problem.message}`);
     throw problem;
@@ -213,18 +226,33 @@ export async function documentDocx(doc: Pick<TensorDocument, "body" | "source" |
   return reportDocx(doc.body, doc.title);
 }
 
-/** A document as a PDF; one that is a Word file, in its own fonts and on its own paper, with its pictures. */
+/** A document as a PDF; one that is a Word file, looking as it does in Word. */
 export async function documentPdf(doc: Pick<TensorDocument, "body" | "source" | "title">): Promise<Buffer> {
-  const { reportPdf } = await import("@/lib/tensor-research-export");
-  if (!doc.source) return reportPdf(doc.body, doc.title);
-  const bytes = doc.source.look?.pictures ? await sourceBytes(doc.source.key) : null;
-  const pictures = bytes ? await (await import("@/lib/tensor-document-word")).wordPictures(bytes) : undefined;
-  return reportPdf(doc.body, doc.title, { look: doc.source.look, pictures });
+  if (!doc.source) return (await import("@/lib/tensor-research-export")).reportPdf(doc.body, doc.title);
+  const bytes = await sourceBytes(doc.source.key);
+  if (!bytes) throw new DocumentError("The Word file this document was started from could not be opened just now. Try again in a moment.", 503);
+  const [{ wordHtml }, { wordPdf }] = await Promise.all([import("@/lib/tensor-document-word-look"), import("@/lib/tensor-research-export")]);
+  const { html, strips } = await wordHtml(bytes, doc.body);
+  return wordPdf(html, strips, doc.source.look?.page ?? { bottom: 72, height: 841.9, left: 72, right: 72, top: 72, width: 595.3 }, doc.title);
 }
 
-/** One picture of the Word file a document is, by its name in the text (word:1). */
+/** How a document that is a Word file looks, part by part, for its page. Null for others, and when it cannot be told: the page is then drawn plainly. */
+export async function documentView(doc: Pick<TensorDocument, "body" | "id" | "source">): Promise<WordView | null> {
+  if (!doc.source) return null;
+  try {
+    const bytes = await sourceBytes(doc.source.key);
+    if (!bytes) return null;
+    return await (await import("@/lib/tensor-document-word-look")).wordView(bytes, doc.body, (name) => `/api/documents/${doc.id}?picture=${name}`);
+  } catch (error) {
+    console.error("[Tensor Documents] How a Word file looks could not be read", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+/** One picture of the Word file a document is, by its name in the text (word:1) or in a header (word:90001). */
 export async function documentPicture(doc: Pick<TensorDocument, "source">, name: string): Promise<{ bytes: Uint8Array; type: string } | null> {
   const bytes = doc.source ? await sourceBytes(doc.source.key) : null;
   if (!bytes) return null;
+  if (/^word:9\d{4}$/.test(name)) return (await import("@/lib/tensor-document-word-look")).stripPicture(bytes, name);
   return (await (await import("@/lib/tensor-document-word")).wordPictures(bytes, name)).get(name) ?? null;
 }

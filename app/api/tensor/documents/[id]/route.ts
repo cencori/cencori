@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { archiveDocument, documentDocx, DocumentError, documentJson, documentPdf, documentPicture, readDocument, updateDocument } from "@/lib/tensor-documents";
+import { archiveDocument, documentDocx, DocumentError, documentJson, documentPdf, documentPicture, documentView, readDocument, updateDocument } from "@/lib/tensor-documents";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -37,7 +37,12 @@ export async function GET(request: NextRequest, context: Context) {
       return new NextResponse(new Uint8Array(found.bytes), { headers: { "cache-control": "private, max-age=3600", "content-security-policy": "default-src 'none'; sandbox", "content-type": found.type, "x-content-type-options": "nosniff" } });
     }
     const format = request.nextUrl.searchParams.get("format");
-    if (format === null) return json({ document: documentJson(doc) });
+    if (format === null) {
+      // Asked for by the page on the web, which draws it; the phone and others need only the words.
+      const view = request.nextUrl.searchParams.get("view") === "page" ? await documentView(doc) : null;
+      const document = documentJson(doc);
+      return json({ document: view ? { ...document, look: { ...doc.source?.look, view } } : document });
+    }
     const send = (body: string | Buffer, name: string, type: string) =>
       new NextResponse(typeof body === "string" ? body : new Uint8Array(body), {
         headers: { ...noStoreHeaders(), "content-disposition": `attachment; filename="${name}"`, "content-type": type },

@@ -1,6 +1,7 @@
 import { Document, Packer, Paragraph, TextRun } from "docx";
 import JSZip from "jszip";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OLD } from "@/lib/tensor-document-doc.fixture";
 
 /* Their own Word file, sent and changed, through the chat's own route: it stays their file. */
 
@@ -15,7 +16,10 @@ let history: object[] = [];
 const stored = new Map<string, Uint8Array>();
 /** The one document there is, as its table has it. */
 let kept: Record<string, unknown> | null = null;
-const FILES = [{ key: "chats/c/one/Contract.docx", name: "Contract.docx", type: "" }];
+const FILES = [
+  { key: "chats/c/one/Contract.docx", name: "Contract.docx", type: "" },
+  { key: "chats/c/two/Old.doc", name: "Old deal.doc", type: "application/msword" },
+];
 const rows = (table: string): unknown => {
   let answer: unknown = table === "tensor_chat_messages" ? [{ files: FILES }] : kept;
   const query: Record<string, unknown> = {};
@@ -115,6 +119,18 @@ describe("a Word file they sent", () => {
     const xml = await words(went.at(-1)!.bytes);
     expect(xml).toMatch(/<w:highlight w:val="yellow"\/>(?:<w:highlightCs[^>]*>)?<\/w:rPr><w:t xml:space="preserve">650</);
     expect(xml).toContain('<w:color w:val="C00000"/>');
+  });
+
+  it("of the older kind goes back as a .docx, and theirs is left as it was", async () => {
+    stored.set(FILES[1]!.key, new Uint8Array(OLD));
+    calls = [{ name: "write_document", args: { changes: [{ find: "paid monthly", put: "paid weekly" }], file: "Old deal.doc", title: "Old deal" } }];
+    await say();
+    expect(kept).toMatchObject({ source: { key: `${FILES[1]!.key}.docx`, name: "Old deal.docx" } });
+    expect(went.at(-1)!.name).toBe("Old deal.docx");
+    const xml = await words(went.at(-1)!.bytes);
+    expect(xml).toContain("weekly");
+    expect(xml).toContain('<w:color w:val="193C66"/>');
+    expect(Buffer.from(stored.get(FILES[1]!.key)!).equals(OLD)).toBe(true);
   });
 
   it("is left as it was when the words to change are not in it", async () => {

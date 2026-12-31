@@ -66,9 +66,12 @@ async function wordsOf(name: string, type: string, bytes: Uint8Array, keepRead: 
       await parser.destroy().catch(() => undefined);
     }
   }
-  if (type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || lower.endsWith(".docx")) {
+  const { isWord } = await import("@/lib/tensor-document-word");
+  if (isWord(name, type)) {
+    const { docxOfDoc, isOldWord } = await import("@/lib/tensor-document-doc");
+    const buffer = isOldWord(bytes) ? await docxOfDoc(bytes) : Buffer.from(bytes);
     const mammoth = await import("mammoth");
-    return (await mammoth.extractRawText({ buffer: Buffer.from(bytes) })).value.trim() || null;
+    return (await mammoth.extractRawText({ buffer })).value.trim() || null;
   }
   const { isCsv, isExcel } = await import("@/lib/tensor-sheet-import");
   // A short CSV is read as it is; a long one, as an Excel file, by its rows' numbers and its columns' totals.
@@ -152,7 +155,7 @@ export async function readChatFiles(chatId: string, given: unknown): Promise<Cha
   return files.filter((file): file is ChatFile => Boolean(file));
 }
 
-const WORD_FILE = /\.docx$/i;
+const WORD_FILE = /\.docx?$/i;
 const SHEET_FILE = /\.(xls[xm]|csv|tsv)$/i;
 
 /** What the bot is told under a message with files: each one's words, and where it is kept. */

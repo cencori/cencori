@@ -94,10 +94,39 @@ function spansOf(nodes: PhrasingContent[], links: Map<string, string>, marks: Pa
   });
 }
 
+const reader = unified().use(remarkParse).use(remarkGfm).freeze();
+
+/** The rows of a table read at once: each cell takes longer than the one before it, and thousands together took minutes. */
+const ROWS_AT_ONCE = 25;
+function readTable(block: string): RootContent[] {
+  const lines = block.split("\n");
+  if (lines.length < ROWS_AT_ONCE + 2 || !lines.every((line) => line.startsWith("|"))) return (reader.parse(block) as Root).children;
+  const [head, rule, ...rows] = lines;
+  const parts = Array.from({ length: Math.ceil(rows.length / ROWS_AT_ONCE) }, (_, n) => (reader.parse([head, rule, ...rows.slice(n * ROWS_AT_ONCE, (n + 1) * ROWS_AT_ONCE)].join("\n")) as Root).children);
+  const tables = parts.flatMap((part) => (part.length === 1 && part[0]!.type === "table" ? [part[0]] : []));
+  if (tables.length !== parts.length) return (reader.parse(block) as Root).children;
+  return [{ ...tables[0]!, children: tables.flatMap((table, n) => (n ? table.children.slice(1) : table.children)) }];
+}
+
+/** Each table is read by itself, for the same reason. */
+function read(markdown: string): RootContent[] {
+  // Where a blank line may be inside something (code, HTML), it is read whole.
+  if (!/(^|\n\n)\|/.test(markdown) || /(^|\n)\s*(```|~~~)|<(pre|script|style|textarea|!)/i.test(markdown)) return (reader.parse(markdown) as Root).children;
+  const pieces: string[] = [];
+  let isTable = false;
+  for (const block of markdown.split(/\n{2,}(?=\S)/)) {
+    const isNow = block.startsWith("|");
+    if (pieces.length && !isNow && !isTable) pieces[pieces.length - 1] += `\n\n${block}`;
+    else pieces.push(block);
+    isTable = isNow;
+  }
+  return pieces.flatMap((piece) => (piece.startsWith("|") ? readTable(piece) : (reader.parse(piece) as Root).children));
+}
+
 /** The paragraphs and tables a document's Markdown comes to, empty ones left out. */
 export function leavesOf(markdown: string): Leaf[] {
-  const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown) as Root;
-  const links = new Map(tree.children.flatMap((node) => (node.type === "definition" ? [[node.identifier, node.url] as const] : [])));
+  const children = read(markdown.replace(/\r\n?/g, "\n"));
+  const links = new Map(children.flatMap((node) => (node.type === "definition" ? [[node.identifier, node.url] as const] : [])));
   const out: Leaf[] = [];
   const add = (kind: LeafKind, depth: number, spans: Span[], more: Partial<Leaf> = {}) => {
     const clean = joined(spans);
@@ -140,7 +169,7 @@ export function leavesOf(markdown: string): Leaf[] {
       }
     }
   };
-  walk(tree.children, 0, false);
+  walk(children, 0, false);
   return out;
 }
 
@@ -219,7 +248,11 @@ export function markdownOf(leaves: Leaf[]): string {
       }
       const list: List = { type: "list", ordered, spread: false, start: ordered ? (leaf.number ?? 1) : null, children: [item] };
       const parent = open[leaf.depth - 1]?.children.at(-1);
-      if (parent) parent.children.push(list);
+      if (parent) {
+        parent.children.push(list);
+        // Numbers that do not start from 1 make a list only after a blank line.
+        if (ordered && list.start !== 1) parent.spread = true;
+      }
       else root.children.push(list);
       open = [...open.slice(0, leaf.depth), list];
       continue;

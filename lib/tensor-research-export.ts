@@ -18,12 +18,13 @@ import {
 import { toHtml } from "hast-util-to-html";
 import type { Root as HastRoot } from "hast";
 import type { Root, RootContent, PhrasingContent, ListItem } from "mdast";
-import puppeteer from "puppeteer";
+import puppeteer, { type Page } from "puppeteer";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
+import type { Strip, Strips } from "@/lib/tensor-document-word-look";
 import type { WordLook } from "@/lib/tensor-document-word";
 
 /**
@@ -40,16 +41,12 @@ import type { WordLook } from "@/lib/tensor-document-word";
  * paragraph on a line of its own, as it was written and as Tensor shows it ("Date:" under
  * "Prepared for:"). Markdown alone would run them together.
  */
-function parse(markdown: string, pictures?: Pictures): Root {
+function parse(markdown: string): Root {
   const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown) as Root;
   const strip = (nodes: RootContent[]) => {
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
-      const picture = node.type === "image" ? pictures?.get(node.url) : undefined;
-      if (node.type === "image" && picture) {
-        node.title = node.url;
-        node.url = `data:${picture.type};base64,${Buffer.from(picture.bytes).toString("base64")}`;
-      } else if (node.type === "image" || node.type === "imageReference") {
+      if (node.type === "image" || node.type === "imageReference") {
         nodes[index] = { type: "text", value: node.alt ? `[${node.alt}]` : "" };
       } else if (node.type === "html") {
         nodes[index] = { type: "text", value: "" };
@@ -84,37 +81,9 @@ function plain(nodes: PhrasingContent[]): string {
 
 const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-/** The pictures of a document that is a Word file, by their name in its text: bytes of ours, never an address. */
-type Pictures = Map<string, { bytes: Uint8Array; type: string }>;
-type OwnFile = { look?: WordLook; pictures?: Pictures };
-
-/** A Word file's own fonts, sizes, colours and paper, over the usual ones. Everything in it was checked as it was read; it is checked again here. */
-function lookCss(look: WordLook): string {
-  const number = (value: unknown, unit = "pt") => (typeof value === "number" && Number.isFinite(value) ? `${Math.round(value * 100) / 100}${unit}` : null);
-  const rule = (which: string, parts: Record<string, string | null | undefined>) => {
-    const said = Object.entries(parts).flatMap(([name, value]) => (value ? [`${name}: ${value}`] : []));
-    return said.length ? `  ${which} { ${said.join("; ")}; }\n` : "";
-  };
-  const font = (name: unknown) => (typeof name === "string" && /^[\p{L}\p{N} ._-]{1,60}$/u.test(name) ? `"${name}", ${/times|georgia|garamond|cambria|palatino|book|serif|roman/i.test(name) && !/sans/i.test(name) ? '"Liberation Serif", Georgia, "DejaVu Serif", serif' : '"Carlito", "Liberation Sans", Helvetica, Arial, "DejaVu Sans", sans-serif'}` : null);
-  const color = (value: unknown) => (typeof value === "string" && /^#[0-9a-f]{6}$/.test(value) ? value : null);
-  const page = look.page;
-  return [
-    page ? rule("@page", { margin: [page.top, page.right, page.bottom, page.left].map((one) => number(one)).join(" "), size: `${number(page.width)} ${number(page.height)}` }) : "",
-    rule("html", { color: color(look.color), "font-family": font(look.font), "font-size": number(look.size), "line-height": number(look.line ? look.line * 1.2 : undefined, "") }),
-    rule("p", { margin: `0 0 ${number(look.after) ?? "0"}` }),
-    ...["h1", "h2", "h3"].map((name) => {
-      const one = look.headings?.[name];
-      return one ? rule(name, { color: color(one.color), "font-family": font(one.font), "font-size": number(one.size), "font-weight": one.bold ? "700" : "400", margin: `${number(one.before) ?? "0"} 0 ${number(one.after) ?? "0"}`, "text-align": one.center ? "center" : null }) : "";
-    }),
-    "  img { max-width: 100%; }\n",
-    ...Object.entries(look.pictures ?? {}).map(([name, size]) => (/^word:\d+$/.test(name) ? rule(`img[title="${name}"]`, { width: number(size.width) }) : "")),
-  ].join("");
-}
-
 /** The report as a standalone, printable HTML page. */
-export async function reportHtml(markdown: string, fallbackTitle: string, file: OwnFile = {}): Promise<string> {
-  const { look, pictures } = file;
-  const tree = parse(markdown, pictures);
+export async function reportHtml(markdown: string, fallbackTitle: string): Promise<string> {
+  const tree = parse(markdown);
   const hast = (await unified().use(remarkRehype).run(tree)) as HastRoot;
   const body = toHtml(hast);
   return `<!doctype html>
@@ -137,13 +106,12 @@ export async function reportHtml(markdown: string, fallbackTitle: string, file: 
   th, td { border: 0.5pt solid #bbb; padding: 4pt 6pt; text-align: left; vertical-align: top; }
   th { background: #f2f2f2; }
   hr { border: 0; border-top: 0.5pt solid #ccc; margin: 16pt 0; }
-${look ? lookCss(look) : ""}</style></head>
+</style></head>
 <body>${body}</body></html>`;
 }
 
-/** The report as a PDF, printed by the headless Chrome the server already carries. */
-export async function reportPdf(markdown: string, fallbackTitle: string, file?: OwnFile): Promise<Buffer> {
-  const html = await reportHtml(markdown, fallbackTitle, file);
+/** The headless Chrome the server already carries, with one page that holds only what it is given. */
+async function printing<T>(html: string, print: (page: Page) => Promise<T>): Promise<T> {
   const browser = await puppeteer.launch({
     headless: true,
     // The server runs as root, where Chrome will not start sandboxed (as the pitch export finds).
@@ -154,22 +122,89 @@ export async function reportPdf(markdown: string, fallbackTitle: string, file?: 
     const page = await browser.newPage();
     await page.setJavaScriptEnabled(false);
     await page.setRequestInterception(true);
-    // Nothing leaves the page: the report is printed from what it holds.
-    page.on("request", (request) => void request.abort().catch(() => undefined));
+    // Nothing leaves the page: it is printed from what it holds (a picture in it is a data: address).
+    page.on("request", (request) => void (request.url().startsWith("data:") ? request.continue() : request.abort()).catch(() => undefined));
     await page.setContent(html, { waitUntil: "domcontentloaded", timeout: 20_000 });
-    const pdf = await page.pdf({
-      format: "A4",
-      printBackground: true,
-      preferCSSPageSize: true,
-      displayHeaderFooter: true,
-      headerTemplate: "<span></span>",
-      footerTemplate:
-        '<div style="width:100%;font-size:8pt;color:#888;text-align:center;font-family:Helvetica,Arial,sans-serif"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
-    });
-    return Buffer.from(pdf);
+    return await print(page);
   } finally {
     await browser.close().catch(() => undefined);
   }
+}
+
+/** The report as a PDF. */
+export async function reportPdf(markdown: string, fallbackTitle: string): Promise<Buffer> {
+  return printing(await reportHtml(markdown, fallbackTitle), async (page) =>
+    Buffer.from(
+      await page.pdf({
+        format: "A4",
+        printBackground: true,
+        preferCSSPageSize: true,
+        displayHeaderFooter: true,
+        headerTemplate: "<span></span>",
+        footerTemplate:
+          '<div style="width:100%;font-size:8pt;color:#888;text-align:center;font-family:Helvetica,Arial,sans-serif"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+      }),
+    ),
+  );
+}
+
+/**
+ * A Word file as a PDF: on its own paper, with its own headers and footers. Its side margins are the
+ * words' own padding, not the sheet's: Chrome cuts what reaches past a sheet's, as wide tables do.
+ */
+export async function wordPdf(html: string, strips: Strips, paper: NonNullable<WordLook["page"]>, title: string): Promise<Buffer> {
+  const frame = (strip: Strip | undefined, isFoot: boolean) =>
+    `<div style="box-sizing:border-box;width:100%;padding:${isFoot ? 0 : (strip?.from ?? 0)}pt ${paper.right}pt ${isFoot ? (strip?.from ?? 0) : 0}pt ${paper.left}pt;font-size:10pt;-webkit-print-color-adjust:exact">${strip?.html ?? ""}</div>`;
+  const kinds = {
+    even: [strips.evenHeader, strips.evenFooter],
+    first: [strips.firstHeader, strips.firstFooter],
+    usual: [strips.header, strips.footer],
+  } as const;
+  const used = [kinds.usual, ...(strips.isFirstOwn ? [kinds.first] : []), ...(strips.isEvenOwn ? [kinds.even] : [])];
+  const document_ = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>html{margin:0;padding:0}body{margin:0;padding:0 ${paper.right}pt 0 ${paper.left}pt}p,h1,h2,h3,h4,h5,h6{white-space:pre-wrap;overflow-wrap:break-word;orphans:2;widows:2}a{color:inherit}</style></head><body>${used
+    .flat()
+    .map((strip) => `<div class="strip" style="position:absolute;visibility:hidden;width:${paper.width - paper.left - paper.right}pt">${strip?.html ?? ""}</div>`)
+    .join("")}<main>${html}</main></body></html>`;
+  return printing(document_, async (page) => {
+    // A header taller than its margin sets the page's words lower, as Word does.
+    const tall = await page.$$eval(".strip", (all) =>
+      all.map((one) => {
+        const height = (one.getBoundingClientRect().height * 72) / 96;
+        one.remove();
+        return height;
+      }),
+    );
+    const most = (at: 0 | 1) => Math.max(0, ...used.map((pair, n) => (pair[at] ? pair[at]!.from + tall[n * 2 + at]! + 4 : 0)));
+    const print = async (pair: readonly [Strip | undefined, Strip | undefined], pageRanges?: string) =>
+      page.pdf({
+        displayHeaderFooter: true,
+        footerTemplate: frame(pair[1], true),
+        headerTemplate: frame(pair[0], false),
+        height: `${paper.height / 72}in`,
+        margin: { bottom: `${Math.min(paper.height / 2 - 40, Math.max(paper.bottom, most(1))) / 72}in`, left: 0, right: 0, top: `${Math.min(paper.height / 2 - 40, Math.max(paper.top, most(0))) / 72}in` },
+        printBackground: true,
+        width: `${paper.width / 72}in`,
+        ...(pageRanges ? { pageRanges } : {}),
+      });
+    const all = await print(kinds.usual);
+    if (used.length === 1) return Buffer.from(all);
+    // Chrome puts one header on every page: the first and the even ones are printed with theirs, and put in place.
+    const { PDFDocument } = await import("pdf-lib");
+    const made = await PDFDocument.load(all);
+    const count = made.getPageCount();
+    const evens = Array.from({ length: Math.floor(count / 2) }, (_, n) => 2 * (n + 1));
+    for (const [pair, pages] of [[kinds.even, strips.isEvenOwn ? evens : []], [kinds.first, strips.isFirstOwn ? [1] : []]] as const) {
+      if (!pages.length) continue;
+      const own = await PDFDocument.load(await print(pair, pages.join(",")));
+      const copies = await made.copyPages(own, own.getPageIndices());
+      pages.forEach((number, n) => {
+        if (!copies[n]) return;
+        made.removePage(number - 1);
+        made.insertPage(number - 1, copies[n]);
+      });
+    }
+    return Buffer.from(await made.save());
+  });
 }
 
 /* Word ------------------------------------------------------------------ */

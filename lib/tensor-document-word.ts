@@ -11,7 +11,9 @@ import JSZip from "jszip";
 import { isLink, joined, keyOf, leavesOf, markdownOf, matched, textOf, type Leaf, type LeafKind, type Span } from "@/lib/tensor-document-leaves";
 
 const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-export const isWord = (name: string, type: string): boolean => type === WORD_TYPE || /\.docx$/i.test(name);
+export const isWord = (name: string, type: string): boolean => type === WORD_TYPE || /\.docx$/i.test(name) || isDoc(name, type);
+/** Whether it is one of the older kind, which is made into the newer when it is opened (lib/tensor-document-doc.ts). */
+export const isDoc = (name: string, type: string): boolean => type === "application/msword" || /\.doc$/i.test(name);
 
 /** Their file could not be opened, said so they can be told. */
 export class WordError extends Error {}
@@ -36,16 +38,16 @@ const MAX_UNPACKED = 60 * 1024 * 1024;
 
 /* XML ---------------------------------------------------------------------- */
 
-const kids = (node: Element | null | undefined): Element[] => {
+export const kids = (node: Element | null | undefined): Element[] => {
   const out: Element[] = [];
   for (let one = node?.firstChild ?? null; one; one = one.nextSibling) if (one.nodeType === 1) out.push(one as Element);
   return out;
 };
-const named = (node: Element) => node.localName ?? node.nodeName.replace(/^.*:/, "");
-const kid = (node: Element | null | undefined, name: string): Element | null => kids(node).find((one) => named(one) === name) ?? null;
-const at = (node: Element | null | undefined, ...path: string[]): Element | null => path.reduce<Element | null>((one, name) => kid(one, name), node ?? null);
+export const named = (node: Element) => node.localName ?? node.nodeName.replace(/^.*:/, "");
+export const kid = (node: Element | null | undefined, name: string): Element | null => kids(node).find((one) => named(one) === name) ?? null;
+export const at = (node: Element | null | undefined, ...path: string[]): Element | null => path.reduce<Element | null>((one, name) => kid(one, name), node ?? null);
 /** An attribute of Word's own, whatever its prefix. */
-const val = (node: Element | null | undefined, name = "val"): string | null => {
+export const val = (node: Element | null | undefined, name = "val"): string | null => {
   if (!node) return null;
   for (let n = 0; n < node.attributes.length; n += 1) {
     const one = node.attributes.item(n)!;
@@ -53,8 +55,8 @@ const val = (node: Element | null | undefined, name = "val"): string | null => {
   }
   return null;
 };
-const isOn = (node: Element | null): boolean => node !== null && !["0", "false", "off", "none"].includes(val(node) ?? "1");
-const all = (node: Element | Document, name: string): Element[] => Array.from({ length: node.getElementsByTagName(name).length }, (_, n) => node.getElementsByTagName(name)[n]!);
+export const isOn = (node: Element | null): boolean => node !== null && !["0", "false", "off", "none"].includes(val(node) ?? "1");
+export const all = (node: Element | Document, name: string): Element[] => Array.from({ length: node.getElementsByTagName(name).length }, (_, n) => node.getElementsByTagName(name)[n]!);
 
 const parsed = (xml: string): Document => {
   const problems: string[] = [];
@@ -63,12 +65,27 @@ const parsed = (xml: string): Document => {
   return doc;
 };
 
+/** A file saved as "Strict Open XML" says the same under other names: it is given the usual ones. */
+async function madeUsual(zip: JSZip): Promise<void> {
+  if (!(await zip.file("_rels/.rels")?.async("string"))?.includes("purl.oclc.org/ooxml")) return;
+  for (const file of Object.values(zip.files)) {
+    if (file.dir || !/\.(xml|rels)$/.test(file.name)) continue;
+    const xml = await file.async("string");
+    zip.file(
+      file.name,
+      xml
+        .replace(/http:\/\/purl\.oclc\.org\/ooxml\/(wordprocessingml|officeDocument|drawingml|presentationml|spreadsheetml|schemaLibrary)\//g, "http://schemas.openxmlformats.org/$1/2006/")
+        .replace(/ (?:w:)?conformance="strict"/, ""),
+    );
+  }
+}
+
 /* Reading ------------------------------------------------------------------ */
 
 type Style = { id: string; name: string; type: string; basedOn: string | null; xml: Element };
 
 /** One letter of a paragraph, or something in it that is not one. */
-type Atom = {
+export type Atom = {
   /** What it reads as; empty for what does not show (a bookmark, a footnote's mark). */
   text: string;
   span: Omit<Span, "text">;
@@ -84,13 +101,15 @@ type Placed = { leaf: Leaf; element: Element };
 /** Shown by a name in place of itself. */
 const NAMES: Record<string, string> = { drawing: "Drawing", object: "Object", pict: "Drawing" };
 
-class WordFile {
-  private readonly styles = new Map<string, Style>();
+export class WordFile {
+  readonly styles = new Map<string, Style>();
   private readonly links = new Map<string, string>();
-  private readonly lists = new Map<string, Element>();
-  private readonly nums = new Map<string, string>();
+  readonly lists = new Map<string, Element>();
+  readonly nums = new Map<string, string>();
   private kept = 0;
   readonly placed: Placed[] = [];
+  /** Once written into: the paragraph or table each part of the document is. */
+  now: Element[] = [];
   readonly body: Element;
 
   private constructor(
@@ -100,7 +119,7 @@ class WordFile {
     readonly rels: Document | null,
     readonly stylesDoc: Document | null,
     public numbering: Document | null,
-    private readonly theme: Document | null,
+    readonly theme: Document | null,
   ) {
     const body = kid(doc.documentElement, "body");
     if (!body || doc.documentElement.namespaceURI !== W) throw new WordError("That Word file is saved in a way Tensor does not read. Save it again as a .docx and send it.");
@@ -123,6 +142,7 @@ class WordFile {
     }
     const size = Object.values(zip.files).reduce((sum, file) => sum + ((file as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0);
     if (size > MAX_UNPACKED) throw new WordError("That Word file is too large to open here.");
+    await madeUsual(zip);
     const text = async (path: string) => (await zip.file(path)?.async("string")) ?? null;
     const part = async (path: string) => {
       const xml = await text(path);
@@ -151,17 +171,17 @@ class WordFile {
   }
 
   /** A style and those it builds on, itself first. */
-  private chain(id: string | null): Style[] {
+  chain(id: string | null): Style[] {
     const out: Style[] = [];
     for (let style = id ? this.styles.get(id) : undefined; style && !out.includes(style); style = style.basedOn ? this.styles.get(style.basedOn) : undefined) out.push(style);
     return out;
   }
-  private defaultStyle(): string | null {
+  defaultStyle(): string | null {
     return [...this.styles.values()].find((one) => one.type === "paragraph" && val(one.xml, "default") === "1")?.id ?? null;
   }
 
   /** The list a paragraph is in, by itself or by its style. */
-  private listOf(p: Element): { num: string; level: number; ordered: boolean } | null {
+  listOf(p: Element): { num: string; level: number; ordered: boolean } | null {
     const pPr = kid(p, "pPr");
     const places = [kid(pPr, "numPr"), ...this.chain(val(kid(pPr, "pStyle"))).map((one) => at(one.xml, "pPr", "numPr"))].filter((one): one is Element => one !== null);
     const num = places.map((one) => val(kid(one, "numId"))).find((one) => one !== null);
@@ -175,7 +195,7 @@ class WordFile {
     return { level, num, ordered: format !== "bullet" };
   }
 
-  private kindOf(p: Element): LeafKind {
+  kindOf(p: Element): LeafKind {
     const pPr = kid(p, "pPr");
     const styles = this.chain(val(kid(pPr, "pStyle")));
     for (const one of styles) {
@@ -197,7 +217,8 @@ class WordFile {
       for (const element of nodes) {
         const name = named(element);
         if (name === "p") {
-          const spans = this.spansOf(this.atomsOf(element));
+          // A blank line within a paragraph would end it in Markdown.
+          const spans = this.spansOf(this.atomsOf(element)).map((one) => (one.keep ? one : { ...one, text: one.text.replace(/\n+/g, "\n") }));
           if (!textOf(spans).trim()) continue;
           const kind = this.kindOf(element);
           const list = kind === "p" ? this.listOf(element) : null;
@@ -369,7 +390,7 @@ class WordFile {
   }
 
   /** A paragraph with these words in it: those that were there are as they were, and the new ones look like their neighbours. */
-  setWords(p: Element, now: Span[], ignoresBold: boolean): void {
+  setWords(p: Element, now: Span[], ignoresBold: boolean, isCell = false): void {
     const atoms = this.atomsOf(p);
     const pieces = (letters: { text: string; keep?: string }[]) => {
       const out: { from: number; to: number; key: string }[] = [];
@@ -377,7 +398,7 @@ class WordFile {
         const last = out.at(-1);
         const kind = one.keep ? "keep" : one.text === "" ? "none" : one.text === "\n" ? "line" : /\s/.test(one.text) ? "space" : /[\p{L}\p{N}]/u.test(one.text) ? "word" : "sign";
         const before = last && letters[last.to - 1]!;
-        const isSame = before && !before.keep && kind === (before.text === "\n" ? "line" : /^\s$/.test(before.text) ? "space" : /[\p{L}\p{N}]/u.test(before.text) ? "word" : "sign") && (kind === "word" || kind === "space");
+        const isSame = before && !before.keep && kind === (before.text === "\n" ? "line" : /^\s$/.test(before.text) ? "space" : /[\p{L}\p{N}]/u.test(before.text) ? "word" : "sign") && (kind === "word" || kind === "space" || (kind === "line" && !isCell));
         if (isSame && before.text !== "") {
           last.to = n + 1;
           if (kind === "word") last.key += one.text;
@@ -481,7 +502,7 @@ class WordFile {
     }
   }
 
-  private styleNamed(name: string): string | null {
+  styleNamed(name: string): string | null {
     return [...this.styles.values()].find((one) => one.type === "paragraph" && one.name === name)?.id ?? null;
   }
 
@@ -628,6 +649,7 @@ class WordFile {
       return null;
     };
     const made: (Element | null)[] = [];
+    this.now = made as Element[];
     now.forEach((leaf, n) => {
       const old = from[n] ?? moved[n] ?? edited[n] ?? null;
       let element = old === null ? null : elements[old]!;
@@ -699,7 +721,7 @@ class WordFile {
     if (paragraphs.length <= 1 || textOf(was).split("\n").length !== paragraphs.length) {
       const [first, ...rest] = paragraphs;
       const p = first ?? cell.appendChild(this.make("p"));
-      this.setWords(p as Element, now, ignoresBold);
+      this.setWords(p as Element, now, ignoresBold, true);
       for (const one of rest) one.parentNode!.removeChild(one);
       return;
     }
@@ -711,7 +733,7 @@ class WordFile {
         last.parentNode!.insertBefore(p, last.nextSibling);
         paragraphs.push(p);
       }
-      this.setWords(p, line, ignoresBold);
+      this.setWords(p, line, ignoresBold, true);
     });
     for (const one of paragraphs.slice(lines.length)) one.parentNode!.removeChild(one);
   }
@@ -859,16 +881,42 @@ class WordFile {
   /** The pictures shown on the page, by name: where each is kept in the file, and its size in points. */
   pictures(): Map<string, { path: string; width: number; height: number }> {
     const out = new Map<string, { path: string; width: number; height: number }>();
-    const folder = this.path.replace(/[^/]*$/, "");
     for (const [piece, name] of this.names) {
-      const blip = all(piece, "a:blip")[0];
-      const id = blip?.getAttributeNS(R, "embed") || blip?.getAttribute("r:embed");
-      const target = id && kids(this.rels?.documentElement).find((one) => one.getAttribute("Id") === id && one.getAttribute("TargetMode") !== "External")?.getAttribute("Target");
-      const size = all(piece, "wp:extent")[0];
-      const [width, height] = ["cx", "cy"].map((side) => Number(size?.getAttribute(side) ?? 0) / 12_700);
-      if (target && width! > 0 && height! > 0) out.set(name, { height: height!, path: target.startsWith("/") ? target.slice(1) : `${folder}${target}`.replace(/[^/]+\/\.\.\//g, ""), width: width! });
+      const found = this.pictureIn(piece, this.rels);
+      if (found) out.set(name, found);
     }
     return out;
+  }
+  nameOf = (piece: Element): string | undefined => this.names.get(piece);
+
+  /** The picture a drawing holds: new Word's, or the kind older ones make. */
+  pictureIn(piece: Element, rels: Document | null): { path: string; width: number; height: number } | null {
+    const [blip, old] = [all(piece, "a:blip")[0], all(piece, "v:imagedata")[0]];
+    const id = blip ? blip.getAttributeNS(R, "embed") || blip.getAttribute("r:embed") : old && (old.getAttributeNS(R, "id") || old.getAttribute("r:id"));
+    const target = id && kids(rels?.documentElement).find((one) => one.getAttribute("Id") === id && one.getAttribute("TargetMode") !== "External")?.getAttribute("Target");
+    if (!target) return null;
+    let width = 0;
+    let height = 0;
+    if (blip) [width, height] = ["cx", "cy"].map((side) => Number(all(piece, "wp:extent")[0]?.getAttribute(side) ?? 0) / 12_700) as [number, number];
+    else {
+      const style = (old!.parentNode as Element).getAttribute("style") ?? "";
+      [width, height] = ["width", "height"].map((side) => {
+        const [, size, unit] = new RegExp(`(?:^|;)\\s*${side}:\\s*([\\d.]+)(pt|in|px|cm|mm)?`).exec(style) ?? [];
+        return Number(size ?? 0) * ({ cm: 28.35, in: 72, mm: 2.835, pt: 1, px: 0.75 }[unit ?? "px"] ?? 1);
+      }) as [number, number];
+    }
+    const folder = this.path.replace(/[^/]*$/, "");
+    return width > 0 && height > 0 ? { height, path: target.startsWith("/") ? target.slice(1) : `${folder}${target}`.replace(/[^/]+\/\.\.\//g, ""), width } : null;
+  }
+
+  /** Another part of the file (a header, a footer), with the links its pictures go by. */
+  async part(id: string): Promise<{ root: Element; rels: Document | null; path: string } | null> {
+    const target = kids(this.rels?.documentElement).find((one) => one.getAttribute("Id") === id)?.getAttribute("Target");
+    const path = target && (target.startsWith("/") ? target.slice(1) : `${this.path.replace(/[^/]*$/, "")}${target}`);
+    const xml = path && (await this.zip.file(path)?.async("string"));
+    if (!path || !xml) return null;
+    const beside = await this.zip.file(path.replace(/([^/]*)$/, "_rels/$1.rels"))?.async("string");
+    return { path, rels: beside ? parsed(beside) : null, root: parsed(xml.replace(/^\ufeff/, "")).documentElement };
   }
 
   /** How the file's page looks: its usual words, its headings, its paper. */
@@ -927,14 +975,14 @@ class WordFile {
   }
 }
 
-const cellsOf = (row: Element | null): Element[] => kids(row).flatMap((one) => (named(one) === "tc" ? [one] : named(one) === "sdt" ? kids(kid(one, "sdtContent")).filter((cell) => named(cell) === "tc") : []));
-const widthOf = (cell: Element): number => Math.min(64, Math.max(1, Number(val(at(cell, "tcPr", "gridSpan")) ?? 1) || 1));
+export const cellsOf = (row: Element | null): Element[] => kids(row).flatMap((one) => (named(one) === "tc" ? [one] : named(one) === "sdt" ? kids(kid(one, "sdtContent")).filter((cell) => named(cell) === "tc") : []));
+export const widthOf = (cell: Element): number => Math.min(64, Math.max(1, Number(val(at(cell, "tcPr", "gridSpan")) ?? 1) || 1));
 /** Under a cell that runs down over it. */
-const isCovered = (cell: Element): boolean => {
+export const isCovered = (cell: Element): boolean => {
   const merge = at(cell, "tcPr", "vMerge");
   return merge !== null && val(merge) !== "restart";
 };
-const cellParagraphs = (cell: Element): Element[] => kids(cell).filter((one) => named(one) === "p");
+export const cellParagraphs = (cell: Element): Element[] => kids(cell).filter((one) => named(one) === "p");
 
 function trimmed(spans: Span[]): Span[] {
   const out = joined(spans).map((one) => ({ ...one }));
@@ -979,12 +1027,23 @@ function paired(was: Leaf[], now: Leaf[]): [number, number][] {
 }
 
 /** The file's paragraphs as they read once written in Markdown and read back: what a change is told by. */
-function baseline(file: WordFile): { body: string; leaves: Leaf[] } | null {
-  const body = markdownOf(file.placed.map((one) => one.leaf));
-  const leaves = leavesOf(body);
-  const isSame = leaves.length === file.placed.length && leaves.every((leaf, n) => leaf.kind === file.placed[n]!.leaf.kind);
-  return isSame ? { body, leaves } : null;
+export function baseline(file: WordFile): { body: string; leaves: Leaf[] } | null {
+  for (let tries = 0; tries < 12; tries += 1) {
+    const body = markdownOf(file.placed.map((one) => one.leaf));
+    const leaves = leavesOf(body);
+    if (leaves.length === file.placed.length && leaves.every((leaf, n) => leaf.kind === file.placed[n]!.leaf.kind)) return { body, leaves };
+    const said = (leaf: Leaf | undefined) => leaf && `${leaf.kind} ${textOf(leaf.rows ? leaf.rows.flat(2) : leaf.spans).replace(/\s/g, "")}`;
+    const off = file.placed.findIndex(({ leaf }, n) => said(leaf) !== said(leaves[n]));
+    // One of them does not read back as one paragraph: it, or the one before it, is written more simply.
+    const at = [off, off - 1, file.placed.length - 1].find((n) => n >= 0 && !isSimple(file.placed[n]!.leaf));
+    if (at === undefined) return null;
+    const { leaf } = file.placed[at]!;
+    file.placed[at]!.leaf = { depth: 0, kind: "p", spans: [{ text: textOf(leaf.rows ? leaf.rows.flat().flatMap((cell) => [...cell, { text: " " }]) : leaf.spans).replace(/\s+/g, " ").trim() || "…" }] };
+  }
+  return null;
 }
+const isSimple = (leaf: Leaf) => leaf.kind === "p" && !leaf.depth && leaf.spans.length === 1 && !/\n|\s$|^\s/.test(leaf.spans[0]!.text) && MARKED.every((mark) => !leaf.spans[0]![mark]);
+const MARKED = ["bold", "italic", "strike", "code", "link", "keep"] as const;
 
 /** A Word file as a document: its text, how it looks, and whether changes can go back into it. */
 export async function readWord(bytes: Uint8Array): Promise<{ body: string; look: WordLook; isKept: boolean }> {
@@ -1006,7 +1065,7 @@ export async function writeWord(bytes: Uint8Array, body: string): Promise<Buffer
 }
 
 /** Pictures a browser shows as they are, by how each starts. Never SVG, which can hold a page of its own. */
-function pictureType(bytes: Uint8Array): string | null {
+export function pictureType(bytes: Uint8Array): string | null {
   const starts = (...signs: number[]) => signs.every((one, n) => bytes[n] === one);
   if (starts(0x89, 0x50, 0x4e, 0x47)) return "image/png";
   if (starts(0xff, 0xd8, 0xff)) return "image/jpeg";

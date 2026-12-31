@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { keyOf, leavesOf, markdownOf } from "@/lib/tensor-document-leaves";
 import { isWord, readWord, WordError, writeWord } from "@/lib/tensor-document-word";
+import { wordHtml, wordView } from "@/lib/tensor-document-word-look";
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -37,7 +38,7 @@ async function word(body: string[], more: { numbering?: boolean } = {}): Promise
   const isListed = more.numbering !== false;
   zip.file(
     "word/_rels/document.xml.rels",
-    `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/>${isListed ? `<Relationship Id="rId2" Type="${REL}/numbering" Target="numbering.xml"/>` : ""}<Relationship Id="rId5" Type="${REL}/hyperlink" Target="https://acme.example/pay" TargetMode="External"/></Relationships>`,
+    `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/>${isListed ? `<Relationship Id="rId2" Type="${REL}/numbering" Target="numbering.xml"/>` : ""}<Relationship Id="rId7" Type="${REL}/header" Target="header1.xml"/><Relationship Id="rId5" Type="${REL}/hyperlink" Target="https://acme.example/pay" TargetMode="External"/></Relationships>`,
   );
   zip.file("word/styles.xml", `<?xml version="1.0"?><w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Garamond"/><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/></w:style></w:styles>`);
   const lists = (id: number, format: string) => `<w:abstractNum w:abstractNumId="${id}">${[0, 1].map((level) => `<w:lvl w:ilvl="${level}"><w:start w:val="1"/><w:numFmt w:val="${format}"/></w:lvl>`).join("")}</w:abstractNum>`;
@@ -166,6 +167,51 @@ describe("a document started from their Word file", () => {
     zip.file("a.txt", "hello");
     await expect(readWord(await zip.generateAsync({ type: "uint8array" }))).rejects.toThrow(WordError);
     expect(isWord("Letter.DOCX", "")).toBe(true);
-    expect(isWord("Letter.doc", "application/msword")).toBe(false);
+    expect(isWord("Letter.pdf", "application/pdf")).toBe(false);
+  });
+
+  it("takes changes back when a paragraph has blank lines in it", async () => {
+    const file = await word([p(`${run("Ada")}<w:r><w:br/><w:br/><w:t>Lagos</w:t></w:r>`), p(run("Dear Ada"))]);
+    const { body, isKept } = await readWord(file);
+    expect(isKept).toBe(true);
+    const next = body.replace("Dear Ada", "Dear Obi");
+    expect((await readWord(await writeWord(file, next))).body).toBe(next);
+  });
+});
+
+describe("how their Word file looks", () => {
+  it("gives the web page its colours, places, merged cells and header", async () => {
+    const file = await word(LETTER);
+    const { body } = await readWord(file);
+    const { parts, strips } = await wordView(file, body, (name) => name);
+    expect(JSON.stringify(parts[0])).toContain("text-align:center");
+    expect(JSON.stringify(parts[0])).toContain("#c00000");
+    const merged = parts.flatMap((one) => one.cells?.flat() ?? []).filter((one) => one.wide || one.isUnder);
+    expect(merged.map((one) => one.wide ?? 0)).toEqual([2, 0]);
+    expect(strips.header?.html).toContain("Letterhead");
+  });
+
+  it("still fits once the words were changed", async () => {
+    const file = await word(LETTER);
+    const { body } = await readWord(file);
+    const { parts } = await wordView(file, body.replace("Acme Limited", "Acme Limited\n\nOne more line"), (name) => name);
+    expect(JSON.stringify(parts[0])).toContain("#c00000");
+    expect(parts).toHaveLength((await wordView(file, body, (name) => name)).parts.length + 1);
+  });
+
+  it("prints notes by their order, with their words after the text", async () => {
+    const zip = await JSZip.loadAsync(await word([p(`${run("The fee")}<w:r><w:footnoteReference w:id="7"/></w:r>`)]));
+    const path = "word/_rels/document.xml.rels";
+    zip.file(path, (await zip.file(path)!.async("string")).replace("</Relationships>", `<Relationship Id="rId50" Type="${REL}/footnotes" Target="footnotes.xml"/></Relationships>`));
+    zip.file("word/footnotes.xml", `<w:footnotes ${NS}><w:footnote w:id="7">${p(`<w:r><w:footnoteRef/></w:r>${run(" Without tax")}`)}</w:footnote></w:footnotes>`);
+    const file = await zip.generateAsync({ type: "uint8array" });
+    const { html } = await wordHtml(file, (await readWord(file)).body);
+    expect(html).toMatch(/The fee.*<sup>1<\/sup>.*<sup>1<\/sup>.*Without tax/);
+  });
+
+  it("stands a paragraph's own first line over its list's hanging one", async () => {
+    const file = await word([p(run("Tick"), '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:ind w:left="0" w:firstLine="360"/>')]);
+    const { html } = await wordHtml(file, (await readWord(file)).body);
+    expect(html).toContain("text-indent:18pt");
   });
 });

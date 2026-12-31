@@ -577,7 +577,7 @@ const WRITE_DOCUMENT_TOOL = {
           },
         },
         document: { type: "string", description: "Only to change one they have: its document id. Leave out for a new one." },
-        file: { type: "string", description: "To open a Word file (.docx) they sent: its name. Alone, it opens as it is and you are given its text; then change it with document and changes. A line like ![Picture](word:1) stands for a picture in it: keep it where it should stay." },
+        file: { type: "string", description: "To open a Word file (.docx, or an old .doc, which goes back to them as .docx) they sent: its name. Alone, it opens as it is and you are given its text; then change it with document and changes. A line like ![Picture](word:1) stands for a picture in it: keep it where it should stay." },
       },
       required: ["title"],
     },
