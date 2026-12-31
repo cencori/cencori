@@ -1,3 +1,4 @@
+import { hasZeroRetention } from '@/lib/providers/zero-retention';
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { SUPPORTED_PROVIDERS } from '@/lib/providers/config';
 import { publicProviderLabel } from '@/lib/providers/branding';
@@ -246,6 +247,8 @@ export async function buildUnifiedModelRegistry(
                 pricing: price ? { input_per_million: price.inputPerM, output_per_million: price.outputPerM, currency: 'USD' } : null,
                 ...(perImage ? { pricing_note: 'Billed per image, by size and quality.' } : {}),
                 ...(isVideo ? { pricing_note: 'Billed per video, by length and resolution.' } : {}),
+                zero_data_retention: hasZeroRetention(ownedBy, model.id)
+                    && !(takesOwnKey && (byokProviders.has(provider.id) || byokProviders.has(ownedBy))),
                 retires_at: modelRetirement(model.id)?.date ?? null,
                 replaced_by: modelRetirement(model.id)?.replacedBy ?? null,
                 description: model.description,

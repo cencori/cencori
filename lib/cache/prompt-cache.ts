@@ -1,3 +1,4 @@
+import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { createRedisClient } from '@/lib/redis';
 import { createAdminClient } from '@/lib/supabaseAdmin';
 import { generateEmbedding } from './embeddings';
@@ -187,6 +188,7 @@ export async function storeInCache(params: CacheStoreParams): Promise<void> {
         environment: rawEnvironment, temperature, maxTokens, response, embedding,
         ttlSeconds, estimatedTokens, estimatedCostUsd,
     } = params;
+    if (keepsNoText(projectId)) return;
     const environment = normalizeEnvironment(rawEnvironment);
 
     // Get config to check excluded models

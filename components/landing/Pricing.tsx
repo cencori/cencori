@@ -96,6 +96,7 @@ const tiers: Array<{
             "Unlimited memory",
             "Unlimited traces, all-time history",
             "Enforced SSO (SAML)",
+            "Zero data retention",
             "Governance controls & audit exports",
             "Volume pricing on usage",
             "Dedicated support & SLAs",
@@ -312,6 +313,10 @@ const matrixSections: Array<{
             },
             {
                 feature: "Enforced SSO (SAML)",
+                values: { free: false, pro: false, enterprise: true },
+            },
+            {
+                feature: "Zero data retention",
                 values: { free: false, pro: false, enterprise: true },
             },
             {

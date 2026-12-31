@@ -37,6 +37,7 @@ import {
     recordCacheHit,
     logCacheEvent,
 } from "@/lib/cache/prompt-cache";
+import { keepsNoText, noticeFor } from "@/lib/gateway/zero-retention";
 import { getCachedCacheConfig, setCachedCacheConfig } from "@/lib/config-cache";
 import type { CacheConfig, CacheLookupResult } from "@/lib/cache/types";
 import { resolvePrompt, logPromptUsage } from "@/lib/prompts/registry";
@@ -1009,6 +1010,7 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
         const cacheable = requestTools.length === 0
             && !hasMedia
             && !skipCache
+            && !keepsNoText(gatewayCtx.projectId)
             && !memoryDirective?.retrieve
             && knowledgeBaseIds.length === 0
             && !fastLane
@@ -1224,7 +1226,7 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
                     model,
                     apiKeyId: activeGatewayCtx.apiKeyId ?? undefined,
                     requestId: activeGatewayCtx.requestId,
-                    variablesUsed: extensions.prompt?.variables || null,
+                    variablesUsed: keepsNoText(activeGatewayCtx.projectId) ? null : extensions.prompt?.variables || null,
                     latencyMs: Date.now() - startedAt,
                 });
             }
@@ -1470,6 +1472,9 @@ export async function handleGatewayRequest(req: NextRequest, door: GatewayDoor):
             // "resisted on its own" is distinguishable from a request that was never scanned.
             // The Responses body keeps its published shape, so there the verdict rides in headers.
             if (!isResponses) responseJson.safety = safety;
+            // In the body as well as the headers, where it is easier to notice.
+            const retention = noticeFor(activeGatewayCtx.requestId);
+            if (!isResponses && retention?.warning) responseJson.data_retention = retention;
             const response = NextResponse.json(responseJson);
             if (isCencori && cacheKey) {
                 response.headers.set("X-Cencori-Cache", "MISS");

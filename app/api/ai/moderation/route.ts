@@ -11,6 +11,7 @@ import {
     incrementUsage,
 } from '@/lib/gateway-middleware';
 import { promptPayload, toLoggedText } from '@/lib/gateway/log-payload';
+import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { executeGatewayChat } from '@/lib/gateway/chat-executor';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import {
@@ -200,7 +201,7 @@ export async function POST(req: NextRequest) {
                 severity: anyBlock ? 'high' : 'medium',
                 description: `Content flagged for: ${flaggedCategories.join(', ')}`,
                 // Without input_text the incident opens blank in the console.
-                input_text: toLoggedText(inputForLog),
+                input_text: keepsNoText(ctx.projectId) ? null : toLoggedText(inputForLog),
                 details: { reasons: flaggedCategories },
                 metadata: {
                     categories: flaggedCategories,

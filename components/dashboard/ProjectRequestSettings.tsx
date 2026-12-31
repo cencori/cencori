@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useUpgrade } from '@/components/billing/UpgradeProvider';
 import type { UpgradeReason } from '@/lib/billing/plans';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -183,5 +184,68 @@ export function ResponseCachingSetting({ projectId }: { projectId: string }) {
             note={gated ?? (setting.isError ? 'Could not load this setting.' : undefined)}
             onChange={(checked) => setting.mutate(checked)}
         />
+    );
+}
+
+type RetentionState = {
+    enabled: boolean;
+    included: boolean;
+    models: Array<{ id: string; name: string; provider: string }>;
+};
+
+/**
+ * Zero data retention (Enterprise). Cencori keeps no prompts or replies for the project; whether the
+ * model's own provider does is up to the model, so the ones that don't are named here, before use.
+ */
+export function ZeroRetentionSetting({ projectId }: { projectId: string }) {
+    const setting = useProjectToggleSetting({
+        queryKey: ['zeroRetention', projectId],
+        title: 'Zero data retention',
+        description: 'Cencori keeps no prompts or replies from API requests, only the model, tokens, cost and errors. Agents, memory, knowledge and files you upload are still stored.',
+        load: () => fetch(`/api/projects/${projectId}/zero-retention`),
+        save: (enabled) => fetch(`/api/projects/${projectId}/zero-retention`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled }),
+        }),
+        onLabel: 'Zero data retention on. It takes up to a minute to apply.',
+        offLabel: 'Zero data retention off',
+    });
+    const raw = setting.data && 'raw' in setting.data ? (setting.data.raw as RetentionState) : undefined;
+    // Off and not on the plan: the way to get it. On, it can always be turned off.
+    const needsPlan = raw !== undefined && !raw.included && !raw.enabled;
+
+    return (
+        <div>
+            <div className="flex flex-col gap-2 px-4 py-3 md:flex-row md:items-center md:justify-between md:gap-4">
+                <div className="space-y-0.5">
+                    <p className="text-sm font-medium md:text-xs">{setting.title}</p>
+                    <p className="text-xs text-muted-foreground md:text-[10px]">{setting.description}</p>
+                    {setting.isError && <p className="text-xs text-amber-500 md:text-[10px]">Could not load this setting.</p>}
+                </div>
+                {setting.isLoading ? (
+                    <Skeleton className="h-5 w-9 rounded-full" />
+                ) : needsPlan ? (
+                    <Link href="/contact" className="flex h-7 shrink-0 items-center rounded-md border border-border/60 px-3 text-xs font-medium transition-colors hover:bg-muted/50">
+                        Enterprise: contact sales
+                    </Link>
+                ) : (
+                    <Switch
+                        checked={raw?.enabled === true}
+                        disabled={setting.isPending || !raw}
+                        onCheckedChange={(checked) => setting.mutate(checked)}
+                        aria-label={setting.title}
+                    />
+                )}
+            </div>
+            {raw?.enabled && (
+                <div className="space-y-1 px-4 pb-3 text-xs text-muted-foreground md:text-[10px]">
+                    <p className="text-amber-500">
+                        Only these models support it end to end. Any other model still works, but its provider may keep the request, and each response says so.
+                    </p>
+                    <p>{raw.models.map((model) => `${model.name} (${model.provider})`).join(', ')}</p>
+                </div>
+            )}
+        </div>
     );
 }

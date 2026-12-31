@@ -56,6 +56,8 @@ export interface UnifiedModelRow {
     /** What the vendor says to use instead of a model with a retires_at. */
     replaced_by?: string | null;
     description?: string;
+    /** The provider keeps no prompts or replies for this model, on Cencori's key. */
+    zero_data_retention?: boolean;
 }
 
 export type TenantStatus = 'active' | 'suspended' | 'deleting' | 'deleted';

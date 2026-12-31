@@ -5,6 +5,7 @@ import { mapProviderErrorToHttpResponse } from '@/lib/gateway-reliability';
 import { gateEndUser } from '@/lib/end-user-billing';
 import { runGatewayInputPipeline } from '@/lib/gateway/input-guard';
 import { promptPayload } from '@/lib/gateway/log-payload';
+import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { resolveApiKeyModelAccess } from '@/lib/gateway/model-access';
 import type { SubscriptionTier } from '@/lib/entitlements';
 import { keepContext, publicVideo, reserveVideo, settleVideo, videoHoldUsd, videoKey, watchVideo, type VideoRow } from '@/lib/video/jobs';
@@ -103,7 +104,8 @@ export async function POST(req: NextRequest) {
         return reply({ error: 'model_not_allowed', message: `This API key may not use ${model}.` }, 403);
     }
 
-    const payload = (prompt: string) => promptPayload(prompt, { model, seconds, resolution, ratio, audio, images: request.images.length, videos: request.videos.length });
+    // Held with the video until it is made, then logged, maybe by another server: left out here or it is kept.
+    const payload = (prompt: string) => keepsNoText(ctx.projectId) ? {} : promptPayload(prompt, { model, seconds, resolution, ratio, audio, images: request.images.length, videos: request.videos.length });
     const guarded = await runGatewayInputPipeline({
         supabase: ctx.supabase, projectId: ctx.projectId, apiKeyId: ctx.apiKeyId, environment: ctx.environment,
         tier: (ctx.tier || 'free') as SubscriptionTier, messages: [{ role: 'user', content: request.prompt }],

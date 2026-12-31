@@ -1,0 +1,43 @@
+---
+title: "Zero data retention"
+description: "Stop Cencori keeping prompts and replies for a project, and see which models' providers keep nothing either."
+section: "Security"
+order: 2
+---
+
+With zero data retention on, Cencori keeps no prompts or replies from a project's API requests. It still records each request's model, tokens, cost, latency, status and errors, which billing and your usage pages need.
+
+It's an Enterprise feature, off by default. An owner or admin turns it on under **Settings > General > Request handling**. It takes up to a minute to apply, and it doesn't remove what was logged before.
+
+## Which models support it
+
+Cencori is one half: the company running the model may also keep requests. Models whose provider keeps no prompts or replies are marked **ZDR** in the model catalog, and have `zero_data_retention: true` in [`GET /v1/models`](/docs/ai/models).
+
+Every other model still works. Its provider may keep the request under its own policy, and Cencori tells you so on each response:
+
+| Header | Value |
+|---|---|
+| `X-Cencori-Data-Retention` | `zero` when neither side keeps the request, or `provider_may_retain` |
+| `X-Cencori-Data-Retention-Warning` | Why, when it's `provider_may_retain` |
+
+Chat completions that aren't streamed also carry the warning in the body, as `data_retention`.
+
+If you use your own provider key, your agreement with that provider decides what it keeps, so those requests are always marked `provider_may_retain`.
+
+## What changes while it's on
+
+- **Fallback:** a request to a model that supports zero data retention only falls back to another that does. If none is available, you get the original error.
+- **Response caching:** off, whatever the project's setting.
+- **Responses API:** responses aren't stored, as with `store: false`, so `previous_response_id` can't continue one. Send the earlier messages instead.
+- **Request logs:** show that the text wasn't kept.
+
+## What it doesn't cover
+
+These exist to remember things, so they still store what you give them:
+
+- Agents and their conversations, including actions waiting for approval
+- Memory and knowledge
+- Files sent for file search
+- Traces you send with `cencori/observe` or OpenTelemetry. Use [`captureContent: false`](/docs/observability/users-and-steps#prompts-and-replies) to leave the text out.
+
+Tools that reach other services, such as web search, send them the query.

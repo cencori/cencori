@@ -124,7 +124,7 @@ export default function EnterprisePage() {
                             {[
                                 { title: "Threat Prevention", desc: "Prompt injection, jailbreaks, and data exfiltration attempts are detected and blocked in real time with a configurable rule engine." },
                                 { title: "PII Redaction", desc: "Credit card numbers, social security numbers, emails, and phone numbers are automatically identified and masked before leaving your perimeter." },
-                                { title: "Zero Retention", desc: "Process AI requests without storing any payload data. Configure data residency policies per project, with VPC and on-premise deployment options." },
+                                { title: "Zero Retention", desc: "Turn it on per project and Cencori keeps no prompts or replies from your API requests. Models whose provider keeps nothing either are marked, and every other model says so." },
                                 { title: "Content Filtering", desc: "Define custom content policies per project. Filter responses for toxicity, bias, or off-topic content before they reach your users." },
                             ].map((item, i) => (
                                 <Reveal key={item.title} delay={i * 0.06}>

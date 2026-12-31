@@ -1,6 +1,7 @@
 import type { createAdminClient } from '@/lib/supabaseAdmin';
 import { checkInputSecurity, type SecurityCheckResult } from '@/lib/safety/multi-layer-check';
 import { getProjectSecurityConfig } from '@/lib/safety/utils';
+import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { hidePIIInMessages } from '@/lib/safety/pii-redaction';
 import { triggerSecurityWebhook } from '@/lib/webhooks';
 import type { SubscriptionTier } from '@/lib/entitlements';
@@ -43,7 +44,7 @@ async function logHiddenPII(
         incident_type: 'pii_input',
         severity: 'high',
         description,
-        input_text: inputText,
+        input_text: keepsNoText(params.projectId) ? null : inputText,
         risk_score: 1,
         action_taken: 'redacted',
         end_user_id: params.endUserId ?? null,
@@ -76,7 +77,7 @@ async function logCustomRuleBlock(
         severity: 'high',
         risk_score: 0.8,
         description: `Blocked by data rule: ${ruleName}`,
-        input_text: inputText.substring(0, 500),
+        input_text: keepsNoText(projectId) ? null : inputText.substring(0, 500),
         blocked_at: 'input',
         detection_method: 'custom_data_rule',
         action_taken: 'blocked',

@@ -1,4 +1,5 @@
 import type { createAdminClient } from '@/lib/supabaseAdmin';
+import { keepsNoText } from './zero-retention';
 import type { ResponsesResponse } from './v1-responses-execute';
 
 type SupabaseAdmin = ReturnType<typeof createAdminClient>;
@@ -11,6 +12,8 @@ export async function storeResponse(
     organizationId: string,
     response: ResponsesResponse,
 ): Promise<void> {
+    // As `store: false`: the answer is returned, and can't be continued with previous_response_id.
+    if (keepsNoText(projectId)) return;
     const { error } = await supabase.from('gateway_responses').upsert({
         id: response.id,
         project_id: projectId,

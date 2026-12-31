@@ -18,9 +18,10 @@ import {
     Stepfun, Baseten, Alibaba, Baidu, ZAI,
 } from "@/components/icons/provider-icons";
 import { SUPPORTED_PROVIDERS, type AIModel, type ModelCapabilities } from "@/lib/providers/config";
+import { hasZeroRetention } from "@/lib/providers/zero-retention";
 import { formatContextWindow, getModelDisplayPrice } from "@/lib/providers/display-pricing";
 import { CENCORI_PROVIDER_LABEL, publicProviderDisplayName, publicProviderLabel } from "@/lib/providers/branding";
-import { Search, ChevronDown, ChevronUp, Copy, Check, Brain, Command, Eye, Code, Globe, Image, Wrench, FileJson, FileInput, Video, Mic, Zap } from "lucide-react";
+import { Search, ChevronDown, ChevronUp, Copy, Check, Brain, Command, Eye, Code, Globe, Image, Wrench, FileJson, FileInput, Video, Mic, Zap, ShieldCheck } from "lucide-react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
     ChatIcon,
@@ -198,13 +199,13 @@ const CAPABILITY_LABELS: Record<string, string> = {
 // has data behind it; capabilities with no row-level signal stay out until the
 // catalog expansion lands them.
 type FeatureId = "reasoning" | "vision" | "code" | "search" | "image" | "video"
-    | "tools" | "structuredOutput" | "fileInput" | "videoInput" | "audioInput" | "caching";
+    | "tools" | "structuredOutput" | "fileInput" | "videoInput" | "audioInput" | "caching" | "zeroRetention";
 
 interface FeatureFilter {
     id: FeatureId;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
-    match: (model: { type: string | string[]; free?: boolean; capabilities?: ModelCapabilities }) => boolean;
+    match: (model: { id: string; providerId: string; type: string | string[]; free?: boolean; capabilities?: ModelCapabilities }) => boolean;
 }
 
 function modelTypes(model: { type: string | string[] }): string[] {
@@ -224,6 +225,7 @@ const FEATURE_FILTERS: FeatureFilter[] = [
     { id: "videoInput", label: "Video Input", icon: Video, match: (m) => m.capabilities?.videoInput === true },
     { id: "audioInput", label: "Audio Input", icon: Mic, match: (m) => m.capabilities?.audioInput === true },
     { id: "caching", label: "Prompt Caching", icon: Zap, match: (m) => m.capabilities?.caching === true },
+    { id: "zeroRetention", label: "Zero Data Retention", icon: ShieldCheck, match: (m) => hasZeroRetention(m.providerId, m.id) },
 ];
 
 // ─── Pricing Helper ──────────────────────────────────────────────────────────
@@ -892,6 +894,14 @@ export function ModelCatalog({ inConsole = false }: { inConsole?: boolean } = {}
                                                     <div className="min-w-0">
                                                         <div className="flex items-center gap-2">
                                                             <div className="font-semibold text-foreground truncate leading-tight">{model.name}</div>
+                                                            {hasZeroRetention(model.providerId, model.id) && (
+                                                                <Tooltip>
+                                                                    <TooltipTrigger asChild>
+                                                                        <span className="shrink-0 rounded border border-border/60 px-1 text-[10px] font-medium text-muted-foreground">ZDR</span>
+                                                                    </TooltipTrigger>
+                                                                    <TooltipContent side="top" className="text-xs">Zero data retention: the provider keeps no prompts or replies</TooltipContent>
+                                                                </Tooltip>
+                                                            )}
                                                         </div>
                                                         <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
                                                             <span className="text-[11px] text-muted-foreground/50 font-mono truncate">{model.id}</span>

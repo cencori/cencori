@@ -101,6 +101,7 @@ export async function GET(
             trace_name: request.metadata?.trace_name ?? null,
             tags: Array.isArray(request.metadata?.tags) ? request.metadata.tags : [],
             attributes: request.metadata?.attributes ?? null,
+            zero_data_retention: request.metadata?.zero_data_retention === true,
 
             request_payload: request.request_payload,
             response_payload: request.response_payload,

@@ -7,6 +7,7 @@
  * incident (the project's logs and security feed) and a security.incident
  * webhook, so the business sees it even when the model wasn't fooled.
  */
+import { keepsNoText } from '@/lib/gateway/zero-retention';
 import { waitUntil } from '@vercel/functions';
 import { detectMemoryInjection } from '@/lib/memory/guards';
 
@@ -129,7 +130,7 @@ async function recordFlaggedToolResult(verdict: ToolResultVerdict, output: strin
         detection_method: 'tool_result_scan',
         risk_score: verdict.injection_risk,
         description,
-        input_text: output.slice(0, 500),
+        input_text: keepsNoText(source.projectId) ? null : output.slice(0, 500),
         details,
     });
     if (error) console.warn('[ToolResultScan] Incident insert failed', error.message);

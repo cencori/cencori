@@ -71,7 +71,7 @@ const features = [
     {
         icon: Lock,
         title: "Zero-Retention Mode",
-        desc: "Process AI requests with zero payload persistence. Cencori can proxy requests and responses without storing any financial data — meeting the strictest data minimization requirements.",
+        desc: "On Enterprise, turn it on for a project and Cencori keeps no prompts or replies from its API requests. Models whose provider keeps nothing either are clearly marked.",
     },
     {
         icon: Eye,

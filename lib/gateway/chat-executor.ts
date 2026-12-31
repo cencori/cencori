@@ -32,6 +32,7 @@ import {
     getCachedFailoverConfig,
     setCachedFailoverConfig,
 } from '@/lib/config-cache';
+import { mayFallBackTo } from '@/lib/gateway/zero-retention';
 import { hedgedStream } from '@/lib/gateway/hedged-stream';
 import { streamWithTimeout } from '@/lib/gateway/stream-timeout';
 import { getCreditsBalanceForGate } from '@/lib/credits';
@@ -354,6 +355,11 @@ export async function executeGatewayChat(params: {
         if (!initialized.success) continue;
         // Auto-router is BYOK-only: never fall back to a managed key.
         if (resolved.byokOnly && !initialized.usesByok) continue;
+        if (!mayFallBackTo({
+            projectId: params.projectId,
+            from: { provider: providerName, model, ownKey: resolved.billingMode === 'byok' },
+            to: { provider: fallbackProviderName, model: fallbackModel, ownKey: initialized.usesByok },
+        })) continue;
 
         try {
             const fallbackProvider = router.getProvider(fallbackProviderName);
@@ -519,6 +525,11 @@ export async function* streamGatewayChat(params: {
                             candidate,
                             settings.configuredFallbackModel
                         );
+                        if (!mayFallBackTo({
+                            projectId: params.projectId,
+                            from: { provider: providerName, model, ownKey: resolved.billingMode === 'byok' },
+                            to: { provider: candidate, model: fallbackModel, ownKey: initialized.usesByok },
+                        })) continue;
                         const accessMode = assertApiKeyModelAccess({
                             allowedModels: params.allowedModels,
                             sponsoredModels: params.sponsoredModels,
@@ -675,6 +686,11 @@ export async function* streamGatewayChat(params: {
         if (!initialized.success) continue;
         // Auto-router is BYOK-only: never fall back to a managed key.
         if (resolved.byokOnly && !initialized.usesByok) continue;
+        if (!mayFallBackTo({
+            projectId: params.projectId,
+            from: { provider: providerName, model, ownKey: resolved.billingMode === 'byok' },
+            to: { provider: fallbackProviderName, model: fallbackModel, ownKey: initialized.usesByok },
+        })) continue;
 
         let fallbackEmitted = false;
         try {

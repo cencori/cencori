@@ -68,6 +68,8 @@ interface RequestDetail {
     trace_name?: string | null;
     tags?: string[];
     attributes?: Record<string, string> | null;
+    /** Zero data retention was on, so no text was kept. */
+    zero_data_retention?: boolean;
     error_message?: string | null;
     filtered_reasons?: string[] | null;
     safety_score?: number | null;
@@ -156,10 +158,10 @@ function RequestPanel({ projectId, logId, tracesHref, onClose, onFilter }: {
                 <Card title="Metadata" summary={`${Object.keys(r.attributes).length} keys`} defaultOpen><Pre value={r.attributes} /></Card>
             )}
             <Card title="Prompt" summary={prompt.text ? `${prompt.text.length} chars` : 'none'} defaultOpen>
-                <Pre value={prompt.text} empty="No prompt was logged for this request." />
+                <Pre value={prompt.text} empty={r.zero_data_retention ? 'Not kept: zero data retention was on for this project.' : 'No prompt was logged for this request.'} />
             </Card>
             <Card title="Response" summary={reply ? `${reply.length} chars` : undefined} defaultOpen>
-                <Pre value={reply || r.response_payload} empty="No response was logged." />
+                <Pre value={reply || r.response_payload} empty={r.zero_data_retention ? 'Not kept: zero data retention was on for this project.' : 'No response was logged.'} />
             </Card>
             {(incidents.length > 0 || (r.filtered_reasons?.length ?? 0) > 0 || r.safety_score !== null && r.safety_score !== undefined) && (
                 <Card title="Security" summary={incidents.length ? `${incidents.length} incidents` : r.filtered_reasons?.length ? 'filtered' : 'passed'} defaultOpen={incidents.length > 0}>

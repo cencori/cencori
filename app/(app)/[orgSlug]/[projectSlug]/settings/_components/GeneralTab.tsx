@@ -13,7 +13,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { TabsContent } from "@/components/ui/tabs";
-import { ResponseCachingSetting, PiiProtectionSetting } from "@/components/dashboard/ProjectRequestSettings";
+import { ResponseCachingSetting, PiiProtectionSetting, ZeroRetentionSetting } from "@/components/dashboard/ProjectRequestSettings";
 import { SettingsPageLabel } from "./SettingsPageLabel";
 import { type ProjectData } from "./types";
 import type { ProjectSettingsState } from "./useProjectSettings";
@@ -91,13 +91,16 @@ export function GeneralTab({ page, project }: { page: ProjectSettingsState; proj
       <section data-copilot-spot="request_handling">
         <div className="space-y-0.5">
           <h2 className="text-sm font-medium">Request handling</h2>
-          <p className="text-xs text-muted-foreground md:text-[10px]">Optional behaviour for requests sent through this project. Both are off by default.</p>
+          <p className="text-xs text-muted-foreground md:text-[10px]">Optional behaviour for requests sent through this project. All are off by default.</p>
         </div>
         <div className="overflow-hidden rounded-lg border border-border/35 bg-muted/30">
           <div className="border-b border-border/30">
             <ResponseCachingSetting projectId={project.id} />
           </div>
-          <PiiProtectionSetting projectId={project.id} />
+          <div className="border-b border-border/30">
+            <PiiProtectionSetting projectId={project.id} />
+          </div>
+          <ZeroRetentionSetting projectId={project.id} />
         </div>
       </section>
 

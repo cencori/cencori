@@ -19,6 +19,7 @@ export interface TierFeatures {
   governanceCustomFrameworks: boolean;
   governanceAdvancedEvidence: boolean;
   governanceBespokeControls: boolean;
+  zeroDataRetention: boolean;
   failover: boolean;
   customProviders: boolean;
   semanticCache: boolean;
@@ -59,6 +60,7 @@ const ALL_FEATURES_ENABLED: TierFeatures = {
   governanceCustomFrameworks: true,
   governanceAdvancedEvidence: true,
   governanceBespokeControls: true,
+  zeroDataRetention: true,
   failover: true,
   customProviders: true,
   semanticCache: true,
@@ -139,6 +141,7 @@ export const TIER_FEATURES: Record<SubscriptionTier, TierFeatures> = {
     governanceCustomFrameworks: false,
     governanceAdvancedEvidence: false,
     governanceBespokeControls: false,
+    zeroDataRetention: false,
   },
   pro: {
     ...ALL_FEATURES_ENABLED,
@@ -152,6 +155,7 @@ export const TIER_FEATURES: Record<SubscriptionTier, TierFeatures> = {
     governanceCustomFrameworks: false,
     governanceAdvancedEvidence: false,
     governanceBespokeControls: false,
+    zeroDataRetention: false,
   },
   // Legacy, grandfathered: see the Team note above.
   team: {
@@ -163,6 +167,7 @@ export const TIER_FEATURES: Record<SubscriptionTier, TierFeatures> = {
     governanceCustomFrameworks: false,
     governanceAdvancedEvidence: false,
     governanceBespokeControls: false,
+    zeroDataRetention: false,
   },
   enterprise: ALL_FEATURES_ENABLED,
 };
@@ -394,6 +399,7 @@ export function requireFeature(
       governanceCustomFrameworks: 'Custom governance frameworks',
       governanceAdvancedEvidence: 'Advanced governance evidence',
       governanceBespokeControls: 'Bespoke governance controls',
+      zeroDataRetention: 'Zero data retention',
       failover: 'Failover',
       customProviders: 'Custom providers',
       semanticCache: 'Semantic cache',
@@ -421,6 +427,7 @@ export function requireFeature(
           : feature === 'governanceCustomFrameworks'
             || feature === 'governanceAdvancedEvidence'
             || feature === 'governanceBespokeControls'
+            || feature === 'zeroDataRetention'
             ? 'the Enterprise plan'
             : 'a paid plan'}`,
         code: errorCode,

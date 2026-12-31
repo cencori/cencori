@@ -21,6 +21,7 @@ const FEATURE_NAMES: Record<keyof TierFeatures, string> = {
   governanceCustomFrameworks: 'Custom governance frameworks',
   governanceAdvancedEvidence: 'Advanced governance evidence',
   governanceBespokeControls: 'Bespoke governance controls',
+  zeroDataRetention: 'Zero data retention',
   failover: 'Failover',
   customProviders: 'Custom providers',
   semanticCache: 'Semantic cache',

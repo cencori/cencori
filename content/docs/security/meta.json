@@ -1,4 +1,4 @@
 {
   "title": "Security",
-  "pages": ["pii-detection", "scan", "scan/web-dashboard"]
+  "pages": ["pii-detection", "zero-data-retention", "scan", "scan/web-dashboard"]
 }

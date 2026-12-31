@@ -1,4 +1,5 @@
 import { meterEndUser, resellerCostBasisUsd } from '@/lib/end-user-billing';
+import { expectRetentionNotice, keepsNoText, rememberZeroRetention, retentionNotice, setRetentionHeaders, settleRetentionNotice, takeRetentionNotice } from '@/lib/gateway/zero-retention';
 import { planPausedBody, planState, type OrgPlanColumns } from '@/lib/billing/plan-state';
 import { orgRequiresPro } from '@/lib/billing/plan-gate';
 import { getAuthUser } from "@/lib/auth/get-auth-user";
@@ -246,7 +247,8 @@ export async function loadApiKeyConfig(supabase: ReturnType<typeof createAdminCl
     const cachedKey = await getCachedApiKeyConfig(keyHash);
     if (cachedKey?.data) return { data: cachedKey.data, error: null };
 
-    const result = await supabase
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const read = (withRetention: boolean): PromiseLike<{ data: any; error: { message?: string } | null }> => supabase
         .from('api_keys')
         .select(`
             id,
@@ -267,6 +269,7 @@ export async function loadApiKeyConfig(supabase: ReturnType<typeof createAdminCl
                 default_model,
                 default_provider,
                 end_user_billing_enabled,
+                ${withRetention ? 'zero_data_retention,' : ''}
                 organizations!inner(
                     id,
                     subscription_tier,
@@ -284,6 +287,10 @@ export async function loadApiKeyConfig(supabase: ReturnType<typeof createAdminCl
         .eq('key_hash', keyHash)
         .is('revoked_at', null)
         .single();
+    let result = await read(true);
+    // A database without the column yet (9970_zero_data_retention.sql) has no project with it on.
+    // Without this, every key would be refused there.
+    if (result.error && /zero_data_retention/.test(result.error.message ?? '')) result = await read(false);
 
     // Cache the result for next time
     if (result.data) {
@@ -298,7 +305,13 @@ export async function validateGatewayRequest(
 ): Promise<GatewayValidationResult> {
     const result = await authenticateGatewayRequest(req, performance);
     // Read once here so every route that logs through this context records them.
-    if (result.success) result.context.tags = readRequestTags(req.headers);
+    if (result.success) {
+        result.context.tags = readRequestTags(req.headers);
+        // Only where a model answers. Both forms of the path: /v1/* is rewritten to /api/*.
+        if (/^\/(api\/ai\/|(api\/)?v1\/(chat|responses|judgments|completions|embeddings|images|audio|moderations|videos|vision|documents|rag)\b)/.test(new URL(req.url).pathname)) {
+            expectRetentionNotice(result.context.requestId, result.context.projectId);
+        }
+    }
     return result;
 }
 
@@ -596,6 +609,7 @@ async function authenticateGatewayRequest(
         default_model: string | null;
         default_provider: string | null;
         end_user_billing_enabled: boolean | null;
+        zero_data_retention?: boolean | null;
         organizations: {
             id: string;
             subscription_tier: string;
@@ -939,6 +953,7 @@ async function authenticateGatewayRequest(
     }
 
     // ── Build context ──
+    rememberZeroRetention(project.id, project.zero_data_retention === true);
     const context: GatewayContext = {
         supabase,
         projectId: project.id,
@@ -1035,6 +1050,7 @@ export function addGatewayHeaders(response: NextResponse, options: HeaderOptions
     response = passableStatus(response);
     // Request ID
     response.headers.set('X-Request-Id', options.requestId);
+    setRetentionHeaders(response.headers, takeRetentionNotice(options.requestId));
 
     // Rate limit headers
     if (options.rateLimit) {
@@ -1047,7 +1063,7 @@ export function addGatewayHeaders(response: NextResponse, options: HeaderOptions
     response.headers.set('Access-Control-Allow-Origin', '*');
     response.headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Cencori-Api-Key, CENCORI_API_KEY, X-Agent-ID, X-Skip-Cache, X-Public-Playground, X-Playground-Project-ID, X-Playground-Environment, X-Cencori-User-IP, X-Cencori-User-Country, X-Cencori-Prompt, X-Cencori-Prompt-Vars, ' + REQUEST_TAG_HEADERS.join(', '));
-    response.headers.set('Access-Control-Expose-Headers', 'X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Cache, X-Cencori-Cache, X-Cache-Similarity, X-Cencori-Upstream-Status');
+    response.headers.set('Access-Control-Expose-Headers', 'X-Request-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Cache, X-Cencori-Cache, X-Cache-Similarity, X-Cencori-Upstream-Status, X-Cencori-Data-Retention, X-Cencori-Data-Retention-Warning');
 
     return response;
 }
@@ -1151,6 +1167,10 @@ export async function logGatewayRequest(context: GatewayContext, params: LogRequ
     // never blocks or throws.
     waitUntil(recordGatewayGovernanceDecision(context, params));
 
+    const noText = keepsNoText(context.projectId);
+    settleRetentionNotice(context.requestId, retentionNotice(
+        context.projectId, params.provider, params.model, requestBillingMode(context, params) === 'byok',
+    ));
     try {
         const embeddedDims = params.embedded ?? context.embedded ?? {};
         const row: Record<string, unknown> = {
@@ -1179,11 +1199,11 @@ export async function logGatewayRequest(context: GatewayContext, params: LogRequ
             session_id: embeddedDims.sessionId ?? null,
             run_id: embeddedDims.runId ?? null,
             error_message: params.errorMessage,
-            metadata: { ...requestTagMetadata(context.tags), ...(params.metadata || {}), billing_mode: requestBillingMode(context, params) },
+            metadata: { ...requestTagMetadata(context.tags), ...(params.metadata || {}), billing_mode: requestBillingMode(context, params), ...(noText ? { zero_data_retention: true } : {}) },
             // request_payload is NOT NULL in the live schema — omitting it makes
             // the whole insert fail silently (see catch below), losing the log.
-            request_payload: params.requestPayload || {},
-            response_payload: params.responsePayload,
+            request_payload: noText ? {} : params.requestPayload || {},
+            response_payload: noText ? null : params.responsePayload,
             request_id: context.requestId,
             fallback_provider: params.fallbackProvider,
             fallback_model: params.fallbackModel,

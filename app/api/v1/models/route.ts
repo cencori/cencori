@@ -218,6 +218,7 @@ export async function GET(req: NextRequest) {
                 pricing_note: m.pricing_note ?? null,
                 // The vendor's announced shutdown day, or null when it has announced none.
                 retires_at: m.retires_at ?? null,
+                zero_data_retention: m.zero_data_retention === true,
                 replaced_by: m.replaced_by ?? null,
             })),
             total,

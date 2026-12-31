@@ -66,6 +66,7 @@ import {
     type ResponsesBuiltInTool,
     type ToolCallOutput,
 } from '@/lib/gateway/v1-responses-tools';
+import { retentionNotice, settleRetentionNotice } from '@/lib/gateway/zero-retention';
 import { storeResponse, getResponse } from '@/lib/gateway/v1-responses-store';
 import type { ToolCallPayload } from '@/lib/gateway/v1-types';
 
@@ -604,6 +605,9 @@ export async function runGatewayEngine(
             },
         });
         providerHint = resolved.providerName;
+        settleRetentionNotice(gatewayCtx.requestId, retentionNotice(
+            gatewayCtx.projectId, resolved.providerName, resolved.model, resolved.billingMode === 'byok',
+        ));
 
         // Separate function tools from built-in tools
         // Custom tools (Codex's apply_patch) become function tools every provider can call.
