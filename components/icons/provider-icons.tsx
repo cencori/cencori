@@ -5,6 +5,7 @@
 // @lobehub/icons pulled @lobehub/ui and antd into every route that showed one,
 // which kept the production build over Brimble's memory limit (2026-11-06).
 // To add a logo, copy its SVG from the package the same way.
+import { useId } from "react";
 import type { CSSProperties, ReactElement, SVGProps } from "react";
 
 type IconProps = Omit<SVGProps<SVGSVGElement>, "ref" | "children"> & { size?: number | string };
@@ -21,7 +22,11 @@ type Icon = ((props: IconProps) => ReactElement) & {
 };
 
 function svg(title: string, s: Svg, wide = false) {
+  const shared = s.inner.includes("url(#");
   return function Svg({ size = "1em", style, ...rest }: IconProps) {
+    // Gradients are found by id, and one inside a hidden copy of the logo paints nothing: each copy has its own.
+    const own = useId().replace(/[^\w-]/g, "");
+    const inner = shared ? s.inner.replace(/(\bid="|url\(#|href="#)([^")]+)/g, `$1$2-${own}`) : s.inner;
     return (
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -32,7 +37,7 @@ function svg(title: string, s: Svg, wide = false) {
         width={wide ? undefined : size}
         style={{ flex: "none", lineHeight: 1, ...style }}
         {...rest}
-        dangerouslySetInnerHTML={{ __html: `<title>${title}</title>${s.inner}` }}
+        dangerouslySetInnerHTML={{ __html: `<title>${title}</title>${inner}` }}
       />
     );
   };
