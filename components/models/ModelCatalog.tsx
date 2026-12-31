@@ -31,6 +31,7 @@ import {
     AiSearchIcon,
     AiNetworkIcon,
     AiImageIcon,
+    AiVideoIcon,
     BotIcon,
     CheckmarkCircle02Icon,
     EyeIcon,
@@ -142,7 +143,6 @@ const PROVIDER_ICONS: Record<string, (size: number) => React.ReactNode> = {
     baseten: (s) => <Baseten.Avatar size={s} />,
     alibaba: (s) => <Alibaba.Color size={s} />,
     baidu: (s) => <Baidu.Color size={s} />,
-    ordina: (s) => <img src="/providers/ordina.svg" alt="Ordina" width={s} height={s} style={{ width: s, height: s }} />,
     amazon: (s) => <AmazonIcon size={s} />,
     microsoft: (s) => <Microsoft.Color size={s} />,
     zai: (s) => <ZAI size={s} />,
@@ -171,6 +171,7 @@ const TYPE_COLORS: Record<string, string> = {
     vision: "bg-teal-500/10 text-teal-400 border-teal-500/20",
     embedding: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
     image: "bg-pink-500/10 text-pink-400 border-pink-500/20",
+    video: "bg-rose-500/10 text-rose-400 border-rose-500/20",
     reranking: "bg-cyan-500/10 text-cyan-400 border-cyan-500/20",
     judgment: "bg-orange-500/10 text-orange-400 border-orange-500/20",
 };
@@ -183,6 +184,7 @@ const CAPABILITY_ICONS: Record<string, React.ComponentProps<typeof HugeiconsIcon
     embedding: AiNetworkIcon,
     reranking: AiSearchIcon,
     image: AiImageIcon,
+    video: AiVideoIcon,
     vision: EyeIcon,
     judgment: JusticeScale01Icon,
 };
@@ -195,6 +197,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
     vision: "Vision",
     embedding: "Embedding",
     reranking: "Reranking",
+    video: "Video",
     image: "Image Generation",
     judgment: "Judgment",
 };
