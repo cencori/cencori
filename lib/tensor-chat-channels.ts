@@ -106,13 +106,13 @@ export function channelNote(channels: Channel[], here: Channel | null, canMake: 
   const named = others.map((one) => `${one.icon} ${one.name}`).join(", ");
   if (here) {
     return (
-      `You are in their channel "${here.name}" (${here.icon}): one of the separate conversations they keep with you for one topic each, beside their main chat. You are the same person here, with the same memory of them. This one is for "${here.name}": stay with it, start from what was said here before, and keep small talk light, though anything they ask is fine. What you schedule from here is posted here.` +
+      `You are in their channel "${here.name}" (${here.icon}): one of the separate conversations they keep with you for one topic each, beside their main chat. You are the same person here: you know what was said in their main chat and in their other channels, and use it when it bears on this. This one is for "${here.name}": stay with it, start from what was said here before, and keep small talk light, though anything they ask is fine. What you schedule from here is posted here.` +
       (named ? ` Their other channels: ${named}.` : "")
     );
   }
   if (!canMake && !named) return "";
   return (
-    `Channels: beside this main chat they can have separate conversations with you, each for one topic, with a name of its own ("Thesis research", "House hunt"). You are the same person in all of them and remember across them. ${named ? `Theirs: ${named}.` : "They have none yet."}` +
+    `Channels: beside this main chat they can have separate conversations with you, each for one topic, with a name of its own ("Thesis research", "House hunt"). You are the same person in all of them, and what was said in one you know in the others. ${named ? `Theirs: ${named}.` : "They have none yet."}` +
     (canMake
       ? " Make one with make_channel when they ask for a channel or a separate chat for something. When one topic is taking this chat over (long research, updates they get every day, a big thing they keep coming back to), you may offer, once, to give it a channel; never make one they did not agree to."
       : " They open them, and make new ones, in the Tensor app.") +

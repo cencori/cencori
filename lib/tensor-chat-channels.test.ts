@@ -80,7 +80,7 @@ describe("what Tensor is told", () => {
   it("is where it is, in a channel, and never that it is someone else there", () => {
     const note = channelNote([thesis, trip], thesis, true);
     expect(note).toContain('in their channel "Thesis"');
-    expect(note).toContain("same memory");
+    expect(note).toContain("what was said in their main chat and in their other channels");
     expect(note).toContain("✈️ Trip");
     expect(note).not.toContain("make_channel");
   });

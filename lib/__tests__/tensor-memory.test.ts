@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyOf, elsewhereThread, parseNoteReply, projectScopeKey, readChat, snippetOf, sortFacts } from "@/lib/tensor-memory";
+import { anyOf, elsewhereThread, parseNoteReply, projectScopeKey, readChat, searchChats, snippetOf, sortFacts } from "@/lib/tensor-memory";
 
 describe("Tensor memory", () => {
   it("sorts tagged facts into the person's and the project's", () => {
@@ -120,5 +120,39 @@ describe("parseNoteReply", () => {
   });
   it("gives nothing for a reply that is not JSON", () => {
     expect(parseNoteReply("Sure, done!")).toBeNull();
+  });
+});
+
+describe("searching and reading their chats", () => {
+  const turn = (id: string, chat: string, prompt: string, day: number) => ({ id, plain_chat_id: chat, task_id: null, thread_id: null, prompt, answer: "ok", created_at: `2026-12-${String(day).padStart(2, "0")}T09:00:00Z` });
+  const chain = (rows: unknown[], one: unknown = null) => {
+    const self: Record<string, unknown> = { then: (done: (value: unknown) => void) => done({ data: rows }), maybeSingle: async () => ({ data: one }) };
+    for (const step of ["select", "eq", "in", "order", "textSearch"]) self[step] = () => self;
+    self.limit = (most: number) => chain(rows.slice(0, most), one);
+    // The two sides of the turn it is read around.
+    self.lte = (_: string, at: string) => chain((rows as { created_at: string }[]).filter((row) => row.created_at <= at).sort((a, b) => b.created_at.localeCompare(a.created_at)));
+    self.gt = (_: string, at: string) => chain((rows as { created_at: string }[]).filter((row) => row.created_at > at).sort((a, b) => a.created_at.localeCompare(b.created_at)));
+    return self;
+  };
+  const turns = [turn("3", "main", "generator noise at the party", 20), turn("2", "main", "Mantrac generator quote is 780k per MW", 10), turn("1", "ch", "a quote from a book", 5)];
+  const admin = {
+    from: (table: string) =>
+      table === "tensor_memory_turns" ? chain(turns)
+      : table === "user_profiles" ? chain([], { home_chat_id: "main" })
+      : chain([{ id: "main", title: "Tensor", channel_icon: null }, { id: "ch", title: "Books", channel_icon: "📚" }], { id: "main", title: "Tensor" }),
+  } as never;
+
+  it("puts the closest match first, not the newest, and names the chats as they know them", async () => {
+    const [first, second] = await searchChats(admin, { userId: "u", query: "Mantrac generator quote", limit: 6 });
+    expect(first).toMatchObject({ chatId: "main", title: "Main chat" });
+    expect(first!.snippet).toContain("780k per MW");
+    expect(first!.more?.[0]?.snippet).toContain("party");
+    expect(second).toMatchObject({ title: "Channel: Books" });
+  });
+
+  it("reads a long chat around what is being looked for", async () => {
+    const id = "9f21f136-7a9c-4326-bf15-98bcfcdbbb63";
+    const read = await readChat(admin, { userId: "u", chatId: id, about: "Mantrac quote", turns: 2 });
+    expect(read!.turns.map((one) => one.prompt)).toEqual(["Mantrac generator quote is 780k per MW", "generator noise at the party"]);
   });
 });

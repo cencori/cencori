@@ -303,7 +303,7 @@ const TOOLS = [
     function: {
       name: "search_chats",
       description:
-        "Search all of the person's earlier chats with Tensor, plain chats and project chats alike, for what was said about something. Returns the chats that match, newest first, each with its id and the part that matched.",
+        "Search all of the person's conversations with Tensor for what was said about something: their main chat with you, their channels, other chats and project chats. Returns the chats that match, the closest first, each with its id and the parts that matched.",
       parameters: {
         type: "object",
         properties: { query: { type: "string", description: "The words to look for, as they might have been said." } },
@@ -315,10 +315,14 @@ const TOOLS = [
     type: "function",
     function: {
       name: "read_chat",
-      description: "Read one of the person's earlier chats, turn by turn, by the id search_chats gave.",
+      description:
+        "Read one of the person's other conversations, turn by turn, by its id. Say what you are after in about, and you get the part of it where that was said; without it, the latest turns.",
       parameters: {
         type: "object",
-        properties: { chat_id: { type: "string", description: "The chat's id." } },
+        properties: {
+          chat_id: { type: "string", description: "The chat's id." },
+          about: { type: "string", description: "What you are looking for in it, in the words it was likely said in." },
+        },
         required: ["chat_id"],
       },
     },
@@ -1533,7 +1537,7 @@ export async function POST(request: NextRequest, context: Context) {
   const ownWhatsAppNote =
     chatBot?.kind === "bot" || schedule || groupRun || firstHello ? "" : await import("@/lib/tensor-own-whatsapp").then(({ ownWhatsAppLine }) => ownWhatsAppLine(admin, user.id)).catch(() => "");
   const justMet = Boolean(meeting) && text.length < 160 && !images.length && !pictures.length && !files.length;
-  const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary, whatsAppHere, macs] = await Promise.all([
+  const [memory, research, finished, chatWorkRead, docsHere, sheetsHere, chatSummary, whatsAppHere, macs, elsewhere] = await Promise.all([
     firstHello ? Promise.resolve({ context: "", ids: [] as string[] }) : promptContext(admin, {
       userId: user.id,
       taskId: null,
@@ -1566,6 +1570,13 @@ export async function POST(request: NextRequest, context: Context) {
     group ? Promise.resolve(null) : whatsAppReach(admin, user.id, chat.id).catch(() => null),
     // Their own computers they let Tensor work on (lib/tensor-mac-work.ts): only as they write themselves.
     group || serverRun ? Promise.resolve([]) : listMacs(admin, user.id).catch(() => []),
+    // Their main chat and their channels are one Tensor: what was said in the others that bears on
+    // this message (lib/tensor-other-conversations.ts). Not where Tensor speaks first.
+    texting && !schedule && !greeting && !checkingIn && !group
+      ? import("@/lib/tensor-other-conversations")
+          .then(({ otherConversations }) => otherConversations(admin, { userId: user.id, here: { id: chat.id, channel }, channels, prompt: text, before: history }))
+          .catch(() => "")
+      : Promise.resolve(""),
   ]);
   const canLink = !serverRun && !group && canLinkMac(request.headers);
   const macHere = canLink ? macs.find((mac) => mac.id === macOfRequest(request.headers) && isAwake(mac)) : undefined;
@@ -1731,6 +1742,7 @@ export async function POST(request: NextRequest, context: Context) {
     (bots || chatBot || texting ? `\n\n${texting ? TEXTING_STYLE.replace("save it as your personality (bot.update)", "keep it with adapt_to_them") : TEXTING_STYLE}` : "") +
     (texting ? `\n\n${oneChat!.COMPANION_STYLE}` : "") +
     (channelNote ? `\n\n${channelNote}` : "") +
+    (elsewhere ? `\n\n${elsewhere}` : "") +
     (meeting ? `\n\n${meeting}` : "") +
     (manner ? `\n\n${oneChat!.mannerLine(manner)}` : "") +
     (personality ? `\n\nWho they want you to be, in their words. This wins over everything above where they differ, in how you talk and how you work: ${personality}` : "");
@@ -2859,7 +2871,7 @@ export async function POST(request: NextRequest, context: Context) {
               step = { type: "action", ...action, status: "done" };
               result = chats.length ? { chats } : { chats: [], note: "No earlier chat matched. Try other words, or ask them." };
             } else if (action.name === "read_chat") {
-              const found = await readChat(admin, { userId: user.id, chatId: action.input.chat_id });
+              const found = await readChat(admin, { userId: user.id, chatId: action.input.chat_id, about: action.input.about });
               step = found ? { type: "action", ...action, status: "done" } : { type: "action", ...action, status: "failed", error: "No such chat." };
               result = found ?? { error: "No chat of theirs has that id." };
             } else if (action.name === "link_whatsapp") {
@@ -3614,7 +3626,8 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "read_chat") {
     const chatId = text("chat_id", 64);
-    return chatId ? { name: "read_chat", input: { chat_id: chatId } } : null;
+    const about = text("about", 300);
+    return chatId ? { name: "read_chat", input: { chat_id: chatId, ...(about ? { about } : {}) } } : null;
   }
   if (call.function.name === "schedule_task") {
     const input: Record<string, string> = { title: text("title", 80), task: text("task", 4000), repeat: text("repeat", 20), time: text("time", 10) };

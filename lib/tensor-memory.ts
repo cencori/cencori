@@ -24,6 +24,7 @@ import type { createAdminClient } from "@/lib/supabaseAdmin";
 import { loadApiKeyConfig } from "@/lib/gateway-middleware";
 import { checkCustomRateLimit } from "@/lib/rate-limit";
 import { callMemoryLlm } from "@/lib/memory/llm";
+import { bestPart, nearest, wantedFrom } from "@/lib/tensor-relevance";
 import {
   DEFAULT_MEMORY_SETTINGS,
   extractFacts,
@@ -429,6 +430,8 @@ export type ChatHit = {
   project: string | null;
   lastAt: string;
   snippet: string;
+  /** Other places in the same chat that match, when it is a long one. */
+  more?: { at: string; snippet: string }[];
 };
 
 function chatLine(chat: ChatHit): string {
@@ -475,7 +478,8 @@ type TurnRow = {
 };
 
 /**
- * The person's chats that talked about something, newest first, each with the bit that matched.
+ * The person's chats that talked about something, the closest match first, each with the bit that
+ * matched, and up to two more from a chat that goes on for months.
  * Every chat of theirs, plain or in any project. `exclude` leaves out the chat asking.
  */
 export async function searchChats(
@@ -494,25 +498,38 @@ export async function searchChats(
       .limit(60);
   let rows: TurnRow[] = [];
   try {
-    const all = await run(query, "websearch");
-    rows = (all.data ?? []) as TurnRow[];
+    // Those with every word, and those with any: a message's own words are seldom all in one turn.
     const loose = anyOf(query);
-    if (!rows.length && loose) rows = ((await run(loose, "websearch")).data ?? []) as TurnRow[];
+    const [all, any] = await Promise.all([run(query, "websearch"), loose ? run(loose, "websearch") : Promise.resolve({ data: [] })]);
+    const found = new Map<string, TurnRow>();
+    for (const row of [...(all.data ?? []), ...(any.data ?? [])] as TurnRow[]) found.set(row.id, row);
+    // Postgres gives the newest of them; the nearest to what was asked go first.
+    const wanted = wantedFrom(query);
+    const ranked = nearest(wanted, [...found.values()], (row) => `${row.prompt}\n${row.answer}`).map(({ item }) => item);
+    rows = [...ranked, ...[...found.values()].filter((row) => !ranked.includes(row))];
   } catch (error) {
     console.error("[Tensor Memory] Searching chats failed", error);
     return [];
   }
 
   const exclude = input.exclude;
-  const chats = new Map<string, TurnRow>();
+  const chats = new Map<string, TurnRow[]>();
   for (const row of rows) {
     if (exclude?.kind === "plain" && row.plain_chat_id === exclude.chatId) continue;
     if (exclude?.kind === "project" && row.task_id === exclude.taskId && row.thread_id === exclude.threadId) continue;
     const key = row.plain_chat_id ? `plain:${row.plain_chat_id}` : `project:${row.task_id}:${row.thread_id}`;
-    if (!chats.has(key)) chats.set(key, row);
-    if (chats.size >= input.limit) break;
+    const held = chats.get(key);
+    if (held) {
+      if (held.length < 3) held.push(row);
+    } else if (chats.size < input.limit) chats.set(key, [row]);
   }
-  return describeChats(admin, input.userId, [...chats.values()], query);
+  const groups = [...chats.values()];
+  const described = await describeChats(admin, input.userId, groups.map(([best]) => best!), query);
+  const wanted = wantedFrom(query);
+  return described.map((chat, index) => {
+    const others = groups[index]!.slice(1);
+    return others.length ? { ...chat, more: others.map((row) => ({ at: row.created_at, snippet: bestPart(`${row.prompt}\n${row.answer}`, wanted, 220) })) } : chat;
+  });
 }
 
 async function describeChats(admin: Admin, userId: string, rows: TurnRow[], query: string): Promise<ChatHit[]> {
@@ -520,14 +537,22 @@ async function describeChats(admin: Admin, userId: string, rows: TurnRow[], quer
   const plainIds = [...new Set(rows.map((row) => row.plain_chat_id).filter((id): id is string => Boolean(id)))];
   const taskIds = [...new Set(rows.map((row) => row.task_id).filter((id): id is string => Boolean(id)))];
   const threads = [...new Set(rows.map((row) => row.thread_id).filter((id): id is string => Boolean(id)))];
-  const [plain, tasks, cloudChats] = await Promise.all([
-    plainIds.length ? admin.from("tensor_chats").select("id, title").eq("user_id", userId).in("id", plainIds) : { data: [] },
+  const [plain, tasks, cloudChats, profile] = await Promise.all([
+    plainIds.length ? admin.from("tensor_chats").select("id, title, channel_icon").eq("user_id", userId).in("id", plainIds) : { data: [] },
     taskIds.length ? admin.from("tensor_cloud_tasks").select("id, project_name").eq("user_id", userId).in("id", taskIds) : { data: [] },
     threads.length
       ? admin.from("tensor_cloud_chats").select("id, task_id, thread_id, title").eq("user_id", userId).in("thread_id", threads)
       : { data: [] },
+    plainIds.length ? admin.from("user_profiles").select("home_chat_id").eq("id", userId).maybeSingle() : { data: null },
   ]);
-  const plainTitles = new Map((plain.data ?? []).map((row: { id: string; title: string | null }) => [row.id, row.title]));
+  // As they know them: their main chat, their channels by name.
+  const main = (profile.data as { home_chat_id?: string | null } | null)?.home_chat_id;
+  const plainTitles = new Map(
+    (plain.data ?? []).map((row: { id: string; title: string | null; channel_icon?: string | null }) => [
+      row.id,
+      row.id === main ? "Main chat" : row.channel_icon ? `Channel: ${row.title ?? "untitled"}` : row.title,
+    ]),
+  );
   const projectNames = new Map((tasks.data ?? []).map((row: { id: string; project_name: string | null }) => [row.id, row.project_name]));
   const projectChats = new Map(
     (cloudChats.data ?? []).map((row: { id: string; task_id: string; thread_id: string; title: string | null }) => [
@@ -544,7 +569,7 @@ async function describeChats(admin: Admin, userId: string, rows: TurnRow[], quer
         title: plainTitles.get(row.plain_chat_id) ?? null,
         project: null,
         lastAt: row.created_at,
-        snippet: snippetOf(text, query),
+        snippet: bestPart(text, wantedFrom(query), 320),
       };
     }
     const surface = elsewhereOf(row.thread_id);
@@ -570,10 +595,13 @@ async function describeChats(admin: Admin, userId: string, rows: TurnRow[], quer
   });
 }
 
-/** One of the person's chats, turn by turn (the latest ones when it is long). */
+/**
+ * One of the person's chats, turn by turn: the latest ones when it is long, or, given what is being
+ * looked for (`about`), the stretch of it around where that was said.
+ */
 export async function readChat(
   admin: Admin,
-  input: { userId: string; chatId: string; turns?: number },
+  input: { userId: string; chatId: string; turns?: number; about?: string },
 ): Promise<{ title: string | null; project: string | null; turns: { at: string; prompt: string; answer: string }[] } | null> {
   const limit = Math.min(Math.max(input.turns ?? 12, 1), 30);
   const trim = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -601,6 +629,8 @@ export async function readChat(
 
   const { data: plain } = await admin.from("tensor_chats").select("id, title").eq("user_id", input.userId).eq("id", input.chatId).maybeSingle();
   if (plain) {
+    const near = input.about ? await turnsAround(admin, { userId: input.userId, chatId: plain.id, about: input.about, limit }) : null;
+    if (near) return { title: plain.title ?? null, project: null, turns: shape(near) };
     const { data } = await admin
       .from("tensor_memory_turns")
       .select("id, plain_chat_id, task_id, thread_id, prompt, answer, created_at")
@@ -629,6 +659,27 @@ export async function readChat(
       .limit(limit),
   ]);
   return { title: chat.title ?? null, project: task?.project_name ?? null, turns: shape((data ?? []) as TurnRow[]) };
+}
+
+/** The turns of a plain chat around the one closest to `about`, newest first; null when none is. */
+async function turnsAround(admin: Admin, input: { userId: string; chatId: string; about: string; limit: number }): Promise<TurnRow[] | null> {
+  const words = anyOf(input.about.slice(0, 300));
+  if (!words) return null;
+  const turns = () =>
+    admin
+      .from("tensor_memory_turns")
+      .select("id, plain_chat_id, task_id, thread_id, prompt, answer, created_at")
+      .eq("user_id", input.userId)
+      .eq("plain_chat_id", input.chatId);
+  const { data } = await turns().textSearch("search", words, { type: "websearch", config: "english" }).order("created_at", { ascending: false }).limit(60);
+  const at = nearest(wantedFrom(input.about), (data ?? []) as TurnRow[], (row) => `${row.prompt}\n${row.answer}`)[0]?.item.created_at;
+  if (!at) return null;
+  const before = Math.ceil(input.limit / 2);
+  const [earlier, later] = await Promise.all([
+    turns().lte("created_at", at).order("created_at", { ascending: false }).limit(before),
+    turns().gt("created_at", at).order("created_at", { ascending: true }).limit(input.limit - before),
+  ]);
+  return [...((later.data ?? []) as TurnRow[]).reverse(), ...((earlier.data ?? []) as TurnRow[])];
 }
 
 // ─── Conversations elsewhere ────────────────────────────────────────────
