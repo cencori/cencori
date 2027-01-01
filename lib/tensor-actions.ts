@@ -459,7 +459,7 @@ const ACTIONS: Action[] = [
         // Back from signing in: a page that closes itself, leaving them in this conversation, where
         // the card sees it connected and the bot carries on. The page is in the path: the app's
         // sign-in replaces the address's query with its own.
-        body: { connector: found.slug, site: "https://tensorade.app", path: context.chatId ? `/connected/chat/c/${context.chatId}` : "/connected/chat" },
+        body: { connector: found.slug, lasting: true, site: "https://tensorade.app", path: context.chatId ? `/connected/chat/c/${context.chatId}` : "/connected/chat" },
       });
       if (!started.authorize_url) {
         return {

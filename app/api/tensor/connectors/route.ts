@@ -75,12 +75,13 @@ export async function GET(req: NextRequest) {
 /**
  * POST /api/tensor/connectors — start connecting one app: `{ connector, site?, path? }`. Returns
  * the sign-in page to open; afterwards the browser comes back to the site and path given (the
- * web app), or to a page that closes itself (the desktop app).
+ * web app), or to a page that closes itself (the desktop app). `lasting` asks for a link that can
+ * be opened later, more than once (lib/tensor-connect-links.ts).
  */
 export async function POST(req: NextRequest) {
   const session = await authenticateTensorBillingRequest(req);
   if (!session) return json({ error: "Sign in to Tensor to continue.", code: "unauthenticated" }, 401);
-  const body = await req.json().catch(() => ({})) as { connector?: unknown; site?: unknown; path?: unknown; keys?: unknown };
+  const body = await req.json().catch(() => ({})) as { connector?: unknown; site?: unknown; path?: unknown; keys?: unknown; lasting?: unknown };
   const slug = typeof body.connector === "string" ? body.connector.trim().toLowerCase().slice(0, 128) : "";
   if (!slug) return json({ error: "Say which app to connect.", code: "invalid_request" }, 400);
   // An app that takes keys, with the keys typed into the fields the app showed: straight to Composio.
@@ -100,6 +101,16 @@ export async function POST(req: NextRequest) {
   const site = tensorSiteOrigin(body.site);
   const returnUrl = site ? new URL(tensorSitePath(body.path), site).toString() : null;
   try {
+    // A button that stays in a chat gets a link that works whenever it is pressed, and Zoho's form
+    // is explained first. GitHub has its own way in, and an app with no sign-in is ready at once.
+    const { asksZohoRegion, connectLink } = await import("@/lib/tensor-connect-links");
+    if (slug !== "github" && (body.lasting === true || asksZohoRegion(slug))) {
+      const { data: app } = await session.admin.from("connectors").select("composio_auth").eq("slug", slug).maybeSingle();
+      if ((app as { composio_auth?: string | null } | null)?.composio_auth !== "none") {
+        const link = await connectLink(session.admin, session.user.id, slug, returnUrl);
+        return json({ connection_id: link.connectionId, authorize_url: link.url, status: "pending" }, 201);
+      }
+    }
     const started = await startTensorConnection(session.admin, session.user.id, slug, returnUrl);
     return json({ connection_id: started.connectionId, authorize_url: started.authorizeUrl, status: started.status }, 201);
   } catch (error) {

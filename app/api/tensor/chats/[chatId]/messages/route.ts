@@ -2953,7 +2953,7 @@ export async function POST(request: NextRequest, context: Context) {
                     };
               result =
                 channelRun && !("error" in done) && connectAsked(done)
-                  ? { ...done, note: "They are on WhatsApp, where no card shows: send them this link itself, whole, on a line of its own, to tap and sign in. It works for a few minutes. Ask them to text you once they are done." }
+                  ? { ...done, note: "They are on WhatsApp, where no card shows: send them this link itself, whole, on a line of its own, to tap and sign in. Ask them to text you once they are done." }
                   : done;
             } else if ((action.name === "share_project" || action.name === "leave_project") && chatBot) {
               const named = (action.name === "share_project" ? action.input.to : action.input.bot)?.trim();

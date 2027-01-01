@@ -206,7 +206,9 @@ export async function finishRemoteConnection(
   const { verifier_encrypted: verifierEncrypted, nonce: _nonce, started_at: _started, return_url: _return, ...kept } = remote;
   void _nonce; void _started; void _return;
   const fail = async (error: string): Promise<RemoteFinish> => {
-    await admin.from("tool_connections").update({ status: "error", last_error: error.slice(0, 300), metadata: { remote: kept } }).eq("id", connectionId);
+    // The Connect button it came from still works (lib/tensor-connect-links.ts).
+    const { open } = ((row as { metadata?: unknown }).metadata ?? {}) as { open?: unknown };
+    await admin.from("tool_connections").update({ status: "error", last_error: error.slice(0, 300), metadata: { ...(open ? { open } : {}), remote: kept } }).eq("id", connectionId);
     return { ok: false, error, connectionId: connectionId!, returnUrl };
   };
   if (params.error) return fail(params.error === "access_denied" ? "Sign-in was cancelled." : `The app refused the sign-in (${params.error}).`);
