@@ -389,8 +389,13 @@ const ACTIONS: Action[] = [
     params: {},
     run: async (context) => {
       const r = await routes();
-      const done = await call(context.userId, r.bots.GET, { method: "GET", path: "/api/tensor/bots" });
-      return ((done.bots ?? []) as Array<Record<string, unknown>>).map((one) => ({ name: one.name, role: one.role, abilities: one.abilities }));
+      const { theirChannels } = await import("@/lib/tensor-chat-channels");
+      // Those beside their main chat, and, on accounts from the first bots, those too.
+      const [beside, done] = await Promise.all([theirChannels(context.admin, context.userId), call(context.userId, r.bots.GET, { method: "GET", path: "/api/tensor/bots" })]);
+      return [
+        ...beside.map((one) => ({ name: one.name, role: one.role, change_with: "channel.update" })),
+        ...((done.bots ?? []) as Array<Record<string, unknown>>).map((one) => ({ name: one.name, role: one.role, abilities: one.abilities, change_with: "bot.update" })),
+      ];
     },
   },
   {
