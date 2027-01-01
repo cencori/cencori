@@ -85,13 +85,19 @@ function spansOf(nodes: PhrasingContent[], links: Map<string, string>, marks: Pa
         return spansOf(node.children, links, isLink(url) ? { ...marks, link: url } : marks);
       }
       case "image":
-        return [{ text: node.alt || "Picture", ...(node.url.startsWith("word:") ? { keep: node.url } : {}) }];
+        return [{ text: node.alt || "Picture", ...(/^(word|image):/.test(node.url) ? { keep: node.url } : {}) }];
       case "html":
         return /^<br\s*\/?>$/i.test(node.value) ? [{ text: "\n" }] : [];
       default:
         return [{ ...marks, text: plain(node) }];
     }
   });
+}
+
+/** A picture by itself has its caption under it. */
+function captioned(nodes: PhrasingContent[], spans: Span[]): Span[] {
+  const [one, ...others] = nodes;
+  return one?.type === "image" && !others.length && one.alt && one.url.startsWith("image:") ? [...spans, { text: "\n" }, { italic: true, text: one.alt }] : spans;
 }
 
 const reader = unified().use(remarkParse).use(remarkGfm).freeze();
@@ -139,7 +145,7 @@ export function leavesOf(markdown: string): Leaf[] {
           add(`h${node.depth}`, 0, spansOf(node.children, links));
           break;
         case "paragraph":
-          add(quote ? "quote" : "p", depth, spansOf(node.children, links));
+          add(quote ? "quote" : "p", depth, captioned(node.children, spansOf(node.children, links)));
           break;
         case "blockquote":
           walk(node.children as BlockContent[], depth, true);

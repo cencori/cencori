@@ -213,26 +213,32 @@ async function sourceBytes(key: string): Promise<Uint8Array | null> {
   return kept?.ok ? new Uint8Array(await kept.arrayBuffer()) : null;
 }
 
+/** What a download is made from. Without its owner, it has no pictures. */
+type Written = Pick<TensorDocument, "body" | "source" | "title"> & { user_id?: string };
+const imagesOf = async (doc: Written) => (doc.user_id && doc.body.includes("image:") ? (await import("@/lib/tensor-document-images")).imagesIn(doc.user_id, doc.body) : undefined);
+
 /** A document as a Word file: the one it was started from with the changes in it, or one made for it. */
-export async function documentDocx(doc: Pick<TensorDocument, "body" | "source" | "title">): Promise<Buffer> {
+export async function documentDocx(doc: Written): Promise<Buffer> {
+  const images = await imagesOf(doc);
   if (doc.source) {
     const bytes = await sourceBytes(doc.source.key);
     // Never another file in its place without a word: they would send it as theirs.
     if (!bytes) throw new DocumentError("The Word file this document was started from could not be opened just now. Try again in a moment.", 503);
     const { writeWord } = await import("@/lib/tensor-document-word");
-    return writeWord(bytes, doc.body);
+    return writeWord(bytes, doc.body, images);
   }
   const { reportDocx } = await import("@/lib/tensor-research-export");
-  return reportDocx(doc.body, doc.title);
+  return reportDocx(doc.body, doc.title, images);
 }
 
 /** A document as a PDF; one that is a Word file, looking as it does in Word. */
-export async function documentPdf(doc: Pick<TensorDocument, "body" | "source" | "title">): Promise<Buffer> {
-  if (!doc.source) return (await import("@/lib/tensor-research-export")).reportPdf(doc.body, doc.title);
+export async function documentPdf(doc: Written): Promise<Buffer> {
+  const images = await imagesOf(doc);
+  if (!doc.source) return (await import("@/lib/tensor-research-export")).reportPdf(doc.body, doc.title, images);
   const bytes = await sourceBytes(doc.source.key);
   if (!bytes) throw new DocumentError("The Word file this document was started from could not be opened just now. Try again in a moment.", 503);
   const [{ wordHtml }, { wordPdf }] = await Promise.all([import("@/lib/tensor-document-word-look"), import("@/lib/tensor-research-export")]);
-  const { html, strips } = await wordHtml(bytes, doc.body);
+  const { html, strips } = await wordHtml(bytes, doc.body, images);
   return wordPdf(html, strips, doc.source.look?.page ?? { bottom: 72, height: 841.9, left: 72, right: 72, top: 72, width: 595.3 }, doc.title);
 }
 
@@ -249,8 +255,19 @@ export async function documentView(doc: Pick<TensorDocument, "body" | "id" | "so
   }
 }
 
-/** One picture of the Word file a document is, by its name in the text (word:1) or in a header (word:90001). */
-export async function documentPicture(doc: Pick<TensorDocument, "source">, name: string): Promise<{ bytes: Uint8Array; type: string } | null> {
+/** A document as Markdown that stands by itself: its pictures are in it. */
+export async function documentMarkdown(doc: Written): Promise<string> {
+  const images = await imagesOf(doc);
+  if (!images) return doc.body;
+  return doc.body.replace(/\]\((image:[^\s)]+)\)/g, (all, name: string) => {
+    const image = images.get(name);
+    return image ? `](data:${image.type};base64,${Buffer.from(image.bytes).toString("base64")})` : all;
+  });
+}
+
+/** One picture put in a document (image:…), or one of the Word file it is, by its name in the text (word:1) or in a header (word:90001). */
+export async function documentPicture(doc: Pick<TensorDocument, "source" | "user_id">, name: string): Promise<{ bytes: Uint8Array; type: string } | null> {
+  if (name.startsWith("image:")) return (await import("@/lib/tensor-document-images")).readImage(doc.user_id, name);
   const bytes = doc.source ? await sourceBytes(doc.source.key) : null;
   if (!bytes) return null;
   if (/^word:9\d{4}$/.test(name)) return (await import("@/lib/tensor-document-word-look")).stripPicture(bytes, name);

@@ -134,6 +134,7 @@ async function removeKeptFiles(userId: string, chats: string[], sheets: string[]
   const folders: Array<[FileBucket, string]> = [
     ["avatars", userId],
     ["tensor-voice", userId],
+    ["tensor-document-images", userId],
     ["tensor-images", `seen/${seen}`],
     ...chats.flatMap((id): Array<[FileBucket, string]> => [["tensor-images", `chats/${id}`], ["tensor-files", `chats/${id}`]]),
     ...sheets.map((id): [FileBucket, string] => ["tensor-files", `sheets/${id}`]),

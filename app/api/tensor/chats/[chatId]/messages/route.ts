@@ -563,7 +563,7 @@ const WRITE_DOCUMENT_TOOL = {
       type: "object",
       properties: {
         title: { type: "string", description: "Its title, short." },
-        body: { type: "string", description: "The whole document, in Markdown. Leave out when giving changes, or file alone." },
+        body: { type: "string", description: "The whole document, in Markdown. Leave out when giving changes, or file alone. A picture sent or made in this conversation goes in on a line of its own as ![caption](its address); the caption shows under it, so leave it empty for a logo. One already in the document reads ![caption](image:…): keep it as it is; -50 at the end of its name makes it half as wide as the page." },
         changes: {
           type: "array",
           description: "To change parts of one they have, or of the file: nothing else in it is touched. Best for anything but a rewrite.",
@@ -2475,6 +2475,8 @@ export async function POST(request: NextRequest, context: Context) {
             let result: unknown;
             /** The cells it wrote in a spreadsheet that was there already: told to the page, which shows them landing, and not kept. */
             let justWrote: string | null = null;
+            /** The text of a document before it wrote in it: told to the page, which shows the change being made, and not kept. */
+            let wroteOver: string | null = null;
             if (action.name === "web_search") {
               if (searches >= MAX_SEARCHES) {
                 step = { type: "action", ...action, status: "failed", error: "No more searches for this message." };
@@ -2552,11 +2554,14 @@ export async function POST(request: NextRequest, context: Context) {
                   }
                   const was = existing?.body ?? opened?.body;
                   if (changes !== undefined && was === undefined) throw new docs.DocumentError("Changes are for a document they have, or a Word file they sent: give its document id, or its file name, or write a new one with body.");
-                  const body = changes !== undefined ? docs.withChanges(was!, changes) : action.input.body || was;
+                  const given = changes !== undefined ? docs.withChanges(was!, changes) : action.input.body || was;
+                  // Pictures of this conversation it put in become the document's own.
+                  const { body, missed } = given && given !== was ? await (await import("@/lib/tensor-document-images")).withSentImages(user.id, chat.id, given, was) : { body: given, missed: 0 };
                   if (!body?.trim()) throw new docs.DocumentError("Give the document's text in body, or the changes to make.");
                   const written = existing
                     ? await docs.updateDocument(admin, user.id, existing.id, { title: action.input.title || existing.title, body }, Boolean(existing.source))
                     : await docs.createDocument(admin, { userId: user.id, botId: chatBot?.id ?? null, chatId: chat.id, title: action.input.title || opened?.name.replace(/\.docx$/i, ""), body, source: opened?.source });
+                  wroteOver = was ?? null;
                   // Kept on the message: the document's id and title, for its card (never its text).
                   const sent = filesGo ? await goWith(written.id, async () => (await import("@/lib/tensor-whatsapp-files")).documentFile(written)) : null;
                   step = { type: "action", name: action.name, input: { documentId: written.id, title: written.title, ...(existing ? { changed: "yes" } : {}), ...(sent ? { sent } : {}) }, status: "done" };
@@ -2564,6 +2569,7 @@ export async function POST(request: NextRequest, context: Context) {
                     written: true,
                     document: written.id,
                     title: written.title,
+                    ...(missed ? { pictures: `${missed} of the pictures could not be put in: only ones sent or made in this conversation can be, by the address you were given. They show as words; tell them, or take them out.` } : {}),
                     // Opened and nothing asked of it yet: what is in it, to change it by.
                     ...(opened && changes === undefined && !action.input.body ? { body: written.body.slice(0, 60_000), ...(written.body.length > 60_000 ? { cut: "Only the start is here: read_document gives all of it." } : {}) } : {}),
                     ...(opened && !opened.source ? { their_looks: "This file is laid out in a way changes cannot be written back into: its Word download will be a new file with the same words and Tensor's looks. Tell them." } : {}),
@@ -3370,7 +3376,7 @@ export async function POST(request: NextRequest, context: Context) {
                   : { shown: "The person now sees a card for this. Tell them briefly to press it when ready." };
             }
             parts.push(step);
-            send({ type: "action_done", ...stepEvent(step), ...(justWrote ? { cells: justWrote } : {}) });
+            send({ type: "action_done", ...stepEvent(step), ...(justWrote ? { cells: justWrote } : {}), ...(wroteOver !== null ? { was: wroteOver } : {}) });
             conversation.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(afterWords(result, said)) });
           }
           // A voice note is the last thing said: its words, kept under it, end the answer.
