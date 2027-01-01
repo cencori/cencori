@@ -8,7 +8,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
 
 import type { Sheet } from "@/lib/tensor-sheet-calc";
 import { SheetError, type TensorSpreadsheet } from "@/lib/tensor-sheets";
@@ -64,7 +64,9 @@ const IDLE_MS = 60_000;
 let thread: { leaving?: NodeJS.Timeout; worker: Worker } | null = null;
 
 function startThread(): NonNullable<typeof thread> {
-  const mine = { worker: new Worker(WORKER, { resourceLimits: { maxOldGenerationSizeMb: MOST_MEMORY_MB } }) };
+  // Asked of Node, not imported: Turbopack looks for the file of any imported Worker, and only the image build makes this one.
+  const { Worker: Thread } = process.getBuiltinModule("node:worker_threads");
+  const mine: NonNullable<typeof thread> = { worker: new Thread(WORKER, { resourceLimits: { maxOldGenerationSizeMb: MOST_MEMORY_MB } }) };
   const gone = () => {
     if (thread === mine) thread = null;
   };
