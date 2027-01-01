@@ -553,10 +553,21 @@ export const CURATED_PROVIDERS: AIProviderConfig[] = [
         name: 'Muken',
         icon: '/providers/muken.png',
         website: 'https://muken.ai',
-        docsUrl: 'https://muken.ai/docs/api/decisions',
+        docsUrl: 'https://muken.ai/docs',
         keyPrefix: 'mk_live_',
         models: [
             { id: 'grayson-1', name: 'Grayson 1', type: ['judgment'], contextWindow: 32768, description: 'Low-cost decision model for classifying, routing, scoring and flagging text or JSON, such as payments and messages. Yes/no, choice & score answers with probabilities, 32k context, output tokens unbilled', addedAt: '2026-12-23' },
+            // Open-weight models with the refusals removed, for chat. Each needs an active
+            // `muken:<id>` model_pricing row. They never fall back to another provider
+            // (failover.ts): the others refuse, which is what the caller chose against.
+            { id: 'qwen4-35b-a3b-abliterated', name: 'Qwen4 35B-A3B Abliterated', type: ['chat', 'reasoning', 'vision'], contextWindow: 1048576, description: 'Qwen\'s low-price mixture-of-experts model with its refusals removed, for authorized security testing, red teaming, moderation and research. 1M context, reads images', capabilities: { tools: true }, addedAt: '2027-01-01' },
+            { id: 'deepseek-v4.1-flash-abliterated', name: 'DeepSeek V4.1 Flash Abliterated', type: ['chat', 'reasoning', 'code'], contextWindow: 1048576, description: 'DeepSeek\'s fast model for code and agents (December 2026 checkpoint) with its refusals removed, for authorized security testing, red teaming, moderation and research. 1M context', capabilities: { tools: true }, addedAt: '2027-01-01' },
+            { id: 'deepseek-v4-flash-abliterated', name: 'DeepSeek V4 Flash Abliterated', type: ['chat', 'reasoning'], contextWindow: 1048576, description: 'DeepSeek\'s efficient model for long inputs with its refusals removed, for authorized security testing, red teaming, moderation and research. 1M context', capabilities: { tools: true }, addedAt: '2027-01-01' },
+            { id: 'glm-5.3-abliterated', name: 'GLM-5.3 Abliterated', type: ['chat', 'reasoning', 'code'], contextWindow: 1048576, description: 'Z.ai\'s large model with its refusals removed, for authorized security testing, red teaming, moderation and research. 1M context, always reasons. Starts on demand, so a first call can be slow', capabilities: { tools: true }, addedAt: '2027-01-01' },
+            { id: 'glm-5.3-flash-abliterated', name: 'GLM-5.3 Flash Abliterated', type: ['chat', 'reasoning'], contextWindow: 1048576, description: 'Z.ai\'s fast model with its refusals removed, for authorized security testing, red teaming, moderation and research. 1M context. Starts on demand, so a first call can be slow', capabilities: { tools: true }, addedAt: '2027-01-01' },
+            { id: 'muse-glimmer-1.5-30b-abliterated', name: 'Muse Glimmer 1.5 30B Abliterated', type: ['chat', 'reasoning'], contextWindow: 1048576, description: 'Meta\'s dense reasoning model with its refusals removed, for authorized security testing, red teaming, moderation and research. 1M context, always reasons. Starts on demand, so a first call can be slow', capabilities: { tools: true }, addedAt: '2027-01-01' },
+            { id: 'qwen3.8-27b-abliterated', name: 'Qwen3.8 27B Abliterated', type: ['chat', 'reasoning'], contextWindow: 131072, description: 'Qwen\'s dense model with its refusals removed, for authorized security testing, red teaming, moderation and research. 131K context. Starts on demand, so a first call can be slow', capabilities: { tools: true }, addedAt: '2027-01-01' },
+            { id: 'qwen3.6-35b-a3b-abliterated', name: 'Qwen3.6 35B-A3B Abliterated', type: ['chat', 'reasoning'], contextWindow: 262144, description: 'Qwen\'s earlier mixture-of-experts model with its refusals removed, for authorized security testing, red teaming, moderation and research. 262K context. Starts on demand, so a first call can be slow', capabilities: { tools: true }, addedAt: '2027-01-01' },
         ],
     },
     // ── Voice providers (BYOK) ──────────────────────────────────

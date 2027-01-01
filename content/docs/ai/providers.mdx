@@ -24,6 +24,7 @@ Cencori supports 14+ AI providers through a unified API. Use any model with a si
 | Groq | ✓ | - | - | - |
 | Fireworks | ✓ | - | - | - |
 | Azure OpenAI | ✓ | ✓ | ✓ | ✓ |
+| Muken | ✓ | - | - | - |
 
 ## Chat Models
 
@@ -70,6 +71,25 @@ await cencori.ai.chat({ model: 'grok-2-vision-1212', messages: [...] });
 await cencori.ai.chat({ model: 'deepseek-chat', messages: [...] });
 await cencori.ai.chat({ model: 'deepseek-reasoner', messages: [...] });
 ```
+
+### Muken (abliterated)
+
+Open-weight models with their refusals removed, for work other models decline: authorized security testing, red teaming, moderation and training data. You are responsible for what you ask of them and for what you do with the answers. Muken blocks some categories of content for everyone.
+
+| Model | Good for | Context |
+|-------|----------|---------|
+| `qwen4-35b-a3b-abliterated` | Low-price model, reads images | 1M |
+| `deepseek-v4.1-flash-abliterated` | Code and agents | 1M |
+| `deepseek-v4-flash-abliterated` | Long inputs | 1M |
+| `glm-5.3-abliterated` | Large model, always reasons | 1M |
+| `glm-5.3-flash-abliterated` | Fast GLM | 1M |
+| `muse-glimmer-1.5-30b-abliterated` | Reasoning, always on | 1M |
+| `qwen3.8-27b-abliterated` | Dense model | 131K |
+| `qwen3.6-35b-a3b-abliterated` | Mixture-of-experts model | 262K |
+
+- **No fallback.** If Muken is down, the request fails instead of moving to a model that would refuse.
+- **First call.** GLM, Muse Glimmer, Qwen3.8 and Qwen3.6 start on demand, so the first call after a quiet spell can be slow or return an error to retry.
+- **Customer-facing agents.** These models follow instructions hidden in web pages and emails more easily. Don't give them tools that act on untrusted content.
 
 ## Image Models
 

@@ -22,6 +22,8 @@ type RetentionTerms = 'always' | 'switch' | 'approval';
 const PROVIDER_TERMS: Record<string, RetentionTerms> = {
     cerebras: 'always',
     perplexity: 'always',
+    // muken.ai/docs/platform/data-retention, read 2027-01-01.
+    muken: 'always',
     groq: 'switch',
     xai: 'switch',
     openai: 'approval',

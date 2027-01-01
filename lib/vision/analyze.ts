@@ -79,6 +79,12 @@ export const VISION_PROVIDER_LIMITS = {
         maxBytes: 20 * 1024 * 1024,
         notes: 'No published limits; the cross-provider safe set is applied.',
     },
+    muken: {
+        // muken.ai/docs/api/images, read 2027-01-01. Qwen4 reads at most 8 images in a request.
+        formats: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+        maxBytes: 20 * 1024 * 1024,
+        notes: 'Max 20MB per image, max 8 images per request.',
+    },
 } as const satisfies Record<string, { formats: readonly string[]; maxBytes: number; notes: string }>;
 
 /** For the vendors reached through Vercel that publish no limits of their own. */
@@ -117,7 +123,7 @@ export class VisionValidationError extends Error {
  * here plus its models in VISION_MODELS is all it takes; nothing about the
  * payload changes.
  */
-export const OPENAI_COMPATIBLE_VISION_PROVIDERS = ['maximo', 'bai'] as const;
+export const OPENAI_COMPATIBLE_VISION_PROVIDERS = ['maximo', 'bai', 'muken'] as const;
 
 export type OpenAICompatibleVisionProvider = typeof OPENAI_COMPATIBLE_VISION_PROVIDERS[number];
 
@@ -213,6 +219,7 @@ const VISION_MODELS: Record<string, ModelInfo> = {
     'qwen4-max': { provider: 'bai', apiModel: 'qwen4-max', description: 'Qwen4 Max with image input' },
     'qwen3.8-max': { provider: 'bai', apiModel: 'qwen3.8-max', description: 'Qwen3.8 Max with image input' },
     'qwen3.8-27b': { provider: 'bai', apiModel: 'qwen3.8-27b', description: 'Qwen3.8 27B with image input' },
+    'qwen4-35b-a3b-abliterated': { provider: 'muken', apiModel: 'qwen4-35b-a3b-abliterated', description: 'Qwen4 35B-A3B with its refusals removed, with image input' },
     // OpenRouter `:free` vision entries were removed 2026-09-23 with the
     // free-tier retirement (nemotron-3-nano-omni, ling-3.0-flash-vl,
     // nex-n2.5-pro/mini, dots-3-note-preview). They have no pricing rows, so
@@ -975,7 +982,9 @@ const VISION_FALLBACK_CANDIDATES: Array<{ provider: VisionProvider; modelKey: st
  * Caller mistakes (bad image, filtered content, unknown model) fail
  * everywhere — don't burn a second provider call on them.
  */
-function isFailoverWorthy(error: unknown, provider: string): boolean {
+export function isFailoverWorthy(error: unknown, provider: string): boolean {
+    // Its model has the refusals removed: another provider's would refuse (see failover.ts).
+    if (provider === 'muken') return false;
     const normalized = normalizeProviderError(provider, error);
     return !(
         normalized instanceof InvalidRequestError

@@ -154,6 +154,9 @@ export class ProviderRouter {
         const override = MODEL_PROVIDER_OVERRIDES[modelName];
         if (override) return override;
 
+        // Muken's models with the refusals removed, named after the model they come from.
+        if (modelName.endsWith('-abliterated') && !modelName.includes('/')) return 'muken';
+
         const listed = vercelModel(MODEL_ALIASES[modelName] ?? modelName);
         if (listed) return listed.provider;
 

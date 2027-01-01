@@ -14,10 +14,36 @@ const frame = (delta: unknown, finishReason: string | null = null) => encoder.en
     choices: [{ index: 0, delta, finish_reason: finishReason }],
 })}\n\n`);
 
+const usageFrame = (usage: object) => encoder.encode(`data: ${JSON.stringify({
+    id: 'test', object: 'chat.completion.chunk', model: request.model, choices: [], usage,
+})}\n\n`);
+
 beforeEach(() => safeFetch.mockReset());
 afterEach(() => vi.useRealTimers());
 
 describe('compatible provider SSE transport', () => {
+    // The gateway settles on the finishing chunk, so counts sent after it were never read: every
+    // streamed Maximo answer was estimated from its text and charged as if nothing was cached.
+    it('gives the finishing chunk the token counts that follow it', async () => {
+        safeFetch.mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(frame({ content: 'Done' }));
+                controller.enqueue(frame({}, 'stop'));
+                controller.enqueue(usageFrame({
+                    prompt_tokens: 1000, completion_tokens: 20, total_tokens: 1020,
+                    prompt_tokens_details: { cached_tokens: 900 },
+                }));
+                controller.close();
+            },
+        }), { headers: { 'Content-Type': 'text/event-stream' } }));
+        const chunks = [];
+        for await (const chunk of new OpenAICompatibleProvider('maximo', 'synthetic-key').stream(request)) chunks.push(chunk);
+        expect(chunks.at(-1)).toMatchObject({
+            finishReason: 'stop',
+            usage: { promptTokens: 100, completionTokens: 20, totalTokens: 1020, cacheReadTokens: 900 },
+        });
+    });
+
     it('does not append Maximo’s replay of completed arguments a second time', async () => {
         const args = '{"text":"synthetic draft"}';
         safeFetch.mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
@@ -138,6 +164,7 @@ describe('compatible provider SSE transport', () => {
             await vi.advanceTimersByTimeAsync(0);
         }
         controller.enqueue(frame({ content: 'Draft ready' }, 'stop'));
+        controller.enqueue(usageFrame({ prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 }));
         expect((await next).value).toMatchObject({ delta: 'Draft ready', finishReason: 'stop' });
         expect((await stream.next()).done).toBe(true);
         expect(vi.getTimerCount()).toBe(0);

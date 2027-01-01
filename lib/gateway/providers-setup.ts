@@ -72,6 +72,8 @@ const OPENAI_COMPATIBLE_ENV_VARS: Record<string, string[]> = {
     bai: ['BAI_API_KEY'],
     // Ordina's Soltura conversation model (partner-provisioned ordm_live_ key).
     ordina: ['SOLTURA_API_KEY'],
+    // Muken's chat models; its decision model is served by lib/judgment/grayson.ts on the same key.
+    muken: ['MUKEN_API_KEY'],
 };
 
 function firstConfiguredEnv(names: string[]): string | undefined {

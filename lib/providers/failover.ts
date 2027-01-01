@@ -24,6 +24,8 @@ export const FALLBACK_CHAINS: Record<string, string[]> = {
     'qwen': ['openai', 'anthropic', 'google'],
     // B.AI — falls back to the native providers for the models it serves
     'bai': ['deepseek', 'openai', 'anthropic', 'google'],
+    // Muken's models have their refusals removed; any other provider would refuse instead.
+    'muken': [],
 };
 
 /**
@@ -145,6 +147,8 @@ export async function getFallbackModel(
  * Returns a specific fallback provider if configured, otherwise the default chain
  */
 export function getFallbackChain(primaryProvider: string, configuredFallback?: string | null): string[] {
+    if (primaryProvider === 'muken') return [];
+
     // If a specific fallback provider is configured, use it first
     if (configuredFallback && configuredFallback !== primaryProvider) {
         const chain = [configuredFallback];

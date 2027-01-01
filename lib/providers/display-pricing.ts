@@ -52,6 +52,18 @@ function perImage(us: number): ModelDisplayPrice {
     };
 }
 
+/** Muken's models with the refusals removed, $ per 1M tokens in and out: the same as their model_pricing rows. */
+const MUKEN_PRICES: Record<string, [number, number]> = {
+    'qwen4-35b-a3b-abliterated': [0.04, 0.16],
+    'deepseek-v4.1-flash-abliterated': [0.1, 0.35],
+    'deepseek-v4-flash-abliterated': [0.1, 0.35],
+    'glm-5.3-abliterated': [0.7, 2.2],
+    'glm-5.3-flash-abliterated': [0.075, 0.25],
+    'muse-glimmer-1.5-30b-abliterated': [0.125, 1],
+    'qwen3.8-27b-abliterated': [0.125, 1],
+    'qwen3.6-35b-a3b-abliterated': [0.05, 0.45],
+};
+
 export function getModelDisplayPrice(
     modelId: string,
     type: string | string[],
@@ -64,6 +76,10 @@ export function getModelDisplayPrice(
     if (perSecond !== null) {
         return { input: `$${perSecond.toFixed(2)}`, output: 'per sec', inputPerMillion: null, outputPerMillion: null, perImage: false, perImageUsd: null };
     }
+
+    // Before the name matches below: each carries the name of the model it comes from.
+    const muken = MUKEN_PRICES[id];
+    if (muken) return price(...muken);
 
     const listed = vercelModel(modelId);
     if (listed?.tokens) return price(listed.tokens.input, listed.tokens.output);

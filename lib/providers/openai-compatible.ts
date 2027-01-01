@@ -118,6 +118,10 @@ export const OPENAI_COMPATIBLE_ENDPOINTS: Record<string, { baseURL: string; name
         baseURL: 'https://www.useordina.com/api/soltura/v1',
         name: 'Ordina',
     },
+    muken: {
+        baseURL: 'https://api.muken.ai/v1',
+        name: 'Muken',
+    },
 };
 
 /**
@@ -150,8 +154,10 @@ export function openAICompatibleHeaders(providerName: string): Record<string, st
  * `stream_options.include_usage` is set. Without it the gateway fell back to
  * estimating tokens from text, so every Maximo request looked uncached, its
  * output was undercounted, and cached input was billed at the full rate.
+ *
+ * Muken (verified 2027-01-01): takes both, and sends usage on a stream only when asked.
  */
-const PROMPT_CACHE_PROVIDERS = new Set(['maximo']);
+const PROMPT_CACHE_PROVIDERS = new Set(['maximo', 'muken']);
 
 /** The request fields that turn caching on, and make it visible, for a provider. */
 export function openAICompatibleCacheParams(
@@ -164,6 +170,44 @@ export function openAICompatibleCacheParams(
         ...(request.promptCacheKey ? { prompt_cache_key: request.promptCacheKey } : {}),
         ...(stream ? { stream_options: { include_usage: true } } : {}),
     };
+}
+
+/** How long a finished answer waits for its token counts; they normally follow at once. */
+const USAGE_AFTER_FINISH_MS = 2_000;
+
+/**
+ * The counts a provider asked for `include_usage` sends in a chunk of their own, after the one
+ * that finishes the answer. The gateway settles the bill on the finishing chunk, so they have to
+ * be read before it is passed on. Undefined when none come in time: a missing [DONE] must not
+ * turn a finished answer into a timeout.
+ */
+async function usageAfterFinish(
+    chunks: AsyncIterator<OpenAI.ChatCompletionChunk>,
+    giveUp: () => void,
+): Promise<OpenAI.CompletionUsage | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => {
+            // Ends the read still pending, or closing the stream would wait behind it.
+            giveUp();
+            resolve(undefined);
+        }, USAGE_AFTER_FINISH_MS);
+    });
+    const read = (async () => {
+        try {
+            for (let next = await chunks.next(); !next.done; next = await chunks.next()) {
+                if (next.value.usage) return next.value.usage;
+            }
+        } catch {
+            // The answer is already whole; only its counts are missing.
+        }
+        return undefined;
+    })();
+    try {
+        return await Promise.race([read, late]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**
@@ -239,6 +283,12 @@ export function openAICompatibleReasoningEffort(
         // Anything else (`none`, `medium`) is a level some of them lack, so it is left at their default.
         const effort = request.reasoningEffort;
         return effort && ['low', 'high'].includes(effort) ? effort as OpenAI.ReasoningEffort : undefined;
+    }
+    if (providerName === 'muken') {
+        // Checked live 2027-01-01. Qwen3.8 refuses `high`: it is left at its default, which is higher.
+        const effort = request.reasoningEffort;
+        const taken = request.model.startsWith('qwen3.8') ? ['none', 'low', 'medium'] : ['none', 'low', 'medium', 'high'];
+        return effort && taken.includes(effort) ? effort as OpenAI.ReasoningEffort : undefined;
     }
     if (providerName === 'maximo' && /^maximo-atlas-1\.[2-5]$/.test(request.model)) {
         // Maximo supports Low through Max; max extends the OpenAI SDK's enum.
@@ -481,9 +531,11 @@ export class OpenAICompatibleProvider extends AIProvider {
             // Large Maximo tool drafts can pause during reasoning/prefill. Match the
             // gateway's bounded 120s quiet window instead of aborting headers at 55s.
             const needsScopedClient = Boolean(request.onStreamActivity) ||
-                this.providerName === 'maximo' ||
+                PROMPT_CACHE_PROVIDERS.has(this.providerName) ||
                 fetchImpl !== this.defaultTransport.fetch ||
                 transport.timeoutMs !== this.defaultTransport.timeoutMs;
+            // Ends the answer being read, as if the provider had closed the connection.
+            let endBody = () => {};
             const client = needsScopedClient
                 ? this.client.withOptions({
                     timeout: transport.timeoutMs,
@@ -492,6 +544,9 @@ export class OpenAICompatibleProvider extends AIProvider {
                         const response = await fetchImpl(input, init);
                         if (!response.body) return response;
                         const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+                            start(controller) {
+                                endBody = () => controller.terminate();
+                            },
                             transform(bytes, controller) {
                                 if (bytes.byteLength) request.onStreamActivity?.();
                                 controller.enqueue(bytes);
@@ -527,7 +582,8 @@ export class OpenAICompatibleProvider extends AIProvider {
             // Track tool calls across chunks (they stream incrementally)
             const toolCallsInProgress: Map<number, { id: string; name: string; arguments: string }> = new Map();
 
-            for await (const chunk of stream) {
+            const iterator = stream[Symbol.asyncIterator]();
+            for await (const chunk of { [Symbol.asyncIterator]: () => iterator }) {
                 const delta = chunk.choices[0]?.delta?.content || '';
                 const finishReason = chunk.choices[0]?.finish_reason;
                 const toolCallDeltas = chunk.choices[0]?.delta?.tool_calls;
@@ -535,17 +591,23 @@ export class OpenAICompatibleProvider extends AIProvider {
                 // Accumulated by the caller exactly like `delta`.
                 const reasoningDelta = readReasoningText(chunk.choices[0]?.delta) ?? '';
 
-                // Read usage if the provider volunteers it, but don't request
-                // it with stream_options: this adapter fronts a dozen vendors
-                // and an unrecognised parameter would fail the whole stream.
-                // Providers that stay silent keep the gateway's estimate.
+                const isFinished = !!finishReason
+                    && ['stop', 'length', 'content_filter', 'tool_calls'].includes(finishReason);
+
+                // Usage comes on a stream from the providers asked for it (see
+                // openAICompatibleCacheParams), after the finish, or from one that volunteers
+                // it. Providers that stay silent keep the gateway's estimate.
+                const reported = chunk.usage
+                    ?? (isFinished && PROMPT_CACHE_PROVIDERS.has(this.providerName)
+                        ? await usageAfterFinish(iterator, () => endBody())
+                        : undefined);
                 let usage: TokenUsage | undefined;
-                if (chunk.usage) {
-                    const { promptTokens, cached } = splitOpenAICachedTokens(chunk.usage);
+                if (reported) {
+                    const { promptTokens, cached } = splitOpenAICachedTokens(reported);
                     usage = {
                         promptTokens,
-                        completionTokens: chunk.usage.completion_tokens ?? 0,
-                        totalTokens: chunk.usage.total_tokens ?? 0,
+                        completionTokens: reported.completion_tokens ?? 0,
+                        totalTokens: reported.total_tokens ?? 0,
                         ...(cached.cacheReadTokens ? { cacheReadTokens: cached.cacheReadTokens } : {}),
                     };
                 }
@@ -612,7 +674,7 @@ export class OpenAICompatibleProvider extends AIProvider {
                 };
                 // A terminal choice completes the output. Waiting for a missing [DONE] can
                 // otherwise turn a completed answer or tool call into a timeout.
-                if (finishReason && ['stop', 'length', 'content_filter', 'tool_calls'].includes(finishReason)) return;
+                if (isFinished) return;
             }
         } catch (error) {
             throw normalizeProviderError(this.providerName, error);
