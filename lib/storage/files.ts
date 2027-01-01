@@ -15,7 +15,7 @@ import { ensureStorageBucket } from "@/lib/storage-buckets";
 
 export const FILE_BUCKETS = ["avatars", "email-images", "sender-avatars", "event-banners", "oauth-app-logos", "tensor-images", "tensor-files"] as const;
 /** Never served by app/api/files: a route that knows whose a file is hands it over. */
-export const PRIVATE_FILE_BUCKETS = ["tensor-voice"] as const;
+export const PRIVATE_FILE_BUCKETS = ["tensor-voice", "tensor-document-images"] as const;
 export type FileBucket = (typeof FILE_BUCKETS)[number] | (typeof PRIVATE_FILE_BUCKETS)[number];
 
 /** A bucket whose files anyone with the address may read. */

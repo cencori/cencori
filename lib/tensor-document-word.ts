@@ -8,6 +8,7 @@
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import JSZip from "jszip";
 
+import { shownSize, type DocumentImages } from "@/lib/tensor-document-image-names";
 import { isLink, joined, keyOf, leavesOf, markdownOf, matched, textOf, type Leaf, type LeafKind, type Span } from "@/lib/tensor-document-leaves";
 
 const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -345,16 +346,55 @@ export class WordFile {
     const root = this.rels!.documentElement;
     const there = kids(root).find((one) => one.getAttribute("Target") === url && /\/hyperlink$/.test(one.getAttribute("Type") ?? ""));
     if (there) return there.getAttribute("Id")!;
+    return this.relate("hyperlink", url, true);
+  }
+
+  /** The pictures that may be put in the file, by their names in the text. */
+  images: DocumentImages = new Map();
+  private readonly madePictures = new Map<string, string>();
+  private pictureCount = 0;
+  /** Ties something to the file's text: a picture in it, or an address outside. */
+  private relate(kind: string, target: string, isOutside = false): string {
+    const root = this.rels!.documentElement;
     const taken = new Set(kids(root).map((one) => one.getAttribute("Id")));
     let n = 1;
     while (taken.has(`rIdT${n}`)) n += 1;
     const made = this.rels!.createElementNS(root.namespaceURI, "Relationship");
-    made.setAttribute("Id", `rIdT${n}`);
-    made.setAttribute("Type", `${R}/hyperlink`);
-    made.setAttribute("Target", url);
-    made.setAttribute("TargetMode", "External");
+    for (const [key, value] of [["Id", `rIdT${n}`], ["Type", `${R}/${kind}`], ["Target", target]] as const) made.setAttribute(key, value);
+    if (isOutside) made.setAttribute("TargetMode", "External");
     root.appendChild(made);
     return `rIdT${n}`;
+  }
+
+  /** A run with this picture in it, as large as its place has room for. */
+  private newPicture(name: string, p: Element): Element | null {
+    const image = this.images.get(name);
+    if (!image || !this.rels) return null;
+    const page = this.look().page;
+    let room = page ? ((page.width - page.left - page.right) * 96) / 72 : 600;
+    let table: Element | null = p;
+    while (table && named(table) !== "tbl") table = table.parentNode as Element | null;
+    if (table) room = Math.max(24, room / Math.max(1, kids(kid(table, "tblGrid")).length) - 16);
+    const size = shownSize(name, room, page ? ((page.height - page.top - page.bottom) * 96) / 72 : undefined);
+    if (!size) return null;
+    let id = this.madePictures.get(name);
+    if (!id) {
+      const extension = image.type.slice("image/".length);
+      let n = this.madePictures.size + 1;
+      const folder = this.path.replace(/[^/]*$/, "");
+      while (this.zip.file(`${folder}media/tensor${n}.${extension}`)) n += 1;
+      this.zip.file(`${folder}media/tensor${n}.${extension}`, image.bytes);
+      id = this.relate("image", `media/tensor${n}.${extension}`);
+      this.madePictures.set(name, id);
+    }
+    if (!this.pictureCount) this.pictureCount = Math.max(0, ...all(this.doc, "wp:docPr").map((one) => Number(one.getAttribute("id")) || 0));
+    const number = (this.pictureCount += 1);
+    const [cx, cy] = [size.width * 9_525, size.height * 9_525];
+    const A = "http://schemas.openxmlformats.org/drawingml/2006";
+    const made = parsed(
+      `<w:r xmlns:w="${W}" xmlns:r="${R}" xmlns:wp="${A}/wordprocessingDrawing" xmlns:a="${A}/main" xmlns:pic="${A}/picture"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${number}" name="Picture ${number}"/><a:graphic><a:graphicData uri="${A}/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${number}" name="Picture ${number}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`,
+    );
+    return this.doc.importNode(made.documentElement, true) as Element;
   }
 
   /** A run's looks, with these marks on it and no others. */
@@ -444,7 +484,12 @@ export class WordFile {
       const replaced = old.slice(done, until).flatMap((one) => atoms.slice(one.from, one.to)).find((one) => one.run && one.text.trim() && !one.span.keep);
       const near = replaced ?? [...out].reverse().find((one) => one.atom.run && isShown(one.atom) && !one.atom.span.keep)?.atom ?? atoms.slice(old[done]?.from ?? 0).find((one) => one.run && isShown(one) && !one.span.keep) ?? atoms.find((one) => one.run) ?? null;
       for (const one of wanted.slice(piece.from, piece.to)) {
-        if (one.keep) continue; // A picture of another place, or none.
+        if (one.keep) {
+          // One they or Tensor put in. A picture of another place in the file is not copied.
+          const node = this.newPicture(one.keep, p);
+          if (node) out.push({ atom: { around: [], node, run: null, span: {}, text: "\ufffc" }, span: {}, was: {} });
+          continue;
+        }
         const around = (near?.around ?? []).filter((each) => named(each) !== "hyperlink" && named(each) !== "fldSimple");
         const isLinked = one.marks.link !== undefined && near?.span.link === one.marks.link;
         const node = one.text === "\n" ? this.make("br") : null;
@@ -496,7 +541,8 @@ export class WordFile {
         }
         const text = last.firstChild;
         const clean = atom.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
-        if (text) (text as Text).data += clean;
+        // Not `data +=`: read back before the file is saved (the PDF is), it would still be the first letter.
+        if (text) (text as Text).appendData(clean);
         else last.appendChild(this.doc.createTextNode(clean));
       }
     }
@@ -873,6 +919,18 @@ export class WordFile {
         this.zip.file("[Content_Types].xml", written(types));
       }
     }
+    if (this.madePictures.size) {
+      const types = parsed((await this.zip.file("[Content_Types].xml")!.async("string")).replace(/^\ufeff/, ""));
+      const root = types.documentElement;
+      for (const extension of new Set([...this.madePictures.keys()].map((name) => this.images.get(name)!.type.slice("image/".length)))) {
+        if (kids(root).some((one) => named(one) === "Default" && one.getAttribute("Extension")?.toLowerCase() === extension)) continue;
+        const one = types.createElementNS(root.namespaceURI, "Default");
+        one.setAttribute("Extension", extension);
+        one.setAttribute("ContentType", `image/${extension}`);
+        root.insertBefore(one, root.firstChild);
+      }
+      this.zip.file("[Content_Types].xml", written(types));
+    }
     if (this.rels) this.zip.file(relsPath, written(this.rels));
     this.zip.file(this.path, written(this.doc));
     return this.zip.generateAsync({ compression: "DEFLATE", type: "nodebuffer" });
@@ -1053,8 +1111,9 @@ export async function readWord(bytes: Uint8Array): Promise<{ body: string; look:
 }
 
 /** Their file, with the document as it is now written into it. */
-export async function writeWord(bytes: Uint8Array, body: string): Promise<Buffer> {
+export async function writeWord(bytes: Uint8Array, body: string, images: DocumentImages = new Map()): Promise<Buffer> {
   const file = await WordFile.open(bytes);
+  file.images = images;
   const read = baseline(file);
   if (!read) throw new WordError("That Word file cannot be written into.");
   const now = leavesOf(body);

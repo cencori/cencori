@@ -5,6 +5,7 @@ import {
   Document,
   ExternalHyperlink,
   HeadingLevel,
+  ImageRun,
   LevelFormat,
   Packer,
   Paragraph,
@@ -17,7 +18,7 @@ import {
 } from "docx";
 import { toHtml } from "hast-util-to-html";
 import type { Root as HastRoot } from "hast";
-import type { Root, RootContent, PhrasingContent, ListItem } from "mdast";
+import type { Image, Root, RootContent, PhrasingContent, ListItem } from "mdast";
 import puppeteer, { type Page } from "puppeteer";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -25,6 +26,7 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
 import type { Strip, Strips } from "@/lib/tensor-document-word-look";
+import { shownSize, type DocumentImage, type DocumentImages } from "@/lib/tensor-document-image-names";
 import type { WordLook } from "@/lib/tensor-document-word";
 
 /**
@@ -41,11 +43,22 @@ import type { WordLook } from "@/lib/tensor-document-word";
  * paragraph on a line of its own, as it was written and as Tensor shows it ("Date:" under
  * "Prepared for:"). Markdown alone would run them together.
  */
-function parse(markdown: string): Root {
+function parse(markdown: string, images?: DocumentImages, room = 642): Root {
   const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown) as Root;
-  const strip = (nodes: RootContent[]) => {
+  const strip = (nodes: RootContent[], wide: number) => {
+    // A picture by itself has its caption under it.
+    const [only, ...others] = nodes;
+    if (only?.type === "image" && !others.length && only.alt && images?.has(only.url)) nodes.push({ type: "break" }, { type: "emphasis", children: [{ type: "text", value: only.alt }], data: { hProperties: { className: ["caption"] } } } as RootContent);
     for (let index = 0; index < nodes.length; index += 1) {
       const node = nodes[index];
+      const image = node.type === "image" ? images?.get(node.url) : undefined;
+      const size = image && shownSize((node as Image).url, wide);
+      if (image && size) {
+        // One of the document's own, kept by us: it goes in whole. Every other is its description.
+        (node as Shown).data = { hProperties: { style: `width:${size.width}px;height:${size.height}px` }, picture: { ...image, ...size } };
+        (node as Image).url = `data:${image.type};base64,${Buffer.from(image.bytes).toString("base64")}`;
+        continue;
+      }
       if (node.type === "image" || node.type === "imageReference") {
         nodes[index] = { type: "text", value: node.alt ? `[${node.alt}]` : "" };
       } else if (node.type === "html") {
@@ -58,13 +71,16 @@ function parse(markdown: string): Root {
         nodes.splice(index, 1, ...lines);
         index += lines.length - 1;
       } else if ("children" in node && Array.isArray(node.children)) {
-        strip(node.children as RootContent[]);
+        strip(node.children as RootContent[], node.type === "tableRow" ? Math.max(24, wide / Math.max(1, node.children.length) - 16) : wide);
       }
     }
   };
-  strip(tree.children);
+  strip(tree.children, room);
   return tree;
 }
+
+/** A picture that is shown, with what it is and how large. */
+type Shown = Image & { data?: { hProperties: { style: string }; picture: DocumentImage & { width: number; height: number } } };
 
 /** The report's title: its first heading, or the question. */
 function titleOf(tree: Root, fallback: string): string {
@@ -82,8 +98,8 @@ function plain(nodes: PhrasingContent[]): string {
 const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /** The report as a standalone, printable HTML page. */
-export async function reportHtml(markdown: string, fallbackTitle: string): Promise<string> {
-  const tree = parse(markdown);
+export async function reportHtml(markdown: string, fallbackTitle: string, images?: DocumentImages): Promise<string> {
+  const tree = parse(markdown, images);
   const hast = (await unified().use(remarkRehype).run(tree)) as HastRoot;
   const body = toHtml(hast);
   return `<!doctype html>
@@ -105,6 +121,9 @@ export async function reportHtml(markdown: string, fallbackTitle: string): Promi
   table { border-collapse: collapse; width: 100%; margin: 10pt 0; font-size: 9.5pt; page-break-inside: avoid; }
   th, td { border: 0.5pt solid #bbb; padding: 4pt 6pt; text-align: left; vertical-align: top; }
   th { background: #f2f2f2; }
+  img { max-width: 100%; vertical-align: bottom; }
+  p:has(> img) { page-break-inside: avoid; }
+  .caption { color: #555; font-size: 9.5pt; }
   hr { border: 0; border-top: 0.5pt solid #ccc; margin: 16pt 0; }
 </style></head>
 <body>${body}</body></html>`;
@@ -132,8 +151,8 @@ async function printing<T>(html: string, print: (page: Page) => Promise<T>): Pro
 }
 
 /** The report as a PDF. */
-export async function reportPdf(markdown: string, fallbackTitle: string): Promise<Buffer> {
-  return printing(await reportHtml(markdown, fallbackTitle), async (page) =>
+export async function reportPdf(markdown: string, fallbackTitle: string, images?: DocumentImages): Promise<Buffer> {
+  return printing(await reportHtml(markdown, fallbackTitle, images), async (page) =>
     Buffer.from(
       await page.pdf({
         format: "A4",
@@ -233,6 +252,11 @@ function runs(nodes: PhrasingContent[], marks: Marks = {}): ParagraphChild[] {
       case "break":
         out.push(new TextRun({ text: "", break: 1 }));
         break;
+      case "image": {
+        const picture = (node as Shown).data?.picture;
+        if (picture) out.push(new ImageRun({ data: Buffer.from(picture.bytes), transformation: { height: picture.height, width: picture.width }, type: ({ "image/gif": "gif", "image/jpeg": "jpg" } as const)[picture.type as "image/gif"] ?? "png" }));
+        break;
+      }
       case "link":
         if (/^https?:\/\//i.test(node.url)) {
           out.push(
@@ -320,8 +344,9 @@ function blocks(nodes: RootContent[], depth = 0, quote = false, lists: Lists = {
 }
 
 /** The report as a Word document, with real headings, lists, links and tables to edit. */
-export async function reportDocx(markdown: string, fallbackTitle: string): Promise<Buffer> {
-  const tree = parse(markdown);
+export async function reportDocx(markdown: string, fallbackTitle: string, images?: DocumentImages): Promise<Buffer> {
+  // Word's own margins leave its words a little less room than the PDF's.
+  const tree = parse(markdown, images, 602);
   const document = new Document({
     title: titleOf(tree, fallbackTitle),
     creator: "Tensor",

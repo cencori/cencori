@@ -109,7 +109,7 @@ export const notSent = (names: string[]) => `${names.join(", ")} did not go thro
 const documentName = (title: string, ending: string) => `${title.replace(/[\u0000-\u001f\u007f\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Document"}.${ending}`;
 
 /** A document as a file: PDF, which every phone opens, or Word when they want to edit it. One that is their own Word file goes back as one. */
-export async function documentFile(doc: Pick<import("@/lib/tensor-documents").TensorDocument, "body" | "source" | "title">, asked?: "pdf" | "docx"): Promise<MadeFile> {
+export async function documentFile(doc: Pick<import("@/lib/tensor-documents").TensorDocument, "body" | "source" | "title"> & { user_id?: string }, asked?: "pdf" | "docx"): Promise<MadeFile> {
   const format = asked ?? (doc.source ? "docx" : "pdf");
   if (format === "docx") return { bytes: await (await import("@/lib/tensor-documents")).documentDocx(doc), name: documentName(doc.title, format) };
   return { bytes: await (await import("@/lib/tensor-documents")).documentPdf(doc), name: documentName(doc.title, format) };

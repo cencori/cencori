@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { authenticateTensorBillingRequest } from "@/lib/tensor-billing";
-import { archiveDocument, documentDocx, DocumentError, documentJson, documentPdf, documentPicture, documentView, readDocument, updateDocument } from "@/lib/tensor-documents";
+import { archiveDocument, documentDocx, DocumentError, documentJson, documentMarkdown, documentPdf, documentPicture, documentView, readDocument, updateDocument } from "@/lib/tensor-documents";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -49,12 +49,29 @@ export async function GET(request: NextRequest, context: Context) {
       });
     if (format === "docx") return send(await documentDocx(doc), fileName(doc.title, "docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     if (format === "pdf") return send(await documentPdf(doc), fileName(doc.title, "pdf"), "application/pdf");
-    if (format === "md") return send(doc.body, fileName(doc.title, "md"), "text/markdown; charset=utf-8");
+    if (format === "md") return send(await documentMarkdown(doc), fileName(doc.title, "md"), "text/markdown; charset=utf-8");
     return json({ error: "There is no such format." }, 404);
   } catch (error) {
     if (error instanceof DocumentError) return json({ error: error.message }, error.status);
     console.error("[Tensor Documents] Reading a document failed", error);
     return json({ error: "Tensor could not open this document." }, 503);
+  }
+}
+
+/** Keeps a picture for the document: its bytes as the body. Gives `{ name }`, to put in its Markdown (lib/tensor-document-images.ts). */
+export async function POST(request: NextRequest, context: Context) {
+  const session = await authenticateTensorBillingRequest(request);
+  if (!session) return json({ error: "Your Cencori session is invalid." }, 401);
+  const { id } = await context.params;
+  try {
+    if (!(await readDocument(session.admin, session.user.id, id))) return json({ error: "That document does not exist." }, 404);
+    const { keepImage, MAX_IMAGE_BYTES } = await import("@/lib/tensor-document-images");
+    if (Number(request.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES) return json({ error: "That picture is too large: 12 MB at most." }, 413);
+    return json({ name: await keepImage(session.user.id, new Uint8Array(await request.arrayBuffer())) }, 201);
+  } catch (error) {
+    if (error instanceof DocumentError) return json({ error: error.message }, error.status);
+    console.error("[Tensor Documents] Keeping a picture failed", error);
+    return json({ error: "The picture could not be added. Try again shortly." }, 503);
   }
 }
 

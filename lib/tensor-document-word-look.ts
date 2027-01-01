@@ -4,6 +4,7 @@
  * the whole file as HTML, with its headers and footers. Every value is checked as it is read, so
  * what comes out is only ever a colour, a size or a name of a font.
  */
+import type { DocumentImages } from "@/lib/tensor-document-image-names";
 import { textOf, type Leaf } from "@/lib/tensor-document-leaves";
 import { all, at, baseline, cellParagraphs, cellsOf, isCovered, isOn, kid, kids, named, pictureType, val, widthOf, WordError, WordFile, type Atom } from "@/lib/tensor-document-word";
 import { keyOf, leavesOf } from "@/lib/tensor-document-leaves";
@@ -663,8 +664,9 @@ async function stripsOf(file: WordFile, looks: WordLooks, address: (name: string
 /* What is asked for --------------------------------------------------------- */
 
 /** Their file with the document as it is now in it, and what each of its parts is. */
-async function opened(bytes: Uint8Array, body: string): Promise<{ file: WordFile; leaves: Leaf[] }> {
+async function opened(bytes: Uint8Array, body: string, images: DocumentImages = new Map()): Promise<{ file: WordFile; leaves: Leaf[] }> {
   const file = await WordFile.open(bytes);
+  file.images = images;
   const read = baseline(file);
   if (!read) throw new WordError("That Word file cannot be written into.");
   const leaves = leavesOf(body);
@@ -694,8 +696,8 @@ export async function stripPicture(bytes: Uint8Array, name: string): Promise<{ b
 }
 
 /** The whole file as HTML to print, with what goes above and under its pages. Its pictures are in it. */
-export async function wordHtml(bytes: Uint8Array, body: string): Promise<{ html: string; strips: Strips }> {
-  const { file } = await opened(bytes, body);
+export async function wordHtml(bytes: Uint8Array, body: string, images?: DocumentImages): Promise<{ html: string; strips: Strips }> {
+  const { file } = await opened(bytes, body, images);
   const looks = new WordLooks(file);
   const files = new Map<string, string>();
   for (const [path, entry] of Object.entries(file.zip.files)) {

@@ -14,7 +14,7 @@ export type SeenPicture = { key: string; url: string; shows: string };
 const PICTURES_MAX = 4;
 
 /** Where a person's pictures are kept: a key under it is one of theirs. The address is public, so it does not carry their id. */
-const folderOf = (userId: string) => `seen/${createHash("sha256").update(`tensor-pictures:${userId}`).digest("hex").slice(0, 32)}/`;
+export const folderOf = (userId: string) => `seen/${createHash("sha256").update(`tensor-pictures:${userId}`).digest("hex").slice(0, 32)}/`;
 
 /** Keeps a picture (a data URL). Throws if it cannot be stored. */
 export async function keepPicture(userId: string, image: string): Promise<{ key: string; url: string }> {

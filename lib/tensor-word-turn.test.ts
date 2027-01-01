@@ -139,4 +139,13 @@ describe("a Word file they sent", () => {
     expect(kept).toBeNull();
     expect(told()).toContain("is not in the document as it is now");
   });
+
+  it("has a picture they sent put in it, which becomes the document's own", async () => {
+    const png = await (await import("sharp")).default({ create: { background: "#369", channels: 3, height: 20, width: 40 } }).png().toBuffer();
+    stored.set(`chats/${CHAT}/logo.png`, new Uint8Array(png));
+    calls = [{ name: "write_document", args: { body: `![Our logo](https://cencori.com/api/files/tensor-images/chats/${CHAT}/logo.png)\n\nHello.\n\n![x](https://elsewhere.test/a.png)`, title: "Letter" } }];
+    await say();
+    expect((kept as { body: string } | null)?.body).toMatch(/^!\[Our logo\]\(image:[0-9a-f]{32}-40x20\)\n\nHello\./);
+    expect(told()).toContain("1 of the pictures could not be put in");
+  });
 });
