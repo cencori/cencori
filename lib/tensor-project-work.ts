@@ -2,7 +2,7 @@ import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { BotJob } from "@/lib/tensor-bot-jobs";
-import type { HeldStep } from "@/lib/tensor-mac-work";
+import { askedPlace, type HeldStep } from "@/lib/tensor-mac-work";
 import { followsOnWhatsApp } from "@/lib/tensor-channels";
 import { noDashes } from "@/lib/tensor-no-dashes";
 import { gatherSteps } from "@/lib/tensor-work-steps";
@@ -405,7 +405,7 @@ const REPORT_MODEL = "maximo-atlas-1.5";
  * What Tensor says in the chat when the work is over, in its own words, from what the project's
  * conversation came back with (or why it stopped). Null when it cannot be written.
  */
-async function tellThem(job: BotJob, project: string | null, outcome: { done: string } | { failed: string }, held: HeldStep[] = [], onWhatsApp: GoesWith | null = null): Promise<string | null> {
+async function tellThem(job: BotJob, project: string | null, outcome: { done: string } | { failed: string }, held: HeldStep[] = [], onWhatsApp: GoesWith | null = null, canSayYes = true): Promise<string | null> {
   const mac = Boolean(job.mac_id);
   const { serverChatCall } = await import("@/lib/tensor-helper-call");
   const what =
@@ -414,7 +414,7 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
       : `It could not be finished. What stopped it: ${outcome.failed.slice(0, 1_000)}`;
   const where = mac ? ", in a folder on their own computer" : project ? `, in their project ${project}` : ", on a website";
   const look = mac
-    ? `The work is in their own files on their computer; they may be somewhere else now, so never tell them to open anything: say what changed, and name the files that matter. ${held.length ? `These steps were held back and are NOT done; end by asking whether to go ahead, in one question, since one yes runs all of them exactly as they are: ${JSON.stringify(held.map(({ why, command }) => ({ command, why })))}. Show each command exactly, in code marks, with a plain word on what it does. If they had already asked for it (to push, say), keep it to that one check. Anything else held back that is not among these` : "If something was held back because it needs their yes (deleting, committing or sending code out, installing, going outside the folder), it"} was NOT done: say exactly what and why it is needed, and that they do that part themselves in the coding side, on that computer. Say tests passed or a thing works only if what came back says it was run and seen.`
+    ? `The work is in their own files on their computer; they may be somewhere else now, so never tell them to open anything: say what changed, and name the files that matter. ${held.length ? `These steps were held back and are NOT done; end by asking whether to go ahead, in one question, since one yes runs all of them exactly as they are: ${JSON.stringify(held.map(({ why, command }) => askedOf(command) ?? { command, why }))}. Show each command exactly, in code marks, with a plain word on what it does; for a folder, just ask in plain words, naming it by its full place. ${canSayYes ? "" : "They answer on the computer itself, with Allow on the card under your message in the Tensor app there: say that in a few words. "} If they had already asked for it (to push, say), keep it to that one check. Anything else held back that is not among these` : "If something was held back because it needs their yes (deleting, committing or sending code out, installing, going outside the folder), it"} was NOT done: say exactly what and why it is needed, and that they do that part themselves in the coding side, on that computer. Say tests passed or a thing works only if what came back says it was run and seen.`
     : project && onWhatsApp
     ? whatsAppLook(project, onWhatsApp)
     : project
@@ -443,19 +443,25 @@ async function tellThem(job: BotJob, project: string | null, outcome: { done: st
   return text ? noDashes(text) : null;
 }
 
+/** A folder they are asked for, in the words it is asked in, or null for a command. */
+const askedOf = (command: string) => {
+  const asked = askedPlace(command);
+  return asked && (asked.does === "look" ? { look_in: asked.place, why: "to look in this folder from now on" } : { add_to_tensor: asked.place, why: "to add this folder to Tensor and work in it" });
+};
+
 /** Says in the chat what came of work done elsewhere (their own computer), in Tensor's words; `plain` when those cannot be written. */
-export async function tellInChat(admin: Admin, job: BotJob, outcome: { done: string } | { failed: string }, plain: string | null, waiting: { steps: HeldStep[]; confirm: string } | null = null): Promise<void> {
-  const told = (await tellThem(job, null, outcome, waiting?.steps).catch(() => null)) ?? plain;
+export async function tellInChat(admin: Admin, job: BotJob, outcome: { done: string } | { failed: string }, plain: string | null, waiting: { steps: HeldStep[]; /** Null where only that computer itself takes their yes. */ confirm: string | null } | null = null): Promise<void> {
+  const told = (await tellThem(job, null, outcome, waiting?.steps, null, Boolean(waiting?.confirm)).catch(() => null)) ?? plain;
   if (!told) return;
   // They agree to what they see: a command left out, or not written exactly, is shown under the message.
-  const unseen = waiting?.steps.filter((one) => !told.includes(one.command)) ?? [];
-  const content = unseen.length ? `${told}\n\n\`\`\`\n${unseen.map((one) => one.command).join("\n")}\n\`\`\`` : told;
+  const unseen = (waiting?.steps ?? []).map((one) => askedPlace(one.command)?.place ?? one.command).filter((one) => !told.includes(one));
+  const content = unseen.length ? `${told}\n\n\`\`\`\n${unseen.join("\n")}\n\`\`\`` : told;
   const { addPlainMessage, saveTrace, updatePlainChat } = await import("@/lib/tensor-chats");
   const botId = await chatBotOf(admin, job.plain_chat_id);
   const message = await addPlainMessage(admin, { chatId: job.plain_chat_id, userId: job.user_id, role: "assistant", content, status: "complete", notify: true, ...(botId ? { botId } : {}) });
   // Kept on the message, so a plain yes to it, from anywhere, is their yes to these steps (lib/tensor-plain-yes.ts).
   if (waiting) {
-    await saveTrace(admin, { messageId: message.id, chatId: job.plain_chat_id, parts: [{ type: "text", text: content }, { type: "action", name: "tensor_do", input: { action: "computer.go_ahead", confirm: waiting.confirm }, status: "done" }] })
+    await saveTrace(admin, { messageId: message.id, chatId: job.plain_chat_id, parts: [{ type: "text", text: content }, { type: "action", name: "tensor_do", input: { action: "computer.go_ahead", job: job.id, ...(waiting.confirm ? { confirm: waiting.confirm } : {}) }, status: "done" }] })
       .catch((failure) => console.error(`[Tensor Mac] Keeping what job ${job.id} asked failed`, failure));
   }
   await admin.from(TABLE).update({ result_message_id: message.id }).eq("id", job.id);

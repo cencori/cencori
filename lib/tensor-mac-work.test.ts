@@ -7,7 +7,7 @@ const seal = vi.hoisted(() => vi.fn(async () => "sealed" as string | null));
 vi.mock("@/lib/tensor-actions", () => ({ sealAction: seal }));
 vi.mock("@/lib/tensor-chats", () => ({ updatePlainChat: async () => undefined }));
 
-import { canLinkMac, finishMacJob, goAhead, hearFromMac, keepMacSteps, macLine, macOfRequest, macWorkGone, readHeld, readMac, readSteps, settleQuietMacWork, startMacWork, stopMacWork, takeMacJob, type Mac } from "./tensor-mac-work";
+import { answerMacWork, askedPlace, canLinkMac, finishMacJob, goAhead, hearFromMac, keepMacSteps, macLine, macOfRequest, macWorkGone, readHeld, readMac, readSteps, settleQuietMacWork, startMacWork, stopMacWork, takeMacJob, waitingOn, type Mac } from "./tensor-mac-work";
 
 type Row = Record<string, unknown>;
 const MAC = "11111111-1111-4111-8111-111111111111";
@@ -75,6 +75,20 @@ describe("work on their own computer", () => {
       expect(await start(admin, over)).toMatchObject({ ok: false });
       expect(tables.tensor_bot_jobs).toHaveLength(0);
     }
+  });
+
+  it("looks on the computer itself for what is not in a folder there, only where that is open", async () => {
+    const wide = mac({ folders: [{ id: "computer", name: "Whole computer" }, { id: "f1", name: "shop-app" }] });
+    const { admin, tables } = db({ macs: [wide as never] });
+    expect(await start(admin)).toMatchObject({ ok: true, folder: "shop-app" });
+    expect(await start(admin, { folder: "Whole computer", job: "Find the receipt" })).toMatchObject({ ok: true });
+    expect(await start(admin, { folder: "my-site" })).toMatchObject({ ok: true, folder: "Whole computer" });
+    expect(tables.tensor_bot_jobs.map((row) => row.mac_folder)).toEqual(["f1", "computer", "computer"]);
+    expect(tables.tensor_bot_jobs[1].job).toBe("Find the receipt");
+    expect(tables.tensor_bot_jobs[2].job).toContain('"my-site"');
+    expect(macLine([wide], MAC, true)).toContain("the whole computer");
+    expect(macLine([wide], MAC, true)).toContain("Folders: shop-app");
+    expect(macLine([mac()], MAC, true)).toContain("and nowhere else");
   });
 
   it("hands waiting work over once, and only its own", async () => {
@@ -166,12 +180,36 @@ describe("work on their own computer", () => {
   });
 
   it("does not ask from a chat when the computer keeps that to itself, and keeps waiting while it is asleep", async () => {
-    const kept = db({ macs: [mac() as never], jobs: [{ ...working }] });
+    const before = db({ macs: [mac() as never], jobs: [{ ...working }] });
+    await finishMacJob(before.admin, "u", "j", { done: "Fixed." }, MAC, HELD);
+    expect(tell).toHaveBeenLastCalledWith(before.admin, expect.anything(), expect.anything(), "Fixed.", null);
+    // An app that has the card says so by offering the whole computer.
+    const kept = db({ macs: [mac({ folders: [{ id: "computer", name: "Whole computer" }] }) as never], jobs: [{ ...working }] });
     await finishMacJob(kept.admin, "u", "j", { done: "Fixed." }, MAC, HELD);
-    expect(tell).toHaveBeenLastCalledWith(kept.admin, expect.anything(), expect.anything(), "Fixed.", null);
+    expect(tell).toHaveBeenLastCalledWith(kept.admin, expect.anything(), expect.anything(), "Fixed.", { steps: HELD, confirm: null });
+    expect(await goAhead(kept.admin, { userId: "u", chatId: "c" })).toMatchObject({ ok: false, error: expect.stringContaining("press Allow") });
+    expect(kept.tables.tensor_bot_jobs[0]!.mac_held).toEqual(HELD);
     const asleep = db({ macs: [mac({ anywhere: true, seen_at: ago(10 * 60_000) }) as never], jobs: [{ ...working, status: "done", finished_at: ago(0), mac_held: HELD }] });
     expect(await goAhead(asleep.admin, { userId: "u", chatId: "c" })).toMatchObject({ ok: false, error: expect.stringContaining("still waits") });
     expect(asleep.tables.tensor_bot_jobs[0]!.mac_held).toEqual(HELD);
+  });
+
+  it("is answered on the computer itself, once, whatever it lets be asked from elsewhere", async () => {
+    const seed = () => db({ macs: [mac() as never], jobs: [{ ...working, status: "done", finished_at: ago(0), mac_held: HELD }] });
+    const yes = seed();
+    expect(waitingOn(yes.tables.tensor_bot_jobs[0] as never)).toEqual(HELD);
+    expect(await answerMacWork(yes.admin, "u", "22222222-2222-4222-8222-222222222222", "j", true)).toMatchObject({ ok: false });
+    expect(await answerMacWork(yes.admin, "stranger", MAC, "j", true)).toMatchObject({ ok: false });
+    expect(await answerMacWork(yes.admin, "u", MAC, "j", true)).toEqual({ ok: true, next: "job-2" });
+    expect(yes.tables.tensor_bot_jobs[1]).toMatchObject({ mac_approved: [HELD[0]!.id], mac_folder: "f1" });
+    expect(await answerMacWork(yes.admin, "u", MAC, "j", true)).toMatchObject({ ok: false });
+    const no = seed();
+    expect(await answerMacWork(no.admin, "u", MAC, "j", false)).toEqual({ ok: true });
+    expect(no.tables.tensor_bot_jobs).toHaveLength(1);
+    expect(waitingOn(no.tables.tensor_bot_jobs[0] as never)).toEqual([]);
+    expect(waitingOn({ status: "done", finished_at: ago(13 * 60 * 60_000), mac_held: HELD })).toEqual([]);
+    expect(askedPlace("cd . && tensor-look '/Users/me/My files'")).toEqual({ does: "look", place: "/Users/me/My files" });
+    expect(askedPlace("cd . && tensor-look '/a' && rm b")).toBeNull();
   });
 
   it("takes a command whole or not at all", () => {

@@ -799,11 +799,11 @@ const MAC_WORK_TOOL = {
   function: {
     name: "work_on_mac",
     description:
-      "Do work in a folder on their own computer, in the background while this chat goes on: find and fix a bug, change or write code and files, run its tests, look into how something there works. For code and files kept on their own computer, in the folders listed; a project you made for them is work_on_computer instead. Name the folder as it is listed. Give one clear job with everything it needs, in their words where they said how. You can read, change files and run things there freely; deleting, committing and pushing code, installing and leaving the folder wait for their yes: put them in the job when they asked for them, and they are asked about it here, with the exact command, when the work comes back. Never say those are done before that. A card follows the work, and when it is done you tell them here what came of it. Nothing is done yet when it starts: never say it is. Ask first only when you cannot tell which folder or what they want.",
+      "Do work on their own computer, in the background while this chat goes on: find and fix a bug, change or write code and files, run its tests, look into how something there works, and, where Whole computer is open to you, find and look at any file there or control the computer itself. For code and files kept on their own computer, in the folders listed; a project you made for them is work_on_computer instead. Name the folder as it is listed. Give one clear job with everything it needs, in their words where they said how. You can read, change files and run things there freely; deleting, committing and pushing code, installing, changing anything outside the folder and controlling the computer wait for their yes: put them in the job when they asked for them, and they are asked about it here, with the exact command, when the work comes back. Never say those are done before that. A card follows the work, and when it is done you tell them here what came of it. Nothing is done yet when it starts: never say it is. Ask first only when you cannot tell which folder or what they want.",
     parameters: {
       type: "object",
       properties: {
-        folder: { type: "string", description: "The folder, by name, exactly as listed." },
+        folder: { type: "string", description: "The folder, by name, exactly as listed; Whole computer, when that is open to you, for anything not in one of them." },
         computer: { type: "string", description: "Which of their computers, by name, only when they have more than one and said which." },
         job: { type: "string", description: "The job, complete enough that nothing has to be explained again." },
       },

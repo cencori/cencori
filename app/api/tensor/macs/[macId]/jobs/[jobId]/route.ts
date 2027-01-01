@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { noStoreHeaders } from "@/lib/tensor-auth";
 import { isUuid } from "@/lib/tensor-chats";
 import { authenticateTensorDataRequest } from "@/lib/tensor-data";
-import { finishMacJob, keepMacSteps, readHeld, readSteps, takeMacJob } from "@/lib/tensor-mac-work";
+import { answerMacWork, finishMacJob, keepMacSteps, readHeld, readSteps, takeMacJob } from "@/lib/tensor-mac-work";
 
 type Context = { params: Promise<{ macId: string; jobId: string }> };
 
@@ -23,6 +23,11 @@ export async function POST(request: NextRequest, context: Context) {
   try {
     if (body.state === "taken") return json({ wanted: await takeMacJob(admin, user.id, macId, jobId) });
     if (body.state === "going") return json({ wanted: await keepMacSteps(admin, user.id, macId, jobId, Array.isArray(body.steps) ? readSteps(body.steps) : null) });
+    // Allow or Don't allow, pressed on the card in the app on this computer.
+    if (body.state === "approved" || body.state === "refused") {
+      const answered = await answerMacWork(admin, user.id, macId, jobId, body.state === "approved");
+      return answered.ok ? json({ wanted: false, ...(answered.next ? { next: answered.next } : {}) }) : json({ error: answered.error }, 409);
+    }
     if (body.state !== "done" && body.state !== "failed") return json({ error: "That is not a state." }, 400);
     if (Array.isArray(body.steps)) await keepMacSteps(admin, user.id, macId, jobId, readSteps(body.steps));
     const outcome = body.state === "done" ? { done: text || "It finished without saying what it did." } : { failed: text || "It stopped without saying why." };

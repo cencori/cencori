@@ -550,7 +550,7 @@ const ACTIONS: Action[] = [
   {
     name: "computer.go_ahead",
     area: "computer",
-    description: "Run what work on their own computer held back for their yes (deleting, committing, pushing, installing), exactly as it was shown to them. All of it: when they want only part, do not use this; start the work again (work_on_mac) with what they do want.",
+    description: "Run what work on their own computer held back for their yes (deleting, committing, pushing, installing, changing or controlling the computer, adding a folder to Tensor), exactly as it was shown to them. All of it: when they want only part, do not use this; start the work again (work_on_mac) with what they do want.",
     params: { job: { type: "string", description: "Leave out: the latest work from this chat that is waiting." } },
     required: [],
     confirm: true,

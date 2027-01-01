@@ -2,6 +2,7 @@ import "server-only";
 
 import type { createAdminClient } from "@/lib/supabaseAdmin";
 import type { Bot } from "@/lib/tensor-bots";
+import { waitingOn } from "@/lib/tensor-mac-work";
 import { noDashes } from "@/lib/tensor-no-dashes";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -53,7 +54,7 @@ export type BotJob = {
 
 /** `projectId`: null once the project it was on is deleted, so its card offers no way into it. */
 export function jobJson(job: BotJob) {
-  return { id: job.id, job: job.job, status: job.status, error: job.error, startedAt: job.started_at, finishedAt: job.finished_at, resultMessageId: job.result_message_id, steps: job.steps ?? [], projectId: job.task_id ?? null };
+  return { id: job.id, job: job.job, status: job.status, error: job.error, startedAt: job.started_at, finishedAt: job.finished_at, resultMessageId: job.result_message_id, steps: job.steps ?? [], projectId: job.task_id ?? null, ...(job.mac_id ? { waiting: waitingOn(job) } : {}) };
 }
 
 export async function readJob(admin: Admin, userId: string, id: string): Promise<BotJob | null> {
