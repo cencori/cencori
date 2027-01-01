@@ -16,7 +16,7 @@ const BODY_CHARS = 160;
 /** How long after sending Expo is asked whether it reached the phone: it knows within moments. */
 const RECEIPTS_AFTER_MS = 30_000;
 
-export type BotPush = { userId: string; botId: string | null; botName: string; chatId: string; text: string; /** Said in one of their channels: tapping it opens that. */ channel?: boolean };
+export type BotPush = { userId: string; botId: string | null; botName: string; chatId: string; text: string; /** Said by one of the bots beside their main chat (a channel): from its face, and tapping it opens that. */ channel?: { avatar: unknown } | null };
 
 export async function savePushToken(admin: Admin, userId: string, token: string, platform: string | null): Promise<void> {
   const { error } = await admin
@@ -79,7 +79,7 @@ export async function pushToPerson(admin: Admin, push: BotPush): Promise<void> {
       title: push.botName,
       body,
       // From the bot, as a message: its face (web's /api/face/avatar), and its conversation.
-      sender: { id: push.botId ?? push.chatId, name: push.botName, image: await faceUrl(admin, push.userId, push.botId), conversation: push.chatId },
+      sender: { id: push.botId ?? push.chatId, name: push.botName, image: push.channel ? faceUrlFor({ id: push.chatId, kind: "bot", avatar: push.channel.avatar }) : await faceUrl(admin, push.userId, push.botId), conversation: push.chatId },
       // Where tapping it opens in the app: this bot's conversation.
       url: push.botId ? `tensor://bot/${push.botId}` : `tensor://${push.channel ? "channel" : "chat"}/${push.chatId}`,
       // One notification per conversation: a newer message replaces the older.

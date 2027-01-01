@@ -59,16 +59,26 @@ export async function PATCH(request: NextRequest, context: Context) {
   try {
     const chat = await readPlainChat(session.admin, session.user.id, (await context.params).chatId);
     if (!chat) return json({ error: "That chat does not exist." }, 404);
-    // A channel (lib/tensor-chat-channels.ts): its name and icon, together or either one. Given
-    // a new name alone, the icon is chosen again to go with it.
-    if (chat.channel_icon && (body.title !== undefined || body.icon !== undefined)) {
-      const [{ cleanChannelIcon, cleanChannelName }, { iconFor }] = await Promise.all([import("@/lib/tensor-chat-channels"), import("@/lib/tensor-channel-icon-pick")]);
+    // A channel (lib/tensor-chat-channels.ts): its name, role, face and icon, any of them. Given
+    // a new name, the icon (for apps from before faces) is chosen again to go with it.
+    if (chat.channel_icon && [body.title, body.icon, body.role, body.avatar].some((one) => one !== undefined)) {
+      const [{ cleanChannelIcon, cleanChannelName, cleanChannelRole }, { cleanAvatar }, { iconFor }] = await Promise.all([import("@/lib/tensor-chat-channels"), import("@/lib/tensor-bots"), import("@/lib/tensor-channel-icon-pick")]);
       const title = body.title === undefined ? undefined : cleanChannelName(body.title);
+      if (title === null) return json({ error: "A bot needs a name." }, 400);
+      const role = body.role === undefined ? undefined : cleanChannelRole(body.role);
+      if (body.role !== undefined && role === undefined) return json({ error: "A role is said in words." }, 400);
+      const avatar = body.avatar === undefined ? undefined : cleanAvatar(body.avatar);
+      if (body.avatar !== undefined && avatar === undefined) return json({ error: "That is not a face." }, 400);
       const icon = body.icon !== undefined ? cleanChannelIcon(body.icon) : title && title !== chat.title ? ((await iconFor(title)) ?? undefined) : undefined;
-      if (title === null) return json({ error: "A channel needs a name." }, 400);
       if (icon === null) return json({ error: "A channel's icon is one emoji." }, 400);
-      await updatePlainChat(session.admin, chat.id, { title, icon });
-      return json({ ok: true, title: title ?? chat.title, icon: icon ?? chat.channel_icon });
+      await updatePlainChat(session.admin, chat.id, { title, icon, role, avatar });
+      return json({
+        ok: true,
+        title: title ?? chat.title,
+        icon: icon ?? chat.channel_icon,
+        role: role === undefined ? (chat.channel_role ?? null) : role,
+        avatar: avatar === undefined ? (chat.channel_avatar ?? null) : avatar,
+      });
     }
     if (body.title !== undefined) {
       const title = normalizeTaskTitle(body.title);

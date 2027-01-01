@@ -147,7 +147,7 @@ describe("searching and reading their chats", () => {
     expect(first).toMatchObject({ chatId: "main", title: "Main chat" });
     expect(first!.snippet).toContain("780k per MW");
     expect(first!.more?.[0]?.snippet).toContain("party");
-    expect(second).toMatchObject({ title: "Channel: Books" });
+    expect(second).toMatchObject({ title: "Bot: Books" });
   });
 
   it("reads a long chat around what is being looked for", async () => {

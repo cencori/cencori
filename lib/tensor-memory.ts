@@ -551,7 +551,7 @@ async function describeChats(admin: Admin, userId: string, rows: TurnRow[], quer
   const plainTitles = new Map(
     (plain.data ?? []).map((row: { id: string; title: string | null; channel_icon?: string | null }) => [
       row.id,
-      row.id === main ? "Main chat" : row.channel_icon ? `Channel: ${row.title ?? "untitled"}` : row.title,
+      row.id === main ? "Main chat" : row.channel_icon ? `Bot: ${row.title ?? "untitled"}` : row.title,
     ]),
   );
   const projectNames = new Map((tasks.data ?? []).map((row: { id: string; project_name: string | null }) => [row.id, row.project_name]));

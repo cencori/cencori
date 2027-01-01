@@ -67,7 +67,7 @@ const ABILITIES: Ability[] = [
   },
   { tools: ["watch_email"], what: "Watch their email and tell them about it the way they ask: every one as it comes, only what matters, only from some people, at set times, or not at all." },
   { tools: ["choose_model"], what: "Switch the model you answer them with, on plans that include choosing (Max and Ultra)." },
-  { topic: "channels", tools: ["make_channel"], what: "Keep a separate conversation for one topic, a channel with a name of its own beside this chat, so long research or daily updates do not crowd out everything else. You are the same there and remember across all of them." },
+  { topic: "channels", tools: ["make_channel"], what: "Make them a bot of their own beside this chat, with a name, a face, a role and its own conversation, for one kind of work or one topic, so long research or daily updates do not crowd out everything else. You are the same there and remember across all of them." },
   { tools: ["rename_yourself"], what: "Take a new name when they give you one." },
   { tools: ["check_usage"], what: "Tell them how much of their plan they have used and what is left." },
   { tools: ["show_picks", "show_basket", "show_approval", "show_order"], what: "Order food and shopping for them from start to finish, in cards: photos to choose from, a basket they can change, a price they approve by holding a button, and the order on a map. You follow the order yourself and text them when it sets off and when the rider is there." },

@@ -356,6 +356,33 @@ const ACTIONS: Action[] = [
     },
   },
   {
+    name: "channel.update",
+    area: "bots",
+    description:
+      "Change one of the bots they keep beside their main chat (those made with make_channel): its name, or its role, which is what it is there to do and how. The role you give replaces the one it has, so carry over what still holds. An empty role takes it away.",
+    params: {
+      bot: { type: "string", description: "Which, by its name. Leave out for the one this conversation is." },
+      name: { type: "string", description: "Its new name." },
+      role: { type: "string", description: "Its whole role from now on, written to it, in their words where they said how." },
+    },
+    required: [],
+    run: async (context, input) => {
+      const { cleanChannelName, cleanChannelRole, findChannel, theirChannels } = await import("@/lib/tensor-chat-channels");
+      const theirs = await theirChannels(context.admin, context.userId);
+      const asked = String(input.bot ?? "").trim();
+      const found = asked ? findChannel(theirs, asked) : (theirs.find((one) => one.id === context.chatId) ?? null);
+      if (!found) throw new ActionError(asked ? `They have no bot called "${asked}" beside their main chat.` : "This conversation is not one of their bots: say which one, by its name.");
+      const name = input.name === undefined ? undefined : cleanChannelName(input.name);
+      const role = input.role === undefined ? undefined : cleanChannelRole(input.role);
+      if (name === null) throw new ActionError("It needs a name.");
+      if (name === undefined && role === undefined) throw new ActionError("Say what to change: its name or its role.");
+      if (name && theirs.some((one) => one.id !== found.id && one.name.toLowerCase() === name.toLowerCase())) throw new ActionError(`They already have a bot called ${name}.`);
+      const { updatePlainChat } = await import("@/lib/tensor-chats");
+      await updatePlainChat(context.admin, found.id, { title: name, role });
+      return { bot: name ?? found.name, role: role === undefined ? found.role : role };
+    },
+  },
+  {
     name: "bots.list",
     area: "bots",
     description: "Their bots: each one's name, role and what it can do.",

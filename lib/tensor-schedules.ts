@@ -315,7 +315,7 @@ export const SCHEDULE_TOOLS = [
           days: { type: "string", description: 'For weekly: the days, like "mon,thu".' },
           day_of_month: { type: "integer", description: "For monthly: the day of the month, 1 to 31 (the month's last day when it has fewer)." },
           date: { type: "string", description: 'For once: the date, like "2026-12-24".' },
-          channel: { type: "string", description: "Only to post it in one of their channels instead of this chat: the channel's name." },
+          channel: { type: "string", description: "Only to post it with one of the bots they keep beside their main chat, instead of here: its name." },
         },
         required: ["title", "task", "repeat", "time"],
       },

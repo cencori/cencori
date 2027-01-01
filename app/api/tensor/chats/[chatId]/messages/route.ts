@@ -902,11 +902,12 @@ const CHANNEL_TOOL = {
   function: {
     name: "make_channel",
     description:
-      "Make a channel: a separate conversation with you for one topic, beside their main chat and any other channels. You can from the main chat and from a channel. Only when they asked for one or agreed to your offer. It opens with what you say in opening, so carry over what matters from here.",
+      "Make a bot beside their main chat: a name, a face, and a conversation of its own for one kind of work or one topic. It is you there too, with the same memory. You can from the main chat and from another bot. Only when they asked for one or agreed to your offer. It opens with what you say in opening, so carry over what matters from here.",
     parameters: {
       type: "object",
       properties: {
-        name: { type: "string", description: "What it is about, one to four words, in their words." },
+        name: { type: "string", description: "What they call it: a person's name, or what it is about in one to four words, in their words." },
+        role: { type: "string", description: "What it is there to do and how, from what they said, written to it (\"Keep my invoices in order. Be strict about late payers.\"). Leave out when they only want a topic kept apart." },
         icon: { type: "string", enum: [...CHANNEL_ICONS], description: "The one nearest to what it is about; 💬 when none is." },
         opening: { type: "string", description: "Your first message there, to them: where the topic stands (what they told you here, what was found or decided) and what comes next. Short when there is little to carry over." },
       },
@@ -3125,7 +3126,7 @@ export async function POST(request: NextRequest, context: Context) {
                 "error" in read
                   ? read
                   : action.input.channel && !into
-                    ? { error: `They have no channel called "${action.input.channel}". Make it first with make_channel, or leave channel out to schedule it here.` }
+                    ? { error: `They have no bot called "${action.input.channel}". Make it first with make_channel, or leave channel out to schedule it here.` }
                     : await createSchedule(admin, { userId: user.id, place: { kind: "plain", chatId: into?.id ?? chat.id }, schedule: read });
               if ("error" in made) {
                 step = { type: "action", ...action, status: "failed", error: made.error };
@@ -3326,20 +3327,20 @@ export async function POST(request: NextRequest, context: Context) {
               }
             } else if (action.name === "make_channel") {
               const made = texting
-                ? await channelsLib!.makeChannel(admin, user.id, { name: action.input.name, icon: pictureIcon(action.input.icon), opening: noDashes(action.input.opening ?? "") }).catch((error: unknown) => {
+                ? await channelsLib!.makeChannel(admin, user.id, { name: action.input.name, icon: pictureIcon(action.input.icon), role: action.input.role, opening: noDashes(action.input.opening ?? "") }).catch((error: unknown) => {
                     console.error("[Tensor Chats] Making a channel failed", error);
                     return { ok: false as const, error: "It could not be made just now." };
                   })
-                : { ok: false as const, error: "Channels are made in their main chat or in another channel." };
+                : { ok: false as const, error: "These are made in their main chat or in another of their bots." };
               if (!made.ok) {
                 step = { type: "action", name: action.name, input: { name: action.input.name ?? "" }, status: "failed", error: made.error };
                 result = { error: made.error };
               } else {
                 if (!made.existed) channels = [made.channel, ...channels];
-                step = { type: "action", name: action.name, input: { channelId: made.channel.id, name: made.channel.name, icon: made.channel.icon }, status: "done" };
+                step = { type: "action", name: action.name, input: { channelId: made.channel.id, name: made.channel.name, icon: made.channel.icon, ...(made.channel.role ? { role: made.channel.role } : {}) }, status: "done" };
                 result = made.existed
-                  ? { channel: made.channel.name, note: "They have this channel already; nothing new was made, and your opening was not said there. A card here opens it." }
-                  : { channel: made.channel.name, note: "Made, with your opening said in it. A card here opens it: say so in a few words and leave the topic to that channel. To schedule something there, call schedule_task with this channel's name." };
+                  ? { bot: made.channel.name, note: "They have this one already; nothing new was made, and your opening was not said there. A card here opens it." }
+                  : { bot: made.channel.name, note: "Made, with your opening said in it. A card here opens it: say so in a few words and leave that work to it. To schedule something there, call schedule_task with its name as the channel." };
               }
             } else if (action.name === "make_bot" && !bots) {
               step = { type: "action", ...action, status: "failed", error: "Bots are not available on this account yet." };
@@ -3491,7 +3492,7 @@ export async function POST(request: NextRequest, context: Context) {
           // name they gave it. Not the hello: they are in the app, and it waits for them there.
           if (!chatBot && texting && (textKind || scheduledRun) && status === "complete" && answer.trim()) {
             waitUntil(
-              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: `${tensorName ?? "Tensor"}${channel ? ` in ${channel.name}` : ""}`, channel: channel !== null, chatId: chat.id, text: voiceNote && stretch().trim() === voiceNote.words ? "Sent you a voice note" : noDashes(answer) }),
+              (await import("@/lib/tensor-push")).pushToPerson(admin, { userId: user.id, botId: null, botName: channel?.name ?? tensorName ?? "Tensor", channel: channel && { avatar: channel.avatar }, chatId: chat.id, text: voiceNote && stretch().trim() === voiceNote.words ? "Sent you a voice note" : noDashes(answer) }),
             );
           }
           const last = parts.slice(keptParts);
@@ -3690,7 +3691,7 @@ function readAction(call: ToolCall): { name: ChatAction; input: Record<string, s
   }
   if (call.function.name === "make_channel") {
     const name = text("name", 60);
-    return name ? { name: "make_channel", input: { name, icon: text("icon", 24), opening: text("opening", 4000) } } : null;
+    return name ? { name: "make_channel", input: { name, icon: text("icon", 24), role: text("role", 600), opening: text("opening", 4000) } } : null;
   }
   if (call.function.name === "make_bot") {
     const name = text("name", 40);

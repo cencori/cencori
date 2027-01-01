@@ -9,7 +9,7 @@ const { bestPart, nearest, wantedFrom } = await import("@/lib/tensor-relevance")
 
 type Said = { chat_id: string; role: string; content: string; created_at: string };
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 28, 9, minute)).toISOString();
-const channel = (id: string, name: string) => ({ id, name, icon: "💬", createdAt: at(0), updatedAt: at(0) });
+const channel = (id: string, name: string) => ({ id, name, icon: "💬", role: null, avatar: null, createdAt: at(0), updatedAt: at(0) });
 const arcie = channel("arcie", "Arcie Industries");
 const research = channel("research", "Research");
 
