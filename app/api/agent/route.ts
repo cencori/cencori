@@ -22,6 +22,7 @@ import { COPILOT_FILES_REQUEST_BUDGET, sanitizeFiles, sanitizeImages, withFiles,
 import { COPILOT_DAILY_LIMITS, COPILOT_TOKEN_RATE_USD_PER_MILLION, PLAN_NAMES, copilotVisionModel, resolveCopilotModel } from "@/lib/console/copilot";
 import { deductCredits, getCreditsBalance, isCreditBalanceExhausted } from "@/lib/credits";
 import { limitPublicAi } from "@/lib/public-ai-guard";
+import { dsmlCalls, dsmlGate, dsmlStart } from "@/lib/tensor-dsml";
 
 type ChatMessage = {
     role: "user" | "assistant";
@@ -86,6 +87,14 @@ const GATEWAY_BASE_URL = process.env.CENCORI_GATEWAY_URL || "https://api.cencori
 // Tool rounds per answer before the model must reply, and the most of one
 // tool's JSON the model sees.
 const MAX_TOOL_ROUNDS = 5;
+const NO_TOOLS_NOTE = "[Copilot's note, not written by the user: you cannot use tools now. Answer in words from what you have found, and say what you could not check. Do not mention this note.]";
+const CALL_AGAIN_NOTE = "[Copilot's note, not written by the user: your last tool call came out as text instead of a call. Make it again as a proper tool call. Do not mention this note.]";
+
+/** A reply as the model should see it again: one kept with tool-call markup in it would teach it to write more. */
+function withoutMarkup(message: { role: "user" | "assistant"; content: string }): ChatCompletionMessageParam {
+    const at = message.role === "assistant" ? dsmlStart(message.content) : -1;
+    return { role: message.role, content: at < 0 ? message.content : message.content.slice(0, at).trim() || "(No answer was given.)" };
+}
 
 // Copilot is free, capped per organization per UTC day by plan (0 = no cap).
 const MAX_TOOL_OUTPUT_CHARS = 12_000;
@@ -426,11 +435,11 @@ export async function POST(request: NextRequest) {
             const earlier = history
                 ? [
                     ...(history.summary ? [{ role: "system" as const, content: `EARLIER IN YOUR CONVERSATION WITH THE OWNER (a summary, oldest first)\n${history.summary}` }] : []),
-                    ...history.messages.map((message): ChatCompletionMessageParam => ({ role: message.role, content: message.content })),
+                    ...history.messages.map(withoutMarkup),
                 ]
                 : lightweightConversation
                     ? []
-                    : messages.slice(0, -1).map((message): ChatCompletionMessageParam => ({ role: message.role, content: message.content }));
+                    : messages.slice(0, -1).map(withoutMarkup);
             return [
                 { role: "system", content: SYSTEM_PROMPT },
                 ...(docsSurface ? [{ role: "system" as const, content: user ? DOCS_SURFACE_NOTE : `${DOCS_SURFACE_NOTE}\n${DOCS_SIGNED_OUT_NOTE}` }] : []),
@@ -503,8 +512,10 @@ export async function POST(request: NextRequest) {
                     // Tool loop: stream each round; when the model asks for
                     // tools, drop any preamble it streamed, run them, and go
                     // again. A round without tool calls is the answer.
+                    let askedAgain = false;
                     for (let round = 0; round < MAX_TOOL_ROUNDS + 1; round++) {
                         const finalRound = round === MAX_TOOL_ROUNDS;
+                        if (tools && finalRound) agentMessages.push({ role: "user", content: NO_TOOLS_NOTE });
                         const result = await gateway.chat.completions.create({
                             model: agentModel,
                             messages: agentMessages,
@@ -521,6 +532,14 @@ export async function POST(request: NextRequest) {
                         }, { signal: request.signal });
 
                         let content = "";
+                        // DeepSeek at times writes its tool calls as text, in markup: never shown,
+                        // and run below as the calls it meant.
+                        const gate = dsmlGate();
+                        const say = (words: string) => {
+                            if (!words) return;
+                            content += words;
+                            send({ content: words });
+                        };
                         const calls = new Map<number, { id: string; name: string; args: string }>();
                         for await (const chunk of result) {
                             if (chunk.usage) {
@@ -530,10 +549,7 @@ export async function POST(request: NextRequest) {
                                 modelCostUsd += Number((chunk as { cost_usd?: number }).cost_usd) || 0;
                             }
                             const delta = chunk.choices[0]?.delta;
-                            if (delta?.content) {
-                                content += delta.content;
-                                send({ content: delta.content });
-                            }
+                            if (delta?.content) say(gate.feed(delta.content));
                             for (const call of delta?.tool_calls ?? []) {
                                 const entry = calls.get(call.index) ?? { id: "", name: "", args: "" };
                                 if (call.id) entry.id = call.id;
@@ -541,6 +557,23 @@ export async function POST(request: NextRequest) {
                                 if (call.function?.arguments) entry.args += call.function.arguments;
                                 calls.set(call.index, entry);
                             }
+                        }
+
+                        const { rest, leak } = gate.end();
+                        say(rest);
+                        if (leak !== null) {
+                            const meant = tools && !finalRound ? dsmlCalls(leak, `dsml_${round}`) : [];
+                            console.warn("[Cencori Agent] A tool call came out as text", { model: agentModel, round, read: meant.map((call) => call.function.name) });
+                            for (const call of meant) calls.set(1000 + calls.size, { id: call.id, name: call.function.name, args: call.function.arguments });
+                            if (calls.size === 0 && !askedAgain && (!content.trim() || (tools && !finalRound))) {
+                                // Unreadable, or no tools left to run it: asked once more.
+                                askedAgain = true;
+                                if (content) send({ discard: true });
+                                if (!finalRound) agentMessages.push({ role: "user", content: tools ? CALL_AGAIN_NOTE : NO_TOOLS_NOTE });
+                                round -= 1;
+                                continue;
+                            }
+                            if (calls.size === 0 && !content.trim()) say("I couldn't finish looking that up. Ask me again, or narrow it down to one thing.");
                         }
 
                         if (calls.size === 0 || !tools) {

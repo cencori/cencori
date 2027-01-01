@@ -114,7 +114,7 @@ export const COPILOT_TOOLS: ChatCompletionFunctionTool[] = [
         function: {
             name: "search_requests",
             description:
-                "Search the current project's AI request log, newest first. Use for specific requests, errors, slow calls, or a given model/provider.",
+                "Search the current project's AI request log, newest first unless sort is asc. Use for specific requests, errors, slow calls, or a given model/provider.",
             parameters: {
                 type: "object",
                 properties: {
@@ -126,6 +126,7 @@ export const COPILOT_TOOLS: ChatCompletionFunctionTool[] = [
                     model: { type: "string", description: "Exact model id." },
                     provider: { type: "string", description: "Exact provider id." },
                     min_latency_ms: { type: "number", description: "Only requests at least this slow." },
+                    sort: { type: "string", enum: ["desc", "asc"], description: "desc (default) is newest first; asc is oldest first in the range." },
                     limit: { type: "number", description: "Max rows, default 15, max 30." },
                 },
             },
@@ -308,7 +309,7 @@ export async function runCopilotTool(name: string, args: Args, ctx: CopilotToolC
                 .select("id, created_at, status, model, provider, total_tokens, cost_usd, latency_ms, error_message, environment, fallback_provider, fallback_model")
                 .eq("project_id", project!.id)
                 .gte("created_at", since(args.range))
-                .order("created_at", { ascending: false })
+                .order("created_at", { ascending: args.sort === "asc" })
                 .limit(clampLimit(args.limit, 15, 30));
             if (typeof args.status === "string" && args.status) query = query.eq("status", args.status);
             if (typeof args.model === "string" && args.model) query = query.eq("model", args.model);

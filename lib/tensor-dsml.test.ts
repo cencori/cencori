@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dsmlCalls, dsmlMaybe, dsmlStart, withoutBareReaction } from "@/lib/tensor-dsml";
+import { dsmlCalls, dsmlGate, dsmlMaybe, dsmlStart, withoutBareReaction } from "@/lib/tensor-dsml";
 
 const LEAKED = `Let me have a look.<｜DSML｜function_calls>
 <｜DSML｜invoke name="use_app">
@@ -8,6 +8,35 @@ const LEAKED = `Let me have a look.<｜DSML｜function_calls>
 <｜DSML｜parameter name="input" string="false">{"accountId": "3578310000000008002", "limit": 25}</｜DSML｜parameter>
 </｜DSML｜invoke>
 </｜DSML｜function_calls>`;
+
+describe("an answer split as it streams", () => {
+  const stream = (text: string, size: number) => {
+    const gate = dsmlGate();
+    let shown = "";
+    for (let at = 0; at < text.length; at += size) shown += gate.feed(text.slice(at, at + size));
+    const { rest, leak } = gate.end();
+    return { leak, shown: shown + rest };
+  };
+  // What Copilot showed on 1 January 2027, asked "What changed in this project?".
+  const call = (model: string) =>
+    `<｜｜DSML｜｜ invoke name="search_requests">\n<｜｜DSML｜｜ parameter name="range" string="true">30d</｜｜DSML｜｜ parameter>\n<｜｜DSML｜｜ parameter name="model" string="true">${model}</｜｜DSML｜｜ parameter>\n<｜｜DSML｜｜ parameter name="limit" string="false">1</｜｜DSML｜｜ parameter>\n<｜｜DSML｜｜ parameter name="sort" string="true">asc</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>`;
+  const COPILOT = `<｜｜DSML｜｜ calls>\n${call("maximo-atlas-1.5")}\n${call("soltura-4")}\n</｜｜DSML｜｜ calls>`;
+
+  it("never shows the markup, however it is cut into pieces, and reads its calls", () => {
+    for (const size of [1, 3, 7, 50, 5000]) {
+      const { leak, shown } = stream(`Let me look.${COPILOT}`, size);
+      expect(shown).toBe("Let me look.");
+      expect(dsmlCalls(leak!).map(({ function: { name, arguments: args } }) => [name, JSON.parse(args)])).toEqual([
+        ["search_requests", { limit: 1, model: "maximo-atlas-1.5", range: "30d", sort: "asc" }],
+        ["search_requests", { limit: 1, model: "soltura-4", range: "30d", sort: "asc" }],
+      ]);
+    }
+  });
+
+  it("shows everything of an ordinary answer, a last < included", () => {
+    for (const size of [1, 4, 100]) expect(stream("Latency is a < b, and p95 <", size)).toEqual({ leak: null, shown: "Latency is a < b, and p95 <" });
+  });
+});
 
 describe("tool calls written as DeepSeek markup", () => {
   it("finds where the markup starts", () => {

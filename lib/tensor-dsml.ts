@@ -53,6 +53,37 @@ export function dsmlMaybe(text: string): number {
   return /^<\s*((?:[｜|]\s*){1,2}(D(S(M(L)?)?)?)?)?$/.test(tail) ? tail.length : 0;
 }
 
+/**
+ * Splits an answer as it streams: `feed` gives back the words that may be shown, and what comes from
+ * the markup on is kept aside. `end`, once it is over, gives the last words held back, and the markup.
+ */
+export function dsmlGate() {
+  let said = "";
+  let held = "";
+  let leak: string | null = null;
+  return {
+    feed(text: string): string {
+      if (leak !== null) {
+        leak += text;
+        return "";
+      }
+      const piece = held + text;
+      const at = dsmlStart(piece, said);
+      const upTo = at >= 0 ? at : piece.length - dsmlMaybe(piece);
+      const shown = piece.slice(0, upTo);
+      if (at >= 0) leak = piece.slice(at);
+      held = at >= 0 ? "" : piece.slice(upTo);
+      said += shown;
+      return shown;
+    },
+    end(): { rest: string; leak: string | null } {
+      const rest = held;
+      held = "";
+      return { rest, leak };
+    },
+  };
+}
+
 export type DsmlCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 
 const INVOKE = /<[^<>]*?DSML[^<>]*?invoke\s+name\s*=\s*"([^"]+)"\s*>([\s\S]*?)<\/[^<>]*?DSML[^<>]*?invoke\s*>/g;
