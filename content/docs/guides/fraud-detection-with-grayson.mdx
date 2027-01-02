@@ -1,0 +1,200 @@
+---
+title: "Fraud Detection with Grayson"
+description: "Score transactions, applications and accounts for fraud risk with calibrated probabilities your rules engine can threshold. The fraud cases Grayson handles, zero data retention, and the limits to know before you ship."
+section: "Guides"
+order: 20
+---
+
+Grayson (`grayson-1`, from Muken) is a judgment model: you send a **state** — an account, a transaction, an application, as text or JSON — plus **typed questions**, and it returns one answer per question with probabilities. It never writes prose, and it never makes the decision. Your rules engine thresholds the number and acts.
+
+That split is the point. A risk team can set a cut-off, watch it in production, and move it without retraining anything. The model's job is to be calibrated; the policy stays yours.
+
+This guide covers the fraud cases Grayson is used for, how to wire a scoring call, what zero data retention actually means here, and the limits that decide your integration.
+
+## The fraud cases it covers
+
+Grayson has no built-in fraud classifier. Each case below is a question **you** write against the state you send, which means you can change thresholds and add typologies per customer without a new deployment. The cases that map cleanly:
+
+| Case | The question you ask |
+|------|----------------------|
+| **Card-not-present / payment fraud** | "Is this transaction likely unauthorised by the cardholder?" |
+| **Account takeover** | "Does this session look like the account owner or someone who took it over?" |
+| **Application fraud and synthetic identity** | "Is this applicant who they claim to be, given the details supplied?" |
+| **Mule accounts** | "Is this account receiving and moving funds on behalf of someone else?" |
+| **Chargeback and dispute abuse** | "Is this dispute consistent with genuine fraud, or with abuse of the dispute process?" |
+| **Refund and promotion abuse** | "Is this refund request consistent with the account's history?" |
+| **Onboarding and merchant risk** | "Is this business listing or job posting a front?" |
+| **Claims and expense misrepresentation** | "Does this claim match the facts supplied?" |
+
+Every one of these is a text or JSON judgement. Grayson **does not read images** — no receipt photos, ID scans or screenshots. If your case needs the picture, send the text state to Grayson and the image to a Clef model (see [Images](#limits)).
+
+## Prerequisites
+
+- A Cencori project and API key (`csk_...`)
+- `npm install cencori`
+- Optionally, your own Muken key added as a `muken` provider key in [Project Settings](/docs/platform/project-settings) — calls on your own key are not billed
+
+## Step 1 — Build the state
+
+Send the facts your investigator would look at, as JSON. Nothing is inferred for you: if a signal is not in the state, Grayson cannot weigh it.
+
+```typescript
+// lib/fraud-state.ts
+export interface FraudState {
+  amount: number;
+  currency: string;
+  channel: 'card_present' | 'card_not_present' | 'transfer';
+  account_age_days: number;
+  account: {
+    kyc_level: 'none' | 'bvn' | 'full';
+    prior_chargebacks: number;
+    usual_amount_band: [number, number];
+    usual_countries: string[];
+  };
+  txn: {
+    country: string;
+    device_id: string;
+    device_first_seen_days_ago: number;
+    ip_country: string;
+    hour_local: number;
+  };
+  history_summary: string; // the six-month pattern in a line or two
+}
+```
+
+Keep it compact. The state is capped at 64 KiB, and it counts toward the same 32k-token budget as your questions.
+
+## Step 2 — Ask typed questions
+
+Three question types: `noul` (yes/no, returns one probability), `choice` (1–255 options, returns the pick plus the full distribution), `score` (2–10 ordered levels).
+
+```typescript
+// lib/score-fraud.ts
+import { Cencori } from 'cencori';
+import type { FraudState } from './fraud-state';
+
+const cencori = new Cencori({ apiKey: process.env.CENCORI_API_KEY });
+
+export async function scoreFraud(state: FraudState) {
+  const result = await cencori.judgment.judge({
+    model: 'grayson-1',
+    state,
+    questions: {
+      is_fraud: {
+        type: 'noul',
+        instructions: 'Is this transaction likely unauthorised by the account holder?',
+        criteria: {
+          true: 'Amount, channel, device or country break the account history.',
+          false: 'Behaviour is consistent with the account history.',
+        },
+      },
+      typology: {
+        type: 'choice',
+        instructions: 'Which fraud typology does this most resemble?',
+        criteria: {
+          none: 'No fraud signal',
+          stolen_card: 'Card details used by someone else',
+          account_takeover: 'The account itself is under someone else\'s control',
+          mule: 'Funds moved on behalf of a third party',
+          friendly_fraud: 'The holder is disputing their own transaction',
+        },
+      },
+      risk: {
+        type: 'score',
+        instructions: 'Rate the overall fraud risk of this transaction.',
+        criteria: ['Negligible', 'Low', 'Elevated', 'High', 'Severe'],
+      },
+    },
+  });
+
+  return result.answers;
+}
+```
+
+Batch the questions you need into one call. A call is one flat set of independent questions — there is no loop and no tool use, so a five-question batch costs far less than five calls.
+
+## Step 3 — Threshold on `probabilities`, not `confidence`
+
+`noul` gives you a single number: the probability the answer is yes. `choice` and `score` give you the pick, a `confidence`, and the full distribution.
+
+```typescript
+const answers = await scoreFraud(state);
+
+const pFraud = answers.is_fraud.type === 'noul' ? answers.is_fraud.noul : 0;
+
+if (pFraud >= 0.9) {
+  return { action: 'block', pFraud };
+}
+if (pFraud >= 0.6) {
+  return { action: 'review', pFraud, typology: answers.typology };
+}
+return { action: 'allow', pFraud };
+```
+
+Two rules that matter here:
+
+- **Set your threshold from your false-positive budget, not from the model's output.** Ask what share of genuine customers you can afford to hold, then pick the cut-off that meets it.
+- **`confidence` is not a calibrated probability.** It describes how peaked the distribution is, computed on Cencori's side, not returned by the model. Threshold on `probabilities`, and never treat `confidence` as "the chance we are right".
+
+Log `pFraud` on every call, including the allowed ones. That column is what lets you move the threshold later and show the board what the move did.
+
+## Zero data retention
+
+Fraud data is customer data, so this is usually the first question a bank's legal team asks. Two separate guarantees apply, and they stack:
+
+**At the model provider.** Muken keeps no prompts or replies, for every customer, on every call — not a setting that has to be switched on. Cencori records Grayson in its zero-retention list on that basis, which is what puts `zero_data_retention: true` on `grayson-1` in [`GET /v1/models`](/docs/api/models).
+
+**At Cencori.** By default Cencori logs request metadata: model, tokens, cost, latency, status and errors. If your customer needs the request body kept nowhere either, turn on zero data retention for the project in the dashboard under **Settings → General → Request handling** (an Enterprise setting, off by default; an owner or admin flips it, and it takes up to a minute). Nothing logged before you switch it on is scrubbed retroactively, so switch it before the pilot, not after.
+
+With both in place, the state you send for a decision is not retained by the model provider and not retained by Cencori. Metadata still exists, because billing and usage reporting need it.
+
+If you bring your own Muken key, the provider side is unchanged and Cencori does not bill the call.
+
+## Limits
+
+| Limit | Grayson |
+|-------|---------|
+| Token budget | 32,000, counting the state **and every question** combined |
+| State size | 64 KiB |
+| Questions per call | 128 |
+| Options per `choice` | 2 to 255 |
+| Levels per `score` | 2 to 10 |
+| Images | Not supported — `400 images_unsupported` |
+| Output pricing | Output tokens are unbilled; you pay input only |
+
+The budget is the one that bites in practice. Unlike Jev, which measures the state plus the single longest question, Grayson counts **all** questions. A fat transaction-history JSON plus twenty questions can exceed 32k where Jev would not. Summarise history rather than pasting it.
+
+## What it does not do
+
+Worth stating plainly, because the diligence conversation will find it anyway:
+
+- **It does not decide.** You get probabilities; your rules block, hold or allow.
+- **It does not explain.** There is no reasoning field. If you need a written rationale for an analyst or a regulator, generate it with a [Chat](/docs/api/chat) call from the numbers, or build it from the distribution yourself.
+- **It does not see images.** Receipts, ID documents and screenshots go to a Clef model.
+- **It does not know your customers.** Calibration on the vendor's benchmarks is not calibration on your book; that comes from your own outcomes.
+
+## Evaluate before you ship
+
+Run it in shadow mode first. Take six months of past cases where you know the outcome, replay the states through Grayson, and measure precision and recall at the false-positive rate you actually tolerate. Finic's published results are on their own held-out datasets, including LendingClub and fake job postings, and you cannot reproduce them on your data from outside.
+
+Until that comparison exists, describe the model as calibrated and cheap to run, not as proven on your fraud book.
+
+## Pricing
+
+Billed on input tokens at $0.0175 per million until 31 January 2027, then $0.035. Calls on your own `muken` key are not billed by Cencori. Live pricing and availability are always in [`GET /v1/judgments`](/docs/api/judgments).
+
+## Errors to handle
+
+| Code | Status | Meaning |
+|------|--------|---------|
+| `invalid_questions` / `invalid_state` / `context_exceeded` | 400 | Fix the request; nothing was billed |
+| `images_unsupported` | 400 | `images` sent to Grayson; use a Clef model |
+| `provider_connection_required` | 402 | No `muken` provider key configured |
+| `rate_limited` | 429 | Honour `retry-after` and back off |
+| `pricing_unavailable` | 503 | No active pricing row; retry shortly |
+
+## Where to go next
+
+- [`/docs/api/judgments`](/docs/api/judgments) — the full reference: question types, response shape, all models
+- [`/docs/guides/cost-optimization`](/docs/guides/cost-optimization) — batching decisions to keep per-decision cost down
+- [`/docs/guides/analytics`](/docs/guides/analytics) — tracking model output, cost and outcomes over time
