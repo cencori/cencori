@@ -11,7 +11,6 @@ import {
 import { createServerClient } from "@/lib/supabaseServer";
 import { useAnotherCencoriAccount } from "./actions";
 import { ContinueToTensor } from "./continue-to-tensor";
-import { StartProvider } from "./start-provider";
 import { isBetterAuthEnabled } from "@/lib/auth/flags";
 
 type TensorSignInPageProps = {
@@ -44,7 +43,7 @@ export default async function TensorSignInPage({ searchParams }: TensorSignInPag
   if (!data.user) {
     const returnTo = tensorSignInPath(challenge, state, redirectUri);
     if (params.provider === "google" && isBetterAuthEnabled()) {
-      return <StartProvider provider="google" callbackURL={returnTo} />;
+      redirect(returnTo.replace("/tensor/sign-in?", "/tensor/sign-in/google?"));
     }
     redirect(`/login?redirect=${encodeURIComponent(returnTo)}`);
   }

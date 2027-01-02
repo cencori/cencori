@@ -52,6 +52,14 @@ function authErrorMessage(code: string | undefined, message: string): string {
   return message;
 }
 
+/** What a failed Google or GitHub return says. Better Auth sends its own codes, which mean nothing to a person. */
+function providerErrorMessage(code: string): string {
+  if (code === "state_mismatch" || code === "state_not_found" || code === "state_invalid") {
+    return "That sign-in didn't finish. Please try again.";
+  }
+  return code;
+}
+
 type LoginFormProps = React.ComponentProps<"form">;
 
 export function LoginForm({ className, ...props }: LoginFormProps) {
@@ -139,7 +147,7 @@ export function LoginForm({ className, ...props }: LoginFormProps) {
     // OAuth failures redirect here with ?error= — surface it instead of
     // showing a pristine form with no explanation.
     if (errorParam) {
-      setError(errorParam);
+      setError(providerErrorMessage(errorParam));
     }
     const redirectIfSignedIn = async () => {
       try {
