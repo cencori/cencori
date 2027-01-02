@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useState, useEffect, Suspense, useRef } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { slugify } from "@/lib/utils";
+import { ensureDefaultProject } from "@/lib/default-project";
 import { isReservedSlug } from "@/lib/reserved-slugs";
 import { clearSignupTrack, readSignupTrack } from "@/lib/signup-track";
 import { UpgradeDialog } from "@/components/billing/UpgradeDialog";
@@ -39,6 +40,8 @@ type ProvisionedOrganization = {
   id: string;
   slug: string;
   name: string;
+  /** Null when it couldn't be created; the console tries again on the first page. */
+  projectSlug: string | null;
 };
 
 export default function OnboardingPage() {
@@ -203,7 +206,7 @@ function OnboardingContent() {
           `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`,
         ].filter((candidate) => !isReservedSlug(candidate));
 
-        let orgData: ProvisionedOrganization | null = null;
+        let orgData: Omit<ProvisionedOrganization, "projectSlug"> | null = null;
         for (const candidate of candidates) {
           const { data, error } = await supabase
             .from("organizations")
@@ -247,10 +250,21 @@ function OnboardingContent() {
           return null;
         }
 
+        // A project to land in, before any checkout. A business's is named after
+        // it: its customers' messages use the project's name.
+        const project = await ensureDefaultProject(
+          supabase,
+          orgData.id,
+          track === "business"
+            ? { name: organizationName, slug: slugify(organizationName) || "main" }
+            : undefined,
+        );
+
         const organization = {
           id: orgData.id,
           slug: orgData.slug,
           name: orgData.name || organizationName,
+          projectSlug: project?.slug ?? null,
         };
         setProvisionedOrganization(organization);
         return organization;
@@ -293,22 +307,15 @@ function OnboardingContent() {
           body: JSON.stringify({ orgId: organization.id, action: "start_trial" }),
         });
         if (!trial.ok) throw new Error("trial");
-        const { data: existing } = await supabase.from("projects").select("slug").eq("organization_id", organization.id).limit(1).maybeSingle();
-        let projectSlug = existing?.slug as string | undefined;
-        if (!projectSlug) {
-          const { data: project, error } = await supabase
-            .from("projects")
-            .insert({ name: organization.name, slug: slugify(organization.name) || "main", organization_id: organization.id, visibility: "private", region: "europe" })
-            .select("slug")
-            .single();
-          if (error || !project) throw new Error("project");
-          projectSlug = project.slug as string;
-        }
+        const project = await ensureDefaultProject(supabase, organization.id, {
+          name: organization.name,
+          slug: slugify(organization.name) || "main",
+        });
+        if (!project) throw new Error("project");
         clearSignupTrack();
         toast.success("Your free trial has started.");
         // Studio onto their home screen first (studio.cencori.com/get-app), then
         // its setup builds the first assistant with them.
-        void projectSlug;
         window.location.assign(`${studioOrigin(window.location.host)}/get-app`);
       } catch {
         toast.error("Couldn't finish setting up. Try again.");
@@ -321,8 +328,8 @@ function OnboardingContent() {
     if (plan === "pro") {
       setCheckoutOpen(true);
     } else {
-      toast.success("Organization created!");
-      router.push(`/${organization.slug}`);
+      toast.success("You're all set!");
+      router.push(organization.projectSlug ? `/${organization.slug}/${organization.projectSlug}` : "/home");
     }
   };
 

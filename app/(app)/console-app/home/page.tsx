@@ -2,7 +2,7 @@ import { getAuthUser } from "@/lib/auth/get-auth-user";
 import { redirect } from "next/navigation";
 import { ConsoleHomeOverview } from "@/components/dashboard/project-overview/ConsoleHomeOverview";
 import OrganizationLayoutClient from "../../[orgSlug]/OrganizationLayoutClient";
-import { getActiveConsoleOrganization, getActiveConsoleWorkspace } from "@/lib/console/active-workspace";
+import { getActiveConsoleOrganization, getOrCreateConsoleWorkspace } from "@/lib/console/active-workspace";
 import { createServerClient } from "@/lib/supabaseServer";
 import { createAdminClient } from "@/lib/supabaseAdmin";
 
@@ -11,13 +11,12 @@ export default async function ConsoleHomePage() {
 
   // Workspace resolution and session are independent — together, not series.
   const [workspace, { data: { user } }] = await Promise.all([
-    getActiveConsoleWorkspace(),
+    getOrCreateConsoleWorkspace(),
     getAuthUser(supabase),
   ]);
   if (!workspace) {
-    // No project yet. An existing organization means project creation (not
-    // org creation) is the next step — /projects lists the empty registry
-    // with its New-project menu. Only users with no organization at all go
+    // No project, and a default one couldn't be created (the organization
+    // needs Pro first): /projects. Only users with no organization at all go
     // to /onboarding. Without this split, every fresh Google sign-up looped
     // on onboarding forever: it creates organizations, never projects.
     const organization = await getActiveConsoleOrganization();

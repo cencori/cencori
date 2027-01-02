@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getActiveConsoleOrganization, getActiveConsoleWorkspace } from "@/lib/console/active-workspace";
+import { getActiveConsoleOrganization, getOrCreateConsoleWorkspace } from "@/lib/console/active-workspace";
 import {
   buildScopedConsolePath,
   CONSOLE_BOOTSTRAP_PATH_PARAM,
@@ -31,7 +31,7 @@ export default async function ConsoleWorkspaceBootstrapPage({
   }
   const search = query.size ? `?${query}` : "";
 
-  const workspace = await getActiveConsoleWorkspace();
+  const workspace = await getOrCreateConsoleWorkspace();
   if (workspace) {
     const scopedPath = buildScopedConsolePath(
       route,
@@ -41,7 +41,7 @@ export default async function ConsoleWorkspaceBootstrapPage({
     if (scopedPath) redirect(`${scopedPath}${search}`);
   }
 
-  // No project yet. Organization-scoped pages still work; project pages send
+  // No project, and a default one couldn't be created. Organization-scoped pages still work; project pages send
   // users with an organization to project creation, and users without one to
   // org creation (mirrors console-app/home).
   const organization = await getActiveConsoleOrganization();

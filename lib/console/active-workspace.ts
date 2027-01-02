@@ -4,6 +4,7 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { createServerClient } from "@/lib/supabaseServer";
+import { ensureDefaultProject } from "@/lib/default-project";
 import { withSupabaseRetry } from "@/lib/supabase-retry";
 import {
   ACTIVE_ORG_COOKIE,
@@ -166,3 +167,23 @@ export const getActiveConsoleWorkspace = cache(async (): Promise<ActiveConsoleWo
   };
 });
 
+/**
+ * The active workspace, giving an organization without a project its default one.
+ *
+ * Onboarding creates the default project; this covers accounts from before it did, and ones
+ * whose last project was deleted. Without it every project page sent them back to /projects, so
+ * clicking Settings there looked like nothing happened. Null means no organization, or one that
+ * can't have a project yet (it needs Pro).
+ */
+export const getOrCreateConsoleWorkspace = cache(async (): Promise<ActiveConsoleWorkspace | null> => {
+  const workspace = await getActiveConsoleWorkspace();
+  if (workspace) return workspace;
+
+  const organization = await getActiveConsoleOrganization();
+  if (!organization) return null;
+
+  const project = await ensureDefaultProject(await createServerClient(), organization.id);
+  return project
+    ? { organization, project: { ...project, organizationId: organization.id } }
+    : null;
+});
